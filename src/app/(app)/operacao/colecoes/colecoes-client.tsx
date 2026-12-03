@@ -32,13 +32,11 @@ export function ColecoesClient({
   stores,
   canEdit,
   storeId,
-  top,
 }: {
   rows: TestCollectionView[];
   stores: StoreOption[];
   canEdit: boolean;
   storeId?: string | null;
-  top?: React.ReactNode;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -98,8 +96,6 @@ export function ColecoesClient({
           Voltar a Hoje
         </Link>
       </div>
-
-      {top}
 
       {error && (
         <p className="rounded-lg border border-negative/30 bg-negative/10 px-3 py-2 text-sm text-negative">

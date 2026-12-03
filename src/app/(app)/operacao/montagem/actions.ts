@@ -39,8 +39,8 @@ function fail(e: unknown): { error: string } {
 }
 
 function refresh(id?: string) {
-  revalidatePath("/operacao/colecoes");
-  if (id) revalidatePath(`/operacao/colecoes/montagem/${id}`);
+  revalidatePath("/operacao/montagem");
+  if (id) revalidatePath(`/operacao/montagem/${id}`);
 }
 
 const tagSchema = z

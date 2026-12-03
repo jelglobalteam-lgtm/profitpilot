@@ -4,14 +4,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useState, useTransition } from "react";
 import { zipSync } from "fflate";
 import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  ChevronLeft,
+  ChevronRight,
   Download,
-  ImagePlus,
   RotateCcw,
   Star,
   Trash2,
@@ -37,10 +38,10 @@ import {
   toggleBestSellerAction,
   updateBuildAction,
 } from "../actions";
+import { DropZone, LinkRows, MAX_BYTES, extFor, fitUnder1MB, kb, uploadFiles, type PendingFile } from "../shared";
 
 /** Cor da estrela e do contorno dos criativos best seller. */
 const GOLD = "#CA8A04";
-const MAX_BYTES = 1024 * 1024;
 
 type Tab = "produtos" | "criativos" | "referencias" | "lojas";
 type Asset = BuildView["assets"][number];
@@ -66,46 +67,11 @@ function money(n: number) {
   return n.toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function kb(n: number) {
-  return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(2)} MB` : `${Math.round(n / 1024)} KB`;
-}
-
-/** Reduz a imagem no navegador até ficar com no máximo 1 MB. */
-async function fitUnder1MB(file: Blob, name: string): Promise<File> {
-  const allowed = /^image\/(jpeg|png|webp|gif)$/.test(file.type);
-  if (allowed && file.size <= MAX_BYTES) {
-    return file instanceof File ? file : new File([file], name, { type: file.type });
-  }
-  const bitmap = await createImageBitmap(file);
-  let scale = 1;
-  let quality = 0.92;
-  const base = name.replace(/\.[^.]+$/, "") || "imagem";
-  for (let attempt = 0; attempt < 14; attempt++) {
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const ctx = canvas.getContext("2d")!;
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", quality));
-    if (blob && blob.size <= MAX_BYTES) return new File([blob], `${base}.jpg`, { type: "image/jpeg" });
-    if (quality > 0.7) quality -= 0.08;
-    else scale *= 0.85;
-  }
-  throw new Error(`Não foi possível reduzir ${name} para 1 MB.`);
-}
-
-function extFor(type: string) {
-  if (type.includes("png")) return "png";
-  if (type.includes("webp")) return "webp";
-  if (type.includes("gif")) return "gif";
-  return "jpg";
-}
-
 export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: boolean }) {
   const router = useRouter();
-  const [tab, setTab] = useState<Tab>("produtos");
+  const [tab, setTab] = useState<Tab>(
+    view.sources.length === 0 && view.assets.some((a) => a.kind === "creative") ? "criativos" : "produtos",
+  );
   const [pending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -142,10 +108,10 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
     <div className="mx-auto max-w-7xl space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <Link
-          href="/operacao/colecoes"
+          href="/operacao/montagem"
           className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
         >
-          <ArrowLeft className="h-4 w-4" /> Coleções
+          <ArrowLeft className="h-4 w-4" /> Montagem
         </Link>
       </div>
 
@@ -153,13 +119,7 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
 
       <Legend />
 
-      {error && (
-        <p className="rounded-lg border border-negative/40 bg-negative/5 px-3 py-2 text-sm text-negative">{error}</p>
-      )}
-      {notice && (
-        <p className="rounded-lg border border-border bg-surface px-3 py-2 text-sm">{notice}</p>
-      )}
-      {busy && <p className="text-sm text-muted-foreground">{busy}…</p>}
+      <Toasts error={error} notice={notice} busy={busy} onClose={() => { setError(null); setNotice(null); }} />
 
       <div className="flex gap-1 overflow-x-auto border-b border-border">
         {(
@@ -193,7 +153,7 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
           creatives={creatives}
           chosenCount={chosenCount}
           run={run}
-          disabled={disabled}
+          disabled={!canEdit}
           setError={setError}
           setBusy={setBusy}
           onUploaded={() => router.refresh()}
@@ -252,7 +212,7 @@ function Header({ view, canEdit, run, disabled }: { view: BuildView; canEdit: bo
             disabled={disabled}
             onClick={() => {
               if (!window.confirm(`Apagar a montagem ${view.tag}? Na Shopify nada é apagado.`)) return;
-              run("A apagar", () => deleteBuildAction(view.id), () => router.push("/operacao/colecoes"));
+              run("A apagar", () => deleteBuildAction(view.id), () => router.push("/operacao/montagem"));
             }}
             className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted"
           >
@@ -266,65 +226,61 @@ function Header({ view, canEdit, run, disabled }: { view: BuildView; canEdit: bo
 
 function Legend() {
   return (
-    <details className="rounded-lg border border-border bg-surface p-4 text-sm" open>
-      <summary className="cursor-pointer font-semibold">Legenda: o que significa cada cor e símbolo</summary>
-      <div className="mt-3 grid gap-4 md:grid-cols-2">
-        <div className="space-y-2">
-          <p className="font-medium">Criativos</p>
-          <p className="flex items-center gap-2">
-            <Star className="h-4 w-4 shrink-0" style={{ color: GOLD, fill: GOLD }} />
-            <span>
-              <b>Estrela e contorno dourados</b>: criativo best seller, marcado à mão. Aparece sempre primeiro.
-            </span>
-          </p>
-          <p className="flex items-center gap-2">
-            <span className="h-4 w-4 shrink-0 rounded border-2 border-accent" />
-            <span>
-              <b>Contorno índigo</b>: criativo escolhido. Conta para os {MAX_CHOSEN} e entra no zip.
-            </span>
-          </p>
-          <p className="flex items-center gap-2">
-            <span className="h-4 w-4 shrink-0 rounded border border-border" />
-            <span>
-              <b>Sem contorno</b>: por escolher.
-            </span>
-          </p>
-          <p className="flex items-center gap-2">
-            <span className="h-4 w-4 shrink-0 rounded border border-border opacity-40" />
-            <span>
-              <b>Esbatido</b>: descartado. Fica guardado, mas não conta nem entra no zip.
-            </span>
-          </p>
-          <p>Imagens com mais de 1 MB são reduzidas automaticamente ao carregar e ao exportar.</p>
-        </div>
-        <div className="space-y-2">
-          <p className="font-medium">Produtos</p>
-          <p>
-            <b>JEL</b>: código único do produto, igual em todas as lojas. Usa-se para pedir aumentos de preço. Um código novo só é
-            atribuído se não existir em nenhuma loja.
-          </p>
-          <p>
-            <b>Como foi encontrado</b>: Etiqueta Source, Handle, Título ou Imagem indicam como a app ligou o produto do concorrente ao
-            produto importado. «Já tinha a etiqueta» é um produto com a etiqueta da coleção que não vem de nenhum link (fica no fim).
-          </p>
-          <p>
-            <b>Por importar</b>: produto do concorrente que ainda não está na loja principal. Importe-o com o Poky e volte a procurar
-            correspondências.
-          </p>
-          <p>
-            <b className="text-warning">Aviso âmbar</b>: os 3 primeiros produtos não são os 3 mais baratos. A app só avisa, não muda a
-            ordem.
-          </p>
-          <p>
-            <b>Ordem</b>: primeiro os produtos individuais, depois cada coleção de origem pela ordem dos links e do concorrente.
-          </p>
-          <p className="font-medium">Lojas</p>
-          <p>
-            À espera de tradução, Traduzida, A aplicar, Aplicada e Erro. Para traduzir, peça ao Claude: «traduz a {"<etiqueta>"}».
-          </p>
-        </div>
+    <details className="rounded-lg border border-border bg-surface px-4 py-3 text-sm">
+      <summary className="cursor-pointer font-semibold">Legenda</summary>
+      <div className="mt-3 grid gap-x-8 gap-y-2 md:grid-cols-2">
+        <p className="flex items-center gap-2">
+          <Star className="h-4 w-4 shrink-0" style={{ color: GOLD, fill: GOLD }} />
+          <span><b>Dourado</b> = best seller</span>
+        </p>
+        <p><b>JEL</b> = código único do produto em todas as lojas</p>
+        <p className="flex items-center gap-2">
+          <span className="h-4 w-4 shrink-0 rounded border-2 border-accent" />
+          <span><b>Contorno azul</b> = escolhido (entra no zip)</span>
+        </p>
+        <p><b>Por importar</b> = ainda não está na loja; importar com o Poky</p>
+        <p className="flex items-center gap-2">
+          <span className="h-4 w-4 shrink-0 rounded border border-border opacity-40" />
+          <span><b>Esbatido</b> = descartado (fica guardado)</span>
+        </p>
+        <p><b className="text-warning">Âmbar</b> = os 3 primeiros não são os mais baratos</p>
+        <p><b>Imagens</b> acima de 1 MB são reduzidas</p>
+        <p><b>Ordem</b> = individuais primeiro, depois coleções pela ordem dos links</p>
+        <p className="md:col-start-2"><b>Traduzir</b> = pedir ao Claude «traduz a etiqueta»</p>
       </div>
     </details>
+  );
+}
+
+function Toasts({
+  error,
+  notice,
+  busy,
+  onClose,
+}: {
+  error: string | null;
+  notice: string | null;
+  busy: string | null;
+  onClose: () => void;
+}) {
+  if (!error && !notice && !busy) return null;
+  return (
+    <div className="fixed bottom-4 right-4 z-40 w-[min(26rem,calc(100vw-2rem))] space-y-2">
+      {busy && <p className="rounded-lg border border-border bg-surface px-3 py-2 text-sm shadow-lg">{busy}…</p>}
+      {(error || notice) && (
+        <div
+          className={cn(
+            "flex items-start gap-2 rounded-lg border bg-surface px-3 py-2 text-sm shadow-lg",
+            error ? "border-negative/50 text-negative" : "border-border",
+          )}
+        >
+          <p className="flex-1">{error ?? notice}</p>
+          <button type="button" aria-label="Fechar" onClick={onClose} className="p-0.5">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -339,7 +295,8 @@ function ProductsTab({
   disabled: boolean;
   setNotice: (s: string | null) => void;
 }) {
-  const [urls, setUrls] = useState("");
+  const [links, setLinks] = useState<string[]>([""]);
+  const urls = links.map((l) => l.trim()).filter(Boolean).join("\n");
   const unmatched = view.sources.flatMap((s) =>
     s.products.filter((p) => !p.matchedTo).map((p) => ({ ...p, domain: s.domain })),
   );
@@ -352,24 +309,16 @@ function ProductsTab({
       <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
         <h2 className="text-sm font-semibold">Links de origem</h2>
         <p className="text-sm text-muted-foreground">
-          Cole links de coleções ou de produtos do concorrente, um por linha. A ordem dos links conta: os produtos individuais vão
-          sempre à frente e as coleções seguem pela ordem em que aparecem aqui.
+          Um link por linha (coleção ou produto). Os produtos individuais vão à frente; as coleções seguem a ordem dos links.
         </p>
-        <textarea
-          value={urls}
-          onChange={(e) => setUrls(e.target.value)}
-          rows={3}
-          placeholder={"https://loja.com/collections/loafers\nhttps://loja.com/products/milano-coat"}
-          className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-          disabled={disabled}
-        />
+        <LinkRows links={links} onChange={setLinks} disabled={disabled} />
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
             disabled={disabled || !urls.trim()}
             onClick={() =>
               run("A ler os links", () => addSourcesAction({ id: view.id, urls }), (r) => {
-                setUrls("");
+                setLinks([""]);
                 const errs = (r.errors as string[]) ?? [];
                 if (errs.length) setNotice(`Links ignorados: ${errs.join(" · ")}`);
               })
@@ -486,7 +435,8 @@ function ProductsTab({
         )}
         {view.plan.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Depois de adicionar os links e de importar com o Poky, carregue em «Procurar correspondências».
+            Depois de adicionar os links e de importar com o Poky, carregue em «Procurar correspondências». Se a coleção já existe
+            na loja e só está a tratar dos criativos, não precisa de fazer nada aqui.
           </p>
         ) : (
           <ol className="divide-y divide-border rounded-lg border border-border">
@@ -570,84 +520,15 @@ function IconButton({
   );
 }
 
-async function uploadFiles(
-  buildId: string,
-  kind: "creative" | "reference",
-  files: Array<{ blob: Blob; name: string }>,
-  onProgress: (done: number, total: number) => void,
-): Promise<string[]> {
-  const errors: string[] = [];
-  let done = 0;
-  for (const f of files) {
-    try {
-      const fitted = await fitUnder1MB(f.blob, f.name);
-      const form = new FormData();
-      form.append("file", fitted, fitted.name);
-      form.append("kind", kind);
-      const res = await fetch(`/api/collection-builds/${buildId}/assets`, { method: "POST", body: form });
-      const json = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) errors.push(`${f.name}: ${json.error ?? res.status}`);
-    } catch (e) {
-      errors.push(`${f.name}: ${e instanceof Error ? e.message : "erro"}`);
-    }
-    done += 1;
-    onProgress(done, files.length);
-  }
-  return errors;
-}
+type LocalAsset = Asset;
 
-function DropZone({
-  label,
-  disabled,
-  onFiles,
-}: {
-  label: string;
-  disabled: boolean;
-  onFiles: (files: Array<{ blob: Blob; name: string }>) => void;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  const [over, setOver] = useState(false);
-  const pick = (list: FileList | null) => {
-    const files = Array.from(list ?? []).filter((f) => f.type.startsWith("image/"));
-    if (files.length) onFiles(files.map((f) => ({ blob: f, name: f.name })));
-  };
-  return (
-    <div
-      onDragOver={(e) => {
-        e.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setOver(false);
-        if (!disabled) pick(e.dataTransfer.files);
-      }}
-      className={cn(
-        "flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground",
-        over && "border-accent bg-accent/5",
-      )}
-    >
-      <ImagePlus className="h-5 w-5" />
-      <p>{label}</p>
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => input.current?.click()}
-        className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-60"
-      >
-        Escolher ficheiros
-      </button>
-      <input ref={input} type="file" accept="image/*" multiple hidden onChange={(e) => pick(e.target.files)} />
-    </div>
-  );
-}
-
+/**
+ * Criativos: estado local (otimista) para escolher, descartar e marcar
+ * best seller sem recarregar a página, e com ordem estável durante a sessão.
+ */
 function CreativesTab({
   view,
   creatives,
-  chosenCount,
-  run,
   disabled,
   setError,
   setBusy,
@@ -662,17 +543,62 @@ function CreativesTab({
   setBusy: (s: string | null) => void;
   onUploaded: () => void;
 }) {
+  const rank = (a: Asset) => (a.bestSeller ? 0 : a.state === "chosen" ? 1 : a.state === "candidate" ? 2 : 3);
+  const [items, setItems] = useState<LocalAsset[]>(() => [...creatives].sort((a, b) => rank(a) - rank(b)));
   const [showDiscarded, setShowDiscarded] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const rank = (a: Asset) => (a.bestSeller ? 0 : a.state === "chosen" ? 1 : a.state === "candidate" ? 2 : 3);
-  const visible = useMemo(
-    () => creatives.filter((a) => showDiscarded || a.state !== "discarded").sort((a, b) => rank(a) - rank(b)),
-    [creatives, showDiscarded],
-  );
-  const discarded = creatives.filter((a) => a.state === "discarded").length;
-  const chosen = creatives.filter((a) => a.state === "chosen").sort((a, b) => rank(a) - rank(b));
+  const [viewer, setViewer] = useState<number | null>(null);
+
+  // Imagens novas vindas do servidor entram no fim, sem mexer na ordem atual.
+  const idsKey = creatives.map((a) => a.id).join(",");
+  const [seenKey, setSeenKey] = useState(idsKey);
+  if (idsKey !== seenKey) {
+    setSeenKey(idsKey);
+    const known = new Set(items.map((a) => a.id));
+    const alive = new Set(creatives.map((a) => a.id));
+    setItems([...items.filter((a) => alive.has(a.id)), ...creatives.filter((a) => !known.has(a.id))]);
+  }
+
+  const visible = items.filter((a) => showDiscarded || a.state !== "discarded");
+  const chosenCount = items.filter((a) => a.state === "chosen").length;
+  const discarded = items.filter((a) => a.state === "discarded").length;
+
+  const patch = (id: string, change: Partial<LocalAsset>) =>
+    setItems((cur) => cur.map((a) => (a.id === id ? { ...a, ...change } : a)));
+
+  async function setState(a: LocalAsset, state: LocalAsset["state"]) {
+    if (state === "chosen" && a.state !== "chosen" && chosenCount >= MAX_CHOSEN) {
+      setError(`Já tem ${MAX_CHOSEN} criativos escolhidos. Retire um primeiro.`);
+      return;
+    }
+    const before = a.state;
+    patch(a.id, { state });
+    const r = await setAssetStateAction({ assetId: a.id, state });
+    if ("error" in r && r.error) {
+      patch(a.id, { state: before });
+      setError(r.error);
+    }
+  }
+
+  async function toggleStar(a: LocalAsset) {
+    patch(a.id, { bestSeller: !a.bestSeller });
+    const r = await toggleBestSellerAction(a.id);
+    if ("error" in r && r.error) {
+      patch(a.id, { bestSeller: a.bestSeller });
+      setError(r.error);
+    }
+  }
+
+  async function upload(files: PendingFile[]) {
+    setError(null);
+    const errs = await uploadFiles(view.id, "creative", files, (d, t) => setBusy(`A carregar ${d}/${t}`));
+    setBusy(null);
+    if (errs.length) setError(errs.join(" · "));
+    onUploaded();
+  }
 
   async function exportZip() {
+    const chosen = items.filter((a) => a.state === "chosen").sort((a, b) => rank(a) - rank(b));
     setError(null);
     setExporting(true);
     try {
@@ -704,26 +630,35 @@ function CreativesTab({
   }
 
   return (
-    <div className="space-y-4">
-      <DropZone
-        label="Arraste para aqui os criativos desta coleção (as imagens acima de 1 MB são reduzidas automaticamente)."
-        disabled={disabled}
-        onFiles={async (files) => {
-          setError(null);
-          const errs = await uploadFiles(view.id, "creative", files, (d, t) => setBusy(`A carregar ${d}/${t}`));
-          setBusy(null);
-          if (errs.length) setError(errs.join(" · "));
-          onUploaded();
-        }}
-      />
+    <div
+      className="space-y-4"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        if (disabled) return;
+        const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
+        if (files.length) void upload(files.map((f) => ({ blob: f, name: f.name })));
+      }}
+    >
+      {items.length === 0 ? (
+        <DropZone
+          label="Arraste para aqui os criativos desta coleção (acima de 1 MB são reduzidos)."
+          buttonLabel="Carregar criativos"
+          disabled={disabled}
+          onFiles={(f) => void upload(f)}
+        />
+      ) : null}
       <div className="flex flex-wrap items-center gap-3">
         <span className={cn("text-sm font-semibold tabular-nums", chosenCount === MAX_CHOSEN && "text-positive")}>
           Escolhidos {chosenCount}/{MAX_CHOSEN}
         </span>
-        <span className="text-sm text-muted-foreground">{creatives.length} carregados</span>
+        <span className="text-sm text-muted-foreground">{items.length} carregados</span>
+        {items.length > 0 && (
+          <DropZone compact label="" buttonLabel="Adicionar criativos" disabled={disabled} onFiles={(f) => void upload(f)} />
+        )}
         <button
           type="button"
-          disabled={exporting || chosen.length === 0}
+          disabled={exporting || chosenCount === 0}
           onClick={exportZip}
           className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
         >
@@ -736,11 +671,9 @@ function CreativesTab({
           </label>
         )}
       </div>
-      {visible.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Ainda não há criativos.</p>
-      ) : (
+      {visible.length > 0 && (
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {visible.map((a) => (
+          {visible.map((a, i) => (
             <li
               key={a.id}
               className={cn(
@@ -751,65 +684,184 @@ function CreativesTab({
               )}
               style={a.bestSeller ? { borderWidth: 3, borderColor: GOLD } : undefined}
             >
-              <a href={`/api/collection-builds/assets/${a.id}`} target="_blank" rel="noreferrer">
+              <button type="button" className="block w-full" onClick={() => setViewer(i)} aria-label="Ver em grande">
                 <img
                   src={`/api/collection-builds/assets/${a.id}?w=400`}
                   alt={a.originalName}
                   loading="lazy"
                   className="aspect-square w-full bg-muted object-cover"
                 />
-              </a>
+              </button>
               <button
                 type="button"
                 title={a.bestSeller ? "Retirar best seller" : "Marcar como best seller"}
                 aria-label="Best seller"
                 disabled={disabled}
-                onClick={() => run("A guardar", () => toggleBestSellerAction(a.id))}
+                onClick={(e) => {
+                  e.preventDefault();
+                  void toggleStar(a);
+                }}
                 className="absolute right-1.5 top-1.5 rounded-full border border-border bg-surface p-1.5"
               >
                 <Star className="h-4 w-4" style={a.bestSeller ? { color: GOLD, fill: GOLD } : undefined} />
               </button>
               <div className="flex flex-wrap items-center gap-1 p-2">
-                {a.state !== "chosen" && (
-                  <button
-                    type="button"
-                    disabled={disabled || chosenCount >= MAX_CHOSEN}
-                    onClick={() => run("A guardar", () => setAssetStateAction({ assetId: a.id, state: "chosen" }))}
-                    className="rounded-lg border border-border px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-40"
-                  >
-                    Escolher
-                  </button>
-                )}
-                {a.state === "chosen" && (
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => run("A guardar", () => setAssetStateAction({ assetId: a.id, state: "candidate" }))}
-                    className="rounded-lg border border-border px-2 py-1 text-xs font-medium hover:bg-muted"
-                  >
-                    Retirar
-                  </button>
-                )}
-                {a.state !== "discarded" ? (
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => run("A guardar", () => setAssetStateAction({ assetId: a.id, state: "discarded" }))}
-                    className="rounded-lg border border-border px-2 py-1 text-xs hover:bg-muted"
-                  >
-                    Descartar
-                  </button>
-                ) : (
-                  <IconButton label="Repor" disabled={disabled} onClick={() => run("A guardar", () => setAssetStateAction({ assetId: a.id, state: "candidate" }))}>
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  </IconButton>
-                )}
+                <StateButtons a={a} chosenFull={chosenCount >= MAX_CHOSEN} disabled={disabled} onState={setState} />
                 <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">{kb(a.size)}</span>
               </div>
             </li>
           ))}
         </ul>
       )}
+      {viewer != null && visible[viewer] && (
+        <Lightbox
+          items={visible}
+          index={viewer}
+          onIndex={setViewer}
+          onClose={() => setViewer(null)}
+          chosenFull={chosenCount >= MAX_CHOSEN}
+          chosenCount={chosenCount}
+          disabled={disabled}
+          onState={setState}
+          onStar={toggleStar}
+        />
+      )}
+    </div>
+  );
+}
+
+function StateButtons({
+  a,
+  chosenFull,
+  disabled,
+  onState,
+}: {
+  a: Asset;
+  chosenFull: boolean;
+  disabled: boolean;
+  onState: (a: Asset, s: Asset["state"]) => void;
+}) {
+  const btn = "rounded-lg border border-border px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-40";
+  return (
+    <>
+      {a.state === "chosen" ? (
+        <button type="button" disabled={disabled} onClick={() => onState(a, "candidate")} className={btn}>
+          Retirar
+        </button>
+      ) : (
+        <button type="button" disabled={disabled || chosenFull} onClick={() => onState(a, "chosen")} className={btn}>
+          Escolher
+        </button>
+      )}
+      {a.state === "discarded" ? (
+        <button type="button" disabled={disabled} onClick={() => onState(a, "candidate")} className={cn(btn, "inline-flex items-center gap-1")}>
+          <RotateCcw className="h-3.5 w-3.5" /> Repor
+        </button>
+      ) : (
+        <button type="button" disabled={disabled} onClick={() => onState(a, "discarded")} className={btn}>
+          Descartar
+        </button>
+      )}
+    </>
+  );
+}
+
+function Lightbox({
+  items,
+  index,
+  onIndex,
+  onClose,
+  chosenFull,
+  chosenCount,
+  disabled,
+  onState,
+  onStar,
+}: {
+  items: Asset[];
+  index: number;
+  onIndex: (i: number) => void;
+  onClose: () => void;
+  chosenFull: boolean;
+  chosenCount: number;
+  disabled: boolean;
+  onState: (a: Asset, s: Asset["state"]) => void;
+  onStar: (a: Asset) => void;
+}) {
+  const a = items[index];
+  const prev = useCallback(() => onIndex((index - 1 + items.length) % items.length), [index, items.length, onIndex]);
+  const next = useCallback(() => onIndex((index + 1) % items.length), [index, items.length, onIndex]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowLeft") prev();
+      else if (e.key === "ArrowRight") next();
+      else if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+    };
+  }, [prev, next, onClose]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-black/85" onClick={onClose} role="dialog" aria-modal="true">
+      <div className="flex items-center gap-3 px-4 py-3 text-sm text-white" onClick={(e) => e.stopPropagation()}>
+        <span className="tabular-nums">
+          {index + 1} / {items.length}
+        </span>
+        <span className="tabular-nums text-white/70">
+          Escolhidos {chosenCount}/{MAX_CHOSEN}
+        </span>
+        <button type="button" onClick={onClose} aria-label="Fechar" className="ml-auto rounded-lg p-2 hover:bg-white/10">
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+      <div className="relative flex min-h-0 flex-1 items-center justify-center px-14">
+        <button
+          type="button"
+          aria-label="Anterior"
+          onClick={(e) => {
+            e.stopPropagation();
+            prev();
+          }}
+          className="absolute left-2 rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
+        >
+          <ChevronLeft className="h-6 w-6" />
+        </button>
+        <img
+          src={`/api/collection-builds/assets/${a.id}?w=1200`}
+          alt={a.originalName}
+          onClick={(e) => e.stopPropagation()}
+          className="max-h-full max-w-full rounded object-contain"
+          style={a.bestSeller ? { outline: `3px solid ${GOLD}` } : a.state === "chosen" ? { outline: "3px solid var(--color-accent, #6366f1)" } : undefined}
+        />
+        <button
+          type="button"
+          aria-label="Seguinte"
+          onClick={(e) => {
+            e.stopPropagation();
+            next();
+          }}
+          className="absolute right-2 rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
+        >
+          <ChevronRight className="h-6 w-6" />
+        </button>
+      </div>
+      <div className="flex items-center justify-center gap-2 bg-surface px-4 py-3" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onStar(a)}
+          className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+        >
+          <Star className="h-4 w-4" style={a.bestSeller ? { color: GOLD, fill: GOLD } : undefined} />
+          {a.bestSeller ? "Best seller" : "Marcar best seller"}
+        </button>
+        <StateButtons a={a} chosenFull={chosenFull} disabled={disabled} onState={onState} />
+        <span className="ml-2 text-xs text-muted-foreground">← → para mudar de imagem · Esc para fechar</span>
+      </div>
     </div>
   );
 }
