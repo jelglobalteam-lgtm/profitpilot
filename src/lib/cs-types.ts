@@ -69,10 +69,27 @@ export const CS_DECISIONS = [
   "aprovado_com_edicao",
   "rejeitado",
   "escalado",
+  /** Não se responde ao cliente: a rotina arruma o email e o caso fica resolvido. */
+  "nao_responder",
 ] as const;
 export type CsDecision = (typeof CS_DECISIONS)[number];
 
+export const CS_DECISION_LABEL: Record<CsDecision, string> = {
+  aprovado: "aprovado",
+  aprovado_com_edicao: "aprovado com edição",
+  rejeitado: "rejeitado",
+  escalado: "escalado",
+  nao_responder: "não responder",
+};
+
 /** Idade do caso em dias → cor (1-3 verde, 3-5 amarelo, >7 vermelho; 5-7 laranja/âmbar). */
+/** "há menos de 1 h", "há 5 h", "há 3 d". */
+export function sinceLabel(hours: number): string {
+  if (hours < 1) return "há menos de 1 h";
+  if (hours < 24) return `há ${Math.floor(hours)} h`;
+  return `há ${Math.floor(hours / 24)} d`;
+}
+
 export function ageTone(days: number): "verde" | "amarelo" | "vermelho" {
   if (days <= 3) return "verde";
   if (days <= 7) return "amarelo";
@@ -116,7 +133,12 @@ export type CsCaseView = {
   addressAdjusted: { done: boolean; at: string | null; orderName: string; address: string; customerNotifiedAt: string | null } | null;
   images: { id: string; name: string }[];
   photosLink: { url: string; count: number } | null;
+  /** Quando a rotina arrumou o email de um caso marcado "não responder" (null enquanto não o fez). */
+  emailFiledAt: string | null;
   ageDays: number;
+  /** Último email enviado ao cliente (lido da cronologia) e horas desde então; null se ainda não enviámos nada. */
+  lastSentAt: string | null;
+  lastSentHours: number | null;
   openedAt: string;
   createdAt: string;
   updatedAt: string;
@@ -146,6 +168,8 @@ export type CsMiaMessageView = {
   reply: string;
   followUp: string;
   reviewed: boolean;
+  /** false: a resposta foi ligada pelo número da encomenda e ainda ninguém leu se responde mesmo. */
+  replyReviewed: boolean | null;
   createdAt: string;
   updatedAt: string;
 };

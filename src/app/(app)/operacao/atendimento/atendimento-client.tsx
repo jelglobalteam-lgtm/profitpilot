@@ -1,18 +1,20 @@
 "use client";
 
-import { confirmationText } from "@/lib/cs-compensation";
+import { compensationLabel, confirmationText, outOfFunnel } from "@/lib/cs-compensation";
 import { miaBatchMessage } from "@/lib/cs-quotes";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { PageTabs } from "@/components/page-tabs";
 import { cn } from "@/lib/utils";
 import {
+  CS_DECISION_LABEL,
   CS_ISSUE_LABEL,
   CS_STATUSES,
   CS_STATUS_LABEL,
   CS_STORES,
   CS_STORE_LABEL,
   ageTone,
+  sinceLabel,
   type CsCaseView,
   type CsMiaMessageView,
   type CsStatus,
@@ -35,6 +37,7 @@ import {
   sendMiaBatchAction,
   closeCsCaseAction,
   decideCsCaseAction,
+  revertCsDecisionAction,
   saveCsTemplateAction,
   setCsTemplateAutoAction,
 } from "./actions";
@@ -49,6 +52,18 @@ function Pill({ tone, children }: { tone: keyof typeof TONE_CLASS; children: Rea
   return (
     <span className={cn("rounded-md px-2 py-0.5 text-xs font-medium", TONE_CLASS[tone])}>
       {children}
+    </span>
+  );
+}
+
+/** Sinal para a equipa: o Emanuel decidiu não responder a este cliente. */
+function NoReplyBadge() {
+  return (
+    <span
+      title="Não responder a este email: decisão do Emanuel"
+      className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-foreground"
+    >
+      🔕 Não responder
     </span>
   );
 }
@@ -249,8 +264,12 @@ function CasesTab({ cases, mia, canEdit }: { cases: CsCaseView[]; mia: CsMiaMess
               <p className="mt-1 truncate text-xs text-muted-foreground">
                 {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
               </p>
-              <p className="mt-1 text-xs">
+              <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                 <Pill tone={ageTone(c.ageDays)}>{c.ageDays} d em aberto</Pill>
+                {c.decision === "nao_responder" && <NoReplyBadge />}
+                <span className="text-muted-foreground">
+                  {c.lastSentHours === null ? "Sem envios" : `Último envio ${sinceLabel(c.lastSentHours)}`}
+                </span>
               </p>
             </button>
           ))}
@@ -381,7 +400,10 @@ function AddressStatus({ c, mia }: { c: CsCaseView; mia: CsMiaMessageView[] }) {
   let miaTone = "border-border";
   let miaText = adj ? "Pedido à Mia não necessário, a morada já foi alterada." : "Sem pedido à Mia preparado.";
   if (last) {
-    if (last.status === "respondida") {
+    if (last.status === "respondida" && last.replyReviewed === false) {
+      miaTone = "border-warning/60 bg-warning/10";
+      miaText = `Resposta da Mia por rever (pode ser só "vamos verificar")${last.reply ? `: ${last.reply}` : "."}`;
+    } else if (last.status === "respondida") {
       miaTone = "border-accent/40 bg-accent/10";
       miaText = `Mia respondeu${last.reply ? `: ${last.reply}` : "."}`;
     } else if (last.status === "enviada") {
@@ -396,7 +418,8 @@ function AddressStatus({ c, mia }: { c: CsCaseView; mia: CsMiaMessageView[] }) {
   } else if (!adj) {
     miaTone = "border-warning/60 bg-warning/10";
   }
-  const miaConfirmed = last?.status === "respondida";
+  // Só conta como confirmado depois de alguém ler a resposta (a importação liga-a só pelo número da encomenda).
+  const miaConfirmed = last?.status === "respondida" && last.replyReviewed !== false;
   const mustInform = !!adj || miaConfirmed;
   const informed = !!adj?.customerNotifiedAt;
   let clientTone = "border-border";
@@ -457,6 +480,7 @@ function CaseCard({ c, mia, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[];
   const [reply, setReply] = useState(c.proposedReply);
   const [decisionText, setDecisionText] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [skipping, setSkipping] = useState(false);
   const comp = c.compensation;
   const needsConfirm = comp?.status === "proposta";
   const edited = reply !== c.proposedReply;
@@ -465,13 +489,17 @@ function CaseCard({ c, mia, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[];
       decideCsCaseAction({
         caseId: c.id,
         decision: edited ? "aprovado_com_edicao" : "aprovado",
-        note: decisionText.trim() || c.managerNote,
+        // Só a nota escrita nesta decisão: reaproveitar a nota antiga fazia a rotina reter o envio por "não bater com a nota".
+        note: decisionText.trim(),
         editedReply: edited ? reply : undefined,
         confirmCompensation,
       }),
     );
   const refundLocked = c.status === "reembolso" || c.classification === "vermelho";
   const canDecide = (c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar") && groupOf(c) !== "aprovado";
+  // Reverter: aprovação ainda por enviar, ou "não responder"; nunca com a compensação já em execução ou executada.
+  const compBusy = comp?.status === "em_execucao" || comp?.status === "executada";
+  const canRevert = (groupOf(c) === "aprovado" || c.decision === "nao_responder") && !compBusy;
   const showAddressButton = isAddress(c) && !c.addressAdjusted?.done;
 
   return (
@@ -479,12 +507,18 @@ function CaseCard({ c, mia, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[];
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold">{c.customerName || c.customerEmail}</h2>
         <Pill tone={c.classification}>{c.classification}</Pill>
+        {c.decision === "nao_responder" && <NoReplyBadge />}
         <span className="text-xs text-muted-foreground">
           {CS_STORE_LABEL[c.store]} · {c.language}
         </span>
       </div>
       <p className="text-sm text-muted-foreground">
         {c.orderNumber} · {c.items}
+      </p>
+      <p className="text-xs text-muted-foreground">
+        {c.lastSentHours === null
+          ? "Ainda não enviámos nenhum email a este cliente."
+          : `Último email enviado ao cliente ${sinceLabel(c.lastSentHours)}.`}
       </p>
       {c.decisionQuestion && (
         <div className="space-y-2 rounded-lg border border-warning/60 bg-warning/10 p-3">
@@ -513,7 +547,7 @@ function CaseCard({ c, mia, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[];
       {comp && (
         <div className="rounded-lg border border-border p-3 text-sm">
           <p className="font-medium">
-            {comp.kind === "cancelamento" ? "Cancelamento com reembolso total" : comp.kind === "credito" ? "Crédito de loja" : "Reembolso parcial"}: {comp.percent}% ({comp.amount.toLocaleString("pt-PT", { style: "currency", currency: "EUR" })})
+            {compensationLabel(comp)}: {comp.percent}% ({comp.amount.toLocaleString("pt-PT", { style: "currency", currency: "EUR" })})
           </p>
           <p className="text-muted-foreground">
             {comp.status === "proposta" && "Por confirmar: só é executado depois de aprovar e confirmar."}
@@ -537,7 +571,7 @@ function CaseCard({ c, mia, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[];
             <Field label="Estado e rastreio">{c.trackingStatus}</Field>
             <Field label="Template">{c.templateLabel}</Field>
           </div>
-          <Field label="Nota do Claude">{c.managerNote}</Field>
+          <Field label="A sua última nota">{c.managerNote}</Field>
           <Field label="Ofertas feitas e recusadas">{c.offered}</Field>
           <Field label="O que o cliente pede agora">{c.requests}</Field>
           <div>
@@ -566,8 +600,12 @@ function CaseCard({ c, mia, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[];
       )}
       {c.decision && (
         <p className="text-xs text-muted-foreground">
-          Última decisão: {c.decision.replace(/_/g, " ")}
+          Última decisão: {CS_DECISION_LABEL[c.decision] ?? c.decision}
           {groupOf(c) === "aprovado" && ". Já aprovado, a aguardar envio pela rotina da caixa."}
+          {c.decision === "nao_responder" &&
+            (c.emailFiledAt
+              ? ". Nada foi enviado ao cliente; o Claude arrumou o email."
+              : ". Nada é enviado ao cliente; o Claude arruma o email na próxima execução da rotina.")}
         </p>
       )}
       {error && <p className="text-sm text-negative">{error}</p>}
@@ -605,6 +643,14 @@ function CaseCard({ c, mia, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[];
           >
             Escalar
           </button>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => setSkipping(true)}
+            className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
+          >
+            🔕 Não responder
+          </button>
           </>)}
           {showAddressButton && (
             <button
@@ -628,11 +674,56 @@ function CaseCard({ c, mia, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[];
           )}
         </div>
       )}
+      {canEdit && canRevert && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => run(() => revertCsDecisionAction({ caseId: c.id }))}
+            className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
+          >
+            {c.decision === "nao_responder" ? "Reverter «não responder»" : "Reverter aprovação"}
+          </button>
+        </div>
+      )}
+      {skipping && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md space-y-3 rounded-lg border border-border bg-surface p-4">
+            <h3 className="text-base font-semibold">Não responder a este cliente?</h3>
+            <p className="text-sm">
+              Nada é enviado. Na próxima execução, o Claude arruma o email em Respondidos e o caso fica resolvido, com o
+              sinal 🔕 para a equipa não responder. Pode reverter enquanto quiser.
+            </p>
+            {comp?.status === "proposta" && (
+              <p className="text-xs text-muted-foreground">A compensação proposta fica por confirmar e não é executada.</p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setSkipping(false)} className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted">
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => {
+                  setSkipping(false);
+                  run(() => decideCsCaseAction({ caseId: c.id, decision: "nao_responder", note: decisionText.trim() }));
+                }}
+                className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
+              >
+                Sim, não responder
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {confirming && comp && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="w-full max-w-md space-y-3 rounded-lg border border-border bg-surface p-4">
             <h3 className="text-base font-semibold">Confirmar compensação</h3>
             <p className="text-sm">{confirmationText(comp, c.orderNumber)}</p>
+            {outOfFunnel(comp.kind, comp.percent) && (
+              <p className="rounded-md bg-warning/10 px-2 py-1 text-xs font-medium text-warning">{outOfFunnel(comp.kind, comp.percent)}</p>
+            )}
             <p className="text-xs text-muted-foreground">Depois de confirmar, a rotina executa no Shopify uma única vez.</p>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setConfirming(false)} className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted">

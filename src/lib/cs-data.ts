@@ -19,9 +19,45 @@ import type {
 } from "@/lib/cs-types";
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+/** Entradas da cronologia em que a rotina regista um email enviado ao cliente. */
+const SENT_RE =
+  /message sent successfully|\bresposta (aprovada )?enviada\b|resposta de cancelamento[^.;]{0,40} enviada\b|enviad[ao] automaticamente|pedido de informa[çc][ãa]o enviado|aviso de variante sem stock enviado/i;
+/** Entradas que falam de um envio que não aconteceu ou ainda não aconteceu (retido, bloqueado, "NÃO enviada", "será enviada"). */
+const NOT_SENT_RE = /n[ãa]o (foi )?enviad|retid|bloquead|nada enviado|ser[áa] enviad|por enviar/i;
+
+function toTimeline(d: CsCaseDoc): CsCaseView["timeline"] {
+  // Tolera entradas mal gravadas: arrays aninhados (achatam-se) e datas inválidas (ficam sem data).
+  return ((d.timeline ?? []) as unknown[])
+    .flat()
+    .filter((t): t is NonNullable<CsCaseDoc["timeline"]>[number] => !!t && typeof t === "object")
+    .map((t, i) => {
+      const at = t.at ? new Date(t.at) : null;
+      return {
+        n: t.n || i + 1,
+        at: at && !Number.isNaN(at.getTime()) ? at.toISOString() : null,
+        summary: t.summary || t.text || "",
+      };
+    });
+}
+
+/** Data do último email enviado ao cliente, segundo a cronologia (nunca no futuro: a rotina às vezes adianta a hora). */
+function lastSentAt(timeline: CsCaseView["timeline"], now: number): number | null {
+  let best: number | null = null;
+  for (const t of timeline) {
+    if (!t.at || !SENT_RE.test(t.summary) || NOT_SENT_RE.test(t.summary)) continue;
+    const ms = new Date(t.at).getTime();
+    if (best === null || ms > best) best = ms;
+  }
+  return best === null ? null : Math.min(best, now);
+}
 
 function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): CsCaseView {
-  const ageDays = Math.floor((Date.now() - new Date(d.openedAt).getTime()) / DAY_MS);
+  const now = Date.now();
+  const ageDays = Math.floor((now - new Date(d.openedAt).getTime()) / DAY_MS);
+  const timeline = toTimeline(d);
+  const sentMs = lastSentAt(timeline, now);
   return {
     id: String(d._id),
     store: d.store as CsStoreKey,
@@ -36,15 +72,7 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
     complaintReason: d.complaintReason ?? "",
     orderValue: d.orderValue ?? "",
     trackingStatus: d.trackingStatus ?? "",
-    // Tolera entradas mal gravadas: arrays aninhados (achatam-se) e datas inválidas (ficam sem data).
-    timeline: ((d.timeline ?? []) as unknown[]).flat().filter((t): t is NonNullable<CsCaseDoc["timeline"]>[number] => !!t && typeof t === "object").map((t, i) => {
-      const at = t.at ? new Date(t.at) : null;
-      return {
-        n: t.n || i + 1,
-        at: at && !Number.isNaN(at.getTime()) ? at.toISOString() : null,
-        summary: t.summary || t.text || "",
-      };
-    }),
+    timeline,
     offered: d.offered ?? "",
     requests: d.requests ?? "",
     lastCustomerEmailOriginal: d.lastCustomerEmailOriginal ?? "",
@@ -89,7 +117,10 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
       d.photosLink?.url && /^https:\/\/mail\.hostinger\.com\//.test(d.photosLink.url)
         ? { url: d.photosLink.url, count: d.photosLink.count ?? 0 }
         : null,
+    emailFiledAt: d.emailFiledAt ? new Date(d.emailFiledAt).toISOString() : null,
     ageDays: Math.max(0, ageDays),
+    lastSentAt: sentMs === null ? null : new Date(sentMs).toISOString(),
+    lastSentHours: sentMs === null ? null : (now - sentMs) / HOUR_MS,
     openedAt: new Date(d.openedAt).toISOString(),
     createdAt: new Date(d.createdAt ?? d.openedAt).toISOString(),
     updatedAt: new Date(d.updatedAt).toISOString(),
@@ -123,6 +154,7 @@ function toMiaView(d: CsMiaMessageDoc): CsMiaMessageView {
     reply: d.reply ?? "",
     followUp: d.followUp ?? "",
     reviewed: d.reviewed !== false,
+    replyReviewed: typeof d.replyReviewed === "boolean" ? d.replyReviewed : null,
     createdAt: new Date(d.createdAt).toISOString(),
     updatedAt: new Date((d as { updatedAt?: Date }).updatedAt ?? d.createdAt).toISOString(),
   };

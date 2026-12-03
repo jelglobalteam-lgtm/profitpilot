@@ -96,6 +96,8 @@ const CsCaseSchema = new Schema(
       type: new Schema({ url: String, count: Number }, { _id: false }),
       default: null,
     },
+    /** Decisão "não responder": quando a rotina moveu o email do cliente para Respondidos. */
+    emailFiledAt: { type: Date, default: null },
     decidedAt: { type: Date, default: null },
     decidedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     openedAt: { type: Date, default: () => new Date() },

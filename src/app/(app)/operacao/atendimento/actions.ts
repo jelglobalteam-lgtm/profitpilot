@@ -18,7 +18,7 @@ import { CsTemplate } from "@/models/CsTemplate";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsEvent } from "@/models/CsEvent";
 import { CS_QUICK_ACTIONS, type CsStoreKey } from "@/lib/cs-types";
-import { compensationError } from "@/lib/cs-compensation";
+import { compensationError, outOfFunnel } from "@/lib/cs-compensation";
 
 type Result = { ok?: boolean; error?: string };
 
@@ -33,7 +33,7 @@ const oid = (s: string) => mongoose.isValidObjectId(s);
 
 const decideSchema = z.object({
   caseId: z.string().min(1),
-  decision: z.enum(["aprovado", "aprovado_com_edicao", "rejeitado", "escalado"]),
+  decision: z.enum(["aprovado", "aprovado_com_edicao", "rejeitado", "escalado", "nao_responder"]),
   note: z.string().max(4000).default(""),
   editedReply: z.string().max(10000).optional(),
   /** O Emanuel confirmou no aviso a compensação proposta no caso. */
@@ -85,7 +85,11 @@ export async function decideCsCaseAction(
   }
   if (decision === "escalado") set.status = "escalar";
   else if (decision === "rejeitado") set.status = "para_aprovar";
-  else set.status = c.status === "reembolso" ? "reembolso" : "para_aprovar";
+  else if (decision === "nao_responder") {
+    // Nada se envia: a rotina da caixa arruma o email (Respondidos) e grava emailFiledAt.
+    set.status = "resolvido";
+    set.emailFiledAt = null;
+  } else set.status = c.status === "reembolso" ? "reembolso" : "para_aprovar";
   // updateOne evita a validação do documento inteiro (dados antigos) a bloquear a decisão.
   await CsCase.updateOne({ _id: c._id, workspaceId: wid }, { $set: set });
 
@@ -98,11 +102,78 @@ export async function decideCsCaseAction(
     }
   }
 
+  // Fica registado quando o Emanuel confirma uma percentagem fora do funil.
+  const offFunnel = approving && comp?.status === "proposta" ? outOfFunnel(comp.kind, comp.percent) : null;
   await CsEvent.create({
     workspaceId: wid,
     caseId: c._id,
     type: `decisao:${decision}`,
-    note,
+    note: offFunnel ? `${note}${note ? " " : ""}[Percentagem fora do funil confirmada: ${comp?.percent}%]` : note,
+    actorId: new mongoose.Types.ObjectId(user.id),
+  });
+  revalidatePath("/operacao/atendimento");
+  return { ok: true };
+}
+
+const revertSchema = z.object({ caseId: z.string().min(1) });
+
+/**
+ * Desfaz a última decisão do Emanuel enquanto a rotina ainda não a cumpriu: uma aprovação ainda por enviar
+ * ou um "não responder". O caso volta a Para aprovar com a mesma proposta.
+ */
+export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>): Promise<Result> {
+  const { user, error } = await editor();
+  if (error) return { error };
+  const p = revertSchema.safeParse(input);
+  if (!p.success || !oid(p.data.caseId)) return { error: "Dados inválidos." };
+
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(user.workspaceId);
+  const c = await CsCase.findOne({ _id: p.data.caseId, workspaceId: wid });
+  if (!c) return { error: "Caso não encontrado." };
+
+  const approved = c.decision === "aprovado" || c.decision === "aprovado_com_edicao";
+  const notSentYet = c.status === "para_aprovar" || c.status === "reembolso";
+  if (approved && !notSentYet) return { error: "A resposta já foi enviada; já não é possível reverter a aprovação." };
+  if (!approved && c.decision !== "nao_responder") return { error: "Não há decisão para reverter." };
+  const comp = c.compensation;
+  if (comp && (comp.status === "em_execucao" || comp.status === "executada")) {
+    return { error: "A compensação já está a ser executada ou foi executada; já não é possível reverter aqui." };
+  }
+
+  const set: Record<string, unknown> = { decision: null, decidedAt: null, decidedBy: null, managerNote: "" };
+  if (c.decision === "nao_responder") {
+    set.status = "para_aprovar";
+    set.emailFiledAt = null;
+  }
+  // Uma compensação confirmada com a aprovação volta a ficar só proposta.
+  if (comp?.status === "confirmada") {
+    set["compensation.status"] = "proposta";
+    set["compensation.confirmedAt"] = null;
+    set["compensation.confirmedBy"] = null;
+  }
+  const nextN = ((c.timeline as unknown[] | undefined)?.length ?? 0) + 1;
+  const summary =
+    c.decision === "nao_responder"
+      ? "Decisão 'não responder' revertida pelo Emanuel: o caso volta a Para aprovar."
+      : "Aprovação revertida pelo Emanuel antes do envio: não enviar; o caso volta a Para aprovar.";
+  // O filtro repete o estado lido: se a rotina enviou ou mudou o caso entretanto, não se reverte nada.
+  const r = await CsCase.updateOne(
+    { _id: c._id, workspaceId: wid, decision: c.decision, status: c.status },
+    { $set: set, $push: { timeline: { at: new Date(), n: nextN, summary } } },
+  );
+  if (r.modifiedCount === 0) return { error: "O caso mudou entretanto (a rotina pode já ter enviado). Atualize a página." };
+
+  // A aprovação tinha somado um ao template; ao reverter, desconta-se.
+  if (approved && c.templateId && oid(c.templateId)) {
+    const field = c.decision === "aprovado" ? "approvedClean" : "approvedEdited";
+    await CsTemplate.updateOne({ _id: c.templateId, workspaceId: wid, [field]: { $gt: 0 } }, { $inc: { [field]: -1 } });
+  }
+  await CsEvent.create({
+    workspaceId: wid,
+    caseId: c._id,
+    type: "decisao:revertida",
+    note: String(c.decision),
     actorId: new mongoose.Types.ObjectId(user.id),
   });
   revalidatePath("/operacao/atendimento");
@@ -357,6 +428,7 @@ export async function importMiaChatAction(input: { text: string; miaName: string
     markedSent = sent.length;
   }
   // Liga as respostas que citam o número da encomenda aos pedidos já enviados e sem resposta.
+  // Sem ler o conteúdo: fica replyReviewed false e a rotina decide se responde mesmo ou se é só "vamos verificar".
   let linked = 0;
   if (fromMia.length) {
     // Inclui os rascunhos ainda não enviados: se a Mia já respondeu sobre a encomenda depois de o rascunho ser criado, o pedido fica respondido e sai da mensagem junta.
@@ -370,7 +442,7 @@ export async function importMiaChatAction(input: { text: string; miaName: string
     for (const l of links) {
       await CsMiaMessage.updateOne(
         { _id: l.questionId, workspaceId: wid },
-        { $set: { status: "respondida", reply: `${l.at.toISOString().slice(0, 16).replace("T", " ")}: ${l.reply}`.slice(0, 2000) } },
+        { $set: { status: "respondida", replyReviewed: false, reply: `${l.at.toISOString().slice(0, 16).replace("T", " ")}: ${l.reply}`.slice(0, 2000) } },
       );
     }
     linked = links.length;

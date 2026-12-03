@@ -22,6 +22,11 @@ const CsMiaMessageSchema = new Schema(
     followUp: { type: String, default: "" },
     /** Respostas importadas da conversa: false até o Emanuel as rever. */
     reviewed: { type: Boolean, default: true },
+    /**
+     * Pedido ligado pela importação a uma resposta da Mia só pelo número da encomenda: false até uma rotina
+     * ler o conteúdo. Uma resposta intermédia ("vamos verificar") devolve o pedido a "enviada" (ficheiro 09).
+     */
+    replyReviewed: { type: Boolean, default: null },
     deletedAt: { type: Date, default: null },
   },
   { timestamps: true, collection: "cs_mia_messages" },
