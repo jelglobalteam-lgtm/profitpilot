@@ -21,6 +21,7 @@ import {
   type ApplyResult,
 } from "@/lib/collection-build/service";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
+import { ensureCollectionBuildIndexes } from "@/lib/collection-build/indexes";
 
 type Result<T = object> = ({ ok: true } & T) | { ok?: false; error: string };
 
@@ -68,8 +69,8 @@ export async function createBuildAction(input: {
     if (!canAccessStore(user.storeAccess, input.storeId)) return { error: "Sem acesso a esta loja." };
     const store = await Store.findOne({ _id: input.storeId, workspaceId: user.workspaceId, deletedAt: null }).lean();
     if (!store) return { error: "Loja não encontrada." };
-    const dup = await CollectionBuild.findOne({ workspaceId: user.workspaceId, tag, deletedAt: null }).lean();
-    if (dup) return { error: `Já existe uma coleção com a etiqueta ${tag}. Atualize a página e escreva a mesma etiqueta para lhe juntar imagens.` };
+    // A mesma etiqueta pode ser usada noutra pasta: cada criação é sempre uma pasta nova.
+    await ensureCollectionBuildIndexes();
     const doc = await CollectionBuild.create({
       workspaceId: user.workspaceId,
       tag,

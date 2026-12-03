@@ -107,10 +107,8 @@ const CollectionBuildSchema = new Schema(
   { timestamps: true, collection: "collection_builds" },
 );
 
-CollectionBuildSchema.index(
-  { workspaceId: 1, tag: 1 },
-  { unique: true, partialFilterExpression: { deletedAt: null } },
-);
+// A etiqueta pode repetir-se: várias pastas (ex.: AC035 em lotes) com a mesma etiqueta.
+CollectionBuildSchema.index({ workspaceId: 1, tag: 1 });
 
 export type CollectionBuildDoc = mongoose.InferSchemaType<typeof CollectionBuildSchema> & {
   _id: mongoose.Types.ObjectId;

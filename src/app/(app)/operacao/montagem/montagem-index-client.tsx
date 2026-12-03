@@ -396,8 +396,8 @@ function NewBuildDialog({
   const [error, setError] = useState<string | null>(null);
   const [createdId, setCreatedId] = useState<string | null>(null);
   const storeName = stores.find((s) => s.id === storeId)?.name ?? "a loja";
-  /** Etiqueta que já existe: as imagens (e links) juntam-se a essa coleção. */
-  const existing = tag ? rows.find((r) => r.tag === tag) : undefined;
+  /** Pastas que já usam esta etiqueta (a nova fica sempre separada). */
+  const sameTag = tag ? rows.filter((r) => r.tag === tag) : [];
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -412,12 +412,9 @@ function NewBuildDialog({
     setError(null);
     setBusy("A criar a coleção");
     try {
-      let id = existing?.id;
-      if (!id) {
-        const r = await createBuildAction({ tag, title, storeId });
-        if (!("id" in r)) throw new Error(r.error);
-        id = r.id;
-      }
+      const r = await createBuildAction({ tag, title, storeId });
+      if (!("id" in r)) throw new Error(r.error);
+      const id = r.id;
       const urls = mode === "products" ? links.map((l) => l.trim()).filter(Boolean) : [];
       if (urls.length) {
         setBusy("A ler os links do concorrente");
@@ -504,28 +501,34 @@ function NewBuildDialog({
             <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
               Nome da coleção na loja principal
               <input
-                value={existing ? existing.title : title}
+                value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Ex.: Loafers de camurça"
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground disabled:opacity-60"
-                disabled={!!existing}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                 required
               />
             </label>
           </div>
           <p className="-mt-3 text-xs text-muted-foreground">Etiqueta: letras, números, - e _ (os espaços passam a _).</p>
 
-          {existing && (
-            <div className="rounded-lg border border-accent/40 bg-accent/10 px-4 py-3 text-sm">
-              <b>A coleção {existing.tag} já existe</b> ({existing.title} · {existing.storeName}).{" "}
+          {sameTag.length > 0 && (
+            <div className="rounded-lg border border-border bg-muted/50 px-4 py-3 text-sm">
+              <b>
+                {sameTag.length === 1 ? "Já há uma pasta" : `Já há ${sameTag.length} pastas`} com a etiqueta {tag}
+              </b>{" "}
               <span className="text-muted-foreground">
-                As imagens{mode === "products" ? " e os links" : ""} vão ser juntadas a essa coleção, aos {existing.creatives}{" "}
-                criativos que já lá estão.
+                ({sameTag.map((r) => `${r.title} · ${r.storeName}`).join("; ")}). Esta vai ser uma pasta nova, separada.
               </span>
+              {mode === "products" && (
+                <p className="mt-1 text-xs text-warning">
+                  Atenção: na loja, a coleção do Shopify é feita pela etiqueta, por isso os produtos das pastas com {tag} ficam
+                  na mesma coleção.
+                </p>
+              )}
             </div>
           )}
 
-          <div className={cn("space-y-1.5", existing && "hidden")}>
+          <div className="space-y-1.5">
             <p className="text-xs font-medium text-muted-foreground">Loja principal</p>
             <div className="sm:w-72">
               <StorePicker stores={stores} value={storeId} onChange={setStoreId} ariaLabel="Loja principal" />
@@ -582,10 +585,10 @@ function NewBuildDialog({
           </button>
           <button
             type="submit"
-            disabled={!!busy || tag.length < 2 || (!existing && (!title.trim() || !storeId))}
+            disabled={!!busy || tag.length < 2 || !title.trim() || !storeId}
             className="h-9 rounded-full bg-accent px-4 text-sm font-medium text-accent-foreground disabled:opacity-60"
           >
-            {existing ? `Juntar à ${existing.tag}` : "Criar coleção"}
+            Criar coleção
           </button>
         </div>
       </form>
