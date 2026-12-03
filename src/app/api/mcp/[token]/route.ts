@@ -17,6 +17,13 @@ import {
   toolThemeSearch,
   toolThemeWriteFile,
 } from "@/lib/mcp-theme";
+import {
+  applyTargetStep,
+  pendingTranslations,
+  saveTranslation,
+  type TargetTranslation,
+} from "@/lib/collection-build/service";
+import { CollectionBuild } from "@/models/CollectionBuild";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -140,6 +147,41 @@ const TOOLS = [
       required: ["store", "backup_id"],
     },
   },
+  {
+    name: "collection_translations_pending",
+    description:
+      "Montagem de coleções: lista as lojas à espera de tradução (por etiqueta, ex. AC035), com o texto de origem de cada produto em falta " +
+      "(título, descrição HTML, tipo, SEO, opções e, na loja UK, sugestão de tamanhos UK) e as regras. 'tag' opcional.",
+    inputSchema: { type: "object", properties: { tag: { type: "string" } } },
+  },
+  {
+    name: "collection_translation_save",
+    description:
+      "Guarda a tradução de uma montagem para uma loja. 'translation': { locale, collectionTitle, collectionHandle?, " +
+      "products: { JELxxxx: { title, handle?, descriptionHtml, productType?, seoTitle?, seoDescription?, options:[{name, values[]}] } } } " +
+      "(opções e valores na mesma ordem e quantidade da origem). Requer confirm=true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        build_id: { type: "string" },
+        store: { type: "string" },
+        translation: { type: "object" },
+        confirm: { type: "boolean" },
+      },
+      required: ["build_id", "store", "translation"],
+    },
+  },
+  {
+    name: "collection_build_apply",
+    description:
+      "Aplica uma montagem traduzida numa loja: cria os produtos em falta (ativos em todos os canais), a coleção inteligente e a ordem. " +
+      "Trabalha por lotes; repetir enquanto devolver more=true. Requer confirm=true.",
+    inputSchema: {
+      type: "object",
+      properties: { build_id: { type: "string" }, store: { type: "string" }, confirm: { type: "boolean" } },
+      required: ["build_id", "store"],
+    },
+  },
 ];
 
 function rpcResult(id: RpcReq["id"], result: unknown) {
@@ -217,6 +259,33 @@ const BACKUPS: BackupStore = {
 
 async function callTool(name: string, args: Json) {
   const stores = await loadStores();
+  if (name === "collection_translations_pending") {
+    const out = await pendingTranslations(args.tag ? String(args.tag) : undefined);
+    return text(out.length ? JSON.stringify(out, null, 2) : "Nada à espera de tradução.");
+  }
+  if (name === "collection_translation_save" || name === "collection_build_apply") {
+    if (args.confirm !== true) {
+      return text(`PRÉ-VISUALIZAÇÃO (nada gravado): ${name} em ${String(args.store)}. Repita com confirm=true.`);
+    }
+    if (name === "collection_translation_save") {
+      const r = await saveTranslation(
+        String(args.build_id),
+        String(args.store),
+        args.translation as unknown as TargetTranslation,
+      );
+      return text(JSON.stringify(r));
+    }
+    const wanted = String(args.store ?? "").toLowerCase();
+    const store = stores.find(
+      (s) => (s.shopDomain ?? "").toLowerCase() === wanted || s.name.toLowerCase() === wanted,
+    );
+    if (!store) return text("Nenhuma loja corresponde.", true);
+    await connectToDatabase();
+    const build = await CollectionBuild.findById(String(args.build_id)).lean();
+    if (!build) return text("Montagem não encontrada.", true);
+    const r = await applyTargetStep(String(build._id), String(store._id), undefined, 45_000);
+    return text(JSON.stringify(r), Boolean(r.error));
+  }
   if (name === "list_stores") {
     return text(
       JSON.stringify(

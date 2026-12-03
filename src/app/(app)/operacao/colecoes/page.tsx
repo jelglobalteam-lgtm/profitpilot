@@ -7,6 +7,8 @@ import { roleRank } from "@/lib/rbac";
 import { activeStoreQueryForUser } from "@/lib/store-scope";
 import { Store } from "@/models/Store";
 import { listTestCollections } from "@/lib/operations";
+import { listBuilds } from "@/lib/collection-build/views";
+import { MontagensSection } from "./montagem/montagens-section";
 
 export const metadata: Metadata = { title: "Coleções · Operação" };
 
@@ -32,13 +34,21 @@ export default async function ColecoesPage({
   }));
   const rows = await listTestCollections(user, storeId);
   const canEdit = roleRank(user.role) >= roleRank("editor");
+  const builds = await listBuilds(user);
 
   return (
-    <ColecoesClient
-      rows={rows}
-      stores={stores}
-      canEdit={canEdit}
-      storeId={storeId}
-    />
+    <div className="space-y-6">
+      <MontagensSection
+        rows={builds}
+        stores={stores.map((s) => ({ id: s.id, name: s.name }))}
+        canEdit={canEdit}
+      />
+      <ColecoesClient
+        rows={rows}
+        stores={stores}
+        canEdit={canEdit}
+        storeId={storeId}
+      />
+    </div>
   );
 }

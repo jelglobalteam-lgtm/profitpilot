@@ -1,0 +1,312 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { getCurrentUser } from "@/lib/auth";
+import { connectToDatabase } from "@/lib/db";
+import { roleRank } from "@/lib/rbac";
+import { canAccessStore } from "@/lib/store-access";
+import { Store } from "@/models/Store";
+import { CollectionBuild } from "@/models/CollectionBuild";
+import { CollectionBuildAsset } from "@/models/CollectionBuildAsset";
+import {
+  applyTargetStep,
+  applyToMainStore,
+  matchBuild,
+  newSourceLink,
+  prepareTargets,
+  refreshSources,
+  removeTarget,
+  type ApplyResult,
+} from "@/lib/collection-build/service";
+import { MAX_CHOSEN } from "@/lib/collection-build/constants";
+
+type Result<T = object> = ({ ok: true } & T) | { ok?: false; error: string };
+
+
+
+async function editor() {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+  if (roleRank(user.role) < roleRank("editor")) throw new Error("Sem permissão.");
+  await connectToDatabase();
+  return user;
+}
+
+function fail(e: unknown): { error: string } {
+  return { error: e instanceof Error ? e.message : "Erro inesperado." };
+}
+
+function refresh(id?: string) {
+  revalidatePath("/operacao/colecoes");
+  if (id) revalidatePath(`/operacao/colecoes/montagem/${id}`);
+}
+
+const tagSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(30)
+  .regex(/^[A-Za-z0-9_-]+$/, "A etiqueta só pode ter letras, números, - e _.");
+
+export async function createBuildAction(input: {
+  tag: string;
+  title: string;
+  storeId: string;
+}): Promise<Result<{ id: string }>> {
+  try {
+    const user = await editor();
+    const tag = tagSchema.parse(input.tag).toUpperCase();
+    const title = z.string().trim().min(1).max(120).parse(input.title);
+    if (!canAccessStore(user.storeAccess, input.storeId)) return { error: "Sem acesso a esta loja." };
+    const store = await Store.findOne({ _id: input.storeId, workspaceId: user.workspaceId, deletedAt: null }).lean();
+    if (!store) return { error: "Loja não encontrada." };
+    const dup = await CollectionBuild.findOne({ workspaceId: user.workspaceId, tag, deletedAt: null }).lean();
+    if (dup) return { error: `Já existe uma montagem com a etiqueta ${tag}.` };
+    const doc = await CollectionBuild.create({
+      workspaceId: user.workspaceId,
+      tag,
+      title,
+      storeId: store._id,
+      createdBy: user.id,
+    });
+    refresh();
+    return { ok: true, id: String(doc._id) };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function updateBuildAction(input: {
+  id: string;
+  title?: string;
+  notes?: string;
+}): Promise<Result> {
+  try {
+    const user = await editor();
+    const patch: Record<string, string> = {};
+    if (input.title !== undefined) patch.title = z.string().trim().min(1).max(120).parse(input.title);
+    if (input.notes !== undefined) patch.notes = z.string().max(2000).parse(input.notes);
+    await CollectionBuild.updateOne({ _id: input.id, workspaceId: user.workspaceId }, { $set: patch });
+    refresh(input.id);
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function deleteBuildAction(id: string): Promise<Result> {
+  try {
+    const user = await editor();
+    await CollectionBuild.updateOne({ _id: id, workspaceId: user.workspaceId }, { $set: { deletedAt: new Date() } });
+    refresh();
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function addSourcesAction(input: { id: string; urls: string }): Promise<Result<{ errors: string[] }>> {
+  try {
+    const user = await editor();
+    const build = await CollectionBuild.findOne({ _id: input.id, workspaceId: user.workspaceId, deletedAt: null });
+    if (!build) return { error: "Montagem não encontrada." };
+    const errors: string[] = [];
+    const existing = new Set(build.sources.map((s) => `${s.kind}:${s.domain}:${s.handle}`));
+    for (const raw of input.urls.split(/\s+/).map((s) => s.trim()).filter(Boolean)) {
+      try {
+        const link = newSourceLink(raw);
+        const key = `${link.kind}:${link.domain}:${link.handle}`;
+        if (existing.has(key)) continue;
+        existing.add(key);
+        build.sources.push(link);
+      } catch (e) {
+        errors.push(`${raw}: ${e instanceof Error ? e.message : "inválido"}`);
+      }
+    }
+    await build.save();
+    await refreshSources(input.id, user.workspaceId);
+    refresh(input.id);
+    return { ok: true, errors };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function removeSourceAction(input: { id: string; linkId: string }): Promise<Result> {
+  try {
+    const user = await editor();
+    await CollectionBuild.updateOne(
+      { _id: input.id, workspaceId: user.workspaceId },
+      { $pull: { sources: { _id: input.linkId } } },
+    );
+    refresh(input.id);
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function moveSourceAction(input: { id: string; linkId: string; dir: -1 | 1 }): Promise<Result> {
+  try {
+    const user = await editor();
+    const build = await CollectionBuild.findOne({ _id: input.id, workspaceId: user.workspaceId });
+    if (!build) return { error: "Montagem não encontrada." };
+    const list = [...build.sources];
+    const i = list.findIndex((s) => String(s._id) === input.linkId);
+    const j = i + input.dir;
+    if (i < 0 || j < 0 || j >= list.length) return { ok: true };
+    [list[i], list[j]] = [list[j], list[i]];
+    build.set("sources", list);
+    await build.save();
+    refresh(input.id);
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function refreshSourcesAction(id: string): Promise<Result> {
+  try {
+    const user = await editor();
+    await refreshSources(id, user.workspaceId, true);
+    refresh(id);
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function matchAction(id: string): Promise<Result<{ matched: number; total: number }>> {
+  try {
+    const user = await editor();
+    const build = await matchBuild(id, user.workspaceId);
+    refresh(id);
+    const total = build.sources.reduce((n, s) => n + (s.products?.length ?? 0), 0);
+    return { ok: true, matched: build.matches.length, total };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function applyMainAction(id: string): Promise<Result<{ result: ApplyResult }>> {
+  try {
+    const user = await editor();
+    const result = await applyToMainStore(id, user.workspaceId);
+    refresh(id);
+    return { ok: true, result };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function prepareTargetsAction(input: { id: string; storeIds: string[] }): Promise<Result> {
+  try {
+    const user = await editor();
+    const allowed = input.storeIds.filter((s) => canAccessStore(user.storeAccess, s));
+    await prepareTargets(input.id, allowed, user.workspaceId);
+    refresh(input.id);
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function removeTargetAction(input: { id: string; storeId: string }): Promise<Result> {
+  try {
+    const user = await editor();
+    await removeTarget(input.id, input.storeId, user.workspaceId);
+    refresh(input.id);
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function applyTargetStepAction(input: {
+  id: string;
+  storeId: string;
+}): Promise<Result<{ more: boolean; created: number; status: string }>> {
+  try {
+    const user = await editor();
+    const r = await applyTargetStep(input.id, input.storeId, user.workspaceId);
+    refresh(input.id);
+    if (r.error) return { error: r.error };
+    return { ok: true, more: r.more, created: r.created, status: r.status };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/* Criativos e referências */
+
+async function ownAsset(assetId: string, workspaceId: string) {
+  const a = await CollectionBuildAsset.findOne({ _id: assetId, workspaceId, deletedAt: null });
+  if (!a) throw new Error("Imagem não encontrada.");
+  return a;
+}
+
+export async function setAssetStateAction(input: {
+  assetId: string;
+  state: "candidate" | "chosen" | "discarded";
+}): Promise<Result> {
+  try {
+    const user = await editor();
+    const a = await ownAsset(input.assetId, user.workspaceId);
+    if (input.state === "chosen" && a.state !== "chosen") {
+      const n = await CollectionBuildAsset.countDocuments({
+        buildId: a.buildId,
+        kind: "creative",
+        state: "chosen",
+        deletedAt: null,
+      });
+      if (n >= MAX_CHOSEN) return { error: `Já tem ${MAX_CHOSEN} criativos escolhidos. Retire um primeiro.` };
+    }
+    a.state = input.state;
+    await a.save();
+    refresh(String(a.buildId));
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function toggleBestSellerAction(assetId: string): Promise<Result> {
+  try {
+    const user = await editor();
+    const a = await ownAsset(assetId, user.workspaceId);
+    a.bestSeller = !a.bestSeller;
+    await a.save();
+    refresh(String(a.buildId));
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function setAssetNoteAction(input: { assetId: string; note: string }): Promise<Result> {
+  try {
+    const user = await editor();
+    const a = await ownAsset(input.assetId, user.workspaceId);
+    a.note = input.note.slice(0, 1000);
+    await a.save();
+    refresh(String(a.buildId));
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function deleteAssetAction(assetId: string): Promise<Result> {
+  try {
+    const user = await editor();
+    const a = await ownAsset(assetId, user.workspaceId);
+    a.deletedAt = new Date();
+    await a.save();
+    refresh(String(a.buildId));
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
