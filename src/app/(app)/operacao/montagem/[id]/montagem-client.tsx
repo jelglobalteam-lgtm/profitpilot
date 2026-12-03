@@ -16,6 +16,7 @@ import {
   Download,
   Info,
   Lock,
+  MessageSquare,
   RotateCcw,
   Star,
   Trash2,
@@ -82,6 +83,7 @@ const rankAsset = (a: Asset) => (a.bestSeller ? 0 : a.state === "chosen" ? 1 : a
 async function downloadChosenZip(tag: string, chosen: Asset[], onProgress: (done: number, total: number) => void) {
   const ordered = [...chosen].sort((a, b) => rankAsset(a) - rankAsset(b));
   const files: Record<string, Uint8Array> = {};
+  const notes: string[] = [];
   let reduced = 0;
   let i = 0;
   for (const a of ordered) {
@@ -96,7 +98,9 @@ async function downloadChosenZip(tag: string, chosen: Asset[], onProgress: (done
     }
     const name = `${tag}_${String(i).padStart(2, "0")}${a.bestSeller ? "_bestseller" : ""}.${extFor(blob.type)}`;
     files[name] = new Uint8Array(await blob.arrayBuffer());
+    if (a.note.trim()) notes.push(`${name}: ${a.note.trim()}`);
   }
+  if (notes.length) files["comentarios.txt"] = new TextEncoder().encode(`${notes.join("\r\n")}\r\n`);
   const zipped = zipSync(files, { level: 0 });
   const url = URL.createObjectURL(new Blob([zipped.slice().buffer], { type: "application/zip" }));
   const link = document.createElement("a");
@@ -696,7 +700,7 @@ type LocalAsset = Asset;
  * Criativos: estado local (otimista) para escolher, descartar e marcar
  * best seller sem recarregar a página, e com ordem estável durante a sessão.
  */
-type Show = "all" | "chosen" | "best" | "discarded";
+type Show = "all" | "chosen" | "best" | "notes" | "discarded";
 
 function CreativesTab({
   view,
@@ -726,6 +730,12 @@ function CreativesTab({
   const [show, setShow] = useState<Show>("all");
   const [exporting, setExporting] = useState(false);
   const [viewer, setViewer] = useState<number | null>(null);
+  /** Abre o visualizador já no campo do comentário. */
+  const [focusNote, setFocusNote] = useState(false);
+  const openViewer = (i: number, note = false) => {
+    setFocusNote(note);
+    setViewer(i);
+  };
 
   // Imagens novas vindas do servidor entram no fim, sem mexer na ordem atual.
   const idsKey = creatives.map((a) => a.id).join(",");
@@ -741,20 +751,24 @@ function CreativesTab({
   const chosenCount = items.filter((a) => a.state === "chosen").length;
   const discarded = items.length - live.length;
   const bestCount = live.filter((a) => a.bestSeller).length;
+  const noteCount = items.filter((a) => a.note.trim()).length;
   const filter: Show = locked ? "chosen" : show;
   const visible =
     filter === "chosen"
       ? items.filter((a) => a.state === "chosen").sort((a, b) => rankAsset(a) - rankAsset(b))
       : filter === "best"
         ? live.filter((a) => a.bestSeller)
-        : filter === "discarded"
-          ? items.filter((a) => a.state === "discarded")
-          : live;
+        : filter === "notes"
+          ? items.filter((a) => a.note.trim())
+          : filter === "discarded"
+            ? items.filter((a) => a.state === "discarded")
+            : live;
   useEffect(() => onChosen(chosenCount), [chosenCount, onChosen]);
   const emptyMsg: Record<Show, string> = {
     all: "Todos os criativos estão descartados.",
     chosen: "Ainda não escolheu nenhum criativo.",
     best: "Nenhum criativo marcado como best seller.",
+    notes: "Nenhum criativo com comentário.",
     discarded: "Nada descartado.",
   };
 
@@ -780,6 +794,19 @@ function CreativesTab({
     const r = await toggleBestSellerAction(a.id);
     if ("error" in r && r.error) {
       patch(a.id, { bestSeller: a.bestSeller });
+      setError(r.error);
+    }
+  }
+
+  /** O comentário pode ser escrito mesmo com os criativos OK (é para quem trabalha a imagem). */
+  async function saveNote(a: LocalAsset, note: string) {
+    const value = note.trim();
+    if (value === a.note.trim()) return;
+    const before = a.note;
+    patch(a.id, { note: value });
+    const r = await setAssetNoteAction({ assetId: a.id, note: value });
+    if ("error" in r && r.error) {
+      patch(a.id, { note: before });
       setError(r.error);
     }
   }
@@ -865,6 +892,7 @@ function CreativesTab({
                 ["all", "Todos", live.length],
                 ["chosen", "Escolhidos", `${chosenCount}/${MAX_CHOSEN}`],
                 ["best", "Best seller", bestCount],
+                ["notes", "Com comentário", noteCount],
                 ["discarded", "Descartados", discarded],
               ] as Array<[Show, string, number | string]>
             ).map(([key, label, n]) => (
@@ -898,7 +926,8 @@ function CreativesTab({
             </button>
           </div>
           <p className="text-xs text-muted-foreground">
-            Clique numa imagem para a ver em grande. No visualizador: Espaço escolhe, S marca best seller, D descarta, ← → muda de imagem.
+            Clique numa imagem para a ver em grande. No visualizador: Espaço escolhe, S marca best seller, D descarta, C comenta, ← → muda de imagem.
+            Use o balão para deixar um comentário quando a imagem precisa de ser trabalhada (por exemplo, «pôr em 1:1»).
           </p>
         </>
       )}
@@ -918,7 +947,7 @@ function CreativesTab({
               )}
               style={a.bestSeller ? { borderWidth: 3, borderColor: GOLD } : undefined}
             >
-              <button type="button" className="block w-full" onClick={() => setViewer(i)} aria-label="Ver em grande">
+              <button type="button" className="block w-full" onClick={() => openViewer(i)} aria-label="Ver em grande">
                 <img
                   src={`/api/collection-builds/assets/${a.id}?w=400`}
                   alt={a.originalName}
@@ -939,10 +968,34 @@ function CreativesTab({
               >
                 <Star className="h-4 w-4" style={a.bestSeller ? { color: GOLD, fill: GOLD } : undefined} />
               </button>
+              <button
+                type="button"
+                title={a.note ? "Editar comentário" : "Comentar (o que fazer a esta imagem)"}
+                aria-label="Comentário"
+                disabled={readOnly}
+                onClick={() => openViewer(i, true)}
+                className={cn(
+                  "absolute left-1.5 top-1.5 rounded-full border p-1.5",
+                  a.note ? "border-warning bg-warning text-white" : "border-border bg-surface",
+                )}
+              >
+                <MessageSquare className="h-4 w-4" />
+              </button>
               <div className="flex flex-wrap items-center gap-1 p-2">
                 <StateButtons a={a} chosenFull={chosenCount >= MAX_CHOSEN} disabled={disabled} onState={setState} />
                 <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">{kb(a.size)}</span>
               </div>
+              {a.note && (
+                <button
+                  type="button"
+                  onClick={() => openViewer(i, true)}
+                  title={a.note}
+                  className="mx-2 mb-2 flex w-[calc(100%-1rem)] items-start gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-left text-xs"
+                >
+                  <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-warning" />
+                  <span className="line-clamp-2">{a.note}</span>
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -951,8 +1004,11 @@ function CreativesTab({
         <Lightbox
           items={visible}
           index={viewer}
-          onIndex={setViewer}
+          onIndex={(n) => openViewer(n)}
           onClose={() => setViewer(null)}
+          focusNote={focusNote}
+          noteDisabled={readOnly}
+          onNote={saveNote}
           chosenFull={chosenCount >= MAX_CHOSEN}
           chosenCount={chosenCount}
           disabled={disabled}
@@ -1010,6 +1066,9 @@ function Lightbox({
   disabled,
   onState,
   onStar,
+  focusNote,
+  noteDisabled,
+  onNote,
 }: {
   items: Asset[];
   index: number;
@@ -1020,12 +1079,26 @@ function Lightbox({
   disabled: boolean;
   onState: (a: Asset, s: Asset["state"]) => void;
   onStar: (a: Asset) => void;
+  focusNote: boolean;
+  noteDisabled: boolean;
+  onNote: (a: Asset, note: string) => void;
 }) {
   const a = items[index];
   const prev = useCallback(() => onIndex((index - 1 + items.length) % items.length), [index, items.length, onIndex]);
   const next = useCallback(() => onIndex((index + 1) % items.length), [index, items.length, onIndex]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // A escrever o comentário: as teclas são texto; Esc só sai do campo (e guarda).
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT")) {
+        if (e.key === "Escape") el.blur();
+        return;
+      }
+      if (e.key.toLowerCase() === "c" && !noteDisabled && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        document.getElementById("creative-note")?.focus();
+        return;
+      }
       if (e.key === "ArrowLeft") prev();
       else if (e.key === "ArrowRight") next();
       else if (e.key === "Escape") onClose();
@@ -1044,7 +1117,7 @@ function Lightbox({
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
     };
-  }, [prev, next, onClose, a, disabled, chosenFull, onState, onStar]);
+  }, [prev, next, onClose, a, disabled, noteDisabled, chosenFull, onState, onStar]);
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black/95" onClick={onClose} role="dialog" aria-modal="true">
@@ -1102,9 +1175,83 @@ function Lightbox({
         </button>
         <StateButtons a={a} chosenFull={chosenFull} disabled={disabled} onState={onState} />
         <span className="ml-2 hidden text-xs text-muted-foreground sm:inline">
-          {disabled ? "← → mudar de imagem · Esc fechar" : "Espaço escolher · S best seller · D descartar · ← → mudar · Esc fechar"}
+          {disabled ? "C comentar · ← → mudar de imagem · Esc fechar" : "Espaço escolher · S best seller · D descartar · C comentar · ← → mudar · Esc fechar"}
         </span>
       </div>
+      <div className="bg-surface px-4 pb-3" onClick={(e) => e.stopPropagation()}>
+        <CreativeNote key={a.id} asset={a} autoFocus={focusNote} disabled={noteDisabled} onSave={(note) => onNote(a, note)} />
+      </div>
+    </div>
+  );
+}
+
+/** Pedidos frequentes para quem vai trabalhar a imagem: um clique junta ao comentário. */
+const NOTE_PRESETS = ["Pôr em 1:1", "Pôr em 4:5", "Pôr em 9:16", "Tirar texto", "Tirar logótipo", "Melhorar qualidade", "Cortar / recentrar"];
+
+function CreativeNote({
+  asset,
+  autoFocus,
+  disabled,
+  onSave,
+}: {
+  asset: Asset;
+  autoFocus: boolean;
+  disabled: boolean;
+  onSave: (note: string) => void;
+}) {
+  const [value, setValue] = useState(asset.note);
+  const add = (text: string) => {
+    const next = value.trim() ? `${value.trim()}\n${text}` : text;
+    setValue(next);
+    onSave(next);
+  };
+  return (
+    <div className="mx-auto max-w-3xl space-y-2">
+      <label htmlFor="creative-note" className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <MessageSquare className="h-3.5 w-3.5" /> Comentário: o que é preciso fazer a esta imagem
+      </label>
+      <textarea
+        id="creative-note"
+        value={value}
+        autoFocus={autoFocus}
+        disabled={disabled}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={() => onSave(value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) (e.target as HTMLTextAreaElement).blur();
+        }}
+        rows={2}
+        maxLength={1000}
+        placeholder="Ex.: devo meter a imagem 1:1"
+        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+      />
+      {!disabled && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {NOTE_PRESETS.map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => add(p)}
+              className="rounded-full border border-border px-2.5 py-1 text-xs hover:bg-muted"
+            >
+              + {p}
+            </button>
+          ))}
+          {value.trim() && (
+            <button
+              type="button"
+              onClick={() => {
+                setValue("");
+                onSave("");
+              }}
+              className="ml-auto text-xs text-muted-foreground hover:text-foreground"
+            >
+              Apagar comentário
+            </button>
+          )}
+          <span className="text-[11px] text-muted-foreground">Guarda ao sair do campo (ou Ctrl+Enter).</span>
+        </div>
+      )}
     </div>
   );
 }
