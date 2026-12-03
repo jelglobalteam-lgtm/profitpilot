@@ -36,7 +36,9 @@ async function editor() {
 }
 
 function fail(e: unknown): { error: string } {
-  if (e instanceof z.ZodError) return { error: e.issues[0]?.message ?? "Dados inválidos." };
+  // Erros de validação: só a mensagem, nunca o JSON do zod.
+  const issues = (e as { issues?: Array<{ message?: string }> } | null)?.issues;
+  if (Array.isArray(issues)) return { error: issues[0]?.message ?? "Dados inválidos." };
   return { error: e instanceof Error ? e.message : "Erro inesperado." };
 }
 
@@ -45,12 +47,22 @@ function refresh(id?: string) {
   if (id) revalidatePath(`/operacao/montagem/${id}`);
 }
 
+/** Igual ao formulário: tira acentos, troca espaços por _ e retira o resto. */
+function cleanTag(v: string) {
+  return v
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .trim()
+    .replace(/\s+/g, "_")
+    .replace(/[^A-Z0-9_-]/g, "");
+}
+
 const tagSchema = z
   .string()
-  .trim()
-  .min(2, "A etiqueta precisa de pelo menos 2 caracteres.")
-  .max(30, "A etiqueta pode ter até 30 caracteres.")
-  .regex(/^[A-Za-z0-9_-]+$/, "A etiqueta só pode ter letras, números, - e _.");
+  .transform(cleanTag)
+  .pipe(z.string().min(2, "A etiqueta precisa de pelo menos 2 caracteres.")
+  .max(30, "A etiqueta pode ter até 30 caracteres."));
 
 export async function createBuildAction(input: {
   tag: string;

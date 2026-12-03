@@ -367,7 +367,7 @@ type Mode = "creatives" | "products";
 function cleanTag(v: string) {
   return v
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toUpperCase()
     .replace(/\s+/g, "_")
     .replace(/[^A-Z0-9_-]/g, "")
