@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Check, ChevronDown, ImagePlus, Plus, X } from "lucide-react";
+import { Check, ChevronDown, ImagePlus, Plus, Store, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const MAX_BYTES = 1024 * 1024;
@@ -282,8 +282,8 @@ export function StorePicker({
         {selected ? (
           <StoreAvatar name={selected.name} index={selectedIndex} />
         ) : (
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold">
-            Todas
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted">
+            <Store className="h-3.5 w-3.5" />
           </span>
         )}
         <span className="min-w-0 flex-1 truncate">{selected?.name ?? allLabel ?? "Escolher loja"}</span>
@@ -305,8 +305,8 @@ export function StorePicker({
                 )}
               >
                 {o.index < 0 ? (
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold">
-                    Todas
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted">
+                    <Store className="h-3.5 w-3.5" />
                   </span>
                 ) : (
                   <StoreAvatar name={o.name} index={o.index} />
