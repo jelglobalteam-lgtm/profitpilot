@@ -6,7 +6,11 @@ import { cn } from "@/lib/utils";
 
 export const MAX_BYTES = 1024 * 1024;
 
-/** Reduz a imagem no navegador até ficar com no máximo 1 MB. */
+/**
+ * Reduz a imagem no navegador até ficar com no máximo 1 MB, perdendo o mínimo:
+ * primeiro baixa a compressão JPEG aos poucos (0,95 até 0,83, sem diferença visível)
+ * mantendo a resolução; só se não chegar é que reduz a resolução 10% de cada vez.
+ */
 export async function fitUnder1MB(file: Blob, name: string): Promise<File> {
   const allowed = /^image\/(jpeg|png|webp|gif)$/.test(file.type);
   if (allowed && file.size <= MAX_BYTES) {
@@ -14,20 +18,21 @@ export async function fitUnder1MB(file: Blob, name: string): Promise<File> {
   }
   const bitmap = await createImageBitmap(file);
   let scale = 1;
-  let quality = 0.92;
+  let quality = 0.95;
   const base = name.replace(/\.[^.]+$/, "") || "imagem";
-  for (let attempt = 0; attempt < 14; attempt++) {
+  for (let attempt = 0; attempt < 30; attempt++) {
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
     const ctx = canvas.getContext("2d")!;
+    ctx.imageSmoothingQuality = "high";
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", quality));
     if (blob && blob.size <= MAX_BYTES) return new File([blob], `${base}.jpg`, { type: "image/jpeg" });
-    if (quality > 0.7) quality -= 0.08;
-    else scale *= 0.85;
+    if (quality > 0.83) quality = Math.round((quality - 0.03) * 100) / 100;
+    else scale *= 0.9;
   }
   throw new Error(`Não foi possível reduzir ${name} para 1 MB.`);
 }

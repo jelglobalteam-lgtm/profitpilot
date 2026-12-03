@@ -96,6 +96,32 @@ export async function updateBuildAction(input: {
   }
 }
 
+/** Marca os criativos escolhidos como OK (prontos a carregar) ou reabre-os. */
+export async function setCreativesOkAction(input: { id: string; ok: boolean }): Promise<Result> {
+  try {
+    const user = await editor();
+    const build = await CollectionBuild.findOne({ _id: input.id, workspaceId: user.workspaceId, deletedAt: null }).lean();
+    if (!build) return { error: "Montagem não encontrada." };
+    if (input.ok) {
+      const chosen = await CollectionBuildAsset.countDocuments({
+        buildId: build._id,
+        kind: "creative",
+        state: "chosen",
+        deletedAt: null,
+      });
+      if (chosen === 0) return { error: "Escolha pelo menos um criativo antes de marcar como OK." };
+    }
+    await CollectionBuild.updateOne(
+      { _id: input.id, workspaceId: user.workspaceId },
+      { $set: { creativesOkAt: input.ok ? new Date() : null } },
+    );
+    refresh(input.id);
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
 export async function deleteBuildAction(id: string): Promise<Result> {
   try {
     const user = await editor();
@@ -247,6 +273,12 @@ async function ownAsset(assetId: string, workspaceId: string) {
   return a;
 }
 
+/** Com os criativos marcados como OK, a escolha fica bloqueada até reabrir. */
+async function assertCreativesOpen(buildId: unknown) {
+  const b = await CollectionBuild.findById(buildId).select("creativesOkAt").lean();
+  if (b?.creativesOkAt) throw new Error("Os criativos estão marcados como OK. Reabra-os para mudar a escolha.");
+}
+
 export async function setAssetStateAction(input: {
   assetId: string;
   state: "candidate" | "chosen" | "discarded";
@@ -254,6 +286,7 @@ export async function setAssetStateAction(input: {
   try {
     const user = await editor();
     const a = await ownAsset(input.assetId, user.workspaceId);
+    if (a.kind === "creative") await assertCreativesOpen(a.buildId);
     if (input.state === "chosen" && a.state !== "chosen") {
       const n = await CollectionBuildAsset.countDocuments({
         buildId: a.buildId,
@@ -276,6 +309,7 @@ export async function toggleBestSellerAction(assetId: string): Promise<Result> {
   try {
     const user = await editor();
     const a = await ownAsset(assetId, user.workspaceId);
+    if (a.kind === "creative") await assertCreativesOpen(a.buildId);
     a.bestSeller = !a.bestSeller;
     await a.save();
     refresh(String(a.buildId));

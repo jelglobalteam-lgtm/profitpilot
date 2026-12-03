@@ -99,6 +99,8 @@ const CollectionBuildSchema = new Schema(
     collectionId: { type: String, default: "" },
     appliedAt: { type: Date, default: null },
     targets: { type: [TargetSchema], default: [] },
+    /** Criativos aprovados (OK, prontos a carregar): ficam bloqueados até reabrir. */
+    creativesOkAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     deletedAt: { type: Date, default: null },
   },

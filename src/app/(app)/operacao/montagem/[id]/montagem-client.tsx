@@ -10,9 +10,12 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Check,
   ChevronLeft,
   ChevronRight,
   Download,
+  Info,
+  Lock,
   RotateCcw,
   Star,
   Trash2,
@@ -20,6 +23,7 @@ import {
 } from "lucide-react";
 import type { BuildView } from "@/lib/collection-build/views";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
+import { STATUS_LABEL, buildStatus, isCreativesOnly } from "@/lib/collection-build/status";
 import { cn } from "@/lib/utils";
 import {
   addSourcesAction,
@@ -35,6 +39,7 @@ import {
   removeTargetAction,
   setAssetNoteAction,
   setAssetStateAction,
+  setCreativesOkAction,
   toggleBestSellerAction,
   updateBuildAction,
 } from "../actions";
@@ -67,10 +72,50 @@ function money(n: number) {
   return n.toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+/** Best seller primeiro, depois escolhidos, candidatos e descartados. */
+const rankAsset = (a: Asset) => (a.bestSeller ? 0 : a.state === "chosen" ? 1 : a.state === "candidate" ? 2 : 3);
+
+/**
+ * Descarrega os escolhidos num zip, pela ordem (best seller primeiro), com o nome
+ * ETIQUETA_01.jpg… Cada imagem acima de 1 MB é ajustada para ficar abaixo.
+ */
+async function downloadChosenZip(tag: string, chosen: Asset[], onProgress: (done: number, total: number) => void) {
+  const ordered = [...chosen].sort((a, b) => rankAsset(a) - rankAsset(b));
+  const files: Record<string, Uint8Array> = {};
+  let reduced = 0;
+  let i = 0;
+  for (const a of ordered) {
+    i += 1;
+    onProgress(i, ordered.length);
+    const res = await fetch(`/api/collection-builds/assets/${a.id}`);
+    if (!res.ok) throw new Error(`Não foi possível obter ${a.originalName || a.id}.`);
+    let blob = await res.blob();
+    if (blob.size > MAX_BYTES) {
+      blob = await fitUnder1MB(blob, a.originalName || "criativo");
+      reduced += 1;
+    }
+    const name = `${tag}_${String(i).padStart(2, "0")}${a.bestSeller ? "_bestseller" : ""}.${extFor(blob.type)}`;
+    files[name] = new Uint8Array(await blob.arrayBuffer());
+  }
+  const zipped = zipSync(files, { level: 0 });
+  const url = URL.createObjectURL(new Blob([zipped.slice().buffer], { type: "application/zip" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${tag}-criativos.zip`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return { count: ordered.length, reduced };
+}
+
+function downloadMessage(r: { count: number; reduced: number }) {
+  return `${r.count} criativos descarregados${r.reduced ? `, ${r.reduced} ajustados para menos de 1 MB` : ", todos já tinham menos de 1 MB"}.`;
+}
+
 export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: boolean }) {
   const router = useRouter();
+  const creativesOnly = isCreativesOnly({ sourceCount: view.sources.length, planCount: view.plan.length });
   const [tab, setTab] = useState<Tab>(
-    view.sources.length === 0 && view.assets.some((a) => a.kind === "creative") ? "criativos" : "produtos",
+    !creativesOnly && !view.assets.some((a) => a.kind === "creative") ? "produtos" : "criativos",
   );
   const [pending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
@@ -79,7 +124,7 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
 
   const creatives = view.assets.filter((a) => a.kind === "creative");
   const references = view.assets.filter((a) => a.kind === "reference");
-  const chosenCount = creatives.filter((a) => a.state === "chosen").length;
+  const [chosenCount, setChosenCount] = useState(() => creatives.filter((a) => a.state === "chosen").length);
 
   const run = useCallback(
     (label: string, fn: () => Promise<{ ok?: boolean; error?: string } & Record<string, unknown>>, done?: (r: Record<string, unknown>) => void) => {
@@ -115,7 +160,17 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
         </Link>
       </div>
 
-      <Header view={view} canEdit={canEdit} run={run} disabled={disabled} />
+      <Header
+        view={view}
+        canEdit={canEdit}
+        run={run}
+        disabled={disabled}
+        chosenCount={chosenCount}
+        creativesOnly={creativesOnly}
+        setBusy={setBusy}
+        setError={setError}
+        setNotice={setNotice}
+      />
 
       <Legend />
 
@@ -124,10 +179,10 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
       <div className="flex gap-1 overflow-x-auto border-b border-border">
         {(
           [
-            ["produtos", `Produtos (${view.plan.length})`],
             ["criativos", `Criativos ${chosenCount}/${MAX_CHOSEN}`],
             ["referencias", `Referências (${references.length})`],
-            ["lojas", `Lojas (${view.targets.length})`],
+            ["produtos", creativesOnly ? "Produtos (opcional)" : `Produtos (${view.plan.length})`],
+            ["lojas", creativesOnly ? "Outras lojas (opcional)" : `Outras lojas (${view.targets.length})`],
           ] as Array<[Tab, string]>
         ).map(([key, label]) => (
           <button
@@ -145,17 +200,18 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
       </div>
 
       {tab === "produtos" && (
-        <ProductsTab view={view} run={run} disabled={disabled} setNotice={setNotice} />
+        <ProductsTab view={view} run={run} disabled={disabled} setNotice={setNotice} creativesOnly={creativesOnly} />
       )}
       {tab === "criativos" && (
         <CreativesTab
           view={view}
           creatives={creatives}
-          chosenCount={chosenCount}
           run={run}
           disabled={!canEdit}
           setError={setError}
           setBusy={setBusy}
+          setNotice={setNotice}
+          onChosen={setChosenCount}
           onUploaded={() => router.refresh()}
         />
       )}
@@ -171,7 +227,15 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
         />
       )}
       {tab === "lojas" && (
-        <StoresTab view={view} run={run} disabled={disabled} setError={setError} setBusy={setBusy} setNotice={setNotice} />
+        <StoresTab
+          view={view}
+          run={run}
+          disabled={disabled}
+          setError={setError}
+          setBusy={setBusy}
+          setNotice={setNotice}
+          creativesOnly={creativesOnly}
+        />
       )}
     </div>
   );
@@ -183,19 +247,76 @@ type RunFn = (
   done?: (r: Record<string, unknown>) => void,
 ) => void;
 
-function Header({ view, canEdit, run, disabled }: { view: BuildView; canEdit: boolean; run: RunFn; disabled: boolean }) {
+function Header({
+  view,
+  canEdit,
+  run,
+  disabled,
+  chosenCount,
+  creativesOnly,
+  setBusy,
+  setError,
+  setNotice,
+}: {
+  view: BuildView;
+  canEdit: boolean;
+  run: RunFn;
+  disabled: boolean;
+  chosenCount: number;
+  creativesOnly: boolean;
+  setBusy: (s: string | null) => void;
+  setError: (s: string | null) => void;
+  setNotice: (s: string | null) => void;
+}) {
   const router = useRouter();
   const [title, setTitle] = useState(view.title);
+  const [downloading, setDownloading] = useState(false);
+  const ok = !!view.creativesOkAt;
+  const status = buildStatus({
+    sourceCount: view.sources.length,
+    planCount: view.plan.length,
+    applied: !!view.appliedAt,
+    targets: view.targets,
+    creativesOk: ok,
+  });
+
+  async function download() {
+    setError(null);
+    setDownloading(true);
+    try {
+      const chosen = view.assets.filter((a) => a.kind === "creative" && a.state === "chosen");
+      const r = await downloadChosenZip(view.tag, chosen, (d, t) => setBusy(`A preparar o zip (${d}/${t})`));
+      setNotice(downloadMessage(r));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erro ao descarregar.");
+    } finally {
+      setBusy(null);
+      setDownloading(false);
+    }
+  }
+
   return (
-    <div className="space-y-2 rounded-lg border border-border bg-surface p-4">
+    <div className="space-y-3 rounded-lg border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-full border border-border px-2.5 py-0.5 text-xs font-medium tabular-nums">{view.tag}</span>
-        <span className="text-xs text-muted-foreground">Loja principal: {view.storeName}</span>
-        {view.appliedAt && (
-          <span className="rounded-full bg-positive/10 px-2.5 py-0.5 text-xs font-medium text-positive">
-            Aplicada em {new Date(view.appliedAt).toLocaleString("pt-PT")}
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium">
+          <span className={cn("h-1.5 w-1.5 rounded-full", status === "done" ? "bg-positive" : "bg-warning")} />
+          {STATUS_LABEL[status]}
+        </span>
+        {creativesOnly && (
+          <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium">Só criativos · nada vai para a loja</span>
+        )}
+        {ok && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-positive/10 px-2.5 py-0.5 text-xs font-medium text-positive">
+            <Check className="h-3 w-3" /> Criativos OK
           </span>
         )}
+        {view.appliedAt && (
+          <span className="rounded-full bg-positive/10 px-2.5 py-0.5 text-xs font-medium text-positive">
+            Produtos aplicados em {new Date(view.appliedAt).toLocaleString("pt-PT")}
+          </span>
+        )}
+        <span className="text-xs text-muted-foreground">Loja principal: {view.storeName}</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -219,8 +340,49 @@ function Header({ view, canEdit, run, disabled }: { view: BuildView; canEdit: bo
             <Trash2 className="h-4 w-4" /> Apagar
           </button>
         )}
+        {ok ? (
+          <button
+            type="button"
+            disabled={downloading || chosenCount === 0}
+            onClick={() => void download()}
+            className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" /> Descarregar {chosenCount} criativos
+          </button>
+        ) : (
+          canEdit && (
+            <button
+              type="button"
+              disabled={disabled || chosenCount === 0}
+              title={chosenCount === 0 ? "Escolha pelo menos um criativo" : undefined}
+              onClick={() => {
+                if (
+                  chosenCount < MAX_CHOSEN &&
+                  !window.confirm(`Só tem ${chosenCount} de ${MAX_CHOSEN} criativos escolhidos. Marcar como OK na mesma?`)
+                )
+                  return;
+                run("A marcar os criativos como OK", () => setCreativesOkAction({ id: view.id, ok: true }), () =>
+                  setNotice("Criativos marcados como OK, prontos a carregar."),
+                );
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
+            >
+              <Check className="h-4 w-4" /> Criativos OK
+            </button>
+          )
+        )}
       </div>
     </div>
+  );
+}
+
+/** Aviso para quando a montagem só trata dos criativos. */
+function CreativesOnlyNote({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="flex items-start gap-2 rounded-lg border border-border bg-surface px-4 py-3 text-sm">
+      <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+      <span>{children}</span>
+    </p>
   );
 }
 
@@ -289,11 +451,13 @@ function ProductsTab({
   run,
   disabled,
   setNotice,
+  creativesOnly,
 }: {
   view: BuildView;
   run: RunFn;
   disabled: boolean;
   setNotice: (s: string | null) => void;
+  creativesOnly: boolean;
 }) {
   const [links, setLinks] = useState<string[]>([""]);
   const urls = links.map((l) => l.trim()).filter(Boolean).join("\n");
@@ -306,6 +470,12 @@ function ProductsTab({
 
   return (
     <div className="space-y-4">
+      {creativesOnly && (
+        <CreativesOnlyNote>
+          <b>Esta coleção é só de criativos: nada é criado em {view.storeName}.</b> Só precisa de mexer aqui se quiser
+          carregar os produtos do concorrente para a loja. Nesse caso, cole os links em baixo.
+        </CreativesOnlyNote>
+      )}
       <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
         <h2 className="text-sm font-semibold">Links de origem</h2>
         <p className="text-sm text-muted-foreground">
@@ -526,26 +696,34 @@ type LocalAsset = Asset;
  * Criativos: estado local (otimista) para escolher, descartar e marcar
  * best seller sem recarregar a página, e com ordem estável durante a sessão.
  */
+type Show = "all" | "chosen" | "best" | "discarded";
+
 function CreativesTab({
   view,
   creatives,
-  disabled,
+  run,
+  disabled: readOnly,
   setError,
   setBusy,
+  setNotice,
+  onChosen,
   onUploaded,
 }: {
   view: BuildView;
   creatives: Asset[];
-  chosenCount: number;
   run: RunFn;
   disabled: boolean;
   setError: (s: string | null) => void;
   setBusy: (s: string | null) => void;
+  setNotice: (s: string | null) => void;
+  onChosen: (n: number) => void;
   onUploaded: () => void;
 }) {
-  const rank = (a: Asset) => (a.bestSeller ? 0 : a.state === "chosen" ? 1 : a.state === "candidate" ? 2 : 3);
-  const [items, setItems] = useState<LocalAsset[]>(() => [...creatives].sort((a, b) => rank(a) - rank(b)));
-  const [showDiscarded, setShowDiscarded] = useState(false);
+  /** Com os criativos marcados como OK, a escolha fica bloqueada até reabrir. */
+  const locked = !!view.creativesOkAt;
+  const disabled = readOnly || locked;
+  const [items, setItems] = useState<LocalAsset[]>(() => [...creatives].sort((a, b) => rankAsset(a) - rankAsset(b)));
+  const [show, setShow] = useState<Show>("all");
   const [exporting, setExporting] = useState(false);
   const [viewer, setViewer] = useState<number | null>(null);
 
@@ -559,9 +737,26 @@ function CreativesTab({
     setItems([...items.filter((a) => alive.has(a.id)), ...creatives.filter((a) => !known.has(a.id))]);
   }
 
-  const visible = items.filter((a) => showDiscarded || a.state !== "discarded");
+  const live = items.filter((a) => a.state !== "discarded");
   const chosenCount = items.filter((a) => a.state === "chosen").length;
-  const discarded = items.filter((a) => a.state === "discarded").length;
+  const discarded = items.length - live.length;
+  const bestCount = live.filter((a) => a.bestSeller).length;
+  const filter: Show = locked ? "chosen" : show;
+  const visible =
+    filter === "chosen"
+      ? items.filter((a) => a.state === "chosen").sort((a, b) => rankAsset(a) - rankAsset(b))
+      : filter === "best"
+        ? live.filter((a) => a.bestSeller)
+        : filter === "discarded"
+          ? items.filter((a) => a.state === "discarded")
+          : live;
+  useEffect(() => onChosen(chosenCount), [chosenCount, onChosen]);
+  const emptyMsg: Record<Show, string> = {
+    all: "Todos os criativos estão descartados.",
+    chosen: "Ainda não escolheu nenhum criativo.",
+    best: "Nenhum criativo marcado como best seller.",
+    discarded: "Nada descartado.",
+  };
 
   const patch = (id: string, change: Partial<LocalAsset>) =>
     setItems((cur) => cur.map((a) => (a.id === id ? { ...a, ...change } : a)));
@@ -598,29 +793,15 @@ function CreativesTab({
   }
 
   async function exportZip() {
-    const chosen = items.filter((a) => a.state === "chosen").sort((a, b) => rank(a) - rank(b));
     setError(null);
     setExporting(true);
     try {
-      const files: Record<string, Uint8Array> = {};
-      let i = 0;
-      for (const a of chosen) {
-        i += 1;
-        setBusy(`A preparar o zip (${i}/${chosen.length})`);
-        const res = await fetch(`/api/collection-builds/assets/${a.id}`);
-        if (!res.ok) throw new Error(`Não foi possível obter ${a.originalName || a.id}.`);
-        let blob = await res.blob();
-        if (blob.size > MAX_BYTES) blob = await fitUnder1MB(blob, a.originalName || "criativo");
-        const name = `${view.tag}_${String(i).padStart(2, "0")}${a.bestSeller ? "_bestseller" : ""}.${extFor(blob.type)}`;
-        files[name] = new Uint8Array(await blob.arrayBuffer());
-      }
-      const zipped = zipSync(files, { level: 0 });
-      const url = URL.createObjectURL(new Blob([zipped.slice().buffer], { type: "application/zip" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${view.tag}-criativos.zip`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      const r = await downloadChosenZip(
+        view.tag,
+        items.filter((a) => a.state === "chosen"),
+        (d, t) => setBusy(`A preparar o zip (${d}/${t})`),
+      );
+      setNotice(downloadMessage(r));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erro ao exportar.");
     } finally {
@@ -640,7 +821,35 @@ function CreativesTab({
         if (files.length) void upload(files.map((f) => ({ blob: f, name: f.name })));
       }}
     >
-      {items.length === 0 ? (
+      {locked && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-positive/40 bg-positive/5 px-4 py-3 text-sm">
+          <Lock className="h-4 w-4 shrink-0 text-positive" />
+          <p className="min-w-0 flex-1">
+            <b>{chosenCount} criativos OK, prontos a carregar.</b>{" "}
+            <span className="text-muted-foreground">
+              Marcados em {new Date(view.creativesOkAt!).toLocaleString("pt-PT")}. A escolha fica bloqueada; para mudar, reabra.
+            </span>
+          </p>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => run("A reabrir os criativos", () => setCreativesOkAction({ id: view.id, ok: false }))}
+              className="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-muted"
+            >
+              Reabrir
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={exporting || chosenCount === 0}
+            onClick={exportZip}
+            className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" /> Descarregar {chosenCount} (máx. 1 MB cada)
+          </button>
+        </div>
+      )}
+      {items.length === 0 && !locked ? (
         <DropZone
           label="Arraste para aqui os criativos desta coleção (acima de 1 MB são reduzidos)."
           buttonLabel="Carregar criativos"
@@ -648,29 +857,54 @@ function CreativesTab({
           onFiles={(f) => void upload(f)}
         />
       ) : null}
-      <div className="flex flex-wrap items-center gap-3">
-        <span className={cn("text-sm font-semibold tabular-nums", chosenCount === MAX_CHOSEN && "text-positive")}>
-          Escolhidos {chosenCount}/{MAX_CHOSEN}
-        </span>
-        <span className="text-sm text-muted-foreground">{items.length} carregados</span>
-        {items.length > 0 && (
-          <DropZone compact label="" buttonLabel="Adicionar criativos" disabled={disabled} onFiles={(f) => void upload(f)} />
-        )}
-        <button
-          type="button"
-          disabled={exporting || chosenCount === 0}
-          onClick={exportZip}
-          className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
-        >
-          <Download className="h-4 w-4" /> Exportar escolhidos (zip)
-        </button>
-        {discarded > 0 && (
-          <label className="flex items-center gap-2 text-sm text-muted-foreground">
-            <input type="checkbox" checked={showDiscarded} onChange={(e) => setShowDiscarded(e.target.checked)} />
-            Mostrar descartados ({discarded})
-          </label>
-        )}
-      </div>
+      {!locked && items.length > 0 && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                ["all", "Todos", live.length],
+                ["chosen", "Escolhidos", `${chosenCount}/${MAX_CHOSEN}`],
+                ["best", "Best seller", bestCount],
+                ["discarded", "Descartados", discarded],
+              ] as Array<[Show, string, number | string]>
+            ).map(([key, label, n]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setShow(key);
+                  setViewer(null);
+                }}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm font-medium",
+                  show === key ? "border-foreground bg-foreground text-background" : "border-border bg-surface hover:bg-muted",
+                  key === "chosen" && chosenCount === MAX_CHOSEN && show !== key && "text-positive",
+                )}
+              >
+                {label}
+                <span className={cn("text-xs tabular-nums", show === key ? "opacity-70" : "text-muted-foreground")}>{n}</span>
+              </button>
+            ))}
+            <span className="flex-1" />
+            <DropZone compact label="" buttonLabel="Adicionar criativos" disabled={disabled} onFiles={(f) => void upload(f)} />
+            <button
+              type="button"
+              disabled={exporting || chosenCount === 0}
+              onClick={exportZip}
+              title="Pela ordem, best seller primeiro; cada imagem fica com menos de 1 MB"
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" /> Descarregar {chosenCount} escolhidos
+            </button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Clique numa imagem para a ver em grande. No visualizador: Espaço escolhe, S marca best seller, D descarta, ← → muda de imagem.
+          </p>
+        </>
+      )}
+      {items.length > 0 && visible.length === 0 && (
+        <p className="py-10 text-center text-sm text-muted-foreground">{emptyMsg[filter]}</p>
+      )}
       {visible.length > 0 && (
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {visible.map((a, i) => (
@@ -795,6 +1029,13 @@ function Lightbox({
       if (e.key === "ArrowLeft") prev();
       else if (e.key === "ArrowRight") next();
       else if (e.key === "Escape") onClose();
+      else if (disabled || !a || e.metaKey || e.ctrlKey || e.altKey) return;
+      else if (e.key === " ") {
+        e.preventDefault();
+        if (a.state === "chosen") onState(a, "candidate");
+        else if (a.state !== "discarded" && !chosenFull) onState(a, "chosen");
+      } else if (e.key.toLowerCase() === "s") onStar(a);
+      else if (e.key.toLowerCase() === "d") onState(a, a.state === "discarded" ? "candidate" : "discarded");
     };
     window.addEventListener("keydown", onKey);
     const overflow = document.body.style.overflow;
@@ -803,7 +1044,7 @@ function Lightbox({
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
     };
-  }, [prev, next, onClose]);
+  }, [prev, next, onClose, a, disabled, chosenFull, onState, onStar]);
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black/95" onClick={onClose} role="dialog" aria-modal="true">
@@ -860,7 +1101,9 @@ function Lightbox({
           {a.bestSeller ? "Best seller" : "Marcar best seller"}
         </button>
         <StateButtons a={a} chosenFull={chosenFull} disabled={disabled} onState={onState} />
-        <span className="ml-2 text-xs text-muted-foreground">← → para mudar de imagem · Esc para fechar</span>
+        <span className="ml-2 hidden text-xs text-muted-foreground sm:inline">
+          {disabled ? "← → mudar de imagem · Esc fechar" : "Espaço escolher · S best seller · D descartar · ← → mudar · Esc fechar"}
+        </span>
       </div>
     </div>
   );
@@ -972,6 +1215,7 @@ function StoresTab({
   setError,
   setBusy,
   setNotice,
+  creativesOnly,
 }: {
   view: BuildView;
   run: RunFn;
@@ -979,8 +1223,37 @@ function StoresTab({
   setError: (s: string | null) => void;
   setBusy: (s: string | null) => void;
   setNotice: (s: string | null) => void;
+  creativesOnly: boolean;
 }) {
   const router = useRouter();
+  if (creativesOnly) {
+    return (
+      <CreativesOnlyNote>
+        <b>Esta coleção é só de criativos: não há produtos para levar para outras lojas.</b> Para isso, adicione primeiro os
+        links do concorrente no separador Produtos e aplique em {view.storeName}.
+      </CreativesOnlyNote>
+    );
+  }
+  return <StoresTabInner view={view} run={run} disabled={disabled} setError={setError} setBusy={setBusy} setNotice={setNotice} router={router} />;
+}
+
+function StoresTabInner({
+  view,
+  run,
+  disabled,
+  setError,
+  setBusy,
+  setNotice,
+  router,
+}: {
+  view: BuildView;
+  run: RunFn;
+  disabled: boolean;
+  setError: (s: string | null) => void;
+  setBusy: (s: string | null) => void;
+  setNotice: (s: string | null) => void;
+  router: ReturnType<typeof useRouter>;
+}) {
   const chosenIds = new Set(view.targets.map((t) => t.storeId));
   const available = view.otherStores.filter((s) => !chosenIds.has(s.id));
   const [picked, setPicked] = useState<string[]>([]);

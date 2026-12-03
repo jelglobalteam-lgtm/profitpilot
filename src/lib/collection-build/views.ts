@@ -15,8 +15,14 @@ export type BuildListRow = {
   storeId: string;
   storeName: string;
   productCount: number;
+  sourceCount: number;
   chosen: number;
+  /** Criativos carregados (sem os descartados). */
+  creatives: number;
+  /** Até 3 criativos para a capa da pasta: escolhidos primeiro. */
+  thumbs: string[];
   applied: boolean;
+  creativesOkAt: string | null;
   targets: Array<{ storeId: string; storeName: string; status: string }>;
   updatedAt: string;
 };
@@ -35,27 +41,50 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
   });
   const stores = await Store.find({ _id: { $in: [...storeIds] } }).select("name").lean();
   const name = new Map(stores.map((s) => [String(s._id), s.name]));
-  const chosen = await CollectionBuildAsset.aggregate<{ _id: unknown; n: number }>([
-    { $match: { buildId: { $in: visible.map((b) => b._id) }, kind: "creative", state: "chosen", deletedAt: null } },
-    { $group: { _id: "$buildId", n: { $sum: 1 } } },
-  ]);
-  const chosenBy = new Map(chosen.map((c) => [String(c._id), c.n]));
-  return visible.map((b) => ({
+  const assets = await CollectionBuildAsset.find({
+    buildId: { $in: visible.map((b) => b._id) },
+    kind: "creative",
+    state: { $ne: "discarded" },
+    deletedAt: null,
+  })
+    .select("buildId state bestSeller")
+    .sort({ position: 1, createdAt: 1 })
+    .lean();
+  const byBuild = new Map<string, { chosen: number; total: number; chosenIds: string[]; otherIds: string[] }>();
+  for (const a of assets) {
+    const key = String(a.buildId);
+    const e = byBuild.get(key) ?? { chosen: 0, total: 0, chosenIds: [], otherIds: [] };
+    e.total += 1;
+    if (a.state === "chosen") {
+      e.chosen += 1;
+      if (a.bestSeller) e.chosenIds.unshift(String(a._id));
+      else e.chosenIds.push(String(a._id));
+    } else e.otherIds.push(String(a._id));
+    byBuild.set(key, e);
+  }
+  return visible.map((b) => {
+    const a = byBuild.get(String(b._id));
+    return {
     id: String(b._id),
     tag: b.tag,
     title: b.title,
     storeId: String(b.storeId),
     storeName: name.get(String(b.storeId)) ?? "",
     productCount: b.plan.length,
-    chosen: chosenBy.get(String(b._id)) ?? 0,
+    sourceCount: b.sources.length,
+    chosen: a?.chosen ?? 0,
+    creatives: a?.total ?? 0,
+    thumbs: a ? [...a.chosenIds, ...a.otherIds].slice(0, 3) : [],
     applied: Boolean(b.appliedAt),
+    creativesOkAt: b.creativesOkAt ? new Date(b.creativesOkAt).toISOString() : null,
     targets: b.targets.map((t) => ({
       storeId: String(t.storeId),
       storeName: name.get(String(t.storeId)) ?? "",
       status: t.status,
     })),
     updatedAt: new Date(b.updatedAt as unknown as Date).toISOString(),
-  }));
+    };
+  });
 }
 
 export type BuildView = {
@@ -68,6 +97,7 @@ export type BuildView = {
   storeDomain: string;
   matchedAt: string | null;
   appliedAt: string | null;
+  creativesOkAt: string | null;
   sources: Array<{
     id: string;
     url: string;
@@ -128,6 +158,7 @@ export async function getBuildView(user: CurrentUser, id: string): Promise<Build
     storeDomain: main?.shopDomain ?? "",
     matchedAt: b.matchedAt ? new Date(b.matchedAt).toISOString() : null,
     appliedAt: b.appliedAt ? new Date(b.appliedAt).toISOString() : null,
+    creativesOkAt: b.creativesOkAt ? new Date(b.creativesOkAt).toISOString() : null,
     sources: b.sources.map((s) => ({
       id: String(s._id),
       url: s.url,
