@@ -139,7 +139,7 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
   const disabled = pending || !!busy || !canEdit;
 
   return (
-    <div className="space-y-4">
+    <div className="mx-auto max-w-7xl space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <Link
           href="/operacao/colecoes"

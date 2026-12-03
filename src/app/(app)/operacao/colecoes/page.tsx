@@ -37,18 +37,18 @@ export default async function ColecoesPage({
   const builds = await listBuilds(user);
 
   return (
-    <div className="space-y-6">
-      <MontagensSection
-        rows={builds}
-        stores={stores.map((s) => ({ id: s.id, name: s.name }))}
-        canEdit={canEdit}
-      />
-      <ColecoesClient
-        rows={rows}
-        stores={stores}
-        canEdit={canEdit}
-        storeId={storeId}
-      />
-    </div>
+    <ColecoesClient
+      rows={rows}
+      stores={stores}
+      canEdit={canEdit}
+      storeId={storeId}
+      top={
+        <MontagensSection
+          rows={builds}
+          stores={stores.map((s) => ({ id: s.id, name: s.name }))}
+          canEdit={canEdit}
+        />
+      }
+    />
   );
 }

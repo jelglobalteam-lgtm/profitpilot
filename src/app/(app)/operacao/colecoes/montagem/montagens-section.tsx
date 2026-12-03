@@ -29,7 +29,9 @@ export function MontagensSection({
   const [pending, startTransition] = useTransition();
   const [tag, setTag] = useState("");
   const [title, setTitle] = useState("");
-  const [storeId, setStoreId] = useState(stores[0]?.id ?? "");
+  const [storeId, setStoreId] = useState(
+    (stores.find((s) => /riva\s*sylt/i.test(s.name)) ?? stores[0])?.id ?? "",
+  );
   const [error, setError] = useState<string | null>(null);
 
   return (

@@ -16,6 +16,7 @@ import {
 import { convertPrice } from "@/lib/collection-build/pricing";
 import { isSizeOptionName, toUkSize } from "@/lib/collection-build/uk-sizes";
 import { parseSourceLink } from "@/lib/collection-build/source-links";
+import { isCurrentSignature } from "@/lib/collection-build/image-hash";
 import {
   fetchSourceProducts,
   imageHashFromUrl,
@@ -83,7 +84,9 @@ export async function refreshSources(buildId: string, workspaceId?: string, all 
         handle: link.handle,
       });
       const known = new Map(
-        (link.products ?? []).map((p) => [p.key, p.imageHash ?? null] as const),
+        (link.products ?? [])
+          .filter((p) => isCurrentSignature(p.imageHash))
+          .map((p) => [p.key, p.imageHash ?? null] as const),
       );
       const hashes = await mapLimit(products, 6, (p) =>
         known.get(p.key) ? Promise.resolve(known.get(p.key) ?? null) : imageHashFromUrl(p.imageUrl),
@@ -157,6 +160,15 @@ export async function matchBuild(buildId: string, workspaceId?: string) {
     imageHash: hashes[i],
     price: Number(n.variants?.nodes[0]?.price ?? 0) || 0,
   }));
+
+  // Assinaturas de imagem antigas ou em falta: recalcular antes de comparar.
+  for (const l of build.sources) {
+    const stale = (l.products ?? []).filter((p) => !isCurrentSignature(p.imageHash));
+    if (!stale.length) continue;
+    const fresh = await mapLimit(stale, 6, (p) => imageHashFromUrl(p.imageUrl ?? ""));
+    stale.forEach((p, i) => (p.imageHash = fresh[i]));
+  }
+  build.markModified("sources");
 
   const links = build.sources.map((l) => ({
     kind: l.kind as "collection" | "product",

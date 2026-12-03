@@ -158,21 +158,44 @@ describe("montagem de coleção: links de origem", () => {
   });
 });
 
-import { dHashFromGray, hammingHex } from "@/lib/collection-build/image-hash";
-import { matchSourceProducts } from "@/lib/collection-build/matching";
+import { contentBox, dHashBits, encodeSignature, signatureDistance } from "@/lib/collection-build/image-hash";
+import { matchSourceProducts, MAX_IMAGE_DISTANCE } from "@/lib/collection-build/matching";
 
-describe("montagem de coleção: impressão digital da imagem", () => {
-  it("imagens iguais têm distância 0 e a inversa tem distância máxima", () => {
-    const grad = Uint8Array.from({ length: 72 }, (_, i) => (i % 9) * 20);
-    const inv = Uint8Array.from(grad, (v) => 255 - v);
-    const a = dHashFromGray(grad);
-    assert.equal(a.length, 16);
-    assert.equal(hammingHex(a, dHashFromGray(grad)), 0);
-    assert.equal(hammingHex(a, dHashFromGray(inv)), 64);
+describe("montagem de coleção: assinatura da imagem", () => {
+  it("encontra o produto dentro do fundo liso", () => {
+    // 10×6 branco com um bloco escuro em x 3..5, y 1..3
+    const w = 10, h = 6;
+    const rgb = new Uint8Array(w * h * 3).fill(255);
+    for (let y = 1; y <= 3; y++) for (let x = 3; x <= 5; x++) rgb.fill(20, (y * w + x) * 3, (y * w + x) * 3 + 3);
+    assert.deepEqual(contentBox(rgb, w, h), { left: 3, top: 1, width: 3, height: 3 });
+  });
+
+  it("sem produto distinguível usa a imagem toda", () => {
+    const rgb = new Uint8Array(4 * 4 * 3).fill(200);
+    assert.deepEqual(contentBox(rgb, 4, 4), { left: 0, top: 0, width: 4, height: 4 });
+  });
+
+  it("dHash: gradiente crescente dá todos os bits a 1", () => {
+    const gray = Uint8Array.from({ length: 17 * 16 }, (_, i) => (i % 17) * 10);
+    assert.equal(dHashBits(gray, 17, 16), "f".repeat(64));
+  });
+
+  it("a mesma imagem tem distância 0; formas e cores opostas ficam longe", () => {
+    const bits = "f".repeat(64);
+    const a = encodeSignature(bits, new Uint8Array(48).fill(30));
+    assert.equal(signatureDistance(a, a), 0);
+    const b = encodeSignature("0".repeat(64), new Uint8Array(48).fill(230));
+    assert.ok((signatureDistance(a, b) ?? 0) > 1.5);
+  });
+
+  it("assinaturas antigas ou vazias não se comparam", () => {
+    assert.equal(signatureDistance("0f0f0f0f1f0f0f0f", "0f0f0f0f1f0f0f0f"), null);
+    assert.equal(signatureDistance(null, "x"), null);
   });
 });
 
 describe("montagem de coleção: correspondência com os produtos importados", () => {
+  const sig = (bitsChar: string, color: number) => encodeSignature(bitsChar.repeat(64), new Uint8Array(48).fill(color));
   const src = (id: string, extra: Partial<{ handle: string; title: string; imageHash: string | null }> = {}) => ({
     key: `a.com:${id}`,
     sourceId: id,
@@ -201,22 +224,34 @@ describe("montagem de coleção: correspondência com os produtos importados", (
     assert.deepEqual(out.get("a.com:3"), { productId: "P3", method: "title" });
   });
 
-  it("quando o título e o handle mudaram, liga pela imagem mais parecida", () => {
+  it("quando o título e o handle mudaram, liga pela imagem igual", () => {
     const out = matchSourceProducts(
-      [src("1", { imageHash: "ffff0000ffff0000" }), src("2", { imageHash: "0000ffff0000ffff" })],
-      [cand("PB", { imageHash: "0000ffff0000fffe" }), cand("PA", { imageHash: "ffff0000ffff0001" })],
+      [src("1", { imageHash: sig("f", 30) }), src("2", { imageHash: sig("0", 220) })],
+      [cand("PB", { imageHash: sig("0", 222) }), cand("PA", { imageHash: sig("f", 31) })],
     );
     assert.equal(out.get("a.com:1")?.productId, "PA");
     assert.equal(out.get("a.com:2")?.productId, "PB");
     assert.equal(out.get("a.com:1")?.method, "image");
   });
 
-  it("não liga imagens demasiado diferentes nem usa um produto duas vezes", () => {
+  it("não liga imagens diferentes (casaco contra sapatilha)", () => {
     const out = matchSourceProducts(
-      [src("1", { imageHash: "ffffffffffffffff" }), src("2", { imageHash: "ffffffffffffffff" })],
-      [cand("P", { imageHash: "fffffffffffffff0" }), cand("Q", { imageHash: "0000000000000000" })],
+      [src("1", { imageHash: sig("f", 30) })],
+      [cand("P", { imageHash: sig("a", 120) })],
     );
-    assert.equal(out.size, 1);
+    assert.equal(out.size, 0);
+  });
+
+  it("não liga quando duas imagens da loja são igualmente parecidas (ambíguo)", () => {
+    const out = matchSourceProducts(
+      [src("1", { imageHash: sig("f", 30) })],
+      [cand("P", { imageHash: sig("f", 32) }), cand("Q", { imageHash: sig("f", 33) })],
+    );
+    assert.equal(out.size, 0);
+  });
+
+  it("o limiar aceita distâncias como as das sapatilhas reais (0,26)", () => {
+    assert.ok(MAX_IMAGE_DISTANCE >= 0.26 && MAX_IMAGE_DISTANCE < 0.31);
   });
 
   it("ignora uma etiqueta Source partilhada por vários produtos", () => {

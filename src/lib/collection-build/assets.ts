@@ -94,7 +94,7 @@ export async function waitForImage(
 export function safeImageName(name: string, fallback: string): string {
   const base = name
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^A-Za-z0-9._-]+/g, "-")
     .replace(/-+/g, "-")
     .slice(0, 80);

@@ -1,4 +1,4 @@
-import { hammingHex } from "@/lib/collection-build/image-hash";
+import { signatureDistance } from "@/lib/collection-build/image-hash";
 import type { SourceProduct } from "@/lib/collection-build/ordering";
 
 /**
@@ -26,13 +26,15 @@ export type MatchMethod = "source_tag" | "handle" | "title" | "image" | "jel";
 
 export type Match = { productId: string; method: MatchMethod };
 
-/** Distância máxima (em 64 bits) para considerar a mesma imagem. */
-export const MAX_IMAGE_DISTANCE = 10;
+/** Distância máxima entre assinaturas para considerar o mesmo produto. */
+export const MAX_IMAGE_DISTANCE = 0.28;
+/** A melhor imagem tem de ganhar à segunda por esta folga (senão é ambíguo). */
+export const MIN_IMAGE_MARGIN = 0.04;
 
 function normTitle(t: string): string {
   return t
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/\s+/g, " ")
     .trim();
@@ -72,19 +74,32 @@ export function matchSourceProducts(
     }
   }
 
-  const pairs: Array<{ s: MatchSource; c: MatchCandidate; d: number }> = [];
-  for (const s of sources) {
-    if (out.has(s.key) || !s.imageHash) continue;
-    for (const c of candidates) {
-      if (used.has(c.id) || !c.imageHash) continue;
-      const d = hammingHex(s.imageHash, c.imageHash);
-      if (d <= MAX_IMAGE_DISTANCE) pairs.push({ s, c, d });
+  // Imagem: só liga pares que são o melhor um do outro, abaixo do limiar e
+  // com folga clara para a segunda hipótese (evita ligar produtos parecidos).
+  const freeSources = sources.filter((s) => !out.has(s.key) && s.imageHash);
+  const freeCands = candidates.filter((c) => !used.has(c.id) && c.imageHash);
+  const dist = new Map<string, number>();
+  for (const s of freeSources) {
+    for (const c of freeCands) {
+      const d = signatureDistance(s.imageHash, c.imageHash);
+      if (d != null) dist.set(`${s.key}\u0000${c.id}`, d);
     }
   }
-  pairs.sort((a, b) => a.d - b.d);
-  for (const { s, c } of pairs) {
-    if (out.has(s.key) || used.has(c.id)) continue;
-    take(s, c, "image");
+  const ranked = <T,>(items: T[], d: (x: T) => number | undefined) =>
+    items
+      .map((x) => ({ x, d: d(x) }))
+      .filter((e): e is { x: T; d: number } => e.d != null)
+      .sort((a, b) => a.d - b.d);
+  for (const s of freeSources) {
+    const forSource = ranked(freeCands, (c) => dist.get(`${s.key}\u0000${c.id}`));
+    const best = forSource[0];
+    if (!best || best.d > MAX_IMAGE_DISTANCE) continue;
+    if (forSource[1] && forSource[1].d - best.d < MIN_IMAGE_MARGIN) continue;
+    const forCand = ranked(freeSources, (x) => dist.get(`${x.key}\u0000${best.x.id}`));
+    if (forCand[0]?.x.key !== s.key) continue;
+    if (forCand[1] && forCand[1].d - best.d < MIN_IMAGE_MARGIN) continue;
+    if (used.has(best.x.id)) continue;
+    take(s, best.x, "image");
   }
   return out;
 }

@@ -1,7 +1,7 @@
 import "server-only";
 
 import sharp from "sharp";
-import { dHashFromGray } from "@/lib/collection-build/image-hash";
+import { contentBox, dHashBits, encodeSignature } from "@/lib/collection-build/image-hash";
 import type { ParsedSourceLink } from "@/lib/collection-build/source-links";
 
 /**
@@ -88,22 +88,33 @@ export function smallImageUrl(url: string, width = 128): string {
   }
 }
 
+/** Assinatura da imagem principal (ver image-hash.ts). null se não abrir. */
 export async function imageHashFromUrl(url: string): Promise<string | null> {
   if (!url) return null;
   try {
-    const res = await fetch(smallImageUrl(url), { headers: { "User-Agent": HEADERS["User-Agent"] }, cache: "no-store" });
+    const res = await fetch(smallImageUrl(url, 256), {
+      headers: { "User-Agent": HEADERS["User-Agent"] },
+      cache: "no-store",
+    });
     if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
-    const raw = await sharp(buf)
+    const { data, info } = await sharp(buf)
       .flatten({ background: "#ffffff" })
-      .grayscale()
-      // Desfocar antes de reduzir torna a impressão estável entre tamanhos e compressões.
-      .resize(64, 64, { fit: "fill" })
-      .blur(2)
-      .resize(9, 8, { fit: "fill", kernel: "cubic" })
+      .resize(256, 256, { fit: "inside", withoutEnlargement: true })
+      .removeAlpha()
       .raw()
+      .toBuffer({ resolveWithObject: true });
+    const box = contentBox(new Uint8Array(data), info.width, info.height);
+    const cropped = await sharp(data, { raw: { width: info.width, height: info.height, channels: 3 } })
+      .extract(box)
       .toBuffer();
-    return dHashFromGray(new Uint8Array(raw.subarray(0, 72)));
+    const raw = { raw: { width: box.width, height: box.height, channels: 3 as const } };
+    const gray = await sharp(cropped, raw).resize(17, 16, { fit: "fill" }).grayscale().raw().toBuffer();
+    const colors = await sharp(cropped, raw).resize(4, 4, { fit: "fill" }).removeAlpha().raw().toBuffer();
+    return encodeSignature(
+      dHashBits(new Uint8Array(gray.subarray(0, 17 * 16)), 17, 16),
+      new Uint8Array(colors.subarray(0, 48)),
+    );
   } catch {
     return null;
   }
