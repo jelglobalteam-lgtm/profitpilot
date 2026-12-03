@@ -21,6 +21,7 @@ import { getAppViewModeForUser } from "@/lib/app-view-mode-prefs";
 import { WorkspaceLiveSync } from "@/components/workspace-live-sync";
 import { PullToRefresh } from "@/components/pull-to-refresh";
 import type { StoreOption } from "@/components/store-selector";
+import { UploadTray } from "@/app/(app)/operacao/montagem/upload-queue";
 
 export default async function AppLayout({
   children,
@@ -90,6 +91,7 @@ export default async function AppLayout({
           </main>
         </div>
         <BottomNav />
+        <UploadTray />
       </div>
       </PrivacyModeProvider>
       </AppViewModeShell>

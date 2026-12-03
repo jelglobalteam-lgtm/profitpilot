@@ -45,6 +45,7 @@ import {
   updateBuildAction,
 } from "../actions";
 import { DropZone, LinkRows, MAX_BYTES, extFor, fitUnder1MB, kb, uploadFiles, type PendingFile } from "../shared";
+import { startUpload } from "../upload-queue";
 
 /** Cor da estrela e do contorno dos criativos best seller. */
 const GOLD = "#CA8A04";
@@ -711,7 +712,6 @@ function CreativesTab({
   setBusy,
   setNotice,
   onChosen,
-  onUploaded,
 }: {
   view: BuildView;
   creatives: Asset[];
@@ -811,12 +811,10 @@ function CreativesTab({
     }
   }
 
-  async function upload(files: PendingFile[]) {
+  /** Carrega em segundo plano (progresso no canto); pode continuar a escolher entretanto. */
+  function upload(files: PendingFile[]) {
     setError(null);
-    const errs = await uploadFiles(view.id, "creative", files, (d, t) => setBusy(`A carregar ${d}/${t}`));
-    setBusy(null);
-    if (errs.length) setError(errs.join(" · "));
-    onUploaded();
+    startUpload(view.id, view.tag, files);
   }
 
   async function exportZip() {

@@ -35,6 +35,7 @@ async function editor() {
 }
 
 function fail(e: unknown): { error: string } {
+  if (e instanceof z.ZodError) return { error: e.issues[0]?.message ?? "Dados inválidos." };
   return { error: e instanceof Error ? e.message : "Erro inesperado." };
 }
 
@@ -46,8 +47,8 @@ function refresh(id?: string) {
 const tagSchema = z
   .string()
   .trim()
-  .min(2)
-  .max(30)
+  .min(2, "A etiqueta precisa de pelo menos 2 caracteres.")
+  .max(30, "A etiqueta pode ter até 30 caracteres.")
   .regex(/^[A-Za-z0-9_-]+$/, "A etiqueta só pode ter letras, números, - e _.");
 
 export async function createBuildAction(input: {
@@ -58,12 +59,17 @@ export async function createBuildAction(input: {
   try {
     const user = await editor();
     const tag = tagSchema.parse(input.tag).toUpperCase();
-    const title = z.string().trim().min(1).max(120).parse(input.title);
+    const title = z
+      .string()
+      .trim()
+      .min(1, "Escreva o nome da coleção.")
+      .max(120, "O nome pode ter até 120 caracteres.")
+      .parse(input.title);
     if (!canAccessStore(user.storeAccess, input.storeId)) return { error: "Sem acesso a esta loja." };
     const store = await Store.findOne({ _id: input.storeId, workspaceId: user.workspaceId, deletedAt: null }).lean();
     if (!store) return { error: "Loja não encontrada." };
     const dup = await CollectionBuild.findOne({ workspaceId: user.workspaceId, tag, deletedAt: null }).lean();
-    if (dup) return { error: `Já existe uma montagem com a etiqueta ${tag}.` };
+    if (dup) return { error: `Já existe uma coleção com a etiqueta ${tag}. Atualize a página e escreva a mesma etiqueta para lhe juntar imagens.` };
     const doc = await CollectionBuild.create({
       workspaceId: user.workspaceId,
       tag,

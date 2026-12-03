@@ -11,7 +11,8 @@ import { MAX_CHOSEN } from "@/lib/collection-build/constants";
 import { STATUS_LABEL, buildStatus, isCreativesOnly, productsDone, type BuildStatus } from "@/lib/collection-build/status";
 import { cn } from "@/lib/utils";
 import { addSourcesAction, createBuildAction } from "./actions";
-import { DropZone, LinkRows, PendingList, StorePicker, uploadFiles, type PendingFile } from "./shared";
+import { DropZone, LinkRows, PendingList, StorePicker, type PendingFile } from "./shared";
+import { startUpload } from "./upload-queue";
 
 const TARGET_SHORT: Record<string, string> = {
   pending: "por preparar",
@@ -216,7 +217,7 @@ export function MontagemIndexClient({
       )}
 
       {dialog && canCreate && (
-        <NewBuildDialog stores={stores} initialFiles={dialog} onClose={() => setDialog(null)} />
+        <NewBuildDialog stores={stores} rows={rows} initialFiles={dialog} onClose={() => setDialog(null)} />
       )}
     </div>
   );
@@ -362,12 +363,25 @@ function ListRow({ row }: { row: BuildListRow }) {
 
 type Mode = "creatives" | "products";
 
+/** A etiqueta só aceita letras, números, - e _: tira acentos e troca espaços por _. */
+function cleanTag(v: string) {
+  return v
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toUpperCase()
+    .replace(/\s+/g, "_")
+    .replace(/[^A-Z0-9_-]/g, "")
+    .slice(0, 30);
+}
+
 function NewBuildDialog({
   stores,
+  rows,
   initialFiles,
   onClose,
 }: {
   stores: Array<{ id: string; name: string }>;
+  rows: BuildListRow[];
   initialFiles: PendingFile[];
   onClose: () => void;
 }) {
@@ -382,6 +396,8 @@ function NewBuildDialog({
   const [error, setError] = useState<string | null>(null);
   const [createdId, setCreatedId] = useState<string | null>(null);
   const storeName = stores.find((s) => s.id === storeId)?.name ?? "a loja";
+  /** Etiqueta que já existe: as imagens (e links) juntam-se a essa coleção. */
+  const existing = tag ? rows.find((r) => r.tag === tag) : undefined;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -396,23 +412,25 @@ function NewBuildDialog({
     setError(null);
     setBusy("A criar a coleção");
     try {
-      const r = await createBuildAction({ tag, title, storeId });
-      if (!("id" in r)) throw new Error(r.error);
+      let id = existing?.id;
+      if (!id) {
+        const r = await createBuildAction({ tag, title, storeId });
+        if (!("id" in r)) throw new Error(r.error);
+        id = r.id;
+      }
       const urls = mode === "products" ? links.map((l) => l.trim()).filter(Boolean) : [];
       if (urls.length) {
         setBusy("A ler os links do concorrente");
-        await addSourcesAction({ id: r.id, urls: urls.join("\n") });
-      }
-      if (files.length) {
-        const errs = await uploadFiles(r.id, "creative", files, (d, t) => setBusy(`A carregar criativos ${d}/${t}`));
-        if (errs.length) {
-          setBusy(null);
-          setCreatedId(r.id);
-          setError(`A coleção foi criada, mas algumas imagens não carregaram: ${errs.join(" · ")}`);
-          return;
+        const src = await addSourcesAction({ id, urls: urls.join("\n") });
+        if (!("errors" in src)) {
+          setCreatedId(id);
+          throw new Error(src.error);
         }
       }
-      router.push(`/operacao/montagem/${r.id}`);
+      // As imagens carregam em segundo plano: a janela fecha já e o progresso fica no canto.
+      startUpload(id, tag, files);
+      onClose();
+      router.push(`/operacao/montagem/${id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao criar.");
       setBusy(null);
@@ -475,8 +493,9 @@ function NewBuildDialog({
               Etiqueta
               <input
                 value={tag}
-                onChange={(e) => setTag(e.target.value.toUpperCase())}
+                onChange={(e) => setTag(cleanTag(e.target.value))}
                 placeholder="AC036"
+                maxLength={30}
                 className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                 required
                 autoFocus
@@ -485,16 +504,28 @@ function NewBuildDialog({
             <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
               Nome da coleção na loja principal
               <input
-                value={title}
+                value={existing ? existing.title : title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Ex.: Loafers de camurça"
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground disabled:opacity-60"
+                disabled={!!existing}
                 required
               />
             </label>
           </div>
+          <p className="-mt-3 text-xs text-muted-foreground">Etiqueta: letras, números, - e _ (os espaços passam a _).</p>
 
-          <div className="space-y-1.5">
+          {existing && (
+            <div className="rounded-lg border border-accent/40 bg-accent/10 px-4 py-3 text-sm">
+              <b>A coleção {existing.tag} já existe</b> ({existing.title} · {existing.storeName}).{" "}
+              <span className="text-muted-foreground">
+                As imagens{mode === "products" ? " e os links" : ""} vão ser juntadas a essa coleção, aos {existing.creatives}{" "}
+                criativos que já lá estão.
+              </span>
+            </div>
+          )}
+
+          <div className={cn("space-y-1.5", existing && "hidden")}>
             <p className="text-xs font-medium text-muted-foreground">Loja principal</p>
             <div className="sm:w-72">
               <StorePicker stores={stores} value={storeId} onChange={setStoreId} ariaLabel="Loja principal" />
@@ -551,10 +582,10 @@ function NewBuildDialog({
           </button>
           <button
             type="submit"
-            disabled={!!busy || !tag.trim() || !title.trim() || !storeId}
+            disabled={!!busy || tag.length < 2 || (!existing && (!title.trim() || !storeId))}
             className="h-9 rounded-full bg-accent px-4 text-sm font-medium text-accent-foreground disabled:opacity-60"
           >
-            Criar coleção
+            {existing ? `Juntar à ${existing.tag}` : "Criar coleção"}
           </button>
         </div>
       </form>
