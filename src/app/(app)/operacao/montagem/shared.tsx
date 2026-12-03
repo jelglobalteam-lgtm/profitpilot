@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ImagePlus, Plus, X } from "lucide-react";
+import { Check, ChevronDown, ImagePlus, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const MAX_BYTES = 1024 * 1024;
@@ -222,6 +222,102 @@ export function PendingList({ files, onChange }: { files: PendingFile[]; onChang
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+const AVATAR_COLORS = ["#2563EB", "#1E3A8A", "#111827", "#6366F1", "#312E81", "#57534E", "#0EA5E9", "#7C3AED"];
+
+function StoreAvatar({ name, index }: { name: string; index: number }) {
+  return (
+    <span
+      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white"
+      style={{ background: AVATAR_COLORS[index % AVATAR_COLORS.length] }}
+    >
+      {name.trim().charAt(0).toUpperCase() || "?"}
+    </span>
+  );
+}
+
+/**
+ * Seletor de loja com inicial colorida (como na lista de lojas da Prime Flow).
+ * Com `allLabel` mostra também a opção «Todas as lojas» (valor "").
+ */
+export function StorePicker({
+  stores,
+  value,
+  onChange,
+  allLabel,
+  ariaLabel,
+}: {
+  stores: Array<{ id: string; name: string }>;
+  value: string;
+  onChange: (id: string) => void;
+  allLabel?: string;
+  ariaLabel: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const selectedIndex = stores.findIndex((s) => s.id === value);
+  const selected = selectedIndex >= 0 ? stores[selectedIndex] : null;
+  const options: Array<{ id: string; name: string; index: number }> = [
+    ...(allLabel ? [{ id: "", name: allLabel, index: -1 }] : []),
+    ...stores.map((s, i) => ({ ...s, index: i })),
+  ];
+  return (
+    <div
+      ref={ref}
+      className="relative"
+      onBlur={(e) => {
+        if (!ref.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-left text-sm"
+      >
+        {selected ? (
+          <StoreAvatar name={selected.name} index={selectedIndex} />
+        ) : (
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold">
+            Todas
+          </span>
+        )}
+        <span className="min-w-0 flex-1 truncate">{selected?.name ?? allLabel ?? "Escolher loja"}</span>
+        <ChevronDown className="h-4 w-4 text-muted-foreground" />
+      </button>
+      {open && (
+        <ul className="absolute right-0 z-30 mt-1 max-h-80 w-full min-w-56 overflow-y-auto rounded-xl border border-border bg-surface p-1 shadow-lg">
+          {options.map((o) => (
+            <li key={o.id || "all"}>
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(o.id);
+                  setOpen(false);
+                }}
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-muted",
+                  o.id === value && "bg-muted",
+                )}
+              >
+                {o.index < 0 ? (
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold">
+                    Todas
+                  </span>
+                ) : (
+                  <StoreAvatar name={o.name} index={o.index} />
+                )}
+                <span className="min-w-0 flex-1 truncate">{o.name}</span>
+                {o.id === value && <Check className="h-4 w-4 text-accent" />}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

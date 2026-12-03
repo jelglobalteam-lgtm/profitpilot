@@ -12,11 +12,12 @@ export type BuildListRow = {
   id: string;
   tag: string;
   title: string;
+  storeId: string;
   storeName: string;
   productCount: number;
   chosen: number;
   applied: boolean;
-  targets: Array<{ storeName: string; status: string }>;
+  targets: Array<{ storeId: string; storeName: string; status: string }>;
   updatedAt: string;
 };
 
@@ -43,11 +44,16 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
     id: String(b._id),
     tag: b.tag,
     title: b.title,
+    storeId: String(b.storeId),
     storeName: name.get(String(b.storeId)) ?? "",
     productCount: b.plan.length,
     chosen: chosenBy.get(String(b._id)) ?? 0,
     applied: Boolean(b.appliedAt),
-    targets: b.targets.map((t) => ({ storeName: name.get(String(t.storeId)) ?? "", status: t.status })),
+    targets: b.targets.map((t) => ({
+      storeId: String(t.storeId),
+      storeName: name.get(String(t.storeId)) ?? "",
+      status: t.status,
+    })),
     updatedAt: new Date(b.updatedAt as unknown as Date).toISOString(),
   }));
 }

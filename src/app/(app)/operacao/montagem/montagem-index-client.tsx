@@ -6,7 +6,7 @@ import { useState } from "react";
 import type { BuildListRow } from "@/lib/collection-build/views";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
 import { addSourcesAction, createBuildAction } from "./actions";
-import { DropZone, LinkRows, PendingList, uploadFiles, type PendingFile } from "./shared";
+import { DropZone, LinkRows, PendingList, StorePicker, uploadFiles, type PendingFile } from "./shared";
 
 const TARGET_SHORT: Record<string, string> = {
   pending: "por preparar",
@@ -37,6 +37,10 @@ export function MontagemIndexClient({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [createdId, setCreatedId] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const shown = filter
+    ? rows.filter((r) => r.storeId === filter || r.targets.some((t) => t.storeId === filter))
+    : rows;
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -88,18 +92,7 @@ export function MontagemIndexClient({
               className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
               required
             />
-            <select
-              value={storeId}
-              onChange={(e) => setStoreId(e.target.value)}
-              className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
-              aria-label="Loja principal"
-            >
-              {stores.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+            <StorePicker stores={stores} value={storeId} onChange={setStoreId} ariaLabel="Loja principal" />
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
@@ -147,8 +140,22 @@ export function MontagemIndexClient({
       )}
 
       {rows.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold">Coleções ({shown.length})</h2>
+          <div className="w-64">
+            <StorePicker
+              stores={stores}
+              value={filter}
+              onChange={setFilter}
+              allLabel="Todas as lojas"
+              ariaLabel="Filtrar por loja"
+            />
+          </div>
+        </div>
+      )}
+      {shown.length > 0 && (
         <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
-          {rows.map((r) => (
+          {shown.map((r) => (
             <li key={r.id}>
               <Link
                 href={`/operacao/montagem/${r.id}`}

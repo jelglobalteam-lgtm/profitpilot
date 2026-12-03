@@ -806,7 +806,7 @@ function Lightbox({
   }, [prev, next, onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black/85" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-50 flex flex-col bg-black/95" onClick={onClose} role="dialog" aria-modal="true">
       <div className="flex items-center gap-3 px-4 py-3 text-sm text-white" onClick={(e) => e.stopPropagation()}>
         <span className="tabular-nums">
           {index + 1} / {items.length}
