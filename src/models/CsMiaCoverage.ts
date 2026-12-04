@@ -6,6 +6,8 @@ const CsMiaCoverageSchema = new Schema(
     workspaceId: { type: Schema.Types.ObjectId, ref: "Workspace", required: true, unique: true },
     coveredFrom: { type: Date, default: null },
     coveredUntil: { type: Date, default: null },
+    /** Última mensagem da conversa que a rotina da RivaSylt já leu e interpretou (ponto 2h do ficheiro 22). */
+    interpretedUntil: { type: Date, default: null },
   },
   { timestamps: true, collection: "cs_mia_coverage" },
 );

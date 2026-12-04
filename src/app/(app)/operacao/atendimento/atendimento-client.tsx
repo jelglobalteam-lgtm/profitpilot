@@ -30,7 +30,7 @@ import { ShipmentsTab } from "./shipments-tab";
 import { InvoicesTab } from "./invoices-tab";
 import { ReviewTab } from "./review-tab";
 import type { ReviewItemView } from "@/lib/cs-review-data";
-import { MiaSendGuard, useConfirmMiaSend, type MiaCoverageView } from "./mia-send-guard";
+import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useConfirmMiaSend, useMiaCoverage, type MiaCoverageView } from "./mia-send-guard";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { CS_PHASES, CS_RULES, computeCsAlerts, type CsAlertLevel } from "@/lib/cs-rules";
@@ -895,17 +895,24 @@ function MiaTab({ messages, canEdit }: { messages: CsMiaMessageView[]; canEdit: 
   const { run, pending, error } = useRun();
   const [copied, setCopied] = useState(false);
   const confirmSend = useConfirmMiaSend();
+  const uninterpreted = miaUninterpreted(useMiaCoverage());
   const questions = messages.filter((m) => m.direction === "pergunta");
   const staleAt = Date.now() - 18 * 3_600_000;
   // Por enviar: perguntas novas e lembretes (sem resposta há mais de 18 h), numa só mensagem.
   const fresh = questions.filter((m) => m.status === "rascunho");
   // Encomendas já citadas num rascunho novo não voltam a aparecer como lembrete (evita pedir o mesmo duas vezes).
   const orderNums = (s: string) => [...s.matchAll(/#\s?(\d{3,6})\b/g)].map((x) => x[1]);
-  const freshNums = new Set(fresh.flatMap((m) => orderNums(m.textEn)));
+  // O mesmo para encomendas citadas num pedido enviado há menos de 18 h (por exemplo um lembrete novo sobre o mesmo comprovativo).
+  const recentNums = new Set([
+    ...fresh.flatMap((m) => orderNums(m.textEn)),
+    ...questions
+      .filter((m) => m.status === "enviada" && new Date(m.updatedAt).getTime() >= staleAt)
+      .flatMap((m) => orderNums(m.textEn)),
+  ]);
   const reminders = questions.filter((m) => {
     if (m.status !== "enviada" || new Date(m.updatedAt).getTime() >= staleAt) return false;
     const nums = orderNums(m.textEn);
-    return !(nums.length > 0 && nums.every((n) => freshNums.has(n)));
+    return !(nums.length > 0 && nums.every((n) => recentNums.has(n)));
   });
   const toSend = [...fresh, ...reminders];
   const waiting = questions.filter((m) => m.status === "enviada" && !toSend.includes(m));
@@ -916,6 +923,9 @@ function MiaTab({ messages, canEdit }: { messages: CsMiaMessageView[]; canEdit: 
     <div className="grid gap-4 lg:grid-cols-2">
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Mensagem para a Mia</h2>
+        {uninterpreted && (
+          <p className="rounded-lg border border-negative/40 bg-surface p-3 text-sm font-medium text-negative">{MIA_ROUTINE_HINT}</p>
+        )}
         {toSend.length === 0 ? (
           <p className="rounded-lg border border-border bg-surface p-3 text-sm text-muted-foreground">Nada por enviar à Mia.</p>
         ) : (

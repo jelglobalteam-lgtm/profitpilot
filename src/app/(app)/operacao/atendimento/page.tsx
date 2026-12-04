@@ -34,8 +34,8 @@ export default async function AtendimentoPage({
     loadReviewItems(user.workspaceId),
   ]);
   await connectToDatabase();
-  const cov = await CsMiaCoverage.findOne({ workspaceId: new mongoose.Types.ObjectId(user.workspaceId) }).lean<{ coveredUntil: Date | null; updatedAt?: Date } | null>();
-  const miaCoverage = { until: cov?.coveredUntil ? cov.coveredUntil.toISOString() : null, importedAt: cov?.updatedAt ? cov.updatedAt.toISOString() : null };
+  const cov = await CsMiaCoverage.findOne({ workspaceId: new mongoose.Types.ObjectId(user.workspaceId) }).lean<{ coveredUntil: Date | null; interpretedUntil?: Date | null; updatedAt?: Date } | null>();
+  const miaCoverage = { until: cov?.coveredUntil ? cov.coveredUntil.toISOString() : null, importedAt: cov?.updatedAt ? cov.updatedAt.toISOString() : null, interpretedUntil: cov?.interpretedUntil ? new Date(cov.interpretedUntil).toISOString() : null };
   const canEdit = roleRank(user.role) >= roleRank("editor");
   return <AtendimentoClient data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} attentionTabs={[...new Set(pending.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
 }
