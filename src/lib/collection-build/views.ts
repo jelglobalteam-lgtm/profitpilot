@@ -108,7 +108,6 @@ export type BuildView = {
     collectionTag: string;
     collectionTitle: string;
     importedAt: string | null;
-    costUsd: number;
     items: Array<{
       sourceKey: string;
       title: string;
@@ -190,7 +189,6 @@ export async function getBuildView(user: CurrentUser, id: string): Promise<Build
       collectionTag: b.importCollectionTag ?? "",
       collectionTitle: b.importCollectionTitle ?? "",
       importedAt: b.importedAt ? new Date(b.importedAt).toISOString() : null,
-      costUsd: Number((b.importUsage as { costUsd?: number } | null)?.costUsd ?? 0),
       items: ((b.importItems ?? []) as Array<Record<string, unknown>>).map((i) => ({
         sourceKey: String(i.sourceKey ?? ""),
         title: String(i.baseTitle ?? i.title ?? ""),

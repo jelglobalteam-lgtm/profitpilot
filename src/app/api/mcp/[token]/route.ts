@@ -24,6 +24,8 @@ import {
   type TargetTranslation,
 } from "@/lib/collection-build/service";
 import { CollectionBuild } from "@/models/CollectionBuild";
+import { pendingImportCopies, saveImportCopies } from "@/lib/collection-build/direct-import";
+import type { ProductCopy } from "@/lib/collection-build/import-copy";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -172,6 +174,34 @@ const TOOLS = [
     },
   },
   {
+    name: "collection_import_pending",
+    description:
+      "Montagem de coleções, importação direta (pedido do género «escreve os textos da AC035»): lista os produtos à espera de texto, " +
+      "com o texto de origem (título, descrição HTML, tipo, opções), as lojas (língua, moeda, frase de fecho, nomes fixos das opções, " +
+      "títulos e tipos de exemplo) e as regras. Escreva um texto por loja pedida em 'for_stores' e guarde com collection_import_save. " +
+      "Devolve até 6 produtos de cada vez ('remaining' diz quantos faltam). 'tag' opcional.",
+    inputSchema: { type: "object", properties: { tag: { type: "string" } } },
+  },
+  {
+    name: "collection_import_save",
+    description:
+      "Guarda os textos escritos para a importação direta. 'products': [{ source_key, stores: { <ID da loja de for_stores>: " +
+      "{ title, handle, productType, descriptionHtml, seoTitle, seoDescription, options:[{name, values[]}] } } }] " +
+      "(opções e valores na mesma ordem e quantidade da origem). 'collection_titles': { <ID da loja>: nome da coleção na língua da loja } " +
+      "para as lojas em collection_titles_needed. Requer confirm=true. Repetir collection_import_pending até não haver mais; " +
+      "no fim, o utilizador carrega em «Importar» na app.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        build_id: { type: "string" },
+        products: { type: "array", items: { type: "object" } },
+        collection_titles: { type: "object" },
+        confirm: { type: "boolean" },
+      },
+      required: ["build_id", "products"],
+    },
+  },
+  {
     name: "collection_build_apply",
     description:
       "Aplica uma montagem traduzida numa loja: cria os produtos em falta (ativos em todos os canais), a coleção inteligente e a ordem. " +
@@ -259,6 +289,24 @@ const BACKUPS: BackupStore = {
 
 async function callTool(name: string, args: Json) {
   const stores = await loadStores();
+  if (name === "collection_import_pending") {
+    const out = await pendingImportCopies(args.tag ? String(args.tag) : undefined);
+    return text(out.length ? JSON.stringify(out, null, 2) : "Nenhum produto à espera de texto.");
+  }
+  if (name === "collection_import_save") {
+    if (args.confirm !== true) {
+      return text("PRÉ-VISUALIZAÇÃO (nada gravado): collection_import_save. Repita com confirm=true.");
+    }
+    const r = await saveImportCopies(
+      String(args.build_id),
+      (Array.isArray(args.products) ? args.products : []) as Array<{
+        source_key: string;
+        stores: Record<string, ProductCopy>;
+      }>,
+      (args.collection_titles ?? undefined) as Record<string, string> | undefined,
+    );
+    return text(JSON.stringify(r, null, 2), r.errors.length > 0 && r.saved === 0);
+  }
   if (name === "collection_translations_pending") {
     const out = await pendingTranslations(args.tag ? String(args.tag) : undefined);
     return text(out.length ? JSON.stringify(out, null, 2) : "Nada à espera de tradução.");

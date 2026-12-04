@@ -26,19 +26,19 @@ import {
   type StoreLean,
 } from "@/lib/collection-build/service";
 import {
-  addUsage,
-  writeCollectionTitles,
-  writeProductCopies,
-  type ClaudeUsage,
+  COPY_RULES,
+  copyError,
+  normalizeCopy,
   type CopySource,
   type CopyStore,
   type ProductCopy,
-} from "@/lib/collection-build/claude-copy";
+} from "@/lib/collection-build/import-copy";
 
 /**
  * Importação direta, como o Claude faz à mão:
  * 1. lê os links do concorrente e vê o que já existe na loja base;
- * 2. por produto: o Claude escreve os textos de cada loja, a app cria o
+ * 2. por produto: o Claude do chat escreve os textos de cada loja (ferramentas
+ *    collection_import_pending/collection_import_save, sem API paga); a app cria o
  *    produto na loja base (imagens da origem, cada cor ligada à sua imagem,
  *    preços x4,95/x9,95, inventário não controlado, código JEL, todos os
  *    canais) e depois nas outras lojas com as imagens do CDN da base;
@@ -53,7 +53,7 @@ export type ImportItem = {
   sourceKey: string;
   title: string;
   imageUrl: string;
-  status: "pending" | "done" | "error";
+  status: "pending" | "awaiting_copy" | "done" | "error";
   error?: string;
   /** Pedido (corrida) em que falhou: não se tenta outra vez na mesma corrida. */
   runId?: string;
@@ -67,6 +67,9 @@ export type ImportItem = {
   basePrice?: number;
   /** Textos por loja (ID da loja). */
   copies?: Record<string, ProductCopy>;
+  /** Texto de partida para o Claude e lojas que ainda precisam de texto. */
+  copySource?: CopySource;
+  needStores?: string[];
   /** Produto criado ou encontrado em cada loja (ID da loja → ID do produto). */
   stores?: Record<string, string>;
 };
@@ -77,7 +80,8 @@ export type ImportProgress = {
   total: number;
   done: number;
   errors: Array<{ title: string; error: string }>;
-  costUsd: number;
+  /** Produtos à espera dos textos do Claude do chat. */
+  awaiting: number;
   message: string;
 };
 
@@ -225,6 +229,16 @@ async function fetchFull(domain: string, handle: string): Promise<PublicFull> {
   const json = (await res.json()) as { product?: PublicFull };
   if (!json.product) throw new Error("Produto não encontrado na loja de origem.");
   return json.product;
+}
+
+function sourceForCopy(f: PublicFull): CopySource {
+  return {
+    kind: "source",
+    title: f.title,
+    descriptionHtml: (f.body_html ?? "").slice(0, 8000),
+    productType: f.product_type ?? "",
+    options: (f.options ?? []).map((o) => ({ name: o.name, values: o.values.map(String) })),
+  };
 }
 
 const currencyCache = new Map<string, string>();
@@ -554,27 +568,37 @@ export async function importStep(
   const lotTag = build.tag;
   const collTag = build.importCollectionTag || build.tag;
   const extraTags = collTag !== lotTag ? [lotTag, collTag] : [lotTag];
-  let usage = (build.importUsage ?? null) as ClaudeUsage | null;
 
   const save = async () => {
     build!.set("importItems", items);
-    build!.importUsage = usage;
     build!.markModified("importItems");
-    build!.markModified("importUsage");
     await build!.save();
   };
 
-  // 3. Produto a produto.
+  // Dados das lojas para o Claude do chat (língua, estilo, nomes das opções).
+  const base = await ctxOf(baseStore);
+  const others = await Promise.all(otherStores.map(ctxOf));
+  build.importStoreInfo = Object.fromEntries([base, ...others].map((c) => [c.id, copyStore(c)]));
+  build.markModified("importStoreInfo");
+
+  // 3. Produto a produto. Sem texto de uma loja, o produto fica à espera do Claude do chat.
+  const awaitCopy = async (item: ImportItem, source: CopySource, stores: StoreCtx[]) => {
+    item.copySource = source;
+    item.needStores = stores.map((s) => s.id);
+    item.status = "awaiting_copy";
+    item.error = "";
+    await save();
+  };
+
   for (const item of items) {
     if (item.status === "done") continue;
     if (item.status === "error" && item.runId === runId) continue;
-    if (left() < PER_PRODUCT_MS) break;
+    if (left() < 25_000) break;
     const src = sources.find((s) => s.key === item.sourceKey)!;
     try {
-      const base = await ctxOf(baseStore);
-      const others = await Promise.all(otherStores.map(ctxOf));
       item.stores ??= {};
       item.copies ??= {};
+      if (item.status === "awaiting_copy") item.status = "pending";
 
       const matched = build.matches.find((m) => m.sourceKey === item.sourceKey && m.method !== "import");
       if (!item.baseProductId && matched) {
@@ -583,23 +607,16 @@ export async function importStep(
       }
 
       if (!item.baseProductId) {
-        // Novo: textos de todas as lojas numa só chamada ao Claude.
-        const full = await fetchFull(src.domain, src.handle);
+        // Novo: precisa do texto de todas as lojas.
         const need = [base, ...others].filter((c) => !item.copies![c.id]);
         if (need.length) {
-          const r = await writeProductCopies(
-            {
-              title: full.title,
-              descriptionHtml: full.body_html ?? "",
-              productType: full.product_type ?? "",
-              options: (full.options ?? []).map((o) => ({ name: o.name, values: o.values.map(String) })),
-            },
-            need.map(copyStore),
-          );
-          Object.assign(item.copies, r.copies);
-          usage = addUsage(usage, r.usage);
-          await save();
+          const source =
+            item.copySource?.kind === "source" ? item.copySource : sourceForCopy(await fetchFull(src.domain, src.handle));
+          await awaitCopy(item, source, need);
+          continue;
         }
+        if (left() < PER_PRODUCT_MS) break;
+        const full = await fetchFull(src.domain, src.handle);
         if (!item.jel) {
           item.jel = (await allocateJelCodes(1, { buildId: build._id, storeId: baseStore._id })).codes[0];
           await save();
@@ -627,9 +644,9 @@ export async function importStep(
         await save();
       }
 
-      // Outras lojas.
+      // Outras lojas: as que já têm o produto (pelo JEL) só recebem a etiqueta.
       const missingOthers = others.filter((o) => !item.stores![o.id]);
-      const baseP = await readBase(base.gql, item.baseProductId!, missingOthers.length > 0);
+      let baseP = await readBase(base.gql, item.baseProductId!, false);
       item.baseTitle = baseP.title;
       item.baseHandle = baseP.handle;
       item.baseImage = baseP.media.nodes[0]?.image?.url ?? item.imageUrl;
@@ -644,28 +661,33 @@ export async function importStep(
       const toCreate = missingOthers.filter((o) => !item.stores![o.id]);
       const needCopy = toCreate.filter((o) => !item.copies![o.id]);
       if (needCopy.length) {
-        // Produto que já existia na base: textos a partir dele.
-        const source: CopySource = {
-          title: baseP.title,
-          descriptionHtml: baseP.descriptionHtml,
-          productType: baseP.productType,
-          options: baseP.options,
-        };
-        const r = await writeProductCopies(source, needCopy.map(copyStore));
-        Object.assign(item.copies, r.copies);
-        usage = addUsage(usage, r.usage);
-        await save();
+        // Produto que já existia na base: o texto parte dele.
+        await awaitCopy(
+          item,
+          {
+            kind: "base",
+            title: baseP.title,
+            descriptionHtml: baseP.descriptionHtml.slice(0, 8000),
+            productType: baseP.productType,
+            options: baseP.options,
+          },
+          needCopy,
+        );
+        continue;
       }
-      const tags = [
-        ...new Set([...baseP.tags.filter((t) => !/^source-/i.test(t)), ...extraTags, item.jel!]),
-      ];
-      for (const o of toCreate) {
-        const rate = await rateBetween(base.currency, o.currency);
-        item.stores[o.id] = await createInStore(o, baseP, item.copies[o.id], rate, tags);
-        await save();
+      if (toCreate.length) {
+        if (left() < 30_000 + 15_000 * toCreate.length) break;
+        baseP = await readBase(base.gql, item.baseProductId!, true);
+        const tags = [...new Set([...baseP.tags.filter((t) => !/^source-/i.test(t)), ...extraTags, item.jel!])];
+        for (const o of toCreate) {
+          const rate = await rateBetween(base.currency, o.currency);
+          item.stores[o.id] = await createInStore(o, baseP, item.copies[o.id], rate, tags);
+          await save();
+        }
       }
       item.status = "done";
       item.error = "";
+      item.needStores = [];
     } catch (e) {
       item.status = "error";
       item.error = e instanceof Error ? e.message : "Erro ao importar.";
@@ -673,31 +695,29 @@ export async function importStep(
     }
     await save();
   }
+  await save();
 
   const pending = items.filter((i) => i.status !== "done");
   if (pending.length) {
-    const retry = pending.some((i) => !(i.status === "error" && i.runId === runId));
-    return progress(build, "products", retry, retry ? "A importar…" : "Alguns produtos falharam.");
+    const retry = pending.some((i) => i.status === "pending" || (i.status === "error" && i.runId !== runId));
+    if (retry) return progress(build, "products", true, "A importar…");
+    const waiting = pending.filter((i) => i.status === "awaiting_copy").length;
+    if (waiting) {
+      return progress(
+        build,
+        "products",
+        false,
+        `Faltam os textos de ${waiting} ${waiting === 1 ? "produto" : "produtos"}. No chat do Claude, peça: «escreve os textos da ${build.tag}». Depois carregue outra vez em Importar.`,
+      );
+    }
+    return progress(build, "products", false, "Alguns produtos falharam.");
   }
   if (left() < 90_000) return progress(build, "products", true, "A preparar as coleções…");
 
   // 4. Coleção e ordem em cada loja.
-  const base = await ctxOf(baseStore);
-  const others = await Promise.all(otherStores.map(ctxOf));
   const all = [base, ...others];
-  let titles = (build.importCollectionTitles ?? {}) as Record<string, string>;
-  const noTitle = all.filter((c) => !titles[c.id]);
-  if (noTitle.length) {
-    const r = await writeCollectionTitles(
-      build.importCollectionTitle || build.title,
-      noTitle.map((c) => ({ key: c.id, name: c.name, locale: c.locale })),
-    );
-    titles = { ...titles, ...r.titles };
-    usage = addUsage(usage, r.usage);
-    build.importCollectionTitles = titles;
-    build.markModified("importCollectionTitles");
-    await save();
-  }
+  // Nome da coleção por loja (do Claude, se o escreveu; senão o nome da pasta).
+  const titles = (build.importCollectionTitles ?? {}) as Record<string, string>;
 
   const byBase = new Map(items.map((i) => [i.baseProductId!, i]));
   const { order } = buildFinalOrder(
@@ -723,7 +743,11 @@ export async function importStep(
           ? build.importCollectionId
           : build.collectionId
         : (target?.collectionId ?? "");
-    const collectionId = await ensureSmartCollection(c.gql, { existingId, tag: collTag, title: titles[c.id] ?? build.title });
+    const collectionId = await ensureSmartCollection(c.gql, {
+      existingId,
+      tag: collTag,
+      title: titles[c.id] || build.importCollectionTitle || build.title,
+    });
     const notYet = await reorderCollection(c.gql, collectionId, ids);
     const note = notYet ? `${notYet} produtos ainda não tinham entrado na coleção; importe outra vez daqui a 1 minuto para os ordenar.` : "";
     if (note) notes.push(`${c.name}: ${note}`);
@@ -788,7 +812,6 @@ function progress(
 ): ImportProgress {
   const build = doc as {
     importItems?: ImportItem[] | null;
-    importUsage?: ClaudeUsage | null;
     sources: Array<{ products?: Array<{ key: string }> | null }>;
   };
   const items = build.importItems ?? [];
@@ -799,7 +822,122 @@ function progress(
     total,
     done: items.filter((i) => i.status === "done").length,
     errors: items.filter((i) => i.status === "error").map((i) => ({ title: i.title, error: i.error ?? "" })),
-    costUsd: build.importUsage?.costUsd ?? 0,
+    awaiting: items.filter((i) => i.status === "awaiting_copy").length,
     message,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Textos pelo Claude do chat (MCP)                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Produtos à espera de texto: o texto de origem, as lojas (língua, frase de
+ * fecho, estilo) e as regras. Poucos de cada vez para a resposta não ser enorme.
+ */
+export async function pendingImportCopies(tag?: string, limit = 6) {
+  await connectToDatabase();
+  const q: Record<string, unknown> = { deletedAt: null, "importItems.status": "awaiting_copy" };
+  if (tag) q.tag = new RegExp(`^${tag.replace(/[^A-Za-z0-9_-]/g, "")}$`, "i");
+  const builds = await CollectionBuild.find(q).sort({ updatedAt: -1 }).limit(5).lean();
+  return builds.map((b) => {
+    const info = (b.importStoreInfo ?? {}) as Record<string, CopyStore>;
+    const items = ((b.importItems ?? []) as ImportItem[]).filter((i) => i.status === "awaiting_copy");
+    const titles = (b.importCollectionTitles ?? {}) as Record<string, string>;
+    const noTitle = Object.values(info).filter((s) => !titles[s.key]);
+    return {
+      build_id: String(b._id),
+      tag: b.tag,
+      collection: b.importCollectionTitle || b.title,
+      rules: COPY_RULES,
+      stores: Object.values(info).map((s) => ({
+        store: s.key,
+        name: s.name,
+        locale: s.locale,
+        currency: s.currency,
+        closingPhrase: s.closing,
+        optionNames: s.optionNames ?? null,
+        ukSizes: Boolean(s.ukSizes),
+        exampleTitles: s.titles,
+        existingProductTypes: s.types,
+      })),
+      collection_titles_needed: noTitle.map((s) => s.key),
+      remaining: items.length,
+      products: items.slice(0, limit).map((i) => ({
+        source_key: i.sourceKey,
+        for_stores: i.needStores ?? [],
+        source: i.copySource,
+      })),
+    };
+  });
+}
+
+/**
+ * Guarda os textos escritos pelo Claude. `products`: [{ source_key, stores: { <ID da loja>: texto } }].
+ * Um produto com o texto de todas as lojas pedidas volta a «por importar».
+ */
+export async function saveImportCopies(
+  buildId: string,
+  products: Array<{ source_key: string; stores: Record<string, ProductCopy> }>,
+  collectionTitles?: Record<string, string>,
+) {
+  await connectToDatabase();
+  const build = await CollectionBuild.findOne({ _id: buildId, deletedAt: null });
+  if (!build) throw new Error("Montagem não encontrada.");
+  const info = (build.importStoreInfo ?? {}) as Record<string, CopyStore>;
+  const storeKey = (k: string) => {
+    if (info[k]) return k;
+    const hit = Object.values(info).find((s) => s.name.toLowerCase() === k.toLowerCase());
+    return hit?.key ?? null;
+  };
+  const items = (build.importItems ?? []) as ImportItem[];
+  const errors: string[] = [];
+  let saved = 0;
+  for (const p of products ?? []) {
+    const item = items.find((i) => i.sourceKey === p.source_key);
+    if (!item?.copySource) {
+      errors.push(`${p.source_key}: não está à espera de texto`);
+      continue;
+    }
+    item.copies ??= {};
+    for (const [k, copy] of Object.entries(p.stores ?? {})) {
+      const key = storeKey(k);
+      if (!key) {
+        errors.push(`${item.title}: loja «${k}» desconhecida`);
+        continue;
+      }
+      const err = copyError(copy, item.copySource);
+      if (err) {
+        errors.push(`${item.title} (${info[key].name}): ${err}`);
+        continue;
+      }
+      item.copies[key] = normalizeCopy(copy);
+      saved += 1;
+    }
+    if ((item.needStores ?? []).every((k) => item.copies![k]) && item.status === "awaiting_copy") {
+      item.status = "pending";
+      item.needStores = [];
+    }
+  }
+  if (collectionTitles && typeof collectionTitles === "object") {
+    const titles = { ...((build.importCollectionTitles ?? {}) as Record<string, string>) };
+    for (const [k, t] of Object.entries(collectionTitles)) {
+      const key = storeKey(k);
+      if (key && typeof t === "string" && t.trim()) titles[key] = t.trim();
+    }
+    build.importCollectionTitles = titles;
+    build.markModified("importCollectionTitles");
+  }
+  build.set("importItems", items);
+  build.markModified("importItems");
+  await build.save();
+  const remaining = items.filter((i) => i.status === "awaiting_copy").length;
+  return {
+    saved,
+    remaining,
+    errors,
+    next: remaining
+      ? "Ainda há produtos à espera: chame outra vez collection_import_pending."
+      : `Textos completos. Diga ao utilizador para carregar em «Importar» na pasta ${build.tag}.`,
   };
 }

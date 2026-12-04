@@ -513,6 +513,7 @@ function ProductsTab({
   const itemBy = new Map(info.items.map((i) => [i.sourceKey, i]));
   const doneCount = products.filter((p) => itemBy.get(p.key)?.status === "done").length;
   const todo = products.length - doneCount;
+  const waitingCount = products.filter((p) => itemBy.get(p.key)?.status === "awaiting_copy").length;
   const stores = [{ id: view.storeId, name: view.storeName }, ...view.otherStores.filter((s) => picked.includes(s.id))];
   const unread = view.sources.some((s) => !s.fetchedAt);
 
@@ -523,12 +524,11 @@ function ProductsTab({
   }
 
   async function runImport() {
-    const estimate = Math.max(0.05, (todo || products.length) * 0.03 * stores.length);
     if (
       !window.confirm(
         `Importar ${todo || products.length} produtos para ${stores.map((s) => s.name).join(", ")}?\n\n` +
-          `O Claude escreve o texto de cada loja (custo estimado ≈ $${estimate.toFixed(2)}). ` +
-          `Os produtos que já existem só recebem as etiquetas. Demora cerca de 1 minuto por produto; não feche esta página.`,
+          `Os produtos que já existem só recebem as etiquetas. Se faltarem textos, a app diz o que pedir ao Claude no chat. ` +
+          `Não feche esta página durante a importação.`,
       )
     )
       return;
@@ -561,7 +561,9 @@ function ProductsTab({
         setBusy(`${r.message} ${r.done}/${r.total} produtos`);
         router.refresh();
         if (!r.more) {
-          if (r.errors.length) {
+          if (r.awaiting > 0 && !r.errors.length) {
+            setNotice(r.message);
+          } else if (r.errors.length) {
             setError(
               `${r.errors.length} ${r.errors.length === 1 ? "produto falhou" : "produtos falharam"}: ` +
                 r.errors.map((e) => `${e.title}: ${e.error}`).join(" · ") +
@@ -741,7 +743,6 @@ function ProductsTab({
                 : unread
                   ? "Os links ainda não foram lidos."
                   : "Adicione links para ver os produtos."}
-              {info.costUsd > 0 && ` · custo do Claude até agora: $${info.costUsd.toFixed(2)}`}
             </p>
           </div>
           <button
@@ -757,13 +758,22 @@ function ProductsTab({
                 : `Importar ${todo || ""} produtos para ${stores.length} ${stores.length === 1 ? "loja" : "lojas"}`}
           </button>
         </div>
+        {!importing && waitingCount > 0 && (
+          <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
+            <b>
+              Faltam os textos de {waitingCount} {waitingCount === 1 ? "produto" : "produtos"}.
+            </b>{" "}
+            No chat do Claude, peça: <b>«escreve os textos da {view.tag}»</b>. Quando ele acabar, carregue outra vez em Importar.
+          </p>
+        )}
         {importing && (
           <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
             A importar. Não feche esta página: se fechar, carregue outra vez em Importar e continua onde ficou.
           </p>
         )}
         <p className="text-xs text-muted-foreground">
-          Para cada produto: o Claude escreve título, descrição, SEO e opções na língua de cada loja; a app cria o produto com preços
+          Para cada produto: o Claude do chat escreve título, descrição, SEO e opções na língua de cada loja (sem custos); a app cria o
+          produto com preços
           em x4,95/x9,95, cada cor ligada à sua imagem, código JEL, etiquetas 10DESCONTO e {info.collectionTag || view.tag}, ativo em
           todos os canais. No fim põe tudo na coleção pela ordem dos links.
         </p>
@@ -779,7 +789,9 @@ function ProductsTab({
                     : "Importado"
                   : it.status === "error"
                     ? "Erro"
-                    : "Em curso";
+                    : it.status === "awaiting_copy"
+                      ? "À espera do texto"
+                      : "Em curso";
               return (
                 <li key={p.key} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
                   <span className="w-6 text-right text-muted-foreground tabular-nums">{i + 1}</span>
@@ -816,7 +828,13 @@ function ProductsTab({
                   <span
                     className={cn(
                       "w-24 text-right text-xs font-medium",
-                      status === "Erro" ? "text-negative" : status === "Por importar" ? "text-muted-foreground" : "text-positive",
+                      status === "Erro"
+                        ? "text-negative"
+                        : status === "Por importar"
+                          ? "text-muted-foreground"
+                          : status === "À espera do texto"
+                            ? "text-warning"
+                            : "text-positive",
                     )}
                   >
                     {status}
@@ -869,7 +887,7 @@ type ImportProgressView = {
   done: number;
   total: number;
   message: string;
-  costUsd: number;
+  awaiting: number;
   errors: Array<{ title: string; error: string }>;
 };
 

@@ -116,7 +116,8 @@ const CollectionBuildSchema = new Schema(
     importCheckedKeys: { type: String, default: "" },
     /** Um por produto de origem: estado, código JEL, textos por loja e IDs criados. */
     importItems: { type: [Schema.Types.Mixed], default: [] },
-    importUsage: { type: Schema.Types.Mixed, default: null },
+    /** Língua, moeda e estilo de cada loja (para o Claude do chat escrever os textos). */
+    importStoreInfo: { type: Schema.Types.Mixed, default: null },
     importedAt: { type: Date, default: null },
     /** Marcada à mão como publicada (anúncios no ar). */
     publishedAt: { type: Date, default: null },
