@@ -28,6 +28,8 @@ import { PricesTab } from "./prices-tab";
 import type { CogsChangeView } from "@/lib/cs-cogs-data";
 import { ShipmentsTab } from "./shipments-tab";
 import { InvoicesTab } from "./invoices-tab";
+import { ReviewTab } from "./review-tab";
+import type { ReviewItemView } from "@/lib/cs-review-data";
 import { MiaSendGuard, useConfirmMiaSend, type MiaCoverageView } from "./mia-send-guard";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
@@ -83,13 +85,13 @@ function useRun() {
   return { run, pending, error };
 }
 
-export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoices, attentionTabs, canEdit, initialTab, miaCoverage }: { data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
+export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoices, reviewItems, attentionTabs, canEdit, initialTab, miaCoverage }: { data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
   const [tab, setTab] = useState(
-    ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
+    ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "avaliar", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
   );
   // Ao carregar na faixa de pendentes já dentro do Atendimento, o endereço muda (?tab=) mas o componente mantém-se: seguir o separador pedido.
   useEffect(() => {
-    if (initialTab && ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "geral"].includes(initialTab)) setTab(initialTab);
+    if (initialTab && ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "avaliar", "geral"].includes(initialTab)) setTab(initialTab);
   }, [initialTab]);
   const open = data.cases.filter((c) => c.status !== "resolvido" && c.status !== "respondido");
   const alerts = useMemo(() => computeCsAlerts(data.cases, data.mia), [data.cases, data.mia]);
@@ -128,6 +130,7 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
           { id: "envios", label: "Envios", badge: withBang("envios", pill(shipments.filter((s) => shipmentAlert({ status: s.status, lastEventAt: s.lastEventAt ? new Date(s.lastEventAt) : null, orderedAt: s.orderedAt ? new Date(s.orderedAt) : null })).length)) },
           { id: "faturas", label: "Faturas", badge: withBang("faturas", pill(invoices.issues.filter((i) => i.level === "alto").length)) },
           { id: "prazos", label: "Prazos e alertas", badge: withBang("prazos", pill(alerts.length), alerts.some((a) => a.level === "critico")) },
+          { id: "avaliar", label: "Por avaliar", badge: pill(reviewItems.filter((i) => i.status === "por_avaliar").length) },
           { id: "geral", label: "Visão geral" },
         ]}
       />
@@ -139,6 +142,7 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
       {tab === "faturas" && <InvoicesTab data={invoices} canEdit={canEdit} />}
       {tab === "prazos" && <DeadlinesTab alerts={alerts} />}
+      {tab === "avaliar" && <ReviewTab items={reviewItems} canEdit={canEdit} />}
       {tab === "geral" && <OverviewTab cases={data.cases} />}
     </div>
     </MiaSendGuard>
@@ -895,10 +899,18 @@ function MiaTab({ messages, canEdit }: { messages: CsMiaMessageView[]; canEdit: 
   const staleAt = Date.now() - 18 * 3_600_000;
   // Por enviar: perguntas novas e lembretes (sem resposta há mais de 18 h), numa só mensagem.
   const fresh = questions.filter((m) => m.status === "rascunho");
-  const reminders = questions.filter((m) => m.status === "enviada" && new Date(m.updatedAt).getTime() < staleAt);
+  // Encomendas já citadas num rascunho novo não voltam a aparecer como lembrete (evita pedir o mesmo duas vezes).
+  const orderNums = (s: string) => [...s.matchAll(/#\s?(\d{3,6})\b/g)].map((x) => x[1]);
+  const freshNums = new Set(fresh.flatMap((m) => orderNums(m.textEn)));
+  const reminders = questions.filter((m) => {
+    if (m.status !== "enviada" || new Date(m.updatedAt).getTime() >= staleAt) return false;
+    const nums = orderNums(m.textEn);
+    return !(nums.length > 0 && nums.every((n) => freshNums.has(n)));
+  });
   const toSend = [...fresh, ...reminders];
   const waiting = questions.filter((m) => m.status === "enviada" && !toSend.includes(m));
-  const text = miaBatchMessage(fresh.map((m) => m.textEn), reminders.map((m) => m.textEn));
+  // Depois de uma resposta intermédia da Mia, o lembrete usa o texto de seguimento escrito pela rotina, não a pergunta original.
+  const text = miaBatchMessage(fresh.map((m) => m.textEn), reminders.map((m) => m.followUp.trim() || m.textEn));
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">

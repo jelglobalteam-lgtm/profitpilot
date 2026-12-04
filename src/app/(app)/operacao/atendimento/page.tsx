@@ -8,6 +8,7 @@ import { loadCogsChanges } from "@/lib/cs-cogs-data";
 import { loadShipments } from "@/lib/cs-shipment-data";
 import { loadInvoices } from "@/lib/cs-invoice-data";
 import { loadCsPending } from "@/lib/cs-pending";
+import { loadReviewItems } from "@/lib/cs-review-data";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
@@ -23,17 +24,18 @@ export default async function AtendimentoPage({
   const { store, tab } = await searchParams;
   const user = await getCurrentUser();
   if (!user?.workspaceId) redirect("/login");
-  const [data, quotes, cogsChanges, shipments, invoices, pending] = await Promise.all([
+  const [data, quotes, cogsChanges, shipments, invoices, pending, reviewItems] = await Promise.all([
     loadCsData(user.workspaceId),
     loadQuotes(user, store),
     loadCogsChanges(user, store),
     loadShipments(user.workspaceId),
     loadInvoices(user.workspaceId),
     loadCsPending(user),
+    loadReviewItems(user.workspaceId),
   ]);
   await connectToDatabase();
   const cov = await CsMiaCoverage.findOne({ workspaceId: new mongoose.Types.ObjectId(user.workspaceId) }).lean<{ coveredUntil: Date | null; updatedAt?: Date } | null>();
   const miaCoverage = { until: cov?.coveredUntil ? cov.coveredUntil.toISOString() : null, importedAt: cov?.updatedAt ? cov.updatedAt.toISOString() : null };
   const canEdit = roleRank(user.role) >= roleRank("editor");
-  return <AtendimentoClient data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} attentionTabs={[...new Set(pending.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
+  return <AtendimentoClient data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} attentionTabs={[...new Set(pending.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
 }
