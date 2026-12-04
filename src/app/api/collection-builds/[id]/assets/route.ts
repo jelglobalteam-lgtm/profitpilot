@@ -39,6 +39,16 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     if (file.size > MAX_IMAGE_BYTES) {
       return NextResponse.json({ error: "A imagem tem mais de 1 MB." }, { status: 400 });
     }
+    const same = await CollectionBuildAsset.findOne({
+      buildId: build._id,
+      kind,
+      originalName: file.name,
+      size: file.size,
+      deletedAt: null,
+    })
+      .select("_id")
+      .lean();
+    if (same) return NextResponse.json({ ok: true, id: String(same._id), duplicate: true });
     const bytes = Buffer.from(await file.arrayBuffer());
     const count = await CollectionBuildAsset.countDocuments({ buildId: build._id, kind });
     const filename = safeImageName(

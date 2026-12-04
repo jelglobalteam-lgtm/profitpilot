@@ -338,6 +338,52 @@ export async function toggleBestSellerAction(assetId: string): Promise<Result> {
   }
 }
 
+/**
+ * Retira as imagens repetidas (mesmo nome e tamanho) de uma pasta. Fica uma de
+ * cada, com o que estava marcado em qualquer das cópias: escolhida, best
+ * seller e comentário. As cópias saem como no «Retirar».
+ */
+export async function removeDuplicatesAction(buildId: string): Promise<Result<{ removed: number }>> {
+  try {
+    const user = await editor();
+    const build = await CollectionBuild.findOne({ _id: buildId, workspaceId: user.workspaceId, deletedAt: null })
+      .select("_id")
+      .lean();
+    if (!build) return { error: "Montagem não encontrada." };
+    const assets = await CollectionBuildAsset.find({ buildId: build._id, deletedAt: null }).sort({
+      position: 1,
+      createdAt: 1,
+    });
+    const groups = new Map<string, typeof assets>();
+    for (const a of assets) {
+      const key = `${a.kind}|${a.originalName}|${a.size}`;
+      groups.set(key, [...(groups.get(key) ?? []), a]);
+    }
+    let removed = 0;
+    const now = new Date();
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+      // Fica a primeira que já tem a imagem pronta na loja.
+      const keep = group.find((a) => a.url) ?? group[0];
+      const states = group.map((a) => a.state);
+      keep.state = states.includes("chosen") ? "chosen" : states.every((s) => s === "discarded") ? "discarded" : "candidate";
+      keep.bestSeller = group.some((a) => a.bestSeller);
+      keep.note = keep.note || group.find((a) => a.note)?.note || "";
+      await keep.save();
+      for (const a of group) {
+        if (a === keep) continue;
+        a.deletedAt = now;
+        await a.save();
+        removed += 1;
+      }
+    }
+    refresh(buildId);
+    return { ok: true, removed };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
 export async function setAssetNoteAction(input: { assetId: string; note: string }): Promise<Result> {
   try {
     const user = await editor();

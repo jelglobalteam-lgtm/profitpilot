@@ -34,6 +34,7 @@ import {
   deleteBuildAction,
   matchAction,
   moveSourceAction,
+  removeDuplicatesAction,
   prepareTargetsAction,
   refreshSourcesAction,
   removeSourceAction,
@@ -752,6 +753,8 @@ function CreativesTab({
   const discarded = items.length - live.length;
   const bestCount = live.filter((a) => a.bestSeller).length;
   const noteCount = items.filter((a) => a.note.trim()).length;
+  /** Cópias a mais da mesma imagem (mesmo nome e tamanho). */
+  const dupCount = items.length - new Set(items.map((a) => `${a.originalName}|${a.size}`)).size;
   const filter: Show = locked ? "chosen" : show;
   const visible =
     filter === "chosen"
@@ -923,6 +926,34 @@ function CreativesTab({
               <Download className="h-4 w-4" /> Descarregar {chosenCount} escolhidos
             </button>
           </div>
+          {dupCount > 0 && !readOnly && (
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/40 bg-warning/10 px-4 py-2.5 text-sm">
+              <p className="min-w-0 flex-1">
+                <b>
+                  {dupCount} {dupCount === 1 ? "imagem repetida" : "imagens repetidas"}
+                </b>{" "}
+                <span className="text-muted-foreground">
+                  (mesmo ficheiro carregado mais de uma vez). Fica uma de cada, com o que já marcou.
+                </span>
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  run(
+                    "A remover duplicados",
+                    () => removeDuplicatesAction(view.id),
+                    (r) => {
+                      const n = Number(r.removed ?? 0);
+                      setNotice(`${n} ${n === 1 ? "duplicado removido" : "duplicados removidos"}.`);
+                    },
+                  )
+                }
+                className="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-muted"
+              >
+                Remover duplicados
+              </button>
+            </div>
+          )}
           <p className="text-xs text-muted-foreground">
             Clique numa imagem para a ver em grande. No visualizador: Espaço escolhe, S marca best seller, D descarta, C comenta, ← → muda de imagem.
             Use o balão para deixar um comentário quando a imagem precisa de ser trabalhada (por exemplo, «pôr em 1:1»).

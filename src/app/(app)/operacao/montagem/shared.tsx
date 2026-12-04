@@ -176,11 +176,14 @@ export function DropZone({
     <div
       onDragOver={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         setOver(true);
       }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => {
+        // Sem isto, o separador por baixo também recebia o largar e as imagens iam duas vezes.
         e.preventDefault();
+        e.stopPropagation();
         setOver(false);
         if (!disabled) pick(e.dataTransfer.files);
       }}
