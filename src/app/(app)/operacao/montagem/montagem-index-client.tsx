@@ -73,10 +73,30 @@ export function MontagemIndexClient({
       const saved = localStorage.getItem("montagem:view");
       // eslint-disable-next-line react-hooks/set-state-in-effect -- preferência guardada só existe no navegador
       if (saved === "grid" || saved === "list") setView(saved);
+      // A loja e o estado escolhidos ficam ao voltar de uma pasta.
+      const savedStore = localStorage.getItem("montagem:store") ?? "";
+      if (!savedStore || stores.some((s) => s.id === savedStore)) setStore(savedStore);
+      const savedFilter = localStorage.getItem("montagem:filter");
+      if (savedFilter && FILTERS.some(([k]) => k === savedFilter)) setFilter(savedFilter as Filter);
     } catch {
       /* sem armazenamento: fica a grelha */
     }
-  }, []);
+  }, [stores]);
+  const remember = (key: string, value: string) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* ignorar */
+    }
+  };
+  const changeStore = (v: string) => {
+    setStore(v);
+    remember("montagem:store", v);
+  };
+  const changeFilter = (v: Filter) => {
+    setFilter(v);
+    remember("montagem:filter", v);
+  };
   const changeView = (v: "grid" | "list") => {
     setView(v);
     try {
@@ -128,7 +148,7 @@ export function MontagemIndexClient({
             <button
               key={key}
               type="button"
-              onClick={() => setFilter(key)}
+              onClick={() => changeFilter(key)}
               className={cn(
                 "inline-flex h-9 items-center gap-2 rounded-full border px-4 text-sm font-medium",
                 filter === key
@@ -164,7 +184,7 @@ export function MontagemIndexClient({
             {view === "grid" ? <List className="h-4 w-4" /> : <LayoutGrid className="h-4 w-4" />}
           </button>
           <div className="w-52">
-            <StorePicker stores={stores} value={store} onChange={setStore} allLabel="Todas as lojas" ariaLabel="Filtrar por loja" />
+            <StorePicker stores={stores} value={store} onChange={changeStore} allLabel="Todas as lojas" ariaLabel="Filtrar por loja" />
           </div>
           {canCreate && (
             <button
