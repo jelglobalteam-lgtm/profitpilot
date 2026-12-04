@@ -2,7 +2,18 @@
 
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
 
-export type MiaCoverageView = { until: string | null; importedAt: string | null };
+/** until: última mensagem importada; interpretedUntil: última mensagem da Mia que a rotina da RivaSylt já leu e interpretou. */
+export type MiaCoverageView = { until: string | null; importedAt: string | null; interpretedUntil: string | null };
+
+/** Há conversa importada que nenhuma rotina leu ainda: a mensagem para a Mia pode lembrar coisas já respondidas. */
+export function miaUninterpreted(c: MiaCoverageView): boolean {
+  if (!c.until) return false;
+  if (!c.interpretedUntil) return true;
+  return new Date(c.until).getTime() > new Date(c.interpretedUntil).getTime();
+}
+
+export const MIA_ROUTINE_HINT =
+  "Há mensagens da Mia importadas que a rotina ainda não leu. Corra a rotina de email da RivaSylt (ou peça ao Claude para a lançar) e só depois copie: até lá, a mensagem pode repetir pedidos que a Mia já respondeu e não traz as respostas aos clientes.";
 
 const fmt = (d: Date) =>
   d.toLocaleString("pt-PT", {
@@ -15,6 +26,11 @@ const fmt = (d: Date) =>
   });
 
 const GuardContext = createContext<(onConfirm: () => void) => void>((onConfirm) => onConfirm());
+const CoverageContext = createContext<MiaCoverageView>({ until: null, importedAt: null, interpretedUntil: null });
+
+export function useMiaCoverage() {
+  return useContext(CoverageContext);
+}
 
 /** Antes de copiar qualquer mensagem à Mia, pede confirmação e mostra até quando a conversa está importada. */
 export function useConfirmMiaSend() {
@@ -30,10 +46,11 @@ export function MiaSendGuard({ coverage, children }: { coverage: MiaCoverageView
   const importedAt = coverage.importedAt ? new Date(coverage.importedAt) : null;
   const hours = until && open ? Math.floor((open.now.getTime() - until.getTime()) / 3_600_000) : null;
   const old = hours != null && hours >= 3;
+  const uninterpreted = miaUninterpreted(coverage);
 
   return (
     <GuardContext.Provider value={value}>
-      {children}
+      <CoverageContext.Provider value={coverage}>{children}</CoverageContext.Provider>
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setOpen(null)}>
           <div
@@ -59,6 +76,12 @@ export function MiaSendGuard({ coverage, children }: { coverage: MiaCoverageView
               A mensagem pode estar desatualizada: a Mia pode já ter respondido ou enviado faturas depois desta hora.
               Importe primeiro a conversa mais recente, se não tiver a certeza.
             </p>
+            {uninterpreted && (
+              <p className="rounded-md border border-negative/40 p-2 text-sm font-medium text-negative">
+                {MIA_ROUTINE_HINT}
+                {coverage.interpretedUntil ? ` A rotina leu até ${fmt(new Date(coverage.interpretedUntil))}.` : ""}
+              </p>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"

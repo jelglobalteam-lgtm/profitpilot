@@ -53,6 +53,36 @@ function lastSentAt(timeline: CsCaseView["timeline"], now: number): number | nul
   return best === null ? null : Math.min(best, now);
 }
 
+/** Entradas da cronologia que registam um email (ou formulário) recebido do cliente. */
+const CUSTOMER_RE =
+  /^\s*(caso reaberto[.:]?\s*)?(\d+\.?\s*[ºª]?\s*(email|contacto|mensagem)|\d+ emails|email\b(?!\s+movido)|cliente\b|formul[áa]rio|pr[ée]-venda|novo email|nova mensagem)|^rotina[^:]{0,40}:\s*(o )?cliente (responde|volta a escrever|escreve|reenvia|insiste|envia)/i;
+
+/**
+ * Data do último email recebido do cliente. Usa o campo gravado pela rotina (lastCustomerEmailAt) e, na falta dele,
+ * a cronologia: a hora que o texto da entrada cita ("Cliente (30/11 21:12 UTC") quando existe, senão a hora da entrada.
+ */
+function lastCustomerAt(timeline: CsCaseView["timeline"], stored: Date | null | undefined, openedAt: Date, now: number): number {
+  let best = new Date(openedAt).getTime();
+  if (stored) best = Math.max(best, new Date(stored).getTime());
+  for (const t of timeline) {
+    if (!t.at || !CUSTOMER_RE.test(t.summary)) continue;
+    const at = new Date(t.at);
+    let ms = at.getTime();
+    const m = t.summary.slice(0, 80).match(/\b(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/);
+    if (m) {
+      const cited = Date.UTC(at.getUTCFullYear(), Number(m[2]) - 1, Number(m[1]), m[3] ? Number(m[3]) : 12, m[4] ? Number(m[4]) : 0);
+      if (cited <= ms + HOUR_MS * 3 && ms - cited <= 4 * DAY_MS) ms = cited;
+    }
+    if (ms > best) best = ms;
+  }
+  return Math.min(best, now);
+}
+
+/** Ameaça de chargeback ou de contestar o pagamento no banco ou no PayPal, gravada pela rotina (threatAt). */
+function threatOf(d: CsCaseDoc): CsCaseView["threat"] {
+  return d.threatAt ? { at: new Date(d.threatAt).toISOString(), text: d.threatText ?? "" } : null;
+}
+
 function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): CsCaseView {
   const now = Date.now();
   const ageDays = Math.floor((now - new Date(d.openedAt).getTime()) / DAY_MS);
@@ -121,6 +151,8 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
     ageDays: Math.max(0, ageDays),
     lastSentAt: sentMs === null ? null : new Date(sentMs).toISOString(),
     lastSentHours: sentMs === null ? null : (now - sentMs) / HOUR_MS,
+    threat: threatOf(d),
+    lastCustomerAt: new Date(lastCustomerAt(timeline, d.lastCustomerEmailAt, d.openedAt, now)).toISOString(),
     openedAt: new Date(d.openedAt).toISOString(),
     createdAt: new Date(d.createdAt ?? d.openedAt).toISOString(),
     updatedAt: new Date(d.updatedAt).toISOString(),

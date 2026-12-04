@@ -28,7 +28,10 @@ import { PricesTab } from "./prices-tab";
 import type { CogsChangeView } from "@/lib/cs-cogs-data";
 import { ShipmentsTab } from "./shipments-tab";
 import { InvoicesTab } from "./invoices-tab";
-import { MiaSendGuard, useConfirmMiaSend, type MiaCoverageView } from "./mia-send-guard";
+import { ReviewTab } from "./review-tab";
+import { HelpFunnels } from "./help-funnels";
+import type { ReviewItemView } from "@/lib/cs-review-data";
+import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useConfirmMiaSend, useMiaCoverage, type MiaCoverageView } from "./mia-send-guard";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { CS_PHASES, CS_RULES, computeCsAlerts, type CsAlertLevel } from "@/lib/cs-rules";
@@ -52,6 +55,16 @@ function Pill({ tone, children }: { tone: keyof typeof TONE_CLASS; children: Rea
   return (
     <span className={cn("rounded-md px-2 py-0.5 text-xs font-medium", TONE_CLASS[tone])}>
       {children}
+    </span>
+  );
+}
+
+/** Sinal de perigo: o cliente ameaçou chargeback ou contestar o pagamento (banco, cartão, PayPal). */
+function ThreatBadge({ at, text }: { at: string; text: string }) {
+  const day = new Date(at).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit" });
+  return (
+    <span title={text || "Ameaça de chargeback ou de contestar o pagamento"} className="rounded-md bg-negative px-2 py-0.5 text-xs font-medium text-white">
+      ⚠ Ameaça de chargeback {day}
     </span>
   );
 }
@@ -83,13 +96,13 @@ function useRun() {
   return { run, pending, error };
 }
 
-export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoices, attentionTabs, canEdit, initialTab, miaCoverage }: { data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
+export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoices, reviewItems, attentionTabs, canEdit, initialTab, miaCoverage }: { data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
   const [tab, setTab] = useState(
-    ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
+    ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "avaliar", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
   );
   // Ao carregar na faixa de pendentes já dentro do Atendimento, o endereço muda (?tab=) mas o componente mantém-se: seguir o separador pedido.
   useEffect(() => {
-    if (initialTab && ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "geral"].includes(initialTab)) setTab(initialTab);
+    if (initialTab && ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "avaliar", "geral"].includes(initialTab)) setTab(initialTab);
   }, [initialTab]);
   const open = data.cases.filter((c) => c.status !== "resolvido" && c.status !== "respondido");
   const alerts = useMemo(() => computeCsAlerts(data.cases, data.mia), [data.cases, data.mia]);
@@ -128,6 +141,7 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
           { id: "envios", label: "Envios", badge: withBang("envios", pill(shipments.filter((s) => shipmentAlert({ status: s.status, lastEventAt: s.lastEventAt ? new Date(s.lastEventAt) : null, orderedAt: s.orderedAt ? new Date(s.orderedAt) : null })).length)) },
           { id: "faturas", label: "Faturas", badge: withBang("faturas", pill(invoices.issues.filter((i) => i.level === "alto").length)) },
           { id: "prazos", label: "Prazos e alertas", badge: withBang("prazos", pill(alerts.length), alerts.some((a) => a.level === "critico")) },
+          { id: "avaliar", label: "Por avaliar", badge: pill(reviewItems.filter((i) => i.status === "por_avaliar").length) },
           { id: "geral", label: "Visão geral" },
         ]}
       />
@@ -139,6 +153,7 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
       {tab === "faturas" && <InvoicesTab data={invoices} canEdit={canEdit} />}
       {tab === "prazos" && <DeadlinesTab alerts={alerts} />}
+      {tab === "avaliar" && <ReviewTab items={reviewItems} canEdit={canEdit} />}
       {tab === "geral" && <OverviewTab cases={data.cases} />}
     </div>
     </MiaSendGuard>
@@ -147,11 +162,12 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
 
 /* ---------------------------------- Casos --------------------------------- */
 
-type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "pendente" | "moradas";
+type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "pendente" | "moradas" | "ameaca";
 
 const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "pendente", label: "Pendentes de si" },
   { key: "moradas", label: "Moradas" },
+  { key: "ameaca", label: "⚠ Ameaças de chargeback" },
   { key: "para_aprovar", label: CS_STATUS_LABEL.para_aprovar },
   { key: "aprovado", label: "Aprovados, a enviar" },
   { key: "rejeitado", label: "Rejeitados, a rever" },
@@ -176,6 +192,11 @@ function isAddress(c: CsCaseView): boolean {
   return c.issueType === "alteracao_morada" && c.status !== "resolvido" && c.status !== "respondido";
 }
 
+/** Casos em aberto em que o cliente ameaçou chargeback ou contestar o pagamento. */
+function isThreat(c: CsCaseView): boolean {
+  return !!c.threat && c.status !== "resolvido";
+}
+
 /** Casos que esperam uma ação do Emanuel: para aprovar, escalados, reembolsos e moradas por ajustar na PrimeFlow. */
 function isPending(c: CsCaseView): boolean {
   const g = groupOf(c);
@@ -186,6 +207,7 @@ function CasesTab({ cases, mia, canEdit }: { cases: CsCaseView[]; mia: CsMiaMess
   const [status, setStatus] = useState<CaseGroup>("pendente");
   const [store, setStore] = useState<CsStoreKey | "all">("all");
   const [selected, setSelected] = useState<string | null>(null);
+  const [help, setHelp] = useState(false);
 
   const counts = useMemo(() => {
     const m = new Map<CaseGroup, number>();
@@ -193,12 +215,13 @@ function CasesTab({ cases, mia, canEdit }: { cases: CsCaseView[]; mia: CsMiaMess
       m.set(groupOf(c), (m.get(groupOf(c)) ?? 0) + 1);
       if (isPending(c)) m.set("pendente", (m.get("pendente") ?? 0) + 1);
       if (isAddress(c)) m.set("moradas", (m.get("moradas") ?? 0) + 1);
+      if (isThreat(c)) m.set("ameaca", (m.get("ameaca") ?? 0) + 1);
     }
     return m;
   }, [cases]);
 
   const list = cases.filter(
-    (c) => (status === "pendente" ? isPending(c) : status === "moradas" ? isAddress(c) : groupOf(c) === status) && (store === "all" || c.store === store),
+    (c) => (status === "pendente" ? isPending(c) : status === "moradas" ? isAddress(c) : status === "ameaca" ? isThreat(c) : groupOf(c) === status) && (store === "all" || c.store === store),
   );
   const current = cases.find((c) => c.id === selected) ?? null;
 
@@ -224,7 +247,18 @@ function CasesTab({ cases, mia, canEdit }: { cases: CsCaseView[]; mia: CsMiaMess
             {YOURS.has(s) && (counts.get(s) ?? 0) > 0 && <AttentionBang title="Precisa da sua decisão" />}
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => setHelp((h) => !h)}
+          className={cn(
+            "ml-auto inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium",
+            help ? "border-accent bg-accent/10 text-accent" : "border-border text-muted-foreground hover:bg-muted",
+          )}
+        >
+          ? Ajuda
+        </button>
       </div>
+      {help && <HelpFunnels onClose={() => setHelp(false)} />}
       <select
         value={store}
         onChange={(e) => setStore(e.target.value as CsStoreKey | "all")}
@@ -259,7 +293,10 @@ function CasesTab({ cases, mia, canEdit }: { cases: CsCaseView[]; mia: CsMiaMess
                 <span className="truncate text-sm font-medium">
                   {c.customerName || c.customerEmail || "Sem nome"}
                 </span>
-                <Pill tone={c.classification}>{c.classification}</Pill>
+                <span className="flex shrink-0 items-center gap-1.5">
+                  {c.threat && <ThreatBadge at={c.threat.at} text={c.threat.text} />}
+                  <Pill tone={c.classification}>{c.classification}</Pill>
+                </span>
               </div>
               <p className="mt-1 truncate text-xs text-muted-foreground">
                 {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
@@ -270,6 +307,7 @@ function CasesTab({ cases, mia, canEdit }: { cases: CsCaseView[]; mia: CsMiaMess
                 <span className="text-muted-foreground">
                   {c.lastSentHours === null ? "Sem envios" : `Último envio ${sinceLabel(c.lastSentHours)}`}
                 </span>
+                <span className="text-muted-foreground">· Cliente escreveu {fmtDay(c.lastCustomerAt)}</span>
               </p>
             </button>
           ))}
@@ -380,6 +418,10 @@ function Latest({ c }: { c: CsCaseView }) {
       {c.proposedReplyPt ? <Bubble role="proposta" title={title} body={c.proposedReplyPt} /> : null}
     </div>
   );
+}
+
+function fmtDay(iso: string): string {
+  return new Date(iso).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit" });
 }
 
 function fmtWhen(iso: string | null | undefined): string {
@@ -518,8 +560,18 @@ function CaseCard({ c, mia, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[];
       <p className="text-xs text-muted-foreground">
         {c.lastSentHours === null
           ? "Ainda não enviámos nenhum email a este cliente."
-          : `Último email enviado ao cliente ${sinceLabel(c.lastSentHours)}.`}
+          : `Último email enviado ao cliente ${sinceLabel(c.lastSentHours)}.`}{" "}
+        Último email do cliente a {fmtDay(c.lastCustomerAt)}.
       </p>
+      {c.threat && (
+        <div className="rounded-lg border border-negative/60 bg-negative/10 p-3 text-sm">
+          <p className="text-[13px] font-medium text-negative">⚠ O cliente ameaçou chargeback ou contestar o pagamento</p>
+          {c.threat.text && <p className="mt-1 whitespace-pre-wrap">{c.threat.text}</p>}
+          <p className="mt-1 text-xs text-muted-foreground">
+            Registar tudo com datas, não reembolsar por fora e ver se já há disputa aberta.
+          </p>
+        </div>
+      )}
       {c.decisionQuestion && (
         <div className="space-y-2 rounded-lg border border-warning/60 bg-warning/10 p-3">
           <p className="text-[13px] font-medium">Preciso da sua decisão</p>
@@ -891,19 +943,37 @@ function MiaTab({ messages, canEdit }: { messages: CsMiaMessageView[]; canEdit: 
   const { run, pending, error } = useRun();
   const [copied, setCopied] = useState(false);
   const confirmSend = useConfirmMiaSend();
+  const uninterpreted = miaUninterpreted(useMiaCoverage());
   const questions = messages.filter((m) => m.direction === "pergunta");
   const staleAt = Date.now() - 18 * 3_600_000;
   // Por enviar: perguntas novas e lembretes (sem resposta há mais de 18 h), numa só mensagem.
   const fresh = questions.filter((m) => m.status === "rascunho");
-  const reminders = questions.filter((m) => m.status === "enviada" && new Date(m.updatedAt).getTime() < staleAt);
+  // Encomendas já citadas num rascunho novo não voltam a aparecer como lembrete (evita pedir o mesmo duas vezes).
+  const orderNums = (s: string) => [...s.matchAll(/#\s?(\d{3,6})\b/g)].map((x) => x[1]);
+  // O mesmo para encomendas citadas num pedido enviado há menos de 18 h (por exemplo um lembrete novo sobre o mesmo comprovativo).
+  const recentNums = new Set([
+    ...fresh.flatMap((m) => orderNums(m.textEn)),
+    ...questions
+      .filter((m) => m.status === "enviada" && new Date(m.updatedAt).getTime() >= staleAt)
+      .flatMap((m) => orderNums(m.textEn)),
+  ]);
+  const reminders = questions.filter((m) => {
+    if (m.status !== "enviada" || new Date(m.updatedAt).getTime() >= staleAt) return false;
+    const nums = orderNums(m.textEn);
+    return !(nums.length > 0 && nums.every((n) => recentNums.has(n)));
+  });
   const toSend = [...fresh, ...reminders];
   const waiting = questions.filter((m) => m.status === "enviada" && !toSend.includes(m));
-  const text = miaBatchMessage(fresh.map((m) => m.textEn), reminders.map((m) => m.textEn));
+  // Depois de uma resposta intermédia da Mia, o lembrete usa o texto de seguimento escrito pela rotina, não a pergunta original.
+  const text = miaBatchMessage(fresh.map((m) => m.textEn), reminders.map((m) => m.followUp.trim() || m.textEn));
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Mensagem para a Mia</h2>
+        {uninterpreted && (
+          <p className="rounded-lg border border-negative/40 bg-surface p-3 text-sm font-medium text-negative">{MIA_ROUTINE_HINT}</p>
+        )}
         {toSend.length === 0 ? (
           <p className="rounded-lg border border-border bg-surface p-3 text-sm text-muted-foreground">Nada por enviar à Mia.</p>
         ) : (
