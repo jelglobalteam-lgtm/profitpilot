@@ -141,6 +141,8 @@ export type CsCaseView = {
   lastSentHours: number | null;
   /** Último email recebido do cliente (campo da rotina ou cronologia; na falta, a abertura do caso). */
   lastCustomerAt: string;
+  /** Ameaça de chargeback ou de contestar o pagamento no banco ou no PayPal (sinal de perigo, distinto do vermelho). */
+  threat: { at: string; text: string } | null;
   openedAt: string;
   createdAt: string;
   updatedAt: string;

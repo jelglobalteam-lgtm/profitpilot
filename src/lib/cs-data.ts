@@ -78,6 +78,11 @@ function lastCustomerAt(timeline: CsCaseView["timeline"], stored: Date | null | 
   return Math.min(best, now);
 }
 
+/** Ameaça de chargeback ou de contestar o pagamento no banco ou no PayPal, gravada pela rotina (threatAt). */
+function threatOf(d: CsCaseDoc): CsCaseView["threat"] {
+  return d.threatAt ? { at: new Date(d.threatAt).toISOString(), text: d.threatText ?? "" } : null;
+}
+
 function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): CsCaseView {
   const now = Date.now();
   const ageDays = Math.floor((now - new Date(d.openedAt).getTime()) / DAY_MS);
@@ -146,6 +151,7 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
     ageDays: Math.max(0, ageDays),
     lastSentAt: sentMs === null ? null : new Date(sentMs).toISOString(),
     lastSentHours: sentMs === null ? null : (now - sentMs) / HOUR_MS,
+    threat: threatOf(d),
     lastCustomerAt: new Date(lastCustomerAt(timeline, d.lastCustomerEmailAt, d.openedAt, now)).toISOString(),
     openedAt: new Date(d.openedAt).toISOString(),
     createdAt: new Date(d.createdAt ?? d.openedAt).toISOString(),

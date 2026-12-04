@@ -100,6 +100,9 @@ const CsCaseSchema = new Schema(
     emailFiledAt: { type: Date, default: null },
     /** Data de receção do último email do cliente, gravada pela rotina quando o regista. */
     lastCustomerEmailAt: { type: Date, default: null },
+    /** Ameaça do cliente de chargeback ou de contestar o pagamento (banco, cartão, PayPal): quando e o que disse, gravado pela rotina. */
+    threatAt: { type: Date, default: null },
+    threatText: { type: String, default: "" },
     decidedAt: { type: Date, default: null },
     decidedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     openedAt: { type: Date, default: () => new Date() },
