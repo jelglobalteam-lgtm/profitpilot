@@ -301,6 +301,7 @@ function Meta({ row }: { row: BuildListRow }) {
 function FolderCard({ row }: { row: BuildListRow }) {
   const ok = !!row.creativesOkAt;
   const pct = ok ? 100 : Math.round((Math.min(row.chosen, MAX_CHOSEN) / MAX_CHOSEN) * 100);
+  const st = statusOf(row);
   return (
     <Link
       href={`/operacao/montagem/${row.id}`}
@@ -346,7 +347,7 @@ function FolderCard({ row }: { row: BuildListRow }) {
         </p>
         <Meta row={row} />
         <span className="h-1 overflow-hidden rounded-full bg-muted">
-          <span className={cn("block h-full rounded-full", ok ? "bg-positive" : "bg-accent")} style={{ width: `${pct}%` }} />
+          <span className={cn("block h-full rounded-full", STATUS_DOT[st])} style={{ width: `${pct}%` }} />
         </span>
       </div>
     </Link>

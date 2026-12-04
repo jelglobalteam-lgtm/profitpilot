@@ -991,7 +991,72 @@ function CreativesTab({
           : filter === "discarded"
             ? items.filter((a) => a.state === "discarded")
             : live;
+  /** Com a escolha bloqueada: os que não foram escolhidos (e não descartados) aparecem à parte. */
+  const outside = locked ? live.filter((a) => a.state !== "chosen") : [];
+  const viewList = [...visible, ...outside];
   useEffect(() => onChosen(chosenCount), [chosenCount, onChosen]);
+  const renderCard = (a: LocalAsset, i: number) => (
+            <li
+              key={a.id}
+              className={cn(
+                "relative overflow-hidden rounded-lg border bg-surface",
+                a.state === "chosen" && !a.bestSeller && "border-2 border-accent",
+                a.state === "candidate" && !a.bestSeller && "border-border",
+                a.state === "discarded" && "border-border opacity-40",
+              )}
+              style={a.bestSeller ? { borderWidth: 3, borderColor: GOLD } : undefined}
+            >
+              <button type="button" className="block w-full" onClick={() => openViewer(i)} aria-label="Ver em grande">
+                <img
+                  src={`/api/collection-builds/assets/${a.id}?w=400`}
+                  alt={a.originalName}
+                  loading="lazy"
+                  className="aspect-square w-full bg-muted object-cover"
+                />
+              </button>
+              <button
+                type="button"
+                title={a.bestSeller ? "Retirar best seller" : "Marcar como best seller"}
+                aria-label="Best seller"
+                disabled={disabled}
+                onClick={(e) => {
+                  e.preventDefault();
+                  void toggleStar(a);
+                }}
+                className="absolute right-1.5 top-1.5 rounded-full border border-border bg-surface p-1.5"
+              >
+                <Star className="h-4 w-4" style={a.bestSeller ? { color: GOLD, fill: GOLD } : undefined} />
+              </button>
+              <button
+                type="button"
+                title={a.note ? "Editar comentário" : "Comentar (o que fazer a esta imagem)"}
+                aria-label="Comentário"
+                disabled={readOnly}
+                onClick={() => openViewer(i, true)}
+                className={cn(
+                  "absolute left-1.5 top-1.5 rounded-full border p-1.5",
+                  a.note ? "border-warning bg-warning text-white" : "border-border bg-surface",
+                )}
+              >
+                <MessageSquare className="h-4 w-4" />
+              </button>
+              <div className="flex flex-wrap items-center gap-1 p-2">
+                <StateButtons a={a} chosenFull={chosenCount >= MAX_CHOSEN} disabled={disabled} onState={setState} />
+                <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">{kb(a.size)}</span>
+              </div>
+              {a.note && (
+                <button
+                  type="button"
+                  onClick={() => openViewer(i, true)}
+                  title={a.note}
+                  className="mx-2 mb-2 flex w-[calc(100%-1rem)] items-start gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-left text-xs"
+                >
+                  <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-warning" />
+                  <span className="line-clamp-2">{a.note}</span>
+                </button>
+              )}
+            </li>
+  );
   const emptyMsg: Record<Show, string> = {
     all: "Todos os criativos estão descartados.",
     chosen: "Ainda não escolheu nenhum criativo.",
@@ -1210,73 +1275,23 @@ function CreativesTab({
       )}
       {visible.length > 0 && (
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {visible.map((a, i) => (
-            <li
-              key={a.id}
-              className={cn(
-                "relative overflow-hidden rounded-lg border bg-surface",
-                a.state === "chosen" && !a.bestSeller && "border-2 border-accent",
-                a.state === "candidate" && !a.bestSeller && "border-border",
-                a.state === "discarded" && "border-border opacity-40",
-              )}
-              style={a.bestSeller ? { borderWidth: 3, borderColor: GOLD } : undefined}
-            >
-              <button type="button" className="block w-full" onClick={() => openViewer(i)} aria-label="Ver em grande">
-                <img
-                  src={`/api/collection-builds/assets/${a.id}?w=400`}
-                  alt={a.originalName}
-                  loading="lazy"
-                  className="aspect-square w-full bg-muted object-cover"
-                />
-              </button>
-              <button
-                type="button"
-                title={a.bestSeller ? "Retirar best seller" : "Marcar como best seller"}
-                aria-label="Best seller"
-                disabled={disabled}
-                onClick={(e) => {
-                  e.preventDefault();
-                  void toggleStar(a);
-                }}
-                className="absolute right-1.5 top-1.5 rounded-full border border-border bg-surface p-1.5"
-              >
-                <Star className="h-4 w-4" style={a.bestSeller ? { color: GOLD, fill: GOLD } : undefined} />
-              </button>
-              <button
-                type="button"
-                title={a.note ? "Editar comentário" : "Comentar (o que fazer a esta imagem)"}
-                aria-label="Comentário"
-                disabled={readOnly}
-                onClick={() => openViewer(i, true)}
-                className={cn(
-                  "absolute left-1.5 top-1.5 rounded-full border p-1.5",
-                  a.note ? "border-warning bg-warning text-white" : "border-border bg-surface",
-                )}
-              >
-                <MessageSquare className="h-4 w-4" />
-              </button>
-              <div className="flex flex-wrap items-center gap-1 p-2">
-                <StateButtons a={a} chosenFull={chosenCount >= MAX_CHOSEN} disabled={disabled} onState={setState} />
-                <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">{kb(a.size)}</span>
-              </div>
-              {a.note && (
-                <button
-                  type="button"
-                  onClick={() => openViewer(i, true)}
-                  title={a.note}
-                  className="mx-2 mb-2 flex w-[calc(100%-1rem)] items-start gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-left text-xs"
-                >
-                  <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-warning" />
-                  <span className="line-clamp-2">{a.note}</span>
-                </button>
-              )}
-            </li>
-          ))}
+          {visible.map((a, i) => renderCard(a, i))}
         </ul>
       )}
-      {viewer != null && visible[viewer] && (
+      {outside.length > 0 && (
+        <div className="space-y-2 pt-2">
+          <p className="text-sm font-semibold">
+            Fora da seleção ({outside.length}){" "}
+            <span className="font-normal text-muted-foreground">Não entram nos 20, mas vão no «Todos ({live.length})».</span>
+          </p>
+          <ul className="grid grid-cols-2 gap-3 opacity-70 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            {outside.map((a, j) => renderCard(a, visible.length + j))}
+          </ul>
+        </div>
+      )}
+      {viewer != null && viewList[viewer] && (
         <Lightbox
-          items={visible}
+          items={viewList}
           index={viewer}
           onIndex={(n) => openViewer(n)}
           onClose={() => setViewer(null)}
