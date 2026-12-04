@@ -34,6 +34,21 @@ export function parseSourceLink(raw: string): ParsedSourceLink | null {
   return null;
 }
 
+/**
+ * Prefixo de língua do link («/en», «/en-gb»), quando a loja tem os produtos
+ * noutra língua por defeito e o endereço só funciona com ele. "" se não houver.
+ */
+export function localePrefix(raw: string): string {
+  try {
+    const text = raw.trim();
+    const url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
+    const m = /^((?:\/[a-z]{2}(?:-[a-z0-9]{2,4})?)+)\/(?:products|collections)\//i.exec(url.pathname);
+    return m ? m[1].toLowerCase() : "";
+  } catch {
+    return "";
+  }
+}
+
 export function sourceLinkUrl(link: ParsedSourceLink): string {
   return `https://${link.domain}/${link.kind === "product" ? "products" : "collections"}/${link.handle}`;
 }

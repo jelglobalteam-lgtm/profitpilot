@@ -2,7 +2,7 @@ import "server-only";
 
 import sharp from "sharp";
 import { contentBox, dHashBits, encodeSignature } from "@/lib/collection-build/image-hash";
-import type { ParsedSourceLink } from "@/lib/collection-build/source-links";
+import { localePrefix, type ParsedSourceLink } from "@/lib/collection-build/source-links";
 
 /**
  * Leitura pública das lojas de origem (Shopify): /collections/x/products.json
@@ -16,6 +16,8 @@ export type FetchedSourceProduct = {
   title: string;
   imageUrl: string;
   price: number;
+  /** Prefixo de língua com que o produto se lê na loja de origem («/en»). */
+  prefix: string;
 };
 
 type PublicProduct = {
@@ -33,7 +35,7 @@ const HEADERS = {
   Accept: "application/json",
 };
 
-function toFetched(domain: string, p: PublicProduct): FetchedSourceProduct {
+function toFetched(domain: string, p: PublicProduct, prefix: string): FetchedSourceProduct {
   const src = p.images?.[0]?.src ?? p.image?.src ?? "";
   return {
     key: `${domain}:${p.id}`,
@@ -42,32 +44,101 @@ function toFetched(domain: string, p: PublicProduct): FetchedSourceProduct {
     title: String(p.title ?? ""),
     imageUrl: src.startsWith("//") ? `https:${src}` : src,
     price: Number(p.variants?.[0]?.price ?? 0) || 0,
+    prefix,
   };
+}
+
+class HttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
 }
 
 async function getJson(url: string): Promise<unknown> {
   const res = await fetch(url, { headers: HEADERS, cache: "no-store", redirect: "follow" });
-  if (!res.ok) throw new Error(`${new URL(url).hostname} respondeu ${res.status}.`);
+  if (!res.ok) throw new HttpError(`${new URL(url).hostname} respondeu ${res.status}.`, res.status);
   return res.json();
 }
 
-export async function fetchSourceProducts(
-  link: ParsedSourceLink,
-): Promise<FetchedSourceProduct[]> {
-  if (link.kind === "product") {
-    const json = (await getJson(
-      `https://${link.domain}/products/${encodeURIComponent(link.handle)}.json`,
-    )) as { product?: PublicProduct };
-    if (!json.product) throw new Error("Produto não encontrado na loja de origem.");
-    return [toFetched(link.domain, json.product)];
+/** Para onde a loja reencaminha a página (ex. /products/x → /en/products/x). */
+async function redirectPrefix(domain: string, path: string): Promise<string> {
+  try {
+    const res = await fetch(`https://${domain}${path}`, {
+      headers: { ...HEADERS, Accept: "text/html" },
+      cache: "no-store",
+      redirect: "follow",
+    });
+    return localePrefix(res.url);
+  } catch {
+    return "";
   }
+}
+
+/**
+ * Lê com o prefixo dado; se der 404, tenta o prefixo para onde a loja
+ * reencaminha e, por fim, «/en» (lojas com os produtos noutra língua por defeito).
+ */
+async function withPrefix<T>(
+  domain: string,
+  path: string,
+  prefix: string,
+  read: (prefix: string) => Promise<T>,
+): Promise<{ value: T; prefix: string }> {
+  try {
+    return { value: await read(prefix), prefix };
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status !== 404) throw e;
+    const tried = new Set([prefix]);
+    for (const next of [await redirectPrefix(domain, `${prefix}${path}`), "/en"]) {
+      if (tried.has(next)) continue;
+      tried.add(next);
+      try {
+        return { value: await read(next), prefix: next };
+      } catch (e2) {
+        if (!(e2 instanceof HttpError) || e2.status !== 404) throw e2;
+      }
+    }
+    throw e;
+  }
+}
+
+/** Produto completo da loja de origem (/products/x.json), com o prefixo de língua. */
+export async function fetchSourceProductJson<T>(domain: string, handle: string, prefix = ""): Promise<T> {
+  const path = `/products/${encodeURIComponent(handle)}`;
+  const { value } = await withPrefix(domain, path, prefix, (p) => getJson(`https://${domain}${p}${path}.json`));
+  const product = (value as { product?: T }).product;
+  if (!product) throw new Error("Produto não encontrado na loja de origem.");
+  return product;
+}
+
+export async function fetchSourceProducts(
+  link: ParsedSourceLink & { url?: string },
+): Promise<FetchedSourceProduct[]> {
+  const start = link.url ? localePrefix(link.url) : "";
+  if (link.kind === "product") {
+    const path = `/products/${encodeURIComponent(link.handle)}`;
+    const { value, prefix } = await withPrefix(link.domain, path, start, (p) =>
+      getJson(`https://${link.domain}${p}${path}.json`),
+    );
+    const product = (value as { product?: PublicProduct }).product;
+    if (!product) throw new Error("Produto não encontrado na loja de origem.");
+    return [toFetched(link.domain, product, prefix)];
+  }
+  const path = `/collections/${encodeURIComponent(link.handle)}`;
+  const first = await withPrefix(link.domain, path, start, (p) =>
+    getJson(`https://${link.domain}${p}${path}/products.json?limit=250&page=1`),
+  );
+  const prefix = first.prefix;
   const out: FetchedSourceProduct[] = [];
   for (let page = 1; page <= 8; page++) {
-    const json = (await getJson(
-      `https://${link.domain}/collections/${encodeURIComponent(link.handle)}/products.json?limit=250&page=${page}`,
-    )) as { products?: PublicProduct[] };
+    const json = (
+      page === 1 ? first.value : await getJson(`https://${link.domain}${prefix}${path}/products.json?limit=250&page=${page}`)
+    ) as { products?: PublicProduct[] };
     const batch = json.products ?? [];
-    out.push(...batch.map((p) => toFetched(link.domain, p)));
+    out.push(...batch.map((p) => toFetched(link.domain, p, prefix)));
     if (batch.length < 250) break;
   }
   if (!out.length) throw new Error("A coleção de origem não tem produtos visíveis.");

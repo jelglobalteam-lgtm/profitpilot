@@ -82,6 +82,7 @@ export async function refreshSources(buildId: string, workspaceId?: string, all 
         kind: link.kind as "collection" | "product",
         domain: link.domain,
         handle: link.handle,
+        url: link.url,
       });
       const known = new Map(
         (link.products ?? [])

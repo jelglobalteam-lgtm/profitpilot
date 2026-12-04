@@ -15,6 +15,8 @@ const SourceProductSchema = new Schema(
     imageUrl: { type: String, default: "" },
     imageHash: { type: String, default: null },
     price: { type: Number, default: 0 },
+    /** Prefixo de língua na loja de origem («/en»), quando é preciso. */
+    prefix: { type: String, default: "" },
   },
   { _id: false },
 );

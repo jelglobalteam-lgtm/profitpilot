@@ -11,6 +11,7 @@ import { isSizeOptionName, toUkSize } from "@/lib/collection-build/uk-sizes";
 import { jelCodeFromTags } from "@/lib/collection-build/jel-codes";
 import { buildFinalOrder } from "@/lib/collection-build/ordering";
 import { parseSourceLink } from "@/lib/collection-build/source-links";
+import { fetchSourceProductJson } from "@/lib/collection-build/source-fetch";
 import {
   addTags,
   allocateJelCodes,
@@ -220,15 +221,8 @@ type PublicFull = {
 
 const abs = (u: string) => (u.startsWith("//") ? `https:${u}` : u);
 
-async function fetchFull(domain: string, handle: string): Promise<PublicFull> {
-  const res = await fetch(`https://${domain}/products/${encodeURIComponent(handle)}.json`, {
-    headers: { "User-Agent": UA, Accept: "application/json" },
-    cache: "no-store",
-  });
-  if (!res.ok) throw new Error(`${domain} respondeu ${res.status} ao ler o produto.`);
-  const json = (await res.json()) as { product?: PublicFull };
-  if (!json.product) throw new Error("Produto não encontrado na loja de origem.");
-  return json.product;
+function fetchFull(src: { domain: string; handle: string; prefix?: string }): Promise<PublicFull> {
+  return fetchSourceProductJson<PublicFull>(src.domain, src.handle, src.prefix ?? "");
 }
 
 function sourceForCopy(f: PublicFull): CopySource {
@@ -479,7 +473,15 @@ export async function resolveOwnCollection(
 /* Passo de importação                                                 */
 /* ------------------------------------------------------------------ */
 
-type SourceRef = { key: string; domain: string; handle: string; sourceId: string; title: string; imageUrl: string };
+type SourceRef = {
+  key: string;
+  domain: string;
+  handle: string;
+  prefix: string;
+  sourceId: string;
+  title: string;
+  imageUrl: string;
+};
 
 function orderedSources(build: { sources: Array<{ kind: string; products?: Array<Record<string, unknown>> | null }> }): SourceRef[] {
   const out: SourceRef[] = [];
@@ -493,6 +495,7 @@ function orderedSources(build: { sources: Array<{ kind: string; products?: Array
         key,
         domain: key.split(":")[0],
         handle: String(p.handle ?? ""),
+        prefix: String(p.prefix ?? ""),
         sourceId: String(p.sourceId ?? ""),
         title: String(p.title ?? ""),
         imageUrl: String(p.imageUrl ?? ""),
@@ -611,12 +614,12 @@ export async function importStep(
         const need = [base, ...others].filter((c) => !item.copies![c.id]);
         if (need.length) {
           const source =
-            item.copySource?.kind === "source" ? item.copySource : sourceForCopy(await fetchFull(src.domain, src.handle));
+            item.copySource?.kind === "source" ? item.copySource : sourceForCopy(await fetchFull(src));
           await awaitCopy(item, source, need);
           continue;
         }
         if (left() < PER_PRODUCT_MS) break;
-        const full = await fetchFull(src.domain, src.handle);
+        const full = await fetchFull(src);
         if (!item.jel) {
           item.jel = (await allocateJelCodes(1, { buildId: build._id, storeId: baseStore._id })).codes[0];
           await save();
