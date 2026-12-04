@@ -396,6 +396,68 @@ function Header({
           )
         )}
       </div>
+      <OwnCollection view={view} run={run} disabled={disabled || !canEdit} setNotice={setNotice} />
+    </div>
+  );
+}
+
+/** Link da coleção que já existe numa das lojas (opcional): os produtos importados entram nela. */
+function OwnCollection({
+  view,
+  run,
+  disabled,
+  setNotice,
+}: {
+  view: BuildView;
+  run: RunFn;
+  disabled: boolean;
+  setNotice: (s: string | null) => void;
+}) {
+  const info = view.importInfo;
+  const [ownUrl, setOwnUrl] = useState(info.ownCollectionUrl);
+  const changed = ownUrl.trim() !== info.ownCollectionUrl;
+  return (
+    <div className="space-y-1.5 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor="own-collection" className="text-sm font-medium">
+          Link da minha coleção
+        </label>
+        <input
+          id="own-collection"
+          value={ownUrl}
+          onChange={(e) => setOwnUrl(e.target.value)}
+          disabled={disabled}
+          placeholder="https://rivasylt.com/collections/casacos (opcional)"
+          className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
+        />
+        <button
+          type="button"
+          disabled={disabled || !changed}
+          onClick={() =>
+            run("A ler a sua coleção", () => setImportSettingsAction({ id: view.id, ownCollectionUrl: ownUrl }), (r) =>
+              setNotice(
+                r.collectionTitle
+                  ? `Coleção «${r.collectionTitle}» (etiqueta ${r.collectionTag}): os produtos vão entrar nela.`
+                  : "Sem coleção própria: a app cria uma nova.",
+              ),
+            )
+          }
+          className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-60"
+        >
+          {ownUrl.trim() || !info.ownCollectionUrl ? "Guardar" : "Retirar"}
+        </button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {info.collectionTag ? (
+          <>
+            <Check className="mr-1 inline h-3.5 w-3.5 text-positive" />
+            Os produtos importados entram em <b className="text-foreground">«{info.collectionTitle}»</b> (etiqueta{" "}
+            {info.collectionTag}) e os que já lá estão não são importados outra vez.
+          </>
+        ) : (
+          <>Se a coleção já existe numa das suas lojas, cole aqui o link. Sem link, a importação cria «{view.title}» com a etiqueta {view.tag}.</>
+        )}
+      </p>
     </div>
   );
 }
@@ -491,7 +553,6 @@ function ProductsTab({
   const [links, setLinks] = useState<string[]>([""]);
   const urls = links.map((l) => l.trim()).filter(Boolean).join("\n");
   const info = view.importInfo;
-  const [ownUrl, setOwnUrl] = useState(info.ownCollectionUrl);
   const [picked, setPicked] = useState<string[]>(() =>
     info.chosen ? info.storeIds.filter((id) => view.otherStores.some((s) => s.id === id)) : view.otherStores.map((s) => s.id),
   );
@@ -668,46 +729,7 @@ function ProductsTab({
       </section>
 
       <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
-        <h2 className="text-sm font-semibold">2. A minha coleção (opcional)</h2>
-        <p className="text-sm text-muted-foreground">
-          Se a coleção já existe numa das suas lojas, cole aqui o link dela. Os produtos novos entram nessa coleção e os que já lá
-          estão não são importados outra vez. Sem link, a app cria a coleção «{view.title}» com a etiqueta {view.tag}.
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            value={ownUrl}
-            onChange={(e) => setOwnUrl(e.target.value)}
-            disabled={locked}
-            placeholder="https://rivasylt.com/collections/casacos"
-            className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm"
-          />
-          <button
-            type="button"
-            disabled={locked || ownUrl.trim() === info.ownCollectionUrl}
-            onClick={() =>
-              run("A ler a sua coleção", () => setImportSettingsAction({ id: view.id, ownCollectionUrl: ownUrl }), (r) =>
-                setNotice(
-                  r.collectionTitle
-                    ? `Coleção «${r.collectionTitle}» (etiqueta ${r.collectionTag}): os produtos vão entrar nela.`
-                    : "Sem coleção própria: a app cria uma nova.",
-                ),
-              )
-            }
-            className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-60"
-          >
-            {ownUrl.trim() || !info.ownCollectionUrl ? "Guardar" : "Retirar"}
-          </button>
-        </div>
-        {info.collectionTag && (
-          <p className="text-sm">
-            <Check className="mr-1 inline h-4 w-4 text-positive" />
-            Os produtos entram em <b>«{info.collectionTitle}»</b> (etiqueta {info.collectionTag}), em todas as lojas escolhidas.
-          </p>
-        )}
-      </section>
-
-      <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
-        <h2 className="text-sm font-semibold">3. Lojas</h2>
+        <h2 className="text-sm font-semibold">2. Lojas</h2>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked disabled />
@@ -736,7 +758,7 @@ function ProductsTab({
       <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold">4. Importar</h2>
+            <h2 className="text-sm font-semibold">3. Importar</h2>
             <p className="text-xs text-muted-foreground">
               {products.length
                 ? `${doneCount} de ${products.length} produtos importados`
