@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { zipSync } from "fflate";
 import {
+  AlertCircle,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
@@ -14,11 +15,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  ExternalLink,
   Info,
+  Link2,
   Lock,
   MessageSquare,
+  Package,
   RotateCcw,
   Star,
+  Store,
   Trash2,
   X,
 } from "lucide-react";
@@ -644,6 +649,14 @@ function ProductsTab({
     }
   }
 
+  const errorCount = products.filter((p) => itemBy.get(p.key)?.status === "error").length;
+  const pct = products.length ? Math.round((doneCount / products.length) * 100) : 0;
+  const initials = (name: string) => {
+    const words = name.trim().split(/\s+/);
+    return (words.length > 1 ? words.map((w) => w[0]).join("") : name.slice(0, 2)).slice(0, 2).toUpperCase();
+  };
+  const card = "rounded-xl border border-border bg-surface";
+
   return (
     <div className="space-y-4">
       {creativesOnly && (
@@ -653,125 +666,371 @@ function ProductsTab({
         </CreativesOnlyNote>
       )}
 
-      <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
-        <h2 className="text-sm font-semibold">1. Links a importar</h2>
-        <p className="text-sm text-muted-foreground">
-          Links de produtos ou coleções do concorrente, um por linha. Os produtos individuais ficam à frente; as coleções seguem a
-          ordem dos links.
-        </p>
-        <LinkRows links={links} onChange={setLinks} disabled={locked} />
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={locked || !urls.trim()}
-            onClick={() =>
-              run("A ler os links", () => addSourcesAction({ id: view.id, urls }), (r) => {
-                setLinks([""]);
-                const errs = (r.errors as string[]) ?? [];
-                if (errs.length) setNotice(`Links ignorados: ${errs.join(" · ")}`);
-              })
-            }
-            className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
-          >
-            Adicionar links
-          </button>
-          {view.sources.length > 0 && (
-            <button
-              type="button"
-              disabled={locked}
-              onClick={() => run("A ler outra vez os links", () => refreshSourcesAction(view.id))}
-              className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-60"
-            >
-              Ler os links de novo
-            </button>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="min-w-0 space-y-4">
+          {/* Links do concorrente */}
+          <section className={card}>
+            <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-3">
+              <div className="min-w-0">
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  <Link2 className="h-4 w-4 text-muted-foreground" /> Links do concorrente
+                  {view.sources.length > 0 && (
+                    <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums">{view.sources.length}</span>
+                  )}
+                </h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Produtos ou coleções, um por linha. Os produtos individuais ficam à frente; as coleções seguem a ordem dos links.
+                </p>
+              </div>
+              {view.sources.length > 0 && (
+                <button
+                  type="button"
+                  disabled={locked}
+                  title="Volta a ir buscar os produtos a todos os links da lista"
+                  onClick={() => run("A ler outra vez os links", () => refreshSourcesAction(view.id))}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Ler de novo
+                </button>
+              )}
+            </header>
+
+            <div className="space-y-2 px-4 py-3">
+              <LinkRows links={links} onChange={setLinks} disabled={locked} />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={locked || !urls.trim()}
+                  onClick={() =>
+                    run("A ler os links", () => addSourcesAction({ id: view.id, urls }), (r) => {
+                      setLinks([""]);
+                      const errs = (r.errors as string[]) ?? [];
+                      if (errs.length) setNotice(`Links ignorados: ${errs.join(" · ")}`);
+                    })
+                  }
+                  className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
+                >
+                  Adicionar links
+                </button>
+              </div>
+            </div>
+
+            {view.sources.length > 0 && (
+              <ul className="divide-y divide-border border-t border-border">
+                {view.sources.map((s, i) => (
+                  <li key={s.id} className="group px-4 py-2.5">
+                    <div className="flex items-center gap-3 text-sm">
+                      <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
+                      <span
+                        className={cn(
+                          "shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium",
+                          s.kind === "product" ? "bg-accent/10 text-accent" : "bg-muted text-foreground",
+                        )}
+                      >
+                        {s.kind === "product" ? "Produto" : "Coleção"}
+                      </span>
+                      <a
+                        href={s.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-w-0 flex-1 items-center gap-1 hover:underline"
+                        title={s.url}
+                      >
+                        <span className="truncate">
+                          <span className="text-muted-foreground">{s.domain}/</span>
+                          {s.handle}
+                        </span>
+                        <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100" />
+                      </a>
+                      <span
+                        className={cn(
+                          "shrink-0 text-xs tabular-nums",
+                          s.error ? "text-negative" : s.fetchedAt ? "text-muted-foreground" : "text-warning",
+                        )}
+                      >
+                        {s.error ? "Erro" : s.fetchedAt ? `${s.products.length} produtos` : "por ler"}
+                      </span>
+                      <div className="flex shrink-0 gap-0.5">
+                        <IconButton
+                          label="Subir"
+                          className="border-transparent"
+                          disabled={locked || i === 0}
+                          onClick={() => run("A mover", () => moveSourceAction({ id: view.id, linkId: s.id, dir: -1 }))}
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </IconButton>
+                        <IconButton
+                          label="Descer"
+                          className="border-transparent"
+                          disabled={locked || i === view.sources.length - 1}
+                          onClick={() => run("A mover", () => moveSourceAction({ id: view.id, linkId: s.id, dir: 1 }))}
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </IconButton>
+                        <IconButton
+                          label="Retirar"
+                          className="border-transparent hover:text-negative"
+                          disabled={locked}
+                          onClick={() => run("A retirar", () => removeSourceAction({ id: view.id, linkId: s.id }))}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </IconButton>
+                      </div>
+                    </div>
+                    {s.error && (
+                      <p className="ml-7 mt-1.5 flex items-start gap-1.5 rounded-md bg-negative/10 px-2 py-1 text-xs text-negative">
+                        <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" /> {s.error}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* Produtos a importar */}
+          <section className={card}>
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <Package className="h-4 w-4 text-muted-foreground" /> Produtos
+                {products.length > 0 && (
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums">{products.length}</span>
+                )}
+              </h2>
+              {products.length > 0 && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                  {stores.map((s) => (
+                    <span key={s.id} className="inline-flex items-center gap-1">
+                      <span className="rounded bg-muted px-1 font-semibold text-foreground">{initials(s.name)}</span>
+                      {s.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </header>
+            {products.length === 0 ? (
+              <p className="px-4 py-8 text-center text-sm text-muted-foreground">
+                {unread ? "Os links ainda não foram lidos." : "Adicione links para ver aqui os produtos."}
+              </p>
+            ) : (
+              <ul className="divide-y divide-border">
+                {products.map((p, i) => {
+                  const it = itemBy.get(p.key);
+                  const status = !it
+                    ? "Por importar"
+                    : it.status === "done"
+                      ? it.existing
+                        ? "Já existia"
+                        : "Importado"
+                      : it.status === "error"
+                        ? "Erro"
+                        : it.status === "awaiting_copy"
+                          ? "À espera do texto"
+                          : "Em curso";
+                  return (
+                    <li key={p.key} className="px-4 py-2">
+                      <div className="flex items-center gap-3 text-sm">
+                        <span className="w-5 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
+                        {p.imageUrl ? (
+                          <img
+                            src={`${p.imageUrl}${p.imageUrl.includes("?") ? "&" : "?"}width=96`}
+                            alt=""
+                            className="h-10 w-10 shrink-0 rounded-md object-cover"
+                          />
+                        ) : (
+                          <span className="h-10 w-10 shrink-0 rounded-md bg-muted" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium">{it?.title || p.title}</p>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {p.domain}
+                            {it?.jel ? ` · ${it.jel}` : ""}
+                          </p>
+                        </div>
+                        <div className="hidden shrink-0 gap-1 sm:flex">
+                          {stores.map((s) => {
+                            const ok = it?.storeIds.includes(s.id);
+                            return (
+                              <span
+                                key={s.id}
+                                title={ok ? `Está em ${s.name}` : `Ainda não está em ${s.name}`}
+                                className={cn(
+                                  "inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1 text-[10px] font-semibold",
+                                  ok ? "bg-positive/15 text-positive" : "bg-muted text-muted-foreground",
+                                )}
+                              >
+                                {initials(s.name)}
+                              </span>
+                            );
+                          })}
+                        </div>
+                        <span
+                          className={cn(
+                            "w-[7.5rem] shrink-0 rounded-full px-2 py-0.5 text-center text-[11px] font-medium",
+                            status === "Erro"
+                              ? "bg-negative/10 text-negative"
+                              : status === "Por importar"
+                                ? "bg-muted text-muted-foreground"
+                                : status === "À espera do texto"
+                                  ? "bg-warning/10 text-warning"
+                                  : status === "Em curso"
+                                    ? "bg-accent/10 text-accent"
+                                    : "bg-positive/10 text-positive",
+                          )}
+                        >
+                          {status}
+                        </span>
+                      </div>
+                      {it?.status === "error" && it.error && (
+                        <p className="ml-[4.25rem] mt-1 flex items-start gap-1.5 text-xs text-negative">
+                          <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" /> {it.error}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          {view.plan.length > 0 && (
+            <section className={card}>
+              <header className="border-b border-border px-4 py-3">
+                <h2 className="text-sm font-semibold">Ordem na coleção em {view.storeName}</h2>
+              </header>
+              {cheapest && cheapest.kind === "cheapest" && (
+                <p className="mx-4 mt-3 rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-sm text-warning">
+                  Os 3 primeiros não são os 3 mais baratos. Mais baratos fora do topo nas posições {cheapest.positions.join(", ")}.
+                </p>
+              )}
+              <ol className="divide-y divide-border">
+                {view.plan.map((p, i) => (
+                  <li key={p.productId} className="flex items-center gap-3 px-4 py-2 text-sm">
+                    <span className="w-5 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
+                    {p.imageUrl ? (
+                      <img
+                        src={`${p.imageUrl}${p.imageUrl.includes("?") ? "&" : "?"}width=96`}
+                        alt=""
+                        className="h-10 w-10 rounded-md object-cover"
+                      />
+                    ) : (
+                      <span className="h-10 w-10 rounded-md bg-muted" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium">{p.title}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {METHOD_LABEL[p.method] ?? p.method}
+                        {p.sourceKey ? ` · ${p.sourceKey.split(":")[0]}` : ""}
+                      </p>
+                    </div>
+                    <span className="hidden text-xs tabular-nums text-muted-foreground sm:inline">{p.jel || "sem JEL"}</span>
+                    <span className="w-20 text-right tabular-nums">{money(p.price)}</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
           )}
         </div>
 
-        {view.sources.length > 0 && (
-          <ul className="divide-y divide-border rounded-lg border border-border">
-            {view.sources.map((s, i) => (
-              <li key={s.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-                <span className="w-6 text-muted-foreground tabular-nums">{i + 1}</span>
-                <span
-                  className={cn(
-                    "rounded-full px-2.5 py-0.5 text-xs font-medium",
-                    s.kind === "product" ? "bg-accent/10 text-accent" : "bg-muted text-foreground",
-                  )}
-                >
-                  {s.kind === "product" ? "Produto" : "Coleção"}
-                </span>
-                <a href={s.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate hover:underline">
-                  {s.domain}/{s.handle}
-                </a>
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {s.fetchedAt ? `${s.products.length} produtos` : "por ler"}
-                </span>
-                {s.error && <span className="w-full text-xs text-negative">{s.error}</span>}
-                <div className="flex gap-1">
-                  <IconButton label="Subir" disabled={locked || i === 0} onClick={() => run("A mover", () => moveSourceAction({ id: view.id, linkId: s.id, dir: -1 }))}>
-                    <ArrowUp className="h-4 w-4" />
-                  </IconButton>
-                  <IconButton
-                    label="Descer"
-                    disabled={locked || i === view.sources.length - 1}
-                    onClick={() => run("A mover", () => moveSourceAction({ id: view.id, linkId: s.id, dir: 1 }))}
-                  >
-                    <ArrowDown className="h-4 w-4" />
-                  </IconButton>
-                  <IconButton label="Retirar" disabled={locked} onClick={() => run("A retirar", () => removeSourceAction({ id: view.id, linkId: s.id }))}>
-                    <X className="h-4 w-4" />
-                  </IconButton>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
-        <h2 className="text-sm font-semibold">2. Lojas</h2>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked disabled />
-            <span>
-              {view.storeName} <span className="text-muted-foreground">(base)</span>
-            </span>
-          </label>
-          {view.otherStores.map((s) => (
-            <label key={s.id} className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={picked.includes(s.id)}
-                disabled={locked}
-                onChange={(e) => toggleStore(s.id, e.target.checked)}
-              />
-              {s.name}
-            </label>
-          ))}
-        </div>
-        <p className="text-xs text-muted-foreground">
-          O produto é criado primeiro em {view.storeName} e as outras lojas usam as imagens dela. Para outra loja base, crie a pasta
-          com essa loja como principal.
-        </p>
-      </section>
-
-      <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Painel de importação */}
+        <aside className={cn(card, "space-y-4 p-4 lg:sticky lg:top-4")}>
           <div>
-            <h2 className="text-sm font-semibold">3. Importar</h2>
-            <p className="text-xs text-muted-foreground">
-              {products.length
-                ? `${doneCount} de ${products.length} produtos importados`
-                : unread
-                  ? "Os links ainda não foram lidos."
-                  : "Adicione links para ver os produtos."}
+            <h2 className="text-sm font-semibold">Importação</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {info.collectionTag ? (
+                <>
+                  Entra em <b className="text-foreground">«{info.collectionTitle}»</b> ({info.collectionTag})
+                </>
+              ) : (
+                <>
+                  Cria a coleção <b className="text-foreground">«{view.title}»</b> ({view.tag})
+                </>
+              )}
+              . Para usar uma coleção que já tem, cole o link no cabeçalho.
             </p>
           </div>
+
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {[
+              ["Produtos", products.length, ""],
+              ["Importados", doneCount, doneCount > 0 ? "text-positive" : ""],
+              ["Faltam", todo, ""],
+            ].map(([label, n, tone]) => (
+              <div key={label as string} className="rounded-lg bg-muted/60 px-2 py-2">
+                <p className={cn("text-lg font-semibold tabular-nums", tone as string)}>{n}</p>
+                <p className="text-[11px] text-muted-foreground">{label}</p>
+              </div>
+            ))}
+          </div>
+          {products.length > 0 && (
+            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+              <div className="h-full rounded-full bg-positive transition-all" style={{ width: `${pct}%` }} />
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Store className="h-3.5 w-3.5" /> Lojas
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full border border-accent bg-accent/10 px-2.5 py-1 text-xs font-medium">
+                <Check className="h-3 w-3 text-accent" /> {view.storeName}
+                <span className="text-[10px] font-normal text-muted-foreground">base</span>
+              </span>
+              {view.otherStores.map((s) => {
+                const on = picked.includes(s.id);
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-pressed={on}
+                    disabled={locked}
+                    onClick={() => toggleStore(s.id, !on)}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-60",
+                      on
+                        ? "border-accent bg-accent/10 text-foreground"
+                        : "border-border text-muted-foreground hover:border-foreground/30 hover:text-foreground",
+                    )}
+                  >
+                    {on && <Check className="h-3 w-3 text-accent" />}
+                    {s.name}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              O produto é criado primeiro em {view.storeName} e as outras lojas usam as imagens dela. Para outra loja base, crie a
+              pasta com essa loja como principal.
+            </p>
+          </div>
+
+          {!importing && waitingCount > 0 && (
+            <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+              <b>
+                Faltam os textos de {waitingCount} {waitingCount === 1 ? "produto" : "produtos"}.
+              </b>{" "}
+              No chat do Claude, peça: <b>«escreve os textos da {view.tag}»</b>. Quando ele acabar, carregue outra vez em Importar.
+            </p>
+          )}
+          {!importing && errorCount > 0 && (
+            <p className="flex items-start gap-1.5 rounded-lg bg-negative/10 px-3 py-2 text-xs text-negative">
+              <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
+              {errorCount} {errorCount === 1 ? "produto com erro" : "produtos com erro"}. Carregue outra vez em Importar para tentar de
+              novo.
+            </p>
+          )}
+          {importing && (
+            <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+              A importar. Não feche esta página: se fechar, carregue outra vez em Importar e continua onde ficou.
+            </p>
+          )}
+
           <button
             type="button"
             disabled={locked || view.sources.length === 0}
             onClick={() => void runImport()}
-            className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
+            className="w-full rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-accent-foreground disabled:opacity-50"
           >
             {importing
               ? `A importar… ${progress ? `${progress.done}/${progress.total}` : ""}`
@@ -779,127 +1038,18 @@ function ProductsTab({
                 ? "Importar de novo (atualizar coleções)"
                 : `Importar ${todo || ""} produtos para ${stores.length} ${stores.length === 1 ? "loja" : "lojas"}`}
           </button>
-        </div>
-        {!importing && waitingCount > 0 && (
-          <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
-            <b>
-              Faltam os textos de {waitingCount} {waitingCount === 1 ? "produto" : "produtos"}.
-            </b>{" "}
-            No chat do Claude, peça: <b>«escreve os textos da {view.tag}»</b>. Quando ele acabar, carregue outra vez em Importar.
-          </p>
-        )}
-        {importing && (
-          <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
-            A importar. Não feche esta página: se fechar, carregue outra vez em Importar e continua onde ficou.
-          </p>
-        )}
-        <p className="text-xs text-muted-foreground">
-          Para cada produto: o Claude do chat escreve título, descrição, SEO e opções na língua de cada loja (sem custos); a app cria o
-          produto com preços
-          em x4,95/x9,95, cada cor ligada à sua imagem, código JEL, etiquetas 10DESCONTO e {info.collectionTag || view.tag}, ativo em
-          todos os canais. No fim põe tudo na coleção pela ordem dos links.
-        </p>
-        {products.length > 0 && (
-          <ul className="divide-y divide-border rounded-lg border border-border">
-            {products.map((p, i) => {
-              const it = itemBy.get(p.key);
-              const status = !it
-                ? "Por importar"
-                : it.status === "done"
-                  ? it.existing
-                    ? "Já existia"
-                    : "Importado"
-                  : it.status === "error"
-                    ? "Erro"
-                    : it.status === "awaiting_copy"
-                      ? "À espera do texto"
-                      : "Em curso";
-              return (
-                <li key={p.key} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
-                  <span className="w-6 text-right text-muted-foreground tabular-nums">{i + 1}</span>
-                  {p.imageUrl ? (
-                    <img src={`${p.imageUrl}${p.imageUrl.includes("?") ? "&" : "?"}width=96`} alt="" className="h-10 w-10 rounded object-cover" />
-                  ) : (
-                    <span className="h-10 w-10 rounded bg-muted" />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium">{it?.title || p.title}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {p.domain}
-                      {it?.jel ? ` · ${it.jel}` : ""}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {stores.map((s) => {
-                      const ok = it?.storeIds.includes(s.id);
-                      return (
-                        <span
-                          key={s.id}
-                          title={ok ? `Está em ${s.name}` : `Ainda não está em ${s.name}`}
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs",
-                            ok ? "bg-positive/10 text-positive" : "bg-muted text-muted-foreground",
-                          )}
-                        >
-                          {ok && <Check className="h-3 w-3" />}
-                          {s.name}
-                        </span>
-                      );
-                    })}
-                  </div>
-                  <span
-                    className={cn(
-                      "w-24 text-right text-xs font-medium",
-                      status === "Erro"
-                        ? "text-negative"
-                        : status === "Por importar"
-                          ? "text-muted-foreground"
-                          : status === "À espera do texto"
-                            ? "text-warning"
-                            : "text-positive",
-                    )}
-                  >
-                    {status}
-                  </span>
-                  {it?.status === "error" && it.error && <p className="w-full pl-9 text-xs text-negative">{it.error}</p>}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
 
-      {view.plan.length > 0 && (
-        <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
-          <h2 className="text-sm font-semibold">Ordem na coleção em {view.storeName}</h2>
-          {cheapest && cheapest.kind === "cheapest" && (
-            <p className="rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-sm text-warning">
-              Os 3 primeiros não são os 3 mais baratos. Mais baratos fora do topo nas posições {cheapest.positions.join(", ")}.
+          <details className="group text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none font-medium hover:text-foreground">O que acontece ao importar</summary>
+            <p className="mt-2 leading-relaxed">
+              Para cada produto: o Claude do chat escreve título, descrição, SEO e opções na língua de cada loja (sem custos); a app
+              cria o produto com preços em x4,95/x9,95, cada cor ligada à sua imagem, código JEL, etiquetas 10DESCONTO e{" "}
+              {info.collectionTag || view.tag}, ativo em todos os canais. No fim põe tudo na coleção pela ordem dos links. Os
+              produtos que já existem só recebem as etiquetas.
             </p>
-          )}
-          <ol className="divide-y divide-border rounded-lg border border-border">
-            {view.plan.map((p, i) => (
-              <li key={p.productId} className="flex items-center gap-3 px-3 py-2 text-sm">
-                <span className="w-6 text-right text-muted-foreground tabular-nums">{i + 1}</span>
-                {p.imageUrl ? (
-                  <img src={`${p.imageUrl}${p.imageUrl.includes("?") ? "&" : "?"}width=96`} alt="" className="h-12 w-12 rounded object-cover" />
-                ) : (
-                  <span className="h-12 w-12 rounded bg-muted" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium">{p.title}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {METHOD_LABEL[p.method] ?? p.method}
-                    {p.sourceKey ? ` · ${p.sourceKey.split(":")[0]}` : ""}
-                  </p>
-                </div>
-                <span className="hidden text-xs tabular-nums text-muted-foreground sm:inline">{p.jel || "sem JEL"}</span>
-                <span className="w-20 text-right tabular-nums">{money(p.price)}</span>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
+          </details>
+        </aside>
+      </div>
     </div>
   );
 }
