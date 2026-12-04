@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { Check, LayoutGrid, List, Plus, Search, X } from "lucide-react";
 import type { BuildListRow } from "@/lib/collection-build/views";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
-import { STATUS_LABEL, buildStatus, isCreativesOnly, productsDone, type BuildStatus } from "@/lib/collection-build/status";
+import { STATUS_DOT, STATUS_LABEL, buildStatus, isCreativesOnly, productsDone, type BuildStatus } from "@/lib/collection-build/status";
 import { cn } from "@/lib/utils";
 import { addSourcesAction, createBuildAction } from "./actions";
 import { DropZone, LinkRows, PendingList, StorePicker, type PendingFile } from "./shared";
@@ -28,6 +28,7 @@ const FILTERS: Array<[Filter, string]> = [
   ["all", "Todas"],
   ["progress", "Em curso"],
   ["done", "Prontas"],
+  ["published", "Publicadas"],
 ];
 
 function statusOf(r: BuildListRow): BuildStatus {
@@ -37,6 +38,7 @@ function statusOf(r: BuildListRow): BuildStatus {
     applied: r.applied,
     targets: r.targets,
     creativesOk: !!r.creativesOkAt,
+    published: !!r.publishedAt,
   });
 }
 
@@ -250,7 +252,7 @@ function Meta({ row }: { row: BuildListRow }) {
   const ok = !!row.creativesOkAt;
   return (
     <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
-      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", st === "done" ? "bg-positive" : "bg-warning")} />
+      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", STATUS_DOT[st])} />
       <span>{STATUS_LABEL[st]}</span>
       <span aria-hidden>·</span>
       <span>{row.storeName}</span>

@@ -101,6 +101,25 @@ const CollectionBuildSchema = new Schema(
     targets: { type: [TargetSchema], default: [] },
     /** Criativos aprovados (OK, prontos a carregar): ficam bloqueados até reabrir. */
     creativesOkAt: { type: Date, default: null },
+    /* Importação direta: a app cria os produtos nas lojas (sem Poky). */
+    /** Lojas escolhidas além da loja principal (que é sempre a base). */
+    importStoreIds: { type: [Schema.Types.ObjectId], default: [] },
+    importStoresChosen: { type: Boolean, default: false },
+    /** Link da coleção que já existe na loja (opcional). */
+    ownCollectionUrl: { type: String, default: "" },
+    importCollectionTag: { type: String, default: "" },
+    importCollectionTitle: { type: String, default: "" },
+    importCollectionId: { type: String, default: "" },
+    /** Título da coleção por loja (escrito pelo Claude). */
+    importCollectionTitles: { type: Schema.Types.Mixed, default: null },
+    /** Links já verificados na loja base (para não verificar outra vez). */
+    importCheckedKeys: { type: String, default: "" },
+    /** Um por produto de origem: estado, código JEL, textos por loja e IDs criados. */
+    importItems: { type: [Schema.Types.Mixed], default: [] },
+    importUsage: { type: Schema.Types.Mixed, default: null },
+    importedAt: { type: Date, default: null },
+    /** Marcada à mão como publicada (anúncios no ar). */
+    publishedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     deletedAt: { type: Date, default: null },
   },

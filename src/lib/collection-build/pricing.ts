@@ -28,3 +28,19 @@ export function convertPrice(input: PricePair, rate: number): PricePair {
   if (compareAt <= price) compareAt = input.compareAt > input.price ? round2(price + 5) : 0;
   return { price, compareAt: compareAt > price ? compareAt : null };
 }
+
+/**
+ * Preço da casa: converte, termina em x4,95/x9,95 e recalcula o preço de
+ * comparação para manter a mesma percentagem de desconto da origem.
+ * Com taxa 1 e um preço já terminado em x4,95/x9,95 fica igual.
+ */
+export function housePrice(price: number, compareAt: number | null, rate: number): PricePair {
+  const p = roundToPriceEnding(price * rate);
+  if (compareAt == null || !(compareAt > price) || price <= 0) return { price: p, compareAt: null };
+  const discount = 1 - price / compareAt;
+  const c = roundToPriceEnding(p / (1 - discount));
+  return { price: p, compareAt: c > p ? c : null };
+}
+
+/** Câmbios fixos da operação (ex.: a Marlow vende em libras a 0,85). */
+export const FIXED_RATES: Record<string, number> = { "EUR>GBP": 0.85 };

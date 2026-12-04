@@ -22,6 +22,7 @@ import {
 } from "@/lib/collection-build/service";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
 import { ensureCollectionBuildIndexes } from "@/lib/collection-build/indexes";
+import { resolveOwnCollection } from "@/lib/collection-build/direct-import";
 
 type Result<T = object> = ({ ok: true } & T) | { ok?: false; error: string };
 
@@ -134,6 +135,68 @@ export async function setCreativesOkAction(input: { id: string; ok: boolean }): 
       { _id: input.id, workspaceId: user.workspaceId },
       { $set: { creativesOkAt: input.ok ? new Date() : null } },
     );
+    refresh(input.id);
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
+ * Lojas para onde importar (além da principal, que é a base) e, se já existir,
+ * o link da coleção onde os produtos devem entrar.
+ */
+export async function setImportSettingsAction(input: {
+  id: string;
+  storeIds?: string[];
+  ownCollectionUrl?: string;
+}): Promise<Result<{ collectionTitle?: string; collectionTag?: string }>> {
+  try {
+    const user = await editor();
+    const build = await CollectionBuild.findOne({ _id: input.id, workspaceId: user.workspaceId, deletedAt: null });
+    if (!build || !canAccessStore(user.storeAccess, String(build.storeId))) return { error: "Montagem não encontrada." };
+    if (input.storeIds) {
+      const ids = input.storeIds.filter((s) => s !== String(build.storeId) && canAccessStore(user.storeAccess, s));
+      build.set("importStoreIds", ids);
+      build.importStoresChosen = true;
+    }
+    let out: { collectionTitle?: string; collectionTag?: string } = {};
+    if (input.ownCollectionUrl !== undefined) {
+      const url = input.ownCollectionUrl.trim();
+      if (!url) {
+        build.ownCollectionUrl = "";
+        build.importCollectionTag = "";
+        build.importCollectionTitle = "";
+        build.importCollectionId = "";
+      } else {
+        const c = await resolveOwnCollection(url, String(user.workspaceId));
+        build.ownCollectionUrl = url;
+        build.importCollectionTag = c.tag;
+        build.importCollectionTitle = c.title;
+        build.importCollectionId = c.storeId === String(build.storeId) ? c.collectionId : "";
+        out = { collectionTitle: c.title, collectionTag: c.tag };
+      }
+      // A verificação do que já existe passa a incluir a coleção.
+      build.importCheckedKeys = "";
+      build.importCollectionTitles = null;
+    }
+    await build.save();
+    refresh(input.id);
+    return { ok: true, ...out };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Marca a coleção como publicada (depois de publicar à mão) ou volta a «Pronta». */
+export async function setPublishedAction(input: { id: string; published: boolean }): Promise<Result> {
+  try {
+    const user = await editor();
+    const r = await CollectionBuild.updateOne(
+      { _id: input.id, workspaceId: user.workspaceId, deletedAt: null },
+      { $set: { publishedAt: input.published ? new Date() : null } },
+    );
+    if (!r.matchedCount) return { error: "Montagem não encontrada." };
     refresh(input.id);
     return { ok: true };
   } catch (e) {

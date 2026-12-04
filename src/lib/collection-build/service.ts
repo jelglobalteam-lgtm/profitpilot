@@ -25,7 +25,7 @@ import {
 import { adminGqlFor, userErrorsMessage, type AdminGql } from "@/lib/collection-build/shopify-admin";
 
 type Json = Record<string, unknown>;
-type StoreLean = {
+export type StoreLean = {
   _id: mongoose.Types.ObjectId;
   name: string;
   shopDomain?: string | null;
@@ -34,7 +34,7 @@ type StoreLean = {
   workspaceId?: unknown;
 };
 
-async function loadStore(storeId: unknown): Promise<StoreLean> {
+export async function loadStore(storeId: unknown): Promise<StoreLean> {
   await connectToDatabase();
   const s = (await Store.findOne({ _id: String(storeId), deletedAt: null }).lean()) as StoreLean | null;
   if (!s) throw new Error("Loja não encontrada.");
@@ -51,7 +51,7 @@ async function loadAllShopifyStores(): Promise<StoreLean[]> {
   }).lean()) as StoreLean[];
 }
 
-async function loadBuild(buildId: string, workspaceId?: string) {
+export async function loadBuild(buildId: string, workspaceId?: string) {
   await connectToDatabase();
   const q: Json = { _id: buildId, deletedAt: null };
   if (workspaceId) q.workspaceId = workspaceId;
@@ -123,7 +123,8 @@ async function loadCandidates(gql: AdminGql, build: CollectionBuildDoc): Promise
   const since = new Date(build.createdAt as unknown as Date);
   since.setDate(since.getDate() - 10);
   const day = since.toISOString().slice(0, 10);
-  const query = `tag:'${build.tag}' OR created_at:>='${day}'`;
+  const own = (build as { importCollectionTag?: string }).importCollectionTag;
+  const query = `tag:'${build.tag}' OR created_at:>='${day}'${own && own !== build.tag ? ` OR tag:'${own}'` : ""}`;
   const out: ProductNode[] = [];
   let after: string | null = null;
   for (let i = 0; i < 3; i++) {
@@ -231,9 +232,9 @@ export function buildWarnings(build: Pick<CollectionBuildDoc, "plan">): BuildWar
 /* Códigos JEL                                                         */
 /* ------------------------------------------------------------------ */
 
-const jelCol = () => mongoose.connection.db!.collection("jel_codes");
+export const jelCol = () => mongoose.connection.db!.collection("jel_codes");
 
-async function allocateJelCodes(count: number, meta: Json): Promise<{ codes: string[]; skippedStores: string[] }> {
+export async function allocateJelCodes(count: number, meta: Json): Promise<{ codes: string[]; skippedStores: string[] }> {
   if (count <= 0) return { codes: [], skippedStores: [] };
   const stores = await loadAllShopifyStores();
   const gqls: Array<{ name: string; gql: AdminGql }> = [];
@@ -272,14 +273,14 @@ async function allocateJelCodes(count: number, meta: Json): Promise<{ codes: str
 /* Aplicar na loja                                                     */
 /* ------------------------------------------------------------------ */
 
-async function publicationIds(gql: AdminGql): Promise<string[]> {
+export async function publicationIds(gql: AdminGql): Promise<string[]> {
   const d: { publications: { nodes: Array<{ id: string }> } } = await gql(
     `{ publications(first:30){ nodes{ id } } }`,
   );
   return d.publications.nodes.map((n) => n.id);
 }
 
-async function publishEverywhere(gql: AdminGql, ids: string[], pubs: string[]) {
+export async function publishEverywhere(gql: AdminGql, ids: string[], pubs: string[]) {
   const input = pubs.map((publicationId) => ({ publicationId }));
   for (let i = 0; i < ids.length; i += 20) {
     const chunk = ids.slice(i, i + 20);
@@ -296,7 +297,7 @@ async function publishEverywhere(gql: AdminGql, ids: string[], pubs: string[]) {
   }
 }
 
-async function addTags(gql: AdminGql, items: Array<{ id: string; tags: string[] }>) {
+export async function addTags(gql: AdminGql, items: Array<{ id: string; tags: string[] }>) {
   for (let i = 0; i < items.length; i += 40) {
     const chunk = items.slice(i, i + 40);
     const decl = chunk.map((_, j) => `$id${j}:ID!,$t${j}:[String!]!`).join(",");
@@ -318,7 +319,7 @@ async function addTags(gql: AdminGql, items: Array<{ id: string; tags: string[] 
 }
 
 /** Garante a coleção inteligente (etiqueta = tag, ordem manual) e publica-a. */
-async function ensureSmartCollection(
+export async function ensureSmartCollection(
   gql: AdminGql,
   opts: { existingId: string; tag: string; title: string; handle?: string },
 ): Promise<string> {
@@ -390,7 +391,7 @@ async function ensureSmartCollection(
  * produtos acabados de etiquetar: só move os que já lá estão e devolve
  * quantos ficaram por ordenar.
  */
-async function reorderCollection(gql: AdminGql, collectionId: string, ordered: string[]): Promise<number> {
+export async function reorderCollection(gql: AdminGql, collectionId: string, ordered: string[]): Promise<number> {
   let members = new Set<string>();
   for (let attempt = 0; attempt < 4; attempt++) {
     members = new Set<string>();
@@ -519,7 +520,7 @@ async function loadFullProducts(gql: AdminGql, ids: string[]): Promise<FullProdu
   return out;
 }
 
-async function findByJel(gql: AdminGql, codes: string[]): Promise<Record<string, string>> {
+export async function findByJel(gql: AdminGql, codes: string[]): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   for (let i = 0; i < codes.length; i += 20) {
     const chunk = codes.slice(i, i + 20);
@@ -535,7 +536,7 @@ async function findByJel(gql: AdminGql, codes: string[]): Promise<Record<string,
   return out;
 }
 
-async function shopLocale(gql: AdminGql): Promise<{ locale: string; name: string; currency: string }> {
+export async function shopLocale(gql: AdminGql): Promise<{ locale: string; name: string; currency: string }> {
   const d: {
     shop: { name: string; currencyCode: string };
     shopLocales: Array<{ locale: string; primary: boolean }>;

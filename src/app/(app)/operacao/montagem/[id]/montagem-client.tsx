@@ -24,24 +24,21 @@ import {
 } from "lucide-react";
 import type { BuildView } from "@/lib/collection-build/views";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
-import { STATUS_LABEL, buildStatus, isCreativesOnly } from "@/lib/collection-build/status";
+import { STATUS_DOT, STATUS_LABEL, buildStatus, isCreativesOnly } from "@/lib/collection-build/status";
 import { cn } from "@/lib/utils";
 import {
   addSourcesAction,
-  applyMainAction,
-  applyTargetStepAction,
   deleteAssetAction,
   deleteBuildAction,
-  matchAction,
   moveSourceAction,
   removeDuplicatesAction,
-  prepareTargetsAction,
   refreshSourcesAction,
   removeSourceAction,
-  removeTargetAction,
   setAssetNoteAction,
+  setImportSettingsAction,
   setAssetStateAction,
   setCreativesOkAction,
+  setPublishedAction,
   toggleBestSellerAction,
   updateBuildAction,
 } from "../actions";
@@ -51,7 +48,7 @@ import { startUpload } from "../upload-queue";
 /** Cor da estrela e do contorno dos criativos best seller. */
 const GOLD = "#CA8A04";
 
-type Tab = "produtos" | "criativos" | "referencias" | "lojas";
+type Tab = "produtos" | "criativos" | "referencias";
 type Asset = BuildView["assets"][number];
 
 const METHOD_LABEL: Record<string, string> = {
@@ -60,15 +57,8 @@ const METHOD_LABEL: Record<string, string> = {
   title: "Título",
   image: "Imagem",
   tag: "Já tinha a etiqueta",
-};
-
-const TARGET_LABEL: Record<string, string> = {
-  pending: "Por preparar",
-  awaiting_translation: "À espera de tradução",
-  translated: "Traduzida, pronta a aplicar",
-  applying: "A aplicar",
-  applied: "Aplicada",
-  error: "Erro",
+  import: "Importado pela app",
+  existing: "Já existia na loja",
 };
 
 function money(n: number) {
@@ -82,7 +72,12 @@ const rankAsset = (a: Asset) => (a.bestSeller ? 0 : a.state === "chosen" ? 1 : a
  * Descarrega os escolhidos num zip, pela ordem (best seller primeiro), com o nome
  * ETIQUETA_01.jpg… Cada imagem acima de 1 MB é ajustada para ficar abaixo.
  */
-async function downloadChosenZip(tag: string, chosen: Asset[], onProgress: (done: number, total: number) => void) {
+async function downloadChosenZip(
+  tag: string,
+  chosen: Asset[],
+  onProgress: (done: number, total: number) => void,
+  zipName = `${tag}-criativos.zip`,
+) {
   const ordered = [...chosen].sort((a, b) => rankAsset(a) - rankAsset(b));
   const files: Record<string, Uint8Array> = {};
   const notes: string[] = [];
@@ -107,7 +102,7 @@ async function downloadChosenZip(tag: string, chosen: Asset[], onProgress: (done
   const url = URL.createObjectURL(new Blob([zipped.slice().buffer], { type: "application/zip" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${tag}-criativos.zip`;
+  link.download = zipName;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
   return { count: ordered.length, reduced };
@@ -188,7 +183,6 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
             ["criativos", `Criativos ${chosenCount}/${MAX_CHOSEN}`],
             ["referencias", `Referências (${references.length})`],
             ["produtos", creativesOnly ? "Produtos (opcional)" : `Produtos (${view.plan.length})`],
-            ["lojas", creativesOnly ? "Outras lojas (opcional)" : `Outras lojas (${view.targets.length})`],
           ] as Array<[Tab, string]>
         ).map(([key, label]) => (
           <button
@@ -206,7 +200,15 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
       </div>
 
       {tab === "produtos" && (
-        <ProductsTab view={view} run={run} disabled={disabled} setNotice={setNotice} creativesOnly={creativesOnly} />
+        <ProductsTab
+          view={view}
+          run={run}
+          disabled={disabled}
+          setNotice={setNotice}
+          setError={setError}
+          setBusy={setBusy}
+          creativesOnly={creativesOnly}
+        />
       )}
       {tab === "criativos" && (
         <CreativesTab
@@ -230,17 +232,6 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
           setError={setError}
           setBusy={setBusy}
           onUploaded={() => router.refresh()}
-        />
-      )}
-      {tab === "lojas" && (
-        <StoresTab
-          view={view}
-          run={run}
-          disabled={disabled}
-          setError={setError}
-          setBusy={setBusy}
-          setNotice={setNotice}
-          creativesOnly={creativesOnly}
         />
       )}
     </div>
@@ -284,6 +275,7 @@ function Header({
     applied: !!view.appliedAt,
     targets: view.targets,
     creativesOk: ok,
+    published: !!view.publishedAt,
   });
 
   async function download() {
@@ -306,8 +298,9 @@ function Header({
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-full border border-border px-2.5 py-0.5 text-xs font-medium tabular-nums">{view.tag}</span>
         <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium">
-          <span className={cn("h-1.5 w-1.5 rounded-full", status === "done" ? "bg-positive" : "bg-warning")} />
+          <span className={cn("h-1.5 w-1.5 rounded-full", STATUS_DOT[status])} />
           {STATUS_LABEL[status]}
+          {view.publishedAt && ` em ${new Date(view.publishedAt).toLocaleDateString("pt-PT")}`}
         </span>
         {creativesOnly && (
           <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium">Só criativos · nada vai para a loja</span>
@@ -344,6 +337,31 @@ function Header({
             className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted"
           >
             <Trash2 className="h-4 w-4" /> Apagar
+          </button>
+        )}
+        {canEdit && status === "done" && (
+          <button
+            type="button"
+            disabled={disabled}
+            title="Depois de publicar os anúncios, marque aqui"
+            onClick={() =>
+              run("A marcar como publicada", () => setPublishedAction({ id: view.id, published: true }), () =>
+                setNotice("Coleção marcada como publicada."),
+              )
+            }
+            className="inline-flex items-center gap-1 rounded-lg border border-accent/60 px-3 py-2 text-sm font-medium text-accent hover:bg-accent/10 disabled:opacity-60"
+          >
+            <Check className="h-4 w-4" /> Marcar como publicada
+          </button>
+        )}
+        {canEdit && status === "published" && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => run("A voltar a pronta", () => setPublishedAction({ id: view.id, published: false }))}
+            className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
+          >
+            Ainda não está publicada
           </button>
         )}
         {ok ? (
@@ -406,7 +424,7 @@ function Legend() {
           <span className="h-4 w-4 shrink-0 rounded border-2 border-accent" />
           <span><b>Contorno azul</b> = escolhido (entra no zip)</span>
         </p>
-        <p><b>Por importar</b> = ainda não está na loja; importar com o Poky</p>
+        <p><b>Por importar</b> = ainda não está na loja; carregue em «Importar»</p>
         <p className="flex items-center gap-2">
           <span className="h-4 w-4 shrink-0 rounded border border-border opacity-40" />
           <span><b>Esbatido</b> = descartado (fica guardado)</span>
@@ -414,7 +432,7 @@ function Legend() {
         <p><b className="text-warning">Âmbar</b> = os 3 primeiros não são os mais baratos</p>
         <p><b>Imagens</b> acima de 1 MB são reduzidas</p>
         <p><b>Ordem</b> = individuais primeiro, depois coleções pela ordem dos links</p>
-        <p className="md:col-start-2"><b>Traduzir</b> = pedir ao Claude «traduz a etiqueta»</p>
+        <p className="md:col-start-2"><b>Publicada</b> = marcada à mão depois de publicar</p>
       </div>
     </details>
   );
@@ -457,41 +475,132 @@ function ProductsTab({
   run,
   disabled,
   setNotice,
+  setError,
+  setBusy,
   creativesOnly,
 }: {
   view: BuildView;
   run: RunFn;
   disabled: boolean;
   setNotice: (s: string | null) => void;
+  setError: (s: string | null) => void;
+  setBusy: (s: string | null) => void;
   creativesOnly: boolean;
 }) {
+  const router = useRouter();
   const [links, setLinks] = useState<string[]>([""]);
   const urls = links.map((l) => l.trim()).filter(Boolean).join("\n");
-  const unmatched = view.sources.flatMap((s) =>
-    s.products.filter((p) => !p.matchedTo).map((p) => ({ ...p, domain: s.domain })),
+  const info = view.importInfo;
+  const [ownUrl, setOwnUrl] = useState(info.ownCollectionUrl);
+  const [picked, setPicked] = useState<string[]>(() =>
+    info.chosen ? info.storeIds.filter((id) => view.otherStores.some((s) => s.id === id)) : view.otherStores.map((s) => s.id),
   );
-  const seenUnmatched = new Set<string>();
-  const unmatchedUnique = unmatched.filter((p) => (seenUnmatched.has(p.key) ? false : (seenUnmatched.add(p.key), true)));
+  const [importing, setImporting] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number; message: string } | null>(null);
   const cheapest = view.warnings.find((w) => w.kind === "cheapest");
+  const locked = disabled || importing;
+
+  // Produtos de origem pela ordem final (individuais primeiro, depois coleções).
+  const products: Array<{ key: string; title: string; imageUrl: string; domain: string }> = [];
+  const seen = new Set<string>();
+  for (const s of [...view.sources.filter((x) => x.kind === "product"), ...view.sources.filter((x) => x.kind === "collection")]) {
+    for (const p of s.products) {
+      if (seen.has(p.key)) continue;
+      seen.add(p.key);
+      products.push({ key: p.key, title: p.title, imageUrl: p.imageUrl, domain: s.domain });
+    }
+  }
+  const itemBy = new Map(info.items.map((i) => [i.sourceKey, i]));
+  const doneCount = products.filter((p) => itemBy.get(p.key)?.status === "done").length;
+  const todo = products.length - doneCount;
+  const stores = [{ id: view.storeId, name: view.storeName }, ...view.otherStores.filter((s) => picked.includes(s.id))];
+  const unread = view.sources.some((s) => !s.fetchedAt);
+
+  function toggleStore(id: string, on: boolean) {
+    const next = on ? [...picked, id] : picked.filter((x) => x !== id);
+    setPicked(next);
+    run("A guardar as lojas", () => setImportSettingsAction({ id: view.id, storeIds: next }));
+  }
+
+  async function runImport() {
+    const estimate = Math.max(0.05, (todo || products.length) * 0.03 * stores.length);
+    if (
+      !window.confirm(
+        `Importar ${todo || products.length} produtos para ${stores.map((s) => s.name).join(", ")}?\n\n` +
+          `O Claude escreve o texto de cada loja (custo estimado ≈ $${estimate.toFixed(2)}). ` +
+          `Os produtos que já existem só recebem as etiquetas. Demora cerca de 1 minuto por produto; não feche esta página.`,
+      )
+    )
+      return;
+    const runId = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : String(Date.now());
+    const guard = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", guard);
+    setImporting(true);
+    setError(null);
+    setNotice(null);
+    setBusy("A ler os links e a ver o que já existe nas lojas");
+    try {
+      for (let step = 0; step < 300; step++) {
+        const res = await fetch(`/api/collection-builds/${view.id}/import`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ runId }),
+        });
+        const r = (await res.json().catch(() => null)) as
+          | (ImportProgressView & { error?: string })
+          | null;
+        if (!res.ok || !r || r.error) {
+          throw new Error(
+            r?.error ??
+              (res.status === 504
+                ? "Um passo demorou demasiado. Carregue outra vez em Importar: continua onde ficou."
+                : `A importação parou (erro ${res.status}). Carregue outra vez em Importar para continuar.`),
+          );
+        }
+        setProgress({ done: r.done, total: r.total, message: r.message });
+        setBusy(`${r.message} ${r.done}/${r.total} produtos`);
+        router.refresh();
+        if (!r.more) {
+          if (r.errors.length) {
+            setError(
+              `${r.errors.length} ${r.errors.length === 1 ? "produto falhou" : "produtos falharam"}: ` +
+                r.errors.map((e) => `${e.title}: ${e.error}`).join(" · ") +
+                ". Carregue outra vez em Importar para tentar de novo.",
+            );
+          } else setNotice(r.message);
+          break;
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erro na importação.");
+    } finally {
+      window.removeEventListener("beforeunload", guard);
+      setImporting(false);
+      setBusy(null);
+      router.refresh();
+    }
+  }
 
   return (
     <div className="space-y-4">
       {creativesOnly && (
         <CreativesOnlyNote>
-          <b>Esta coleção é só de criativos: nada é criado em {view.storeName}.</b> Só precisa de mexer aqui se quiser
-          carregar os produtos do concorrente para a loja. Nesse caso, cole os links em baixo.
+          <b>Esta coleção é só de criativos: nada é criado nas lojas.</b> Só precisa de mexer aqui se quiser importar os
+          produtos do concorrente. Nesse caso, cole os links em baixo.
         </CreativesOnlyNote>
       )}
+
       <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
-        <h2 className="text-sm font-semibold">Links de origem</h2>
+        <h2 className="text-sm font-semibold">1. Links a importar</h2>
         <p className="text-sm text-muted-foreground">
-          Um link por linha (coleção ou produto). Os produtos individuais vão à frente; as coleções seguem a ordem dos links.
+          Links de produtos ou coleções do concorrente, um por linha. Os produtos individuais ficam à frente; as coleções seguem a
+          ordem dos links.
         </p>
-        <LinkRows links={links} onChange={setLinks} disabled={disabled} />
+        <LinkRows links={links} onChange={setLinks} disabled={locked} />
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            disabled={disabled || !urls.trim()}
+            disabled={locked || !urls.trim()}
             onClick={() =>
               run("A ler os links", () => addSourcesAction({ id: view.id, urls }), (r) => {
                 setLinks([""]);
@@ -506,11 +615,11 @@ function ProductsTab({
           {view.sources.length > 0 && (
             <button
               type="button"
-              disabled={disabled}
-              onClick={() => run("A ler outra vez as origens", () => refreshSourcesAction(view.id))}
+              disabled={locked}
+              onClick={() => run("A ler outra vez os links", () => refreshSourcesAction(view.id))}
               className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-60"
             >
-              Ler origens de novo
+              Ler os links de novo
             </button>
           )}
         </div>
@@ -536,17 +645,17 @@ function ProductsTab({
                 </span>
                 {s.error && <span className="w-full text-xs text-negative">{s.error}</span>}
                 <div className="flex gap-1">
-                  <IconButton label="Subir" disabled={disabled || i === 0} onClick={() => run("A mover", () => moveSourceAction({ id: view.id, linkId: s.id, dir: -1 }))}>
+                  <IconButton label="Subir" disabled={locked || i === 0} onClick={() => run("A mover", () => moveSourceAction({ id: view.id, linkId: s.id, dir: -1 }))}>
                     <ArrowUp className="h-4 w-4" />
                   </IconButton>
                   <IconButton
                     label="Descer"
-                    disabled={disabled || i === view.sources.length - 1}
+                    disabled={locked || i === view.sources.length - 1}
                     onClick={() => run("A mover", () => moveSourceAction({ id: view.id, linkId: s.id, dir: 1 }))}
                   >
                     <ArrowDown className="h-4 w-4" />
                   </IconButton>
-                  <IconButton label="Retirar" disabled={disabled} onClick={() => run("A retirar", () => removeSourceAction({ id: view.id, linkId: s.id }))}>
+                  <IconButton label="Retirar" disabled={locked} onClick={() => run("A retirar", () => removeSourceAction({ id: view.id, linkId: s.id }))}>
                     <X className="h-4 w-4" />
                   </IconButton>
                 </div>
@@ -557,64 +666,177 @@ function ProductsTab({
       </section>
 
       <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">Ordem final em {view.storeName}</h2>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={disabled || view.sources.length === 0}
-              onClick={() =>
-                run("A procurar os produtos importados", () => matchAction(view.id), (r) =>
-                  setNotice(`${r.matched} de ${r.total} produtos de origem encontrados na loja.`),
-                )
-              }
-              className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-60"
-            >
-              Procurar correspondências
-            </button>
-            <button
-              type="button"
-              disabled={disabled || view.plan.length === 0}
-              onClick={() => {
-                if (
-                  !window.confirm(
-                    `Aplicar em ${view.storeName}: etiqueta ${view.tag} e código JEL em ${view.plan.length} produtos, coleção inteligente «${view.title}» ativa em todos os canais e esta ordem. Continuar?`,
-                  )
-                )
-                  return;
-                run(`A aplicar em ${view.storeName}`, () => applyMainAction(view.id), (r) => {
-                  const res = r.result as {
-                    tagged: number;
-                    newCodes: string[];
-                    notYetOrdered: number;
-                    skippedStores: string[];
-                  };
-                  const parts = [`${res.tagged} produtos com a etiqueta ${view.tag} e a coleção ordenada.`];
-                  if (res.newCodes.length) parts.push(`Códigos novos: ${res.newCodes.join(", ")}.`);
-                  if (res.notYetOrdered)
-                    parts.push(`${res.notYetOrdered} produtos ainda não tinham entrado na coleção; aplique de novo daqui a 1 minuto.`);
-                  if (res.skippedStores.length)
-                    parts.push(`Não foi possível verificar os códigos em: ${res.skippedStores.join(", ")}.`);
-                  setNotice(parts.join(" "));
-                });
-              }}
-              className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
-            >
-              Aplicar em {view.storeName}
-            </button>
-          </div>
+        <h2 className="text-sm font-semibold">2. A minha coleção (opcional)</h2>
+        <p className="text-sm text-muted-foreground">
+          Se a coleção já existe numa das suas lojas, cole aqui o link dela. Os produtos novos entram nessa coleção e os que já lá
+          estão não são importados outra vez. Sem link, a app cria a coleção «{view.title}» com a etiqueta {view.tag}.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={ownUrl}
+            onChange={(e) => setOwnUrl(e.target.value)}
+            disabled={locked}
+            placeholder="https://rivasylt.com/collections/casacos"
+            className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm"
+          />
+          <button
+            type="button"
+            disabled={locked || ownUrl.trim() === info.ownCollectionUrl}
+            onClick={() =>
+              run("A ler a sua coleção", () => setImportSettingsAction({ id: view.id, ownCollectionUrl: ownUrl }), (r) =>
+                setNotice(
+                  r.collectionTitle
+                    ? `Coleção «${r.collectionTitle}» (etiqueta ${r.collectionTag}): os produtos vão entrar nela.`
+                    : "Sem coleção própria: a app cria uma nova.",
+                ),
+              )
+            }
+            className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-60"
+          >
+            {ownUrl.trim() || !info.ownCollectionUrl ? "Guardar" : "Retirar"}
+          </button>
         </div>
-        {cheapest && cheapest.kind === "cheapest" && (
-          <p className="rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-sm text-warning">
-            Os 3 primeiros não são os 3 mais baratos. Mais baratos fora do topo nas posições {cheapest.positions.join(", ")}.
+        {info.collectionTag && (
+          <p className="text-sm">
+            <Check className="mr-1 inline h-4 w-4 text-positive" />
+            Os produtos entram em <b>«{info.collectionTitle}»</b> (etiqueta {info.collectionTag}), em todas as lojas escolhidas.
           </p>
         )}
-        {view.plan.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            Depois de adicionar os links e de importar com o Poky, carregue em «Procurar correspondências». Se a coleção já existe
-            na loja e só está a tratar dos criativos, não precisa de fazer nada aqui.
+      </section>
+
+      <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
+        <h2 className="text-sm font-semibold">3. Lojas</h2>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked disabled />
+            <span>
+              {view.storeName} <span className="text-muted-foreground">(base)</span>
+            </span>
+          </label>
+          {view.otherStores.map((s) => (
+            <label key={s.id} className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={picked.includes(s.id)}
+                disabled={locked}
+                onChange={(e) => toggleStore(s.id, e.target.checked)}
+              />
+              {s.name}
+            </label>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          O produto é criado primeiro em {view.storeName} e as outras lojas usam as imagens dela. Para outra loja base, crie a pasta
+          com essa loja como principal.
+        </p>
+      </section>
+
+      <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold">4. Importar</h2>
+            <p className="text-xs text-muted-foreground">
+              {products.length
+                ? `${doneCount} de ${products.length} produtos importados`
+                : unread
+                  ? "Os links ainda não foram lidos."
+                  : "Adicione links para ver os produtos."}
+              {info.costUsd > 0 && ` · custo do Claude até agora: $${info.costUsd.toFixed(2)}`}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={locked || view.sources.length === 0}
+            onClick={() => void runImport()}
+            className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
+          >
+            {importing
+              ? `A importar… ${progress ? `${progress.done}/${progress.total}` : ""}`
+              : todo === 0 && products.length > 0
+                ? "Importar de novo (atualizar coleções)"
+                : `Importar ${todo || ""} produtos para ${stores.length} ${stores.length === 1 ? "loja" : "lojas"}`}
+          </button>
+        </div>
+        {importing && (
+          <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
+            A importar. Não feche esta página: se fechar, carregue outra vez em Importar e continua onde ficou.
           </p>
-        ) : (
+        )}
+        <p className="text-xs text-muted-foreground">
+          Para cada produto: o Claude escreve título, descrição, SEO e opções na língua de cada loja; a app cria o produto com preços
+          em x4,95/x9,95, cada cor ligada à sua imagem, código JEL, etiquetas 10DESCONTO e {info.collectionTag || view.tag}, ativo em
+          todos os canais. No fim põe tudo na coleção pela ordem dos links.
+        </p>
+        {products.length > 0 && (
+          <ul className="divide-y divide-border rounded-lg border border-border">
+            {products.map((p, i) => {
+              const it = itemBy.get(p.key);
+              const status = !it
+                ? "Por importar"
+                : it.status === "done"
+                  ? it.existing
+                    ? "Já existia"
+                    : "Importado"
+                  : it.status === "error"
+                    ? "Erro"
+                    : "Em curso";
+              return (
+                <li key={p.key} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
+                  <span className="w-6 text-right text-muted-foreground tabular-nums">{i + 1}</span>
+                  {p.imageUrl ? (
+                    <img src={`${p.imageUrl}${p.imageUrl.includes("?") ? "&" : "?"}width=96`} alt="" className="h-10 w-10 rounded object-cover" />
+                  ) : (
+                    <span className="h-10 w-10 rounded bg-muted" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{it?.title || p.title}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {p.domain}
+                      {it?.jel ? ` · ${it.jel}` : ""}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {stores.map((s) => {
+                      const ok = it?.storeIds.includes(s.id);
+                      return (
+                        <span
+                          key={s.id}
+                          title={ok ? `Está em ${s.name}` : `Ainda não está em ${s.name}`}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs",
+                            ok ? "bg-positive/10 text-positive" : "bg-muted text-muted-foreground",
+                          )}
+                        >
+                          {ok && <Check className="h-3 w-3" />}
+                          {s.name}
+                        </span>
+                      );
+                    })}
+                  </div>
+                  <span
+                    className={cn(
+                      "w-24 text-right text-xs font-medium",
+                      status === "Erro" ? "text-negative" : status === "Por importar" ? "text-muted-foreground" : "text-positive",
+                    )}
+                  >
+                    {status}
+                  </span>
+                  {it?.status === "error" && it.error && <p className="w-full pl-9 text-xs text-negative">{it.error}</p>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      {view.plan.length > 0 && (
+        <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
+          <h2 className="text-sm font-semibold">Ordem na coleção em {view.storeName}</h2>
+          {cheapest && cheapest.kind === "cheapest" && (
+            <p className="rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-sm text-warning">
+              Os 3 primeiros não são os 3 mais baratos. Mais baratos fora do topo nas posições {cheapest.positions.join(", ")}.
+            </p>
+          )}
           <ol className="divide-y divide-border rounded-lg border border-border">
             {view.plan.map((p, i) => (
               <li key={p.productId} className="flex items-center gap-3 px-3 py-2 text-sm">
@@ -636,35 +858,20 @@ function ProductsTab({
               </li>
             ))}
           </ol>
-        )}
-      </section>
-
-      {unmatchedUnique.length > 0 && (
-        <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
-          <h2 className="text-sm font-semibold">Por importar ({unmatchedUnique.length})</h2>
-          <p className="text-sm text-muted-foreground">
-            Produtos do concorrente que ainda não foram encontrados em {view.storeName}.
-          </p>
-          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {unmatchedUnique.map((p) => (
-              <li key={p.key} className="flex items-center gap-2 rounded-lg border border-border p-2 text-sm">
-                {p.imageUrl ? (
-                  <img src={`${p.imageUrl}${p.imageUrl.includes("?") ? "&" : "?"}width=96`} alt="" className="h-10 w-10 rounded object-cover" />
-                ) : (
-                  <span className="h-10 w-10 rounded bg-muted" />
-                )}
-                <div className="min-w-0">
-                  <p className="truncate">{p.title}</p>
-                  <p className="text-xs text-muted-foreground">{p.domain}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
         </section>
       )}
     </div>
   );
 }
+
+type ImportProgressView = {
+  more: boolean;
+  done: number;
+  total: number;
+  message: string;
+  costUsd: number;
+  errors: Array<{ title: string; error: string }>;
+};
 
 function IconButton({
   label,
@@ -820,14 +1027,16 @@ function CreativesTab({
     startUpload(view.id, view.tag, files);
   }
 
-  async function exportZip() {
+  /** Escolhidos (o zip para carregar) ou todos menos os descartados. */
+  async function exportZip(all = false) {
     setError(null);
     setExporting(true);
     try {
       const r = await downloadChosenZip(
         view.tag,
-        items.filter((a) => a.state === "chosen"),
+        all ? live : items.filter((a) => a.state === "chosen"),
         (d, t) => setBusy(`A preparar o zip (${d}/${t})`),
+        all ? `${view.tag}-todos-os-criativos.zip` : undefined,
       );
       setNotice(downloadMessage(r));
     } catch (e) {
@@ -869,8 +1078,17 @@ function CreativesTab({
           )}
           <button
             type="button"
+            disabled={exporting || live.length === 0}
+            onClick={() => void exportZip(true)}
+            title="Todos os criativos menos os descartados (escolhidos primeiro)"
+            className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" /> Todos ({live.length})
+          </button>
+          <button
+            type="button"
             disabled={exporting || chosenCount === 0}
-            onClick={exportZip}
+            onClick={() => void exportZip()}
             className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-60"
           >
             <Download className="h-4 w-4" /> Descarregar {chosenCount} (máx. 1 MB cada)
@@ -918,8 +1136,17 @@ function CreativesTab({
             <DropZone compact label="" buttonLabel="Adicionar criativos" disabled={disabled} onFiles={(f) => void upload(f)} />
             <button
               type="button"
+              disabled={exporting || live.length === 0}
+              onClick={() => void exportZip(true)}
+              title="Todos os criativos menos os descartados (escolhidos primeiro); cada imagem fica com menos de 1 MB"
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" /> Descarregar todos ({live.length})
+            </button>
+            <button
+              type="button"
               disabled={exporting || chosenCount === 0}
-              onClick={exportZip}
+              onClick={() => void exportZip()}
               title="Pela ordem, best seller primeiro; cada imagem fica com menos de 1 MB"
               className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-60"
             >
@@ -1381,166 +1608,5 @@ function NoteField({ initial, disabled, onSave }: { initial: string; disabled: b
       placeholder="Nota (o que procurar a partir desta imagem)"
       className="w-full rounded-lg border border-border bg-background px-2 py-1.5 text-sm"
     />
-  );
-}
-
-function StoresTab({
-  view,
-  run,
-  disabled,
-  setError,
-  setBusy,
-  setNotice,
-  creativesOnly,
-}: {
-  view: BuildView;
-  run: RunFn;
-  disabled: boolean;
-  setError: (s: string | null) => void;
-  setBusy: (s: string | null) => void;
-  setNotice: (s: string | null) => void;
-  creativesOnly: boolean;
-}) {
-  const router = useRouter();
-  if (creativesOnly) {
-    return (
-      <CreativesOnlyNote>
-        <b>Esta coleção é só de criativos: não há produtos para levar para outras lojas.</b> Para isso, adicione primeiro os
-        links do concorrente no separador Produtos e aplique em {view.storeName}.
-      </CreativesOnlyNote>
-    );
-  }
-  return <StoresTabInner view={view} run={run} disabled={disabled} setError={setError} setBusy={setBusy} setNotice={setNotice} router={router} />;
-}
-
-function StoresTabInner({
-  view,
-  run,
-  disabled,
-  setError,
-  setBusy,
-  setNotice,
-  router,
-}: {
-  view: BuildView;
-  run: RunFn;
-  disabled: boolean;
-  setError: (s: string | null) => void;
-  setBusy: (s: string | null) => void;
-  setNotice: (s: string | null) => void;
-  router: ReturnType<typeof useRouter>;
-}) {
-  const chosenIds = new Set(view.targets.map((t) => t.storeId));
-  const available = view.otherStores.filter((s) => !chosenIds.has(s.id));
-  const [picked, setPicked] = useState<string[]>([]);
-  const [applying, setApplying] = useState(false);
-
-  async function applyTarget(storeId: string, storeName: string) {
-    setError(null);
-    setApplying(true);
-    let created = 0;
-    try {
-      for (let step = 0; step < 40; step++) {
-        setBusy(`A aplicar em ${storeName} (${created} produtos criados)`);
-        const r = await applyTargetStepAction({ id: view.id, storeId });
-        if ("error" in r && r.error) throw new Error(r.error);
-        if (!("more" in r)) break;
-        created += r.created;
-        if (!r.more) break;
-      }
-      setNotice(`${storeName}: coleção aplicada${created ? `, ${created} produtos criados` : ""}.`);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Erro ao aplicar.");
-    } finally {
-      setBusy(null);
-      setApplying(false);
-      router.refresh();
-    }
-  }
-
-  return (
-    <div className="space-y-4">
-      <section className="space-y-3 rounded-lg border border-border bg-surface p-4 text-sm">
-        <h2 className="font-semibold">Levar a coleção para outras lojas</h2>
-        <p className="text-muted-foreground">
-          A app copia os produtos de {view.storeName} (traduzidos, com o nome adaptado ao mercado, preços convertidos e terminados em
-          x4,95 ou x9,95, tamanhos UK na loja inglesa), cria a coleção inteligente {view.tag} traduzida e aplica a mesma ordem. Tudo
-          fica ativo em todos os canais de venda.
-        </p>
-        <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
-          <li>Escolha as lojas e carregue em «Preparar».</li>
-          <li>
-            Peça ao Claude: «traduz a {view.tag}». A loja passa a «Traduzida, pronta a aplicar».
-          </li>
-          <li>Carregue em «Aplicar» em cada loja.</li>
-        </ol>
-        {!view.appliedAt && (
-          <p className="text-warning">Aplique primeiro a coleção em {view.storeName} (separador Produtos).</p>
-        )}
-        {available.length > 0 && (
-          <div className="flex flex-wrap items-center gap-3">
-            {available.map((s) => (
-              <label key={s.id} className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={picked.includes(s.id)}
-                  onChange={(e) =>
-                    setPicked((cur) => (e.target.checked ? [...cur, s.id] : cur.filter((x) => x !== s.id)))
-                  }
-                />
-                {s.name}
-              </label>
-            ))}
-            <button
-              type="button"
-              disabled={disabled || picked.length === 0 || !view.appliedAt}
-              onClick={() =>
-                run("A preparar", () => prepareTargetsAction({ id: view.id, storeIds: picked }), () => setPicked([]))
-              }
-              className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
-            >
-              Preparar
-            </button>
-          </div>
-        )}
-      </section>
-
-      {view.targets.length > 0 && (
-        <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
-          {view.targets.map((t) => (
-            <li key={t.storeId} className="flex flex-wrap items-center gap-2 px-4 py-3 text-sm">
-              <span className="min-w-0 flex-1 font-medium">{t.storeName}</span>
-              <span
-                className={cn(
-                  "rounded-full px-2.5 py-0.5 text-xs font-medium",
-                  t.status === "applied" && "bg-positive/10 text-positive",
-                  t.status === "error" && "bg-negative/10 text-negative",
-                  (t.status === "awaiting_translation" || t.status === "applying") && "bg-warning/10 text-warning",
-                  (t.status === "translated" || t.status === "pending") && "bg-muted text-foreground",
-                )}
-              >
-                {TARGET_LABEL[t.status] ?? t.status}
-              </span>
-              {["translated", "error", "applied", "applying"].includes(t.status) && (
-                <button
-                  type="button"
-                  disabled={disabled || applying}
-                  onClick={() => void applyTarget(t.storeId, t.storeName)}
-                  className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-60"
-                >
-                  {t.status === "applied" ? "Aplicar de novo" : "Aplicar"}
-                </button>
-              )}
-              {t.status !== "applied" && (
-                <IconButton label="Retirar loja" disabled={disabled} onClick={() => run("A retirar", () => removeTargetAction({ id: view.id, storeId: t.storeId }))}>
-                  <X className="h-4 w-4" />
-                </IconButton>
-              )}
-              {t.lastError && <p className="w-full text-xs text-negative">{t.lastError}</p>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }

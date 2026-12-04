@@ -4,7 +4,7 @@
  * - produtos: opcionais. Sem links de origem é «só criativos» e nada vai para a loja.
  *   Com links, ficam prontos quando a loja principal e todas as outras lojas estão aplicadas.
  */
-export type BuildStatus = "progress" | "done";
+export type BuildStatus = "progress" | "done" | "published";
 
 export type BuildStatusInput = {
   sourceCount: number;
@@ -12,6 +12,8 @@ export type BuildStatusInput = {
   applied: boolean;
   targets: Array<{ status: string }>;
   creativesOk: boolean;
+  /** Marcada à mão depois de publicar os anúncios. */
+  published?: boolean;
 };
 
 /** Sem links nem produtos: a montagem só trata dos criativos. */
@@ -25,10 +27,19 @@ export function productsDone(b: BuildStatusInput): boolean {
 }
 
 export function buildStatus(b: BuildStatusInput): BuildStatus {
+  if (b.published) return "published";
   return b.creativesOk && productsDone(b) ? "done" : "progress";
 }
 
 export const STATUS_LABEL: Record<BuildStatus, string> = {
   progress: "Em curso",
   done: "Pronta",
+  published: "Publicada",
+};
+
+/** Cor do ponto de estado. */
+export const STATUS_DOT: Record<BuildStatus, string> = {
+  progress: "bg-warning",
+  done: "bg-positive",
+  published: "bg-accent",
 };

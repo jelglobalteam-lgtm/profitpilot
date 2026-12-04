@@ -23,6 +23,7 @@ export type BuildListRow = {
   thumbs: string[];
   applied: boolean;
   creativesOkAt: string | null;
+  publishedAt: string | null;
   targets: Array<{ storeId: string; storeName: string; status: string }>;
   updatedAt: string;
 };
@@ -77,6 +78,7 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
     thumbs: a ? [...a.chosenIds, ...a.otherIds].slice(0, 3) : [],
     applied: Boolean(b.appliedAt),
     creativesOkAt: b.creativesOkAt ? new Date(b.creativesOkAt).toISOString() : null,
+    publishedAt: b.publishedAt ? new Date(b.publishedAt).toISOString() : null,
     targets: b.targets.map((t) => ({
       storeId: String(t.storeId),
       storeName: name.get(String(t.storeId)) ?? "",
@@ -98,6 +100,27 @@ export type BuildView = {
   matchedAt: string | null;
   appliedAt: string | null;
   creativesOkAt: string | null;
+  publishedAt: string | null;
+  importInfo: {
+    storeIds: string[];
+    chosen: boolean;
+    ownCollectionUrl: string;
+    collectionTag: string;
+    collectionTitle: string;
+    importedAt: string | null;
+    costUsd: number;
+    items: Array<{
+      sourceKey: string;
+      title: string;
+      imageUrl: string;
+      status: string;
+      error: string;
+      existing: boolean;
+      jel: string;
+      /** Lojas onde o produto já está. */
+      storeIds: string[];
+    }>;
+  };
   sources: Array<{
     id: string;
     url: string;
@@ -159,6 +182,26 @@ export async function getBuildView(user: CurrentUser, id: string): Promise<Build
     matchedAt: b.matchedAt ? new Date(b.matchedAt).toISOString() : null,
     appliedAt: b.appliedAt ? new Date(b.appliedAt).toISOString() : null,
     creativesOkAt: b.creativesOkAt ? new Date(b.creativesOkAt).toISOString() : null,
+    publishedAt: b.publishedAt ? new Date(b.publishedAt).toISOString() : null,
+    importInfo: {
+      storeIds: (b.importStoreIds ?? []).map(String),
+      chosen: Boolean(b.importStoresChosen),
+      ownCollectionUrl: b.ownCollectionUrl ?? "",
+      collectionTag: b.importCollectionTag ?? "",
+      collectionTitle: b.importCollectionTitle ?? "",
+      importedAt: b.importedAt ? new Date(b.importedAt).toISOString() : null,
+      costUsd: Number((b.importUsage as { costUsd?: number } | null)?.costUsd ?? 0),
+      items: ((b.importItems ?? []) as Array<Record<string, unknown>>).map((i) => ({
+        sourceKey: String(i.sourceKey ?? ""),
+        title: String(i.baseTitle ?? i.title ?? ""),
+        imageUrl: String(i.imageUrl ?? ""),
+        status: String(i.status ?? "pending"),
+        error: String(i.error ?? ""),
+        existing: Boolean(i.existing),
+        jel: String(i.jel ?? ""),
+        storeIds: Object.keys((i.stores as Record<string, string> | undefined) ?? {}),
+      })),
+    },
     sources: b.sources.map((s) => ({
       id: String(s._id),
       url: s.url,
