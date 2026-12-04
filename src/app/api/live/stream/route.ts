@@ -5,6 +5,8 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const POLL_MS = 15_000;
+/** Fecha antes do limite do Vercel (300 s); o EventSource volta a ligar sozinho. */
+const MAX_STREAM_MS = 270_000;
 
 export async function GET(request: Request) {
   try {
@@ -48,15 +50,18 @@ export async function GET(request: Request) {
           void tick();
         }, POLL_MS);
 
-        request.signal.addEventListener("abort", () => {
+        const finish = () => {
           closed = true;
           clearInterval(timer);
+          clearTimeout(stopper);
           try {
             controller.close();
           } catch {
             /* já fechado */
           }
-        });
+        };
+        const stopper = setTimeout(finish, MAX_STREAM_MS);
+        request.signal.addEventListener("abort", finish);
       },
     });
 

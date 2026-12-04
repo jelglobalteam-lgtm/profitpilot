@@ -27,11 +27,24 @@ export async function connectToDatabase() {
   if (cached.conn) return cached.conn;
 
   if (!cached.promise) {
+    // Cluster gratuito (M0): limite de 500 ligações para todas as instâncias
+    // do Vercel juntas. Pool pequeno e ligações paradas fechadas depressa.
     cached.promise = mongoose.connect(MONGODB_URI, {
       bufferCommands: false,
+      maxPoolSize: 5,
+      minPoolSize: 0,
+      maxIdleTimeMS: 20_000,
+      serverSelectionTimeoutMS: 10_000,
     });
   }
 
-  cached.conn = await cached.promise;
+  try {
+    cached.conn = await cached.promise;
+  } catch (e) {
+    // Não guardar uma ligação falhada: o pedido seguinte tenta outra vez.
+    cached.promise = null;
+    cached.conn = null;
+    throw e;
+  }
   return cached.conn;
 }
