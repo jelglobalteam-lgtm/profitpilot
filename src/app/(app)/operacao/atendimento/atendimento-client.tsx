@@ -274,6 +274,7 @@ function CasesTab({ cases, mia, canEdit }: { cases: CsCaseView[]; mia: CsMiaMess
                 <span className="text-muted-foreground">
                   {c.lastSentHours === null ? "Sem envios" : `Último envio ${sinceLabel(c.lastSentHours)}`}
                 </span>
+                <span className="text-muted-foreground">· Cliente escreveu {fmtDay(c.lastCustomerAt)}</span>
               </p>
             </button>
           ))}
@@ -384,6 +385,10 @@ function Latest({ c }: { c: CsCaseView }) {
       {c.proposedReplyPt ? <Bubble role="proposta" title={title} body={c.proposedReplyPt} /> : null}
     </div>
   );
+}
+
+function fmtDay(iso: string): string {
+  return new Date(iso).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit" });
 }
 
 function fmtWhen(iso: string | null | undefined): string {
@@ -522,7 +527,8 @@ function CaseCard({ c, mia, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[];
       <p className="text-xs text-muted-foreground">
         {c.lastSentHours === null
           ? "Ainda não enviámos nenhum email a este cliente."
-          : `Último email enviado ao cliente ${sinceLabel(c.lastSentHours)}.`}
+          : `Último email enviado ao cliente ${sinceLabel(c.lastSentHours)}.`}{" "}
+        Último email do cliente a {fmtDay(c.lastCustomerAt)}.
       </p>
       {c.decisionQuestion && (
         <div className="space-y-2 rounded-lg border border-warning/60 bg-warning/10 p-3">

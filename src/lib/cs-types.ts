@@ -139,6 +139,8 @@ export type CsCaseView = {
   /** Último email enviado ao cliente (lido da cronologia) e horas desde então; null se ainda não enviámos nada. */
   lastSentAt: string | null;
   lastSentHours: number | null;
+  /** Último email recebido do cliente (campo da rotina ou cronologia; na falta, a abertura do caso). */
+  lastCustomerAt: string;
   openedAt: string;
   createdAt: string;
   updatedAt: string;
