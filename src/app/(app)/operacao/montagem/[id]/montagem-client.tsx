@@ -109,15 +109,15 @@ function money(n: number) {
 /** Best seller primeiro, depois escolhidos, candidatos e descartados. */
 /**
  * Ordem dos criativos (grelha e zip): best seller + WinningHunter primeiro, depois
- * best seller, WinningHunter, escolhidos, candidatos e por fim descartados.
+ * WinningHunter, best seller, escolhidos, candidatos e por fim descartados.
  */
 /** Só as marcas (sem mexer pelo «Escolher»): para a grelha «Todos» não saltar ao escolher. */
-const topRank = (a: Asset) => (a.bestSeller && a.winningHunter ? 0 : a.bestSeller ? 1 : a.winningHunter ? 2 : 3);
+const topRank = (a: Asset) => (a.bestSeller && a.winningHunter ? 0 : a.winningHunter ? 1 : a.bestSeller ? 2 : 3);
 const rankAsset = (a: Asset) => {
   if (a.state === "discarded") return 9;
   if (a.bestSeller && a.winningHunter) return 0;
-  if (a.bestSeller) return 1;
-  if (a.winningHunter) return 2;
+  if (a.winningHunter) return 1;
+  if (a.bestSeller) return 2;
   return a.state === "chosen" ? 3 : 4;
 };
 

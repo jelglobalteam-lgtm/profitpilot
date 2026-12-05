@@ -52,9 +52,9 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
     .sort({ position: 1, createdAt: 1 })
     .lean();
   const byBuild = new Map<string, { chosen: number; total: number; chosenIds: string[]; otherIds: string[] }>();
-  // Miniaturas da pasta: best seller + WinningHunter à frente, depois best seller.
+  // Miniaturas da pasta: best seller + WinningHunter à frente, depois WinningHunter e best seller.
   const rank = (a: { bestSeller?: boolean | null; winningHunter?: boolean | null }) =>
-    a.bestSeller && a.winningHunter ? 0 : a.bestSeller ? 1 : 2;
+    a.bestSeller && a.winningHunter ? 0 : a.winningHunter ? 1 : a.bestSeller ? 2 : 3;
   assets.sort((x, y) => rank(x) - rank(y));
   for (const a of assets) {
     const key = String(a.buildId);
