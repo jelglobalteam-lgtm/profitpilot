@@ -1390,6 +1390,11 @@ function CreativesTab({
   const noteCount = items.filter((a) => a.note.trim()).length;
   /** Cópias a mais da mesma imagem (mesmo nome e tamanho). */
   const dupCount = items.length - new Set(items.map((a) => `${a.originalName}|${a.size}`)).size;
+  /** Criativos que não estão em 1:1 (mais de 1% de diferença entre largura e altura). */
+  const notSquare = (a: LocalAsset) =>
+    a.width > 0 && a.height > 0 && Math.abs(a.width - a.height) / Math.max(a.width, a.height) > 0.01;
+  const wrongRatio = live.filter(notSquare);
+  const wrongChosen = wrongRatio.filter((a) => a.state === "chosen").length;
   const filter: Show = locked ? "chosen" : show;
   const visible =
     filter === "chosen"
@@ -1452,7 +1457,17 @@ function CreativesTab({
               </button>
               <div className="flex flex-wrap items-center gap-1 p-2">
                 <StateButtons a={a} chosenFull={chosenCount >= MAX_CHOSEN} disabled={disabled} onState={setState} />
-                <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">{kb(a.size)}</span>
+                {notSquare(a) && (
+                  <span
+                    title={`Não está em 1:1 (${a.width}×${a.height})`}
+                    className="ml-auto rounded-full bg-warning/15 px-1.5 py-0.5 text-[10px] font-semibold text-warning tabular-nums"
+                  >
+                    {a.width}×{a.height}
+                  </span>
+                )}
+                <span className={cn("text-[11px] text-muted-foreground tabular-nums", !notSquare(a) && "ml-auto")}>
+                  {kb(a.size)}
+                </span>
               </div>
               {a.note && (
                 <button
@@ -1704,6 +1719,20 @@ function CreativesTab({
             Use o balão para deixar um comentário quando a imagem precisa de ser trabalhada (por exemplo, «pôr em 1:1»).
           </p>
         </>
+      )}
+      {wrongRatio.length > 0 && (
+        <p className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-4 py-2.5 text-sm">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+          <span>
+            <b>
+              {wrongRatio.length} {wrongRatio.length === 1 ? "criativo não está" : "criativos não estão"} em 1:1
+            </b>
+            {wrongChosen > 0 && ` (${wrongChosen} ${wrongChosen === 1 ? "escolhido" : "escolhidos"})`}.{" "}
+            <span className="text-muted-foreground">
+              Estão marcados com o tamanho a amarelo. Corte-os para quadrado antes de carregar nos anúncios.
+            </span>
+          </span>
+        </p>
       )}
       {items.length > 0 && visible.length === 0 && (
         <p className="py-10 text-center text-sm text-muted-foreground">{emptyMsg[filter]}</p>
