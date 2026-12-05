@@ -493,7 +493,7 @@ function TagEditor({ view, canEdit, disabled, run }: { view: BuildView; canEdit:
   const clean = (v: string) =>
     v
       .normalize("NFD")
-      .replace(/[0300-036f]/g, "")
+      .replace(/[\u0300-\u036f]/g, "")
       .toUpperCase()
       .replace(/\s+/g, "_")
       .replace(/[^A-Z0-9_-]/g, "")
