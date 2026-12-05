@@ -125,6 +125,8 @@ const CollectionBuildSchema = new Schema(
     importedAt: { type: Date, default: null },
     /** Product page escolhida por loja (ID da loja → sufixo; "" = Default product). Sem entrada = automático. */
     importTemplates: { type: Schema.Types.Mixed, default: null },
+    /** Link público da coleção criada em cada loja (ID da loja → URL). */
+    importCollectionUrls: { type: Schema.Types.Mixed, default: null },
     /** Marcada à mão como publicada (anúncios no ar). */
     publishedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

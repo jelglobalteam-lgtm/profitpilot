@@ -113,6 +113,8 @@ export type BuildView = {
     importedAt: string | null;
     /** Product page por loja (ID → sufixo, "" = Default product). */
     templates: Record<string, string>;
+    /** Coleção criada pela importação, por loja. */
+    collectionUrls: Array<{ storeId: string; storeName: string; url: string }>;
     items: Array<{
       sourceKey: string;
       title: string;
@@ -197,6 +199,10 @@ export async function getBuildView(user: CurrentUser, id: string): Promise<Build
       collectionTitle: b.importCollectionTitle ?? "",
       importedAt: b.importedAt ? new Date(b.importedAt).toISOString() : null,
       templates: { ...((b.importTemplates ?? {}) as Record<string, string>) },
+      collectionUrls: Object.entries((b.importCollectionUrls ?? {}) as Record<string, string>)
+        .filter(([, url]) => !!url)
+        .map(([id, url]) => ({ storeId: id, storeName: name.get(id) ?? "", url }))
+        .sort((x, y) => (x.storeId === String(b.storeId) ? -1 : y.storeId === String(b.storeId) ? 1 : 0)),
       items: ((b.importItems ?? []) as Array<Record<string, unknown>>).map((i) => ({
         sourceKey: String(i.sourceKey ?? ""),
         title: String(i.baseTitle ?? i.title ?? ""),

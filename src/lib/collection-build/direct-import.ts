@@ -744,6 +744,7 @@ export async function importStep(
     new Map(items.map((i) => [i.sourceKey, i.baseProductId!])),
   );
   const notes: string[] = [];
+  const collectionUrls: Record<string, string> = {};
   for (const c of all) {
     const ids = order.map((id) => (c.id === base.id ? id : byBase.get(id)?.stores?.[c.id])).filter((x): x is string => !!x);
     const target = build.targets.find((t) => String(t.storeId) === c.id);
@@ -759,6 +760,8 @@ export async function importStep(
       title: titles[c.id] || build.importCollectionTitle || sourceCollectionTitle(build) || build.title,
     });
     const notYet = await reorderCollection(c.gql, collectionId, ids);
+    const url = await collectionPublicUrl(c.gql, collectionId);
+    if (url) collectionUrls[c.id] = url;
     const note = notYet ? `${notYet} produtos ainda não tinham entrado na coleção; importe outra vez daqui a 1 minuto para os ordenar.` : "";
     if (note) notes.push(`${c.name}: ${note}`);
     if (c.id === base.id) {
@@ -796,6 +799,7 @@ export async function importStep(
       };
     }),
   );
+  build.set("importCollectionUrls", collectionUrls);
   build.appliedAt = new Date();
   build.importedAt = new Date();
   build.markModified("targets");
@@ -806,6 +810,23 @@ export async function importStep(
     false,
     notes.length ? `Importação concluída. ${notes.join(" ")}` : `Importação concluída em ${all.length} ${all.length === 1 ? "loja" : "lojas"}.`,
   );
+}
+
+/** Link público da coleção na loja (domínio principal + handle). */
+async function collectionPublicUrl(gql: AdminGql, collectionId: string): Promise<string> {
+  try {
+    const d: {
+      collection: { handle: string; onlineStoreUrl: string | null } | null;
+      shop: { primaryDomain: { url: string } };
+    } = await gql(
+      `query($id:ID!){ collection(id:$id){ handle onlineStoreUrl } shop{ primaryDomain{ url } } }`,
+      { id: collectionId },
+    );
+    if (!d.collection) return "";
+    return d.collection.onlineStoreUrl || `${d.shop.primaryDomain.url.replace(/\/$/, "")}/collections/${d.collection.handle}`;
+  } catch {
+    return "";
+  }
 }
 
 async function reload(buildId: string) {

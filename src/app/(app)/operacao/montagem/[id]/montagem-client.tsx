@@ -640,6 +640,38 @@ function OwnCollection({
           </>
         )}
       </p>
+      {info.collectionUrls.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <span className="text-xs font-medium">Coleção nas lojas:</span>
+          {info.collectionUrls.map((c) => (
+            <span
+              key={c.storeId}
+              className="inline-flex items-center overflow-hidden rounded-full border border-border text-xs"
+            >
+              <a
+                href={c.url}
+                target="_blank"
+                rel="noreferrer"
+                title={c.url}
+                className="inline-flex items-center gap-1 px-2.5 py-1 hover:bg-muted"
+              >
+                {c.storeName || c.url} <ExternalLink className="h-3 w-3" />
+              </a>
+              <button
+                type="button"
+                title="Copiar link"
+                onClick={() => {
+                  void navigator.clipboard.writeText(c.url);
+                  setNotice(`Link de ${c.storeName} copiado.`);
+                }}
+                className="border-l border-border px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <Copy className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
