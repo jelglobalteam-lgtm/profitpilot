@@ -560,7 +560,13 @@ export async function importStep(
   const ctxCache = new Map<string, Promise<StoreCtx>>();
   const ctxOf = (s: StoreLean) => {
     const k = String(s._id);
-    if (!ctxCache.has(k)) ctxCache.set(k, storeCtx(s));
+    if (!ctxCache.has(k)) {
+      const chosenTpl = ((build!.importTemplates ?? {}) as Record<string, string>)[k];
+      ctxCache.set(
+        k,
+        storeCtx(s).then((c) => (typeof chosenTpl === "string" ? { ...c, templateSuffix: chosenTpl || null } : c)),
+      );
+    }
     return ctxCache.get(k)!;
   };
 

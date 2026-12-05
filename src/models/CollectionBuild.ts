@@ -123,6 +123,8 @@ const CollectionBuildSchema = new Schema(
     /** Língua, moeda e estilo de cada loja (para o Claude do chat escrever os textos). */
     importStoreInfo: { type: Schema.Types.Mixed, default: null },
     importedAt: { type: Date, default: null },
+    /** Product page escolhida por loja (ID da loja → sufixo; "" = Default product). Sem entrada = automático. */
+    importTemplates: { type: Schema.Types.Mixed, default: null },
     /** Marcada à mão como publicada (anúncios no ar). */
     publishedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

@@ -23,6 +23,8 @@ import {
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
 import { ensureCollectionBuildIndexes } from "@/lib/collection-build/indexes";
 import { resolveOwnCollection } from "@/lib/collection-build/direct-import";
+import { storeProductTemplates, type StoreTemplates } from "@/lib/collection-build/product-templates";
+import type { StoreLean } from "@/lib/collection-build/service";
 
 type Result<T = object> = ({ ok: true } & T) | { ok?: false; error: string };
 
@@ -150,6 +152,8 @@ export async function setImportSettingsAction(input: {
   id: string;
   storeIds?: string[];
   ownCollectionUrl?: string;
+  /** Product page por loja (ID → sufixo, "" = Default product); null = automático. */
+  templates?: Record<string, string | null>;
 }): Promise<Result<{ collectionTitle?: string; collectionTag?: string }>> {
   try {
     const user = await editor();
@@ -159,6 +163,16 @@ export async function setImportSettingsAction(input: {
       const ids = input.storeIds.filter((s) => s !== String(build.storeId) && canAccessStore(user.storeAccess, s));
       build.set("importStoreIds", ids);
       build.importStoresChosen = true;
+    }
+    if (input.templates) {
+      const next: Record<string, string> = { ...((build.importTemplates ?? {}) as Record<string, string>) };
+      for (const [storeId, suffix] of Object.entries(input.templates)) {
+        if (!canAccessStore(user.storeAccess, storeId)) continue;
+        if (suffix === null) delete next[storeId];
+        else next[storeId] = String(suffix).trim().toLowerCase().slice(0, 100);
+      }
+      build.importTemplates = next;
+      build.markModified("importTemplates");
     }
     let out: { collectionTitle?: string; collectionTag?: string } = {};
     if (input.ownCollectionUrl !== undefined) {
@@ -183,6 +197,27 @@ export async function setImportSettingsAction(input: {
     await build.save();
     refresh(input.id);
     return { ok: true, ...out };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Product pages de cada loja (loja principal e as outras), com quantos produtos usam cada uma. */
+export async function productTemplatesAction(id: string): Promise<Result<{ stores: StoreTemplates[] }>> {
+  try {
+    const user = await editor();
+    const build = await CollectionBuild.findOne({ _id: id, workspaceId: user.workspaceId, deletedAt: null }).lean();
+    if (!build || !canAccessStore(user.storeAccess, String(build.storeId))) return { error: "Montagem não encontrada." };
+    const stores = (await Store.find({
+      workspaceId: user.workspaceId,
+      platform: "shopify",
+      deletedAt: null,
+      status: { $ne: "archived" },
+      credentials: { $exists: true, $ne: null },
+    }).lean()) as unknown as StoreLean[];
+    const usable = stores.filter((s) => canAccessStore(user.storeAccess, String(s._id)));
+    usable.sort((a, b) => (String(a._id) === String(build.storeId) ? -1 : String(b._id) === String(build.storeId) ? 1 : 0));
+    return { ok: true, stores: await Promise.all(usable.map(storeProductTemplates)) };
   } catch (e) {
     return fail(e);
   }

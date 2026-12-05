@@ -36,6 +36,7 @@ import {
   deleteAssetAction,
   deleteBuildAction,
   moveSourceAction,
+  productTemplatesAction,
   removeDuplicatesAction,
   refreshSourcesAction,
   removeSourceAction,
@@ -565,6 +566,7 @@ function ProductsTab({
     info.chosen ? info.storeIds.filter((id) => view.otherStores.some((s) => s.id === id)) : view.otherStores.map((s) => s.id),
   );
   const [importing, setImporting] = useState(false);
+  const [tplMissing, setTplMissing] = useState<string[]>([]);
   const [progress, setProgress] = useState<{ done: number; total: number; message: string } | null>(null);
   const cheapest = view.warnings.find((w) => w.kind === "cheapest");
   const locked = disabled || importing;
@@ -1010,6 +1012,21 @@ function ProductsTab({
             </p>
           </div>
 
+          <TemplatePicker
+            view={view}
+            stores={stores}
+            disabled={locked}
+            run={run}
+            setError={setError}
+            onMissing={setTplMissing}
+          />
+
+          {!importing && tplMissing.length > 0 && (
+            <p className="flex items-start gap-1.5 rounded-lg bg-negative/10 px-3 py-2 text-xs text-negative">
+              <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
+              Falta escolher a product page em {tplMissing.join(", ")}.
+            </p>
+          )}
           {!importing && waitingCount > 0 && (
             <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
               <b>
@@ -1033,7 +1050,7 @@ function ProductsTab({
 
           <button
             type="button"
-            disabled={locked || view.sources.length === 0}
+            disabled={locked || view.sources.length === 0 || tplMissing.length > 0}
             onClick={() => void runImport()}
             className="w-full rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-accent-foreground disabled:opacity-50"
           >
@@ -1055,6 +1072,222 @@ function ProductsTab({
           </details>
         </aside>
       </div>
+    </div>
+  );
+}
+
+type TemplatesData = Array<{
+  storeId: string;
+  storeName: string;
+  templates: Array<{ suffix: string; name: string; count: number }>;
+  error: string;
+}>;
+
+/**
+ * Product page dos produtos novos, por loja. Lista como no editor do tema
+ * (nome e quantos produtos tem atribuídos). Escolher na loja principal aplica a
+ * mesma nas outras lojas onde existe; onde não existe, escolhe-se outra.
+ */
+function TemplatePicker({
+  view,
+  stores,
+  disabled,
+  run,
+  setError,
+  onMissing,
+}: {
+  view: BuildView;
+  stores: Array<{ id: string; name: string }>;
+  disabled: boolean;
+  run: RunFn;
+  setError: (s: string | null) => void;
+  onMissing: (names: string[]) => void;
+}) {
+  const baseId = view.storeId;
+  const [sel, setSel] = useState<Record<string, string | null>>(() => ({ ...view.importInfo.templates }));
+  const [data, setData] = useState<TemplatesData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [same, setSame] = useState(true);
+  const [open, setOpen] = useState(false);
+  const listOf = (id: string) => data?.find((d) => d.storeId === id)?.templates ?? [];
+  const nameOf = (suffix: string | null | undefined) => (suffix === "" ? "Default product" : suffix ?? "");
+
+  // Lojas sem product page válida, quando já há escolha na loja principal.
+  const missing =
+    data && typeof sel[baseId] === "string"
+      ? stores.filter((s) => {
+          const v = sel[s.id];
+          return typeof v !== "string" || !listOf(s.id).some((t) => t.suffix === v);
+        })
+      : [];
+  const missingKey = missing.map((s) => s.name).join("|");
+  useEffect(() => onMissing(missingKey ? missingKey.split("|") : []), [missingKey, onMissing]);
+
+  async function load() {
+    setOpen(true);
+    if (data || loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const r = await productTemplatesAction(view.id);
+      if ("error" in r && r.error) throw new Error(r.error);
+      setData((r as { stores: TemplatesData }).stores);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Não foi possível ler as product pages.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function save(next: Record<string, string | null>) {
+    setSel(next);
+    run("A guardar a product page", () => setImportSettingsAction({ id: view.id, templates: next }));
+  }
+
+  function pickBase(suffix: string) {
+    const next: Record<string, string | null> = { ...sel, [baseId]: suffix };
+    if (same) {
+      for (const s of stores) {
+        if (s.id === baseId) continue;
+        next[s.id] = listOf(s.id).some((t) => t.suffix === suffix) ? suffix : null;
+      }
+    }
+    save(next);
+  }
+
+  const chosenSummary = stores
+    .filter((s) => typeof sel[s.id] === "string")
+    .map((s) => `${s.name}: ${nameOf(sel[s.id])}`);
+  const others = stores.filter((s) => s.id !== baseId);
+  const base = data?.find((d) => d.storeId === baseId);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <Package className="h-3.5 w-3.5" /> Product page
+        </p>
+        <button
+          type="button"
+          onClick={() => (open ? setOpen(false) : void load())}
+          className="text-xs font-medium text-accent hover:underline"
+        >
+          {open ? "Fechar" : chosenSummary.length ? "Alterar" : "Escolher"}
+        </button>
+      </div>
+
+      {!open && (
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          {chosenSummary.length
+            ? chosenSummary.join(" · ")
+            : "Automática: a da última product page usada num produto 10DESCONTO de cada loja."}
+        </p>
+      )}
+
+      {open && loading && <p className="text-xs text-muted-foreground">A ler as product pages das lojas…</p>}
+
+      {open && data && (
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <p className="text-[11px] text-muted-foreground">
+              {view.storeName} <span className="opacity-70">(base)</span>
+            </p>
+            {base?.error && <p className="text-[11px] text-warning">{base.error}</p>}
+            <ul className="max-h-64 space-y-1 overflow-y-auto pr-1">
+              {(base?.templates ?? []).map((t) => {
+                const on = sel[baseId] === t.suffix;
+                return (
+                  <li key={t.suffix || "_default"}>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => pickBase(t.suffix)}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors disabled:opacity-60",
+                        on ? "border-accent bg-accent/10" : "border-border hover:bg-muted",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border",
+                          on ? "border-accent bg-accent" : "border-muted-foreground/50",
+                        )}
+                      >
+                        {on && <Check className="h-2.5 w-2.5 text-accent-foreground" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-medium">{t.name}</span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          Atribuída a {t.count} {t.count === 1 ? "produto" : "produtos"}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {others.length > 0 && (
+            <>
+              <label className="flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={same} disabled={disabled} onChange={(e) => setSame(e.target.checked)} />
+                Usar a mesma nas outras lojas
+              </label>
+              <div className="space-y-2">
+                {others.map((s) => {
+                  const list = listOf(s.id);
+                  const err = data.find((d) => d.storeId === s.id)?.error ?? "";
+                  const v = sel[s.id];
+                  const valid = typeof v === "string" && list.some((t) => t.suffix === v);
+                  const wanted = sel[baseId];
+                  return (
+                    <div key={s.id} className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="w-24 shrink-0 truncate text-xs" title={s.name}>
+                          {s.name}
+                        </span>
+                        <select
+                          value={valid ? (v as string) : ""}
+                          disabled={disabled || list.length === 0}
+                          onChange={(e) => save({ ...sel, [s.id]: e.target.value === "__none" ? null : e.target.value })}
+                          className={cn(
+                            "min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-xs",
+                            !valid && typeof wanted === "string" ? "border-negative" : "border-border",
+                          )}
+                        >
+                          {!valid && <option value="">Escolher…</option>}
+                          {list.map((t) => (
+                            <option key={t.suffix || "_default"} value={t.suffix}>
+                              {t.name} · {t.count} {t.count === 1 ? "produto" : "produtos"}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {err && <p className="pl-[6.5rem] text-[11px] text-warning">{err}</p>}
+                      {!valid && typeof wanted === "string" && !err && (
+                        <p className="pl-[6.5rem] text-[11px] text-negative">
+                          «{nameOf(wanted)}» não existe nesta loja. Escolha outra.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+          {chosenSummary.length > 0 && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => save(Object.fromEntries(stores.map((s) => [s.id, null])))}
+              className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+            >
+              Voltar ao automático
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
