@@ -1468,6 +1468,11 @@ function CreativesTab({
               )}
               style={a.bestSeller ? { borderWidth: 3, borderColor: GOLD } : undefined}
             >
+              {a.state === "chosen" && (
+                <span className="pointer-events-none absolute left-10 top-1.5 z-10 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-1 text-[11px] font-semibold text-accent-foreground shadow">
+                  <Check className="h-3 w-3" /> Escolhido
+                </span>
+              )}
               <button type="button" className="block w-full" onClick={() => openViewer(i)} aria-label="Ver em grande">
                 <img
                   src={`/api/collection-builds/assets/${a.id}?w=400`}
@@ -1872,8 +1877,16 @@ function StateButtons({
   return (
     <>
       {a.state === "chosen" ? (
-        <button type="button" disabled={disabled} onClick={() => onState(a, "candidate")} className={btn}>
-          Retirar
+        <button
+          type="button"
+          disabled={disabled}
+          title="Está escolhido. Clique para retirar da escolha."
+          onClick={() => onState(a, "candidate")}
+          className="group/chosen inline-flex items-center gap-1 rounded-lg border border-accent bg-accent px-2 py-1 text-xs font-semibold text-accent-foreground hover:bg-accent/80 disabled:opacity-60"
+        >
+          <Check className="h-3.5 w-3.5" />
+          <span className="group-hover/chosen:hidden">Escolhido</span>
+          <span className="hidden group-hover/chosen:inline">Retirar</span>
         </button>
       ) : (
         <button type="button" disabled={disabled || chosenFull} onClick={() => onState(a, "chosen")} className={btn}>
