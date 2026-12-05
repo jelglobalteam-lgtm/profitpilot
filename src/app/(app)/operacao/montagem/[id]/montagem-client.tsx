@@ -1520,6 +1520,31 @@ function CreativesTab({
     startUpload(view.id, view.tag, files);
   }
 
+  // Ctrl+V / Cmd+V em qualquer ponto do separador: cola imagens como criativos.
+  useEffect(() => {
+    if (disabled) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const files = Array.from(e.clipboardData?.items ?? [])
+        .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+        .map((it) => it.getAsFile())
+        .filter((f): f is File => !!f);
+      if (!files.length) return;
+      e.preventDefault();
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      setError(null);
+      startUpload(
+        view.id,
+        view.tag,
+        files.map((f, i) => ({
+          blob: f,
+          name: f.name && f.name !== "image.png" ? f.name : `colado-${stamp}-${i + 1}.${extFor(f.type)}`,
+        })),
+      );
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [disabled, view.id, view.tag, setError]);
+
   /** Escolhidos (o zip para carregar) ou todos menos os descartados. */
   async function exportZip(all = false) {
     setError(null);
@@ -1590,7 +1615,7 @@ function CreativesTab({
       )}
       {items.length === 0 && !locked ? (
         <DropZone
-          label="Arraste para aqui os criativos desta coleção (acima de 1 MB são reduzidos)."
+          label="Arraste para aqui os criativos desta coleção, ou cole com Ctrl+V (acima de 1 MB são reduzidos)."
           buttonLabel="Carregar criativos"
           disabled={disabled}
           onFiles={(f) => void upload(f)}
