@@ -353,7 +353,7 @@ function Header({
   return (
     <div className="space-y-3 rounded-lg border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="rounded-full border border-border px-2.5 py-0.5 text-xs font-medium tabular-nums">{view.tag}</span>
+        <TagEditor view={view} canEdit={canEdit} disabled={disabled} run={run} />
         <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium">
           <span className={cn("h-1.5 w-1.5 rounded-full", STATUS_DOT[status])} />
           {STATUS_LABEL[status]}
@@ -486,6 +486,97 @@ function Header({
 }
 
 /** Link da coleção que já existe numa das lojas (opcional): os produtos importados entram nela. */
+/** Etiqueta da coleção: clicar para alterar (só antes de importar produtos). */
+function TagEditor({ view, canEdit, disabled, run }: { view: BuildView; canEdit: boolean; disabled: boolean; run: RunFn }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(view.tag);
+  const clean = (v: string) =>
+    v
+      .normalize("NFD")
+      .replace(/[0300-036f]/g, "")
+      .toUpperCase()
+      .replace(/\s+/g, "_")
+      .replace(/[^A-Z0-9_-]/g, "")
+      .slice(0, 30);
+  const chip = "rounded-full border border-border px-2.5 py-0.5 text-xs font-medium tabular-nums";
+  if (!canEdit) return <span className={chip}>{view.tag}</span>;
+  if (view.tagLocked) {
+    return (
+      <span className={chip} title="Já há produtos importados com esta etiqueta: não pode ser alterada.">
+        {view.tag}
+      </span>
+    );
+  }
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        disabled={disabled}
+        title="Alterar a etiqueta da coleção"
+        onClick={() => {
+          setValue(view.tag);
+          setEditing(true);
+        }}
+        className={cn(chip, "hover:border-foreground hover:bg-muted")}
+      >
+        {view.tag}
+      </button>
+    );
+  }
+  const save = () => {
+    setEditing(false);
+    if (value.length < 2 || value === view.tag) return;
+    run("A guardar a etiqueta", () => updateBuildAction({ id: view.id, tag: value }));
+  };
+  return (
+    <input
+      autoFocus
+      value={value}
+      onChange={(e) => setValue(clean(e.target.value))}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") save();
+        if (e.key === "Escape") setEditing(false);
+      }}
+      aria-label="Etiqueta da coleção"
+      className="w-32 rounded-full border border-foreground bg-background px-2.5 py-0.5 text-xs font-medium tabular-nums"
+    />
+  );
+}
+
+/** Etiqueta extra (opcional) para todos os produtos importados. */
+function ProductTagField({ view, run, disabled }: { view: BuildView; run: RunFn; disabled: boolean }) {
+  const [value, setValue] = useState(view.productTag);
+  const changed = value.trim() !== view.productTag;
+  return (
+    <div className="flex flex-wrap items-center gap-2 pt-1">
+      <label htmlFor="product-tag" className="text-sm font-medium">
+        Etiqueta dos produtos
+      </label>
+      <input
+        id="product-tag"
+        value={value}
+        onChange={(e) => setValue(e.target.value.replace(/,/g, ""))}
+        disabled={disabled}
+        placeholder="Opcional, ex.: inverno2026"
+        maxLength={40}
+        className="w-64 min-w-0 rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
+      />
+      <button
+        type="button"
+        disabled={disabled || !changed}
+        onClick={() => run("A guardar", () => updateBuildAction({ id: view.id, productTag: value }))}
+        className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-60"
+      >
+        {value.trim() || !view.productTag ? "Guardar" : "Retirar"}
+      </button>
+      <span className="text-xs text-muted-foreground">
+        Fica em todos os produtos importados, além de {view.tag}.
+      </span>
+    </div>
+  );
+}
+
 function OwnCollection({
   view,
   run,
@@ -545,6 +636,7 @@ function OwnCollection({
           </>
         )}
       </p>
+      <ProductTagField view={view} run={run} disabled={disabled} />
       {info.collectionUrls.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
           <span className="text-xs font-medium">Coleção nas lojas:</span>

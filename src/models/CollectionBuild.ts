@@ -93,6 +93,8 @@ const CollectionBuildSchema = new Schema(
     /** Etiqueta da coleção, definida pelo utilizador (ex. AC035). */
     tag: { type: String, required: true, trim: true },
     title: { type: String, required: true, trim: true },
+    /** Etiqueta extra (opcional) posta em todos os produtos importados. */
+    productTag: { type: String, default: "", trim: true },
     /** Loja principal (onde o Poky importa). */
     storeId: { type: Schema.Types.ObjectId, ref: "Store", required: true },
     notes: { type: String, default: "" },

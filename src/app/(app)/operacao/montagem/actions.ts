@@ -106,12 +106,41 @@ export async function updateBuildAction(input: {
   id: string;
   title?: string;
   notes?: string;
+  /** Etiqueta da coleção (só enquanto nenhum produto foi importado). */
+  tag?: string;
+  /** Etiqueta extra dos produtos importados (opcional, "" = nenhuma). */
+  productTag?: string;
 }): Promise<Result> {
   try {
     const user = await editor();
     const patch: Record<string, string> = {};
     if (input.title !== undefined) patch.title = z.string().trim().min(1).max(120).parse(input.title);
     if (input.notes !== undefined) patch.notes = z.string().max(2000).parse(input.notes);
+    if (input.productTag !== undefined) {
+      patch.productTag = z
+        .string()
+        .trim()
+        .max(40, "A etiqueta dos produtos pode ter até 40 caracteres.")
+        .refine((v) => !v.includes(","), "A etiqueta dos produtos não pode ter vírgulas.")
+        .parse(input.productTag);
+    }
+    if (input.tag !== undefined) {
+      const tag = tagSchema.parse(input.tag).toUpperCase();
+      const b = await CollectionBuild.findOne({ _id: input.id, workspaceId: user.workspaceId, deletedAt: null })
+        .select("tag appliedAt targets importItems")
+        .lean();
+      if (!b) return { error: "Montagem não encontrada." };
+      const imported =
+        !!b.appliedAt ||
+        (b.targets ?? []).length > 0 ||
+        ((b.importItems ?? []) as Array<{ status?: string; baseProductId?: string }>).some(
+          (i) => i.status === "done" || !!i.baseProductId,
+        );
+      if (tag !== b.tag && imported) {
+        return { error: "Já há produtos importados com a etiqueta atual: a etiqueta da coleção já não pode ser alterada." };
+      }
+      patch.tag = tag;
+    }
     await CollectionBuild.updateOne({ _id: input.id, workspaceId: user.workspaceId }, { $set: patch });
     refresh(input.id);
     return { ok: true };

@@ -95,6 +95,10 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
 export type BuildView = {
   id: string;
   tag: string;
+  /** Etiqueta extra dos produtos importados (opcional). */
+  productTag: string;
+  /** Já há produtos importados: a etiqueta da coleção não pode mudar. */
+  tagLocked: boolean;
   title: string;
   notes: string;
   storeId: string;
@@ -182,6 +186,13 @@ export async function getBuildView(user: CurrentUser, id: string): Promise<Build
   return {
     id: String(b._id),
     tag: b.tag,
+    productTag: (b as { productTag?: string }).productTag ?? "",
+    tagLocked:
+      !!b.appliedAt ||
+      (b.targets ?? []).length > 0 ||
+      ((b.importItems ?? []) as Array<{ status?: string; baseProductId?: string }>).some(
+        (i) => i.status === "done" || !!i.baseProductId,
+      ),
     title: b.title,
     notes: b.notes ?? "",
     storeId: String(b.storeId),

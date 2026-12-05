@@ -577,7 +577,8 @@ export async function importStep(
   );
   const lotTag = build.tag;
   const collTag = build.importCollectionTag || build.tag;
-  const extraTags = collTag !== lotTag ? [lotTag, collTag] : [lotTag];
+  const productTag = String((build as { productTag?: string }).productTag ?? "").trim();
+  const extraTags = [...new Set([lotTag, collTag, ...(productTag ? [productTag] : [])])];
 
   const save = async () => {
     build!.set("importItems", items);
