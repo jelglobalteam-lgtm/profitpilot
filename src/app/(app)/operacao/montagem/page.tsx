@@ -5,6 +5,7 @@ import { connectToDatabase } from "@/lib/db";
 import { roleRank } from "@/lib/rbac";
 import { activeStoreQueryForUser } from "@/lib/store-scope";
 import { Store } from "@/models/Store";
+import { ProductReference } from "@/models/ProductReference";
 import { listBuilds } from "@/lib/collection-build/views";
 import { MontagemIndexClient } from "./montagem-index-client";
 
@@ -21,10 +22,29 @@ export default async function MontagemIndexPage() {
     .sort({ name: 1 })
     .lean();
   const rows = await listBuilds(user);
+  const refs = await ProductReference.find({
+    workspaceId: user.workspaceId,
+    storeId: { $in: stores.map((s) => s._id) },
+    deletedAt: null,
+  })
+    .sort({ createdAt: -1 })
+    .limit(600)
+    .lean();
   return (
     <MontagemIndexClient
       rows={rows}
       stores={stores.map((s) => ({ id: String(s._id), name: s.name }))}
+      refs={refs.map((r) => ({
+        id: String(r._id),
+        storeId: String(r.storeId),
+        state: r.state as "new" | "used" | "discarded",
+        note: r.note ?? "",
+        originalName: r.originalName ?? "",
+        width: r.width ?? 0,
+        height: r.height ?? 0,
+        createdAt: new Date(r.createdAt).toISOString(),
+        usedAt: r.usedAt ? new Date(r.usedAt).toISOString() : null,
+      }))}
       canEdit={roleRank(user.role) >= roleRank("editor")}
     />
   );

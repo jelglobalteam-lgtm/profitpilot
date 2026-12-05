@@ -10,6 +10,7 @@ import { canAccessStore } from "@/lib/store-access";
 import { Store } from "@/models/Store";
 import { CollectionBuild } from "@/models/CollectionBuild";
 import { CollectionBuildAsset } from "@/models/CollectionBuildAsset";
+import { ProductReference } from "@/models/ProductReference";
 import {
   applyTargetStep,
   applyToMainStore,
@@ -218,6 +219,56 @@ export async function productTemplatesAction(id: string): Promise<Result<{ store
     const usable = stores.filter((s) => canAccessStore(user.storeAccess, String(s._id)));
     usable.sort((a, b) => (String(a._id) === String(build.storeId) ? -1 : String(b._id) === String(build.storeId) ? 1 : 0));
     return { ok: true, stores: await Promise.all(usable.map(storeProductTemplates)) };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Referência de produto: por usar, já utilizada ou descartada. */
+export async function setProductReferenceStateAction(input: {
+  id: string;
+  state: "new" | "used" | "discarded";
+}): Promise<Result> {
+  try {
+    const user = await editor();
+    if (!["new", "used", "discarded"].includes(input.state)) return { error: "Estado inválido." };
+    const ref = await ProductReference.findOne({ _id: input.id, workspaceId: user.workspaceId, deletedAt: null });
+    if (!ref || !canAccessStore(user.storeAccess, String(ref.storeId))) return { error: "Referência não encontrada." };
+    ref.state = input.state;
+    ref.usedAt = input.state === "used" ? new Date() : null;
+    await ref.save();
+    revalidatePath("/operacao/montagem");
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Comentário da referência (ex.: «usar na pasta de casacos»). */
+export async function setProductReferenceNoteAction(input: { id: string; note: string }): Promise<Result> {
+  try {
+    const user = await editor();
+    const ref = await ProductReference.findOne({ _id: input.id, workspaceId: user.workspaceId, deletedAt: null });
+    if (!ref || !canAccessStore(user.storeAccess, String(ref.storeId))) return { error: "Referência não encontrada." };
+    ref.note = String(input.note ?? "").slice(0, 1000);
+    await ref.save();
+    revalidatePath("/operacao/montagem");
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Apaga a referência da lista (o ficheiro fica nos Ficheiros da Shopify). */
+export async function deleteProductReferenceAction(id: string): Promise<Result> {
+  try {
+    const user = await editor();
+    const ref = await ProductReference.findOne({ _id: id, workspaceId: user.workspaceId, deletedAt: null });
+    if (!ref || !canAccessStore(user.storeAccess, String(ref.storeId))) return { error: "Referência não encontrada." };
+    ref.deletedAt = new Date();
+    await ref.save();
+    revalidatePath("/operacao/montagem");
+    return { ok: true };
   } catch (e) {
     return fail(e);
   }

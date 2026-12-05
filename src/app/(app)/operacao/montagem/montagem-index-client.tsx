@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { addSourcesAction, createBuildAction } from "./actions";
 import { DropZone, LinkRows, PendingList, StorePicker, type PendingFile } from "./shared";
 import { startUpload } from "./upload-queue";
+import { ProductReferences, type ProductRef } from "./product-references";
 
 const TARGET_SHORT: Record<string, string> = {
   pending: "por preparar",
@@ -56,10 +57,12 @@ export function MontagemIndexClient({
   rows,
   stores,
   canEdit,
+  refs,
 }: {
   rows: BuildListRow[];
   stores: Array<{ id: string; name: string }>;
   canEdit: boolean;
+  refs: ProductRef[];
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [store, setStore] = useState("");
@@ -228,6 +231,8 @@ export function MontagemIndexClient({
           ))}
         </ul>
       )}
+
+      <ProductReferences refs={refs} stores={stores} store={store} canEdit={canEdit} paused={!!dialog} />
 
       {dragging && (
         <div className="pointer-events-none fixed inset-3 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-background/85 text-center">
