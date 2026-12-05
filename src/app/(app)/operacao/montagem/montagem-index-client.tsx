@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Check, LayoutGrid, List, Plus, Search, X } from "lucide-react";
+import { Check, ImageIcon, LayoutGrid, List, Package, Plus, Search, X } from "lucide-react";
 import type { BuildListRow } from "@/lib/collection-build/views";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
 import { STATUS_DOT, STATUS_LABEL, buildStatus, isCreativesOnly, productsDone, type BuildStatus } from "@/lib/collection-build/status";
@@ -265,6 +265,30 @@ function EmptyState({ canCreate, onNew }: { canCreate: boolean; onNew: () => voi
   );
 }
 
+/** Tipo da pasta: só criativos, ou criativos + produtos para as lojas. */
+function KindBadge({ row, className }: { row: BuildListRow; className?: string }) {
+  const only = isCreativesOnly(asInput(row));
+  return (
+    <span
+      title={only ? "Só criativos: nada vai para as lojas" : "Criativos + produtos: também cria produtos nas lojas"}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
+        only ? "bg-muted text-muted-foreground" : "bg-accent/15 text-accent",
+        className,
+      )}
+    >
+      <ImageIcon className="h-3 w-3" />
+      {only ? (
+        "Criativos"
+      ) : (
+        <>
+          + <Package className="h-3 w-3" /> Produtos
+        </>
+      )}
+    </span>
+  );
+}
+
 /** Estado, loja, criativos e produtos numa linha curta. */
 function Meta({ row }: { row: BuildListRow }) {
   const st = statusOf(row);
@@ -316,6 +340,7 @@ function FolderCard({ row }: { row: BuildListRow }) {
           vectorEffect="non-scaling-stroke"
         />
       </svg>
+      <KindBadge row={row} className="absolute left-[5%] top-[20%] z-10 border border-border" />
       <div className="absolute left-[44%] right-[8%] top-[18%] h-[30%]">
         {row.thumbs.map((id, i) => (
           <img
@@ -373,6 +398,7 @@ function ListRow({ row }: { row: BuildListRow }) {
         )}
         <span className="rounded-full border border-border px-2.5 py-0.5 text-xs font-medium tabular-nums">{row.tag}</span>
         <span className="min-w-0 flex-1 truncate font-medium">{row.title}</span>
+        <KindBadge row={row} />
         <Meta row={row} />
         {row.targets.length > 0 && (
           <span className="w-full text-xs text-muted-foreground sm:pl-[4.25rem]">
