@@ -57,8 +57,28 @@ import { startUpload } from "../upload-queue";
 const WH_ICON = "https://framerusercontent.com/images/tR8GyqcqJrpXjNecc4i33lBFYo.png?width=64";
 const WH_TITLE = "Validado pelo WinningHunter: o criativo teve um gasto superior a 1000 €";
 
+/** Mais de 1% de diferença entre largura e altura. */
+function isNotSquare(a: { width: number; height: number }) {
+  return a.width > 0 && a.height > 0 && Math.abs(a.width - a.height) / Math.max(a.width, a.height) > 0.01;
+}
+
+/** Antes de descarregar: avisa se há imagens fora de 1:1. true = continuar. */
+function confirmSquare(list: Array<{ width: number; height: number; originalName: string }>): boolean {
+  const bad = list.filter(isNotSquare);
+  if (!bad.length) return true;
+  const NL = String.fromCharCode(10);
+  const names = bad
+    .slice(0, 8)
+    .map((a) => `• ${a.originalName || "imagem"} (${a.width}×${a.height})`)
+    .join(NL);
+  const more = bad.length > 8 ? `${NL}… e mais ${bad.length - 8}` : "";
+  const head = bad.length === 1 ? "1 imagem não está" : `${bad.length} imagens não estão`;
+  return window.confirm(`Atenção: ${head} em 1:1.${NL}${NL}${names}${more}${NL}${NL}Descarregar na mesma?`);
+}
+
 /** Descarrega uma imagem no tamanho original, com o nome com que foi carregada. */
-function downloadOne(a: { id: string; originalName: string }) {
+function downloadOne(a: { id: string; originalName: string; width: number; height: number }) {
+  if (!confirmSquare([a])) return;
   const link = document.createElement("a");
   link.href = `/api/collection-builds/assets/${a.id}`;
   link.download = a.originalName || `criativo-${a.id}.jpg`;
@@ -300,6 +320,7 @@ function Header({
   });
 
   async function download() {
+    if (!confirmSquare(view.assets.filter((a) => a.kind === "creative" && a.state === "chosen"))) return;
     setError(null);
     setDownloading(true);
     try {
@@ -1406,8 +1427,7 @@ function CreativesTab({
   /** Cópias a mais da mesma imagem (mesmo nome e tamanho). */
   const dupCount = items.length - new Set(items.map((a) => `${a.originalName}|${a.size}`)).size;
   /** Criativos que não estão em 1:1 (mais de 1% de diferença entre largura e altura). */
-  const notSquare = (a: LocalAsset) =>
-    a.width > 0 && a.height > 0 && Math.abs(a.width - a.height) / Math.max(a.width, a.height) > 0.01;
+  const notSquare = (a: LocalAsset) => isNotSquare(a);
   const wrongRatio = live.filter(notSquare);
   const wrongChosen = wrongRatio.filter((a) => a.state === "chosen").length;
   const filter: Show = locked ? "chosen" : show;
@@ -1612,6 +1632,7 @@ function CreativesTab({
 
   /** Escolhidos (o zip para carregar) ou todos menos os descartados. */
   async function exportZip(all = false) {
+    if (!confirmSquare(all ? live : items.filter((a) => a.state === "chosen"))) return;
     setError(null);
     setExporting(true);
     try {
