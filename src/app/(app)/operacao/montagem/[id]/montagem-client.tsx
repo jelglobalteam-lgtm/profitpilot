@@ -1385,7 +1385,7 @@ type LocalAsset = Asset;
  * Criativos: estado local (otimista) para escolher, descartar e marcar
  * best seller sem recarregar a página, e com ordem estável durante a sessão.
  */
-type Show = "all" | "chosen" | "best" | "notes" | "discarded";
+type Show = "all" | "chosen" | "best" | "notes" | "square" | "discarded";
 
 function CreativesTab({
   view,
@@ -1450,9 +1450,11 @@ function CreativesTab({
         ? live.filter((a) => a.bestSeller)
         : filter === "notes"
           ? items.filter((a) => a.note.trim())
-          : filter === "discarded"
-            ? items.filter((a) => a.state === "discarded")
-            : [...live].sort((a, b) => topRank(a) - topRank(b));
+          : filter === "square"
+            ? [...wrongRatio].sort((a, b) => topRank(a) - topRank(b))
+            : filter === "discarded"
+              ? items.filter((a) => a.state === "discarded")
+              : [...live].sort((a, b) => topRank(a) - topRank(b));
   /** Com a escolha bloqueada: os que não foram escolhidos (e não descartados) aparecem à parte. */
   const outside = locked ? live.filter((a) => a.state !== "chosen") : [];
   const viewList = [...visible, ...outside];
@@ -1733,6 +1735,7 @@ function CreativesTab({
                 ["chosen", "Escolhidos", `${chosenCount}/${MAX_CHOSEN}`],
                 ["best", "Best seller", bestCount],
                 ["notes", "Com comentário", noteCount],
+                ["square", "Não 1:1", wrongRatio.length],
                 ["discarded", "Descartados", discarded],
               ] as Array<[Show, string, number | string]>
             ).map(([key, label, n]) => (
@@ -1747,6 +1750,7 @@ function CreativesTab({
                   "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm font-medium",
                   show === key ? "border-foreground bg-foreground text-background" : "border-border bg-surface hover:bg-muted",
                   key === "chosen" && chosenCount === MAX_CHOSEN && show !== key && "text-positive",
+                  key === "square" && wrongRatio.length > 0 && show !== key && "border-warning/50 text-warning",
                 )}
               >
                 {label}
@@ -1820,6 +1824,18 @@ function CreativesTab({
               Estão marcados com o tamanho a amarelo. Corte-os para quadrado antes de carregar nos anúncios.
             </span>
           </span>
+          {!locked && show !== "square" && (
+            <button
+              type="button"
+              onClick={() => {
+                setShow("square");
+                setViewer(null);
+              }}
+              className="ml-auto shrink-0 rounded-md border border-warning/50 px-2.5 py-1 text-xs font-medium text-warning hover:bg-warning/10"
+            >
+              Ver só estes
+            </button>
+          )}
         </p>
       )}
       {items.length > 0 && visible.length === 0 && (
