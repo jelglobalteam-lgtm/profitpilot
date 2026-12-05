@@ -12,6 +12,8 @@ const CollectionBuildAssetSchema = new Schema(
     /** candidate: por escolher · chosen: entre os 20 · discarded: posto de parte */
     state: { type: String, enum: ["candidate", "chosen", "discarded"], default: "candidate" },
     bestSeller: { type: Boolean, default: false },
+    /** Validado no WinningHunter: o criativo teve um gasto superior a 1000 €. */
+    winningHunter: { type: Boolean, default: false },
     note: { type: String, default: "" },
     originalName: { type: String, default: "" },
     contentType: { type: String, default: "image/jpeg" },

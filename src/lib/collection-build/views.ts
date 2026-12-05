@@ -151,6 +151,7 @@ export type BuildView = {
     kind: "creative" | "reference";
     state: "candidate" | "chosen" | "discarded";
     bestSeller: boolean;
+    winningHunter: boolean;
     note: string;
     originalName: string;
     size: number;
@@ -247,6 +248,7 @@ export async function getBuildView(user: CurrentUser, id: string): Promise<Build
       kind: a.kind as "creative" | "reference",
       state: a.state as "candidate" | "chosen" | "discarded",
       bestSeller: Boolean(a.bestSeller),
+      winningHunter: Boolean(a.winningHunter),
       note: a.note ?? "",
       originalName: a.originalName ?? "",
       size: a.size ?? 0,

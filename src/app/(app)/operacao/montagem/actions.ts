@@ -436,6 +436,20 @@ export async function toggleBestSellerAction(assetId: string): Promise<Result> {
   }
 }
 
+/** Marca/desmarca o criativo como validado no WinningHunter (gasto > 1000 €). Pode mudar a qualquer momento. */
+export async function toggleWinningHunterAction(assetId: string): Promise<Result> {
+  try {
+    const user = await editor();
+    const a = await ownAsset(assetId, user.workspaceId);
+    a.winningHunter = !a.winningHunter;
+    await a.save();
+    refresh(String(a.buildId));
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
 /**
  * Retira as imagens repetidas (mesmo nome e tamanho) de uma pasta. Fica uma de
  * cada, com o que estava marcado em qualquer das cópias: escolhida, best

@@ -46,12 +46,27 @@ import {
   setCreativesOkAction,
   setPublishedAction,
   toggleBestSellerAction,
+  toggleWinningHunterAction,
   updateBuildAction,
 } from "../actions";
 import { DropZone, LinkRows, MAX_BYTES, extFor, fitUnder1MB, kb, uploadFiles, type PendingFile } from "../shared";
 import { startUpload } from "../upload-queue";
 
 /** Cor da estrela e do contorno dos criativos best seller. */
+/** Ícone do WinningHunter (o mesmo do site deles). */
+const WH_ICON = "https://framerusercontent.com/images/tR8GyqcqJrpXjNecc4i33lBFYo.png?width=64";
+const WH_TITLE = "Validado pelo WinningHunter: o criativo teve um gasto superior a 1000 €";
+
+/** Descarrega uma imagem no tamanho original, com o nome com que foi carregada. */
+function downloadOne(a: { id: string; originalName: string }) {
+  const link = document.createElement("a");
+  link.href = `/api/collection-builds/assets/${a.id}`;
+  link.download = a.originalName || `criativo-${a.id}.jpg`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 const GOLD = "#CA8A04";
 
 type Tab = "produtos" | "criativos" | "referencias";
@@ -1444,6 +1459,23 @@ function CreativesTab({
               </button>
               <button
                 type="button"
+                title={a.winningHunter ? `${WH_TITLE} (clique para retirar)` : "Marcar como validado pelo WinningHunter (gasto > 1000 €)"}
+                aria-label="WinningHunter"
+                aria-pressed={a.winningHunter}
+                disabled={readOnly}
+                onClick={(e) => {
+                  e.preventDefault();
+                  void toggleWinning(a);
+                }}
+                className={cn(
+                  "absolute right-10 top-1.5 rounded-full border bg-surface p-1 transition",
+                  a.winningHunter ? "border-positive ring-2 ring-positive/40" : "border-border opacity-50 grayscale hover:opacity-100 hover:grayscale-0",
+                )}
+              >
+                <img src={WH_ICON} alt="" className="h-5 w-5 rounded-full" />
+              </button>
+              <button
+                type="button"
                 title={a.note ? "Editar comentário" : "Comentar (o que fazer a esta imagem)"}
                 aria-label="Comentário"
                 disabled={readOnly}
@@ -1457,6 +1489,15 @@ function CreativesTab({
               </button>
               <div className="flex flex-wrap items-center gap-1 p-2">
                 <StateButtons a={a} chosenFull={chosenCount >= MAX_CHOSEN} disabled={disabled} onState={setState} />
+                <button
+                  type="button"
+                  title="Descarregar esta imagem"
+                  aria-label="Descarregar"
+                  onClick={() => downloadOne(a)}
+                  className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </button>
                 {notSquare(a) && (
                   <span
                     title={`Não está em 1:1 (${a.width}×${a.height})`}
@@ -1503,6 +1544,15 @@ function CreativesTab({
     const r = await setAssetStateAction({ assetId: a.id, state });
     if ("error" in r && r.error) {
       patch(a.id, { state: before });
+      setError(r.error);
+    }
+  }
+
+  async function toggleWinning(a: LocalAsset) {
+    patch(a.id, { winningHunter: !a.winningHunter });
+    const r = await toggleWinningHunterAction(a.id);
+    if ("error" in r && r.error) {
+      patch(a.id, { winningHunter: a.winningHunter });
       setError(r.error);
     }
   }
@@ -1767,6 +1817,7 @@ function CreativesTab({
           disabled={disabled}
           onState={setState}
           onStar={toggleStar}
+          onWinning={toggleWinning}
         />
       )}
     </div>
@@ -1819,6 +1870,7 @@ function Lightbox({
   disabled,
   onState,
   onStar,
+  onWinning,
   focusNote,
   noteDisabled,
   onNote,
@@ -1832,6 +1884,7 @@ function Lightbox({
   disabled: boolean;
   onState: (a: Asset, s: Asset["state"]) => void;
   onStar: (a: Asset) => void;
+  onWinning?: (a: Asset) => void;
   focusNote: boolean;
   noteDisabled: boolean;
   onNote: (a: Asset, note: string) => void;
@@ -1925,6 +1978,28 @@ function Lightbox({
         >
           <Star className="h-4 w-4" style={a.bestSeller ? { color: GOLD, fill: GOLD } : undefined} />
           {a.bestSeller ? "Best seller" : "Marcar best seller"}
+        </button>
+        {onWinning && (
+          <button
+            type="button"
+            disabled={noteDisabled}
+            title={WH_TITLE}
+            onClick={() => onWinning(a)}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium hover:bg-muted",
+              a.winningHunter ? "border-positive text-positive" : "border-border",
+            )}
+          >
+            <img src={WH_ICON} alt="" className={cn("h-4 w-4 rounded-full", !a.winningHunter && "grayscale")} />
+            {a.winningHunter ? "Validado WinningHunter" : "WinningHunter"}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => downloadOne(a)}
+          className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+        >
+          <Download className="h-4 w-4" /> Descarregar
         </button>
         <StateButtons a={a} chosenFull={chosenFull} disabled={disabled} onState={onState} />
         <span className="ml-2 hidden text-xs text-muted-foreground sm:inline">
