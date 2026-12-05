@@ -54,7 +54,11 @@ export function startUpload(buildId: string, tag: string, files: PendingFile[]) 
   emit();
   window.addEventListener("beforeunload", onBeforeUnload);
   void uploadFiles(buildId, "creative", files, (done) => update(id, { done }))
-    .then((errors) => update(id, { errors, finished: true }))
+    .then((errors) => {
+      update(id, { errors, finished: true });
+      // Sem erros: o aviso sai sozinho ao fim de alguns segundos.
+      if (!errors.length) setTimeout(() => dismiss(id), 6000);
+    })
     .catch((e) => update(id, { errors: [e instanceof Error ? e.message : "erro"], finished: true }))
     .finally(() => {
       if (!running()) window.removeEventListener("beforeunload", onBeforeUnload);
@@ -63,6 +67,12 @@ export function startUpload(buildId: string, tag: string, files: PendingFile[]) 
 
 function dismiss(id: string) {
   jobs = jobs.filter((j) => j.id !== id || !j.finished);
+  emit();
+}
+
+/** Fecha todos os avisos dos carregamentos que já terminaram. */
+function dismissAll() {
+  jobs = jobs.filter((j) => !j.finished);
   emit();
 }
 
@@ -97,7 +107,17 @@ export function UploadTray() {
 
   if (!list.length) return null;
   return (
-    <div className="fixed bottom-24 right-4 z-40 w-80 max-w-[calc(100vw-2rem)] space-y-2 lg:bottom-4">
+    <div className="fixed bottom-24 right-4 z-40 flex max-h-[70vh] w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 lg:bottom-4">
+      {finished > 1 && (
+        <button
+          type="button"
+          onClick={dismissAll}
+          className="self-end rounded-full border border-border bg-surface px-3 py-1 text-xs font-medium shadow-lg hover:bg-muted"
+        >
+          Limpar todas ({finished})
+        </button>
+      )}
+      <div className="space-y-2 overflow-y-auto">
       {list.map((j) => {
         const ok = j.total - j.errors.length;
         return (
@@ -146,6 +166,7 @@ export function UploadTray() {
           </div>
         );
       })}
+      </div>
     </div>
   );
 }
