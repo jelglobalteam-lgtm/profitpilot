@@ -1567,6 +1567,7 @@ function CreativesTab({
     chosen: "Ainda não escolheu nenhum criativo.",
     best: "Nenhum criativo marcado como best seller.",
     notes: "Nenhum criativo com comentário.",
+    square: "Todos os criativos estão em 1:1.",
     discarded: "Nada descartado.",
   };
 
