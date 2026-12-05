@@ -25,6 +25,7 @@ import { MAX_CHOSEN } from "@/lib/collection-build/constants";
 import { ensureCollectionBuildIndexes } from "@/lib/collection-build/indexes";
 import { resolveOwnCollection } from "@/lib/collection-build/direct-import";
 import { storeProductTemplates, type StoreTemplates } from "@/lib/collection-build/product-templates";
+import { copyImagesToStore } from "@/lib/collection-build/assets";
 import type { StoreLean } from "@/lib/collection-build/service";
 
 type Result<T = object> = ({ ok: true } & T) | { ok?: false; error: string };
@@ -285,6 +286,85 @@ export async function setPublishedAction(input: { id: string; published: boolean
     if (!r.matchedCount) return { error: "Montagem não encontrada." };
     refresh(input.id);
     return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
+ * Duplica uma pasta (links de origem, criativos e referências) para outra loja
+ * ou para a mesma. Noutra loja, as imagens são copiadas para os Ficheiros dela,
+ * para a cópia não depender da loja de origem. Produtos importados não são copiados.
+ */
+export async function duplicateBuildAction(input: {
+  id: string;
+  storeId: string;
+  title: string;
+}): Promise<Result<{ id: string; skipped: number }>> {
+  try {
+    const user = await editor();
+    const title = z
+      .string()
+      .trim()
+      .min(1, "Escreva o nome da coleção.")
+      .max(120, "O nome pode ter até 120 caracteres.")
+      .parse(input.title);
+    const src = await CollectionBuild.findOne({ _id: input.id, workspaceId: user.workspaceId, deletedAt: null }).lean();
+    if (!src || !canAccessStore(user.storeAccess, String(src.storeId))) return { error: "Pasta não encontrada." };
+    if (!canAccessStore(user.storeAccess, input.storeId)) return { error: "Sem acesso a esta loja." };
+    const store = await Store.findOne({ _id: input.storeId, workspaceId: user.workspaceId, deletedAt: null }).lean();
+    if (!store) return { error: "Loja não encontrada." };
+    const sameStore = String(src.storeId) === String(store._id);
+
+    const assets = await CollectionBuildAsset.find({ buildId: src._id, deletedAt: null }).sort({ position: 1 }).lean();
+    // Noutra loja: só as imagens já processadas (com URL) podem ser copiadas.
+    const usable = sameStore ? assets : assets.filter((a) => a.url);
+    const copies = sameStore
+      ? usable.map((a) => ({ fileId: a.fileId, url: a.url }))
+      : (
+          await copyImagesToStore(
+            store as never,
+            usable.map((a) => ({ url: a.url, filename: a.originalName || `criativo-${String(a._id)}.jpg` })),
+          )
+        ).map((fileId) => ({ fileId, url: "" }));
+
+    await ensureCollectionBuildIndexes();
+    const doc = await CollectionBuild.create({
+      workspaceId: user.workspaceId,
+      tag: src.tag,
+      title,
+      storeId: store._id,
+      notes: src.notes ?? "",
+      sources: (src.sources ?? []).map((l) => {
+        const { _id, ...rest } = l as typeof l & { _id?: unknown };
+        void _id;
+        return rest;
+      }),
+      createdBy: user.id,
+    });
+    if (usable.length) {
+      await CollectionBuildAsset.insertMany(
+        usable.map((a, i) => ({
+          workspaceId: user.workspaceId,
+          buildId: doc._id,
+          kind: a.kind,
+          state: a.state,
+          bestSeller: a.bestSeller,
+          winningHunter: a.winningHunter,
+          note: a.note,
+          originalName: a.originalName,
+          contentType: a.contentType,
+          size: a.size,
+          width: a.width,
+          height: a.height,
+          fileId: copies[i].fileId,
+          url: copies[i].url,
+          position: a.position,
+        })),
+      );
+    }
+    refresh();
+    return { ok: true, id: String(doc._id), skipped: assets.length - usable.length };
   } catch (e) {
     return fail(e);
   }

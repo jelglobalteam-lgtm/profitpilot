@@ -14,6 +14,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Download,
   ExternalLink,
   Info,
@@ -35,6 +36,7 @@ import {
   addSourcesAction,
   deleteAssetAction,
   deleteBuildAction,
+  duplicateBuildAction,
   moveSourceAction,
   productTemplatesAction,
   removeDuplicatesAction,
@@ -297,6 +299,102 @@ type RunFn = (
   done?: (r: Record<string, unknown>) => void,
 ) => void;
 
+/** Duplicar a pasta: escolher a loja (e o nome) da cópia. */
+function DuplicateDialog({
+  view,
+  onClose,
+  onDone,
+}: {
+  view: BuildView;
+  onClose: () => void;
+  onDone: (id: string, skipped: number) => void;
+}) {
+  const options = [...view.otherStores, { id: view.storeId, name: `${view.storeName} (a mesma loja)` }];
+  const [storeId, setStoreId] = useState(options[0].id);
+  const [title, setTitle] = useState(view.title);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const images = view.assets.length;
+
+  async function submit() {
+    setSaving(true);
+    setError(null);
+    try {
+      const r = await duplicateBuildAction({ id: view.id, storeId, title });
+      if ("error" in r && r.error) setError(r.error);
+      else if ("id" in r) onDone(r.id, r.skipped);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erro inesperado.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      onClick={() => !saving && onClose()}
+    >
+      <div className="w-full max-w-md space-y-4 rounded-xl border border-border bg-surface p-5" onClick={(e) => e.stopPropagation()}>
+        <div>
+          <h2 className="text-lg font-semibold">Duplicar pasta {view.tag}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            A cópia leva os links de origem, {images} {images === 1 ? "imagem" : "imagens"} (com escolhidos, best seller,
+            WinningHunter e comentários). Os produtos importados não são copiados.
+          </p>
+        </div>
+        <label className="block space-y-1 text-sm">
+          <span className="font-medium">Loja da cópia</span>
+          <select
+            value={storeId}
+            onChange={(e) => setStoreId(e.target.value)}
+            disabled={saving}
+            className="w-full rounded-lg border border-border bg-background px-3 py-2"
+          >
+            {options.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block space-y-1 text-sm">
+          <span className="font-medium">Nome da coleção</span>
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            disabled={saving}
+            className="w-full rounded-lg border border-border bg-background px-3 py-2"
+          />
+        </label>
+        {storeId !== view.storeId && (
+          <p className="text-xs text-muted-foreground">As imagens são copiadas para os Ficheiros da loja escolhida.</p>
+        )}
+        {error && <p className="rounded-lg bg-negative/10 px-3 py-2 text-sm text-negative">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={saving || !title.trim()}
+            onClick={() => void submit()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
+          >
+            <Copy className="h-4 w-4" /> {saving ? "A duplicar…" : "Duplicar"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Header({
   view,
   canEdit,
@@ -321,6 +419,7 @@ function Header({
   const router = useRouter();
   const [title, setTitle] = useState(view.title);
   const [downloading, setDownloading] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
   const ok = !!view.creativesOkAt;
   const status = buildStatus({
     sourceCount: view.sources.length,
@@ -392,6 +491,32 @@ function Header({
           >
             <Trash2 className="h-4 w-4" /> Apagar
           </button>
+        )}
+        {canEdit && (
+          <button
+            type="button"
+            disabled={disabled}
+            title="Criar uma cópia desta pasta (links, criativos e referências) para outra loja"
+            onClick={() => setDuplicating(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
+          >
+            <Copy className="h-4 w-4" /> Duplicar
+          </button>
+        )}
+        {duplicating && (
+          <DuplicateDialog
+            view={view}
+            onClose={() => setDuplicating(false)}
+            onDone={(id, skipped) => {
+              setDuplicating(false);
+              if (skipped > 0) {
+                window.alert(
+                  `${skipped} ${skipped === 1 ? "imagem ainda não estava pronta e não foi copiada" : "imagens ainda não estavam prontas e não foram copiadas"}.`,
+                );
+              }
+              router.push(`/operacao/montagem/${id}`);
+            }}
+          />
         )}
         {canEdit && status === "done" && (
           <button

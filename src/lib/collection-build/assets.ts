@@ -71,6 +71,40 @@ export async function uploadImageToStore(
   return { fileId, ...ready };
 }
 
+/**
+ * Copia imagens (por URL pública da Shopify) para os Ficheiros de outra loja.
+ * Devolve os IDs dos ficheiros novos, pela mesma ordem; o URL fica pronto
+ * pouco depois (a rota das imagens vai buscá-lo quando for preciso).
+ */
+export async function copyImagesToStore(
+  store: StoreLike,
+  images: Array<{ url: string; filename: string }>,
+): Promise<string[]> {
+  const gql = adminGqlFor(store);
+  const ids: string[] = [];
+  for (let i = 0; i < images.length; i += 25) {
+    const chunk = images.slice(i, i + 25);
+    const created: {
+      fileCreate: { files: Array<{ id: string }>; userErrors: Array<{ message: string }> };
+    } = await gql(
+      `mutation($files:[FileCreateInput!]!){ fileCreate(files:$files){ files{ id } userErrors{ message } } }`,
+      {
+        files: chunk.map((img) => {
+          const name = safeImageName(img.filename, "criativo");
+          return { originalSource: img.url, contentType: "IMAGE", filename: name, alt: name };
+        }),
+      },
+    );
+    const err = userErrorsMessage(created.fileCreate.userErrors);
+    const files = created.fileCreate.files;
+    if (err || files.length !== chunk.length) {
+      throw new Error(err ?? "A Shopify não aceitou as imagens da cópia.");
+    }
+    ids.push(...files.map((f) => f.id));
+  }
+  return ids;
+}
+
 export async function waitForImage(
   gql: AdminGql,
   fileId: string,
