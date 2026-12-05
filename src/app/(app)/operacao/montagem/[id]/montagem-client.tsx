@@ -1470,11 +1470,6 @@ function CreativesTab({
               )}
               style={a.bestSeller ? { borderWidth: 3, borderColor: GOLD } : undefined}
             >
-              {a.state === "chosen" && (
-                <span className="pointer-events-none absolute left-10 top-1.5 z-10 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-1 text-[11px] font-semibold text-accent-foreground shadow">
-                  <Check className="h-3 w-3" /> Escolhido
-                </span>
-              )}
               <button type="button" className="block w-full" onClick={() => openViewer(i)} aria-label="Ver em grande">
                 <img
                   src={`/api/collection-builds/assets/${a.id}?w=400`}
