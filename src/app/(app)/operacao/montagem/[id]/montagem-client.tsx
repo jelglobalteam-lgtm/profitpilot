@@ -111,6 +111,8 @@ function money(n: number) {
  * Ordem dos criativos (grelha e zip): best seller + WinningHunter primeiro, depois
  * best seller, WinningHunter, escolhidos, candidatos e por fim descartados.
  */
+/** Só as marcas (sem mexer pelo «Escolher»): para a grelha «Todos» não saltar ao escolher. */
+const topRank = (a: Asset) => (a.bestSeller && a.winningHunter ? 0 : a.bestSeller ? 1 : a.winningHunter ? 2 : 3);
 const rankAsset = (a: Asset) => {
   if (a.state === "discarded") return 9;
   if (a.bestSeller && a.winningHunter) return 0;
@@ -1450,7 +1452,7 @@ function CreativesTab({
           ? items.filter((a) => a.note.trim())
           : filter === "discarded"
             ? items.filter((a) => a.state === "discarded")
-            : [...live].sort((a, b) => rankAsset(a) - rankAsset(b));
+            : [...live].sort((a, b) => topRank(a) - topRank(b));
   /** Com a escolha bloqueada: os que não foram escolhidos (e não descartados) aparecem à parte. */
   const outside = locked ? live.filter((a) => a.state !== "chosen") : [];
   const viewList = [...visible, ...outside];
