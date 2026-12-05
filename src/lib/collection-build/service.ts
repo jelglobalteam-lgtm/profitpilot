@@ -549,15 +549,47 @@ export async function findByJel(gql: AdminGql, codes: string[]): Promise<Record<
 }
 
 export async function shopLocale(gql: AdminGql): Promise<{ locale: string; name: string; currency: string }> {
-  const d: {
-    shop: { name: string; currencyCode: string };
-    shopLocales: Array<{ locale: string; primary: boolean }>;
-  } = await gql(`{ shop{ name currencyCode } shopLocales{ locale primary } }`);
-  return {
-    locale: d.shopLocales.find((l) => l.primary)?.locale ?? "en",
-    name: d.shop.name,
-    currency: d.shop.currencyCode,
-  };
+  try {
+    const d: {
+      shop: { name: string; currencyCode: string };
+      shopLocales: Array<{ locale: string; primary: boolean }>;
+    } = await gql(`{ shop{ name currencyCode } shopLocales{ locale primary } }`);
+    return {
+      locale: d.shopLocales.find((l) => l.primary)?.locale ?? "en",
+      name: d.shop.name,
+      currency: d.shop.currencyCode,
+    };
+  } catch (e) {
+    // Sem o scope read_locales: tira a língua principal da página inicial da loja.
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!/shopLocales|read_locales/i.test(msg)) throw e;
+    const d: { shop: { name: string; currencyCode: string; primaryDomain: { url: string } } } = await gql(
+      `{ shop{ name currencyCode primaryDomain{ url } } }`,
+    );
+    const locale = await storefrontLocale(d.shop.primaryDomain.url);
+    if (!locale) {
+      throw new Error(
+        `${d.shop.name}: falta a permissão read_locales na app Shopify desta loja. ` +
+          "Adicione-a em Dev Dashboard → Configuration → Admin API access scopes e reinstale a app na loja.",
+      );
+    }
+    return { locale, name: d.shop.name, currency: d.shop.currencyCode };
+  }
+}
+
+/** Língua principal da loja lida da página inicial (Shopify.locale ou <html lang>). */
+async function storefrontLocale(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, { cache: "no-store", redirect: "follow", signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const html = (await res.text()).slice(0, 200_000);
+    const m =
+      html.match(/Shopify\.locale\s*=\s*["']([a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,4})?)["']/) ??
+      html.match(/<html[^>]*\slang=["']([a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,4})?)["']/i);
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
 }
 
 export type ProductTranslation = {
