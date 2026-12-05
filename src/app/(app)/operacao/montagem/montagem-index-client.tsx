@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Check, ImageIcon, LayoutGrid, List, Package, Plus, Search, X } from "lucide-react";
+import { Check, Copy, ImageIcon, LayoutGrid, List, Package, Plus, Search, X } from "lucide-react";
 import type { BuildListRow } from "@/lib/collection-build/views";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
 import { STATUS_DOT, STATUS_LABEL, buildStatus, isCreativesOnly, productsDone, type BuildStatus } from "@/lib/collection-build/status";
@@ -14,6 +14,7 @@ import { addSourcesAction, createBuildAction } from "./actions";
 import { DropZone, LinkRows, PendingList, StorePicker, type PendingFile } from "./shared";
 import { startUpload } from "./upload-queue";
 import { ProductReferences, type ProductRef } from "./product-references";
+import { DuplicateDialog } from "./duplicate-dialog";
 
 const TARGET_SHORT: Record<string, string> = {
   pending: "por preparar",
@@ -70,6 +71,9 @@ export function MontagemIndexClient({
   const [view, setView] = useState<"grid" | "list">("grid");
   const [dialog, setDialog] = useState<PendingFile[] | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [duplicating, setDuplicating] = useState<BuildListRow | null>(null);
+  const router = useRouter();
+  const onDuplicate = canEdit ? setDuplicating : undefined;
 
   useEffect(() => {
     try {
@@ -208,7 +212,7 @@ export function MontagemIndexClient({
       ) : view === "grid" ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-6 gap-y-8">
           {shown.map((r) => (
-            <FolderCard key={r.id} row={r} />
+            <FolderCard key={r.id} row={r} onDuplicate={onDuplicate} />
           ))}
           {canCreate && (
             <button
@@ -227,12 +231,29 @@ export function MontagemIndexClient({
       ) : (
         <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
           {shown.map((r) => (
-            <ListRow key={r.id} row={r} />
+            <ListRow key={r.id} row={r} onDuplicate={onDuplicate} />
           ))}
         </ul>
       )}
 
-      <ProductReferences refs={refs} stores={stores} store={store} canEdit={canEdit} paused={!!dialog} />
+      <ProductReferences refs={refs} stores={stores} store={store} canEdit={canEdit} paused={!!dialog || !!duplicating} />
+
+      {duplicating && (
+        <DuplicateDialog
+          build={duplicating}
+          stores={stores}
+          onClose={() => setDuplicating(null)}
+          onDone={(id, skipped) => {
+            setDuplicating(null);
+            if (skipped > 0) {
+              window.alert(
+                `${skipped} ${skipped === 1 ? "imagem ainda não estava pronta e não foi copiada" : "imagens ainda não estavam prontas e não foram copiadas"}.`,
+              );
+            }
+            router.push(`/operacao/montagem/${id}`);
+          }}
+        />
+      )}
 
       {dragging && (
         <div className="pointer-events-none fixed inset-3 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-background/85 text-center">
@@ -327,11 +348,40 @@ function Meta({ row }: { row: BuildListRow }) {
   );
 }
 
-function FolderCard({ row }: { row: BuildListRow }) {
+/** Botão de duplicar sobre o cartão (fora do link da pasta). */
+function DuplicateButton({ onClick, className }: { onClick: () => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      title="Duplicar pasta"
+      aria-label="Duplicar pasta"
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onClick();
+      }}
+      className={cn(
+        "flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground shadow-sm hover:bg-muted hover:text-foreground",
+        className,
+      )}
+    >
+      <Copy className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
+function FolderCard({ row, onDuplicate }: { row: BuildListRow; onDuplicate?: (row: BuildListRow) => void }) {
   const ok = !!row.creativesOkAt;
   const pct = ok ? 100 : Math.round((Math.min(row.chosen, MAX_CHOSEN) / MAX_CHOSEN) * 100);
   const st = statusOf(row);
   return (
+    <div className="group/card relative">
+    {onDuplicate && (
+      <DuplicateButton
+        onClick={() => onDuplicate(row)}
+        className="absolute right-2 top-[16%] z-20 opacity-0 transition-opacity focus:opacity-100 group-hover/card:opacity-100"
+      />
+    )}
     <Link
       href={`/operacao/montagem/${row.id}`}
       className="group relative block aspect-[256/205] rounded-lg transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
@@ -381,15 +431,19 @@ function FolderCard({ row }: { row: BuildListRow }) {
         </span>
       </div>
     </Link>
+    </div>
   );
 }
 
-function ListRow({ row }: { row: BuildListRow }) {
+function ListRow({ row, onDuplicate }: { row: BuildListRow; onDuplicate?: (row: BuildListRow) => void }) {
   return (
-    <li>
+    <li className="relative">
+      {onDuplicate && (
+        <DuplicateButton onClick={() => onDuplicate(row)} className="absolute right-3 top-3 z-10" />
+      )}
       <Link
         href={`/operacao/montagem/${row.id}`}
-        className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm hover:bg-muted"
+        className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm hover:bg-muted", onDuplicate && "pr-14")}
       >
         {row.thumbs[0] ? (
           <img
