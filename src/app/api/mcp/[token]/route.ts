@@ -187,7 +187,7 @@ const TOOLS = [
     description:
       "Guarda os textos escritos para a importação direta. 'products': [{ source_key, stores: { <ID da loja de for_stores>: " +
       "{ title, handle, productType, descriptionHtml, seoTitle, seoDescription, options:[{name, values[]}] } } }] " +
-      "(opções e valores na mesma ordem e quantidade da origem). 'collection_titles': { <ID da loja>: nome da coleção na língua da loja } " +
+      "(opções e valores na mesma ordem e quantidade da origem). 'collection_titles': { <ID da loja>: nome da coleção de origem traduzido para a língua da loja (ver collection_titles_rule) } " +
       "para as lojas em collection_titles_needed. Requer confirm=true. Repetir collection_import_pending até não haver mais; " +
       "no fim, o utilizador carrega em «Importar» na app.",
     inputSchema: {

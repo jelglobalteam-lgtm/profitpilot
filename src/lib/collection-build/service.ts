@@ -18,6 +18,7 @@ import { isSizeOptionName, toUkSize } from "@/lib/collection-build/uk-sizes";
 import { parseSourceLink } from "@/lib/collection-build/source-links";
 import { isCurrentSignature } from "@/lib/collection-build/image-hash";
 import {
+  fetchSourceCollectionTitle,
   fetchSourceProducts,
   imageHashFromUrl,
   mapLimit,
@@ -72,6 +73,11 @@ export function newSourceLink(url: string) {
   return { url: url.trim(), ...parsed, products: [], fetchedAt: null, error: "" };
 }
 
+/** Nome da primeira coleção de origem, para dar o mesmo nome à coleção criada. */
+export function sourceCollectionTitle(build: { sources: Array<{ kind: string; title?: string | null }> }): string {
+  return build.sources.find((s) => s.kind === "collection" && s.title?.trim())?.title?.trim() ?? "";
+}
+
 /** Lê do concorrente os produtos (e a ordem) de cada link ainda não lido, ou de todos. */
 export async function refreshSources(buildId: string, workspaceId?: string, all = false) {
   const build = await loadBuild(buildId, workspaceId);
@@ -96,6 +102,11 @@ export async function refreshSources(buildId: string, workspaceId?: string, all 
         "products",
         products.map((p, i) => ({ ...p, imageHash: hashes[i] })),
       );
+      if (link.kind === "collection") {
+        link.title = await fetchSourceCollectionTitle(link.domain, link.handle, products[0]?.prefix ?? "").catch(
+          () => link.title ?? "",
+        );
+      }
       link.fetchedAt = new Date();
       link.error = "";
     } catch (e) {

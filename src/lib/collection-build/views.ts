@@ -126,6 +126,7 @@ export type BuildView = {
     kind: "collection" | "product";
     domain: string;
     handle: string;
+    title: string;
     error: string;
     fetchedAt: string | null;
     products: Array<{ key: string; title: string; imageUrl: string; price: number; matchedTo: string | null }>;
@@ -206,6 +207,7 @@ export async function getBuildView(user: CurrentUser, id: string): Promise<Build
       kind: s.kind as "collection" | "product",
       domain: s.domain,
       handle: s.handle,
+      title: s.title ?? "",
       error: s.error ?? "",
       fetchedAt: s.fetchedAt ? new Date(s.fetchedAt).toISOString() : null,
       products: (s.products ?? []).map((p) => ({

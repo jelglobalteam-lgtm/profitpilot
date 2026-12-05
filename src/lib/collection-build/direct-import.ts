@@ -25,6 +25,7 @@ import {
   reorderCollection,
   shopLocale,
   type StoreLean,
+  sourceCollectionTitle,
 } from "@/lib/collection-build/service";
 import {
   COPY_RULES,
@@ -749,7 +750,7 @@ export async function importStep(
     const collectionId = await ensureSmartCollection(c.gql, {
       existingId,
       tag: collTag,
-      title: titles[c.id] || build.importCollectionTitle || build.title,
+      title: titles[c.id] || build.importCollectionTitle || sourceCollectionTitle(build) || build.title,
     });
     const notYet = await reorderCollection(c.gql, collectionId, ids);
     const note = notYet ? `${notYet} produtos ainda não tinham entrado na coleção; importe outra vez daqui a 1 minuto para os ordenar.` : "";
@@ -851,7 +852,11 @@ export async function pendingImportCopies(tag?: string, limit = 6) {
     return {
       build_id: String(b._id),
       tag: b.tag,
-      collection: b.importCollectionTitle || b.title,
+      collection: b.importCollectionTitle || sourceCollectionTitle(b) || b.title,
+      collection_titles_rule:
+        "collection_titles: o nome da coleção de origem («" +
+        (b.importCollectionTitle || sourceCollectionTitle(b) || b.title) +
+        "») traduzido para a língua de cada loja; numa loja com a mesma língua da origem fica igual.",
       rules: COPY_RULES,
       stores: Object.values(info).map((s) => ({
         store: s.key,

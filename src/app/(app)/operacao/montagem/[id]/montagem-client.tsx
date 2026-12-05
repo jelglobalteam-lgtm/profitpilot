@@ -460,7 +460,10 @@ function OwnCollection({
             {info.collectionTag}) e os que já lá estão não são importados outra vez.
           </>
         ) : (
-          <>Se a coleção já existe numa das suas lojas, cole aqui o link. Sem link, a importação cria «{view.title}» com a etiqueta {view.tag}.</>
+          <>
+            Se a coleção já existe numa das suas lojas, cole aqui o link. Sem link, a importação cria «
+            {view.sources.find((s) => s.kind === "collection" && s.title)?.title || view.title}» com a etiqueta {view.tag}.
+          </>
         )}
       </p>
     </div>
@@ -652,10 +655,11 @@ function ProductsTab({
   const errorCount = products.filter((p) => itemBy.get(p.key)?.status === "error").length;
   const pct = products.length ? Math.round((doneCount / products.length) * 100) : 0;
   const initials = (name: string) => {
-    const words = name.trim().split(/\s+/);
+    const words = name.trim().split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w));
     return (words.length > 1 ? words.map((w) => w[0]).join("") : name.slice(0, 2)).slice(0, 2).toUpperCase();
   };
   const card = "rounded-xl border border-border bg-surface";
+  const newTitle = view.sources.find((s) => s.kind === "collection" && s.title)?.title || view.title;
 
   return (
     <div className="space-y-4">
@@ -739,6 +743,7 @@ function ProductsTab({
                         <span className="truncate">
                           <span className="text-muted-foreground">{s.domain}/</span>
                           {s.handle}
+                          {s.title && <span className="text-muted-foreground"> · «{s.title}»</span>}
                         </span>
                         <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100" />
                       </a>
@@ -943,7 +948,7 @@ function ProductsTab({
                 </>
               ) : (
                 <>
-                  Cria a coleção <b className="text-foreground">«{view.title}»</b> ({view.tag})
+                  Cria a coleção <b className="text-foreground">«{newTitle}»</b> ({view.tag}), com o nome da coleção de origem
                 </>
               )}
               . Para usar uma coleção que já tem, cole o link no cabeçalho.

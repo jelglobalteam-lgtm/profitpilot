@@ -27,6 +27,8 @@ const SourceLinkSchema = new Schema(
     kind: { type: String, enum: ["collection", "product"], required: true },
     domain: { type: String, required: true },
     handle: { type: String, required: true },
+    /** Nome da coleção na loja de origem (só para links de coleção). */
+    title: { type: String, default: "" },
     products: { type: [SourceProductSchema], default: [] },
     fetchedAt: { type: Date, default: null },
     error: { type: String, default: "" },

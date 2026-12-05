@@ -145,6 +145,13 @@ export async function fetchSourceProducts(
   return out;
 }
 
+/** Nome da coleção na loja de origem («Pulls d'hiver homme»). */
+export async function fetchSourceCollectionTitle(domain: string, handle: string, prefix = ""): Promise<string> {
+  const path = `/collections/${encodeURIComponent(handle)}`;
+  const { value } = await withPrefix(domain, path, prefix, (p) => getJson(`https://${domain}${p}${path}.json`));
+  return String((value as { collection?: { title?: string } }).collection?.title ?? "").trim();
+}
+
 /** Versão pequena da imagem quando vem do CDN da Shopify (poupa transferência). */
 export function smallImageUrl(url: string, width = 128): string {
   if (!url) return url;
