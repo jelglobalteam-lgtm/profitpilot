@@ -48,18 +48,21 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
     state: { $ne: "discarded" },
     deletedAt: null,
   })
-    .select("buildId state bestSeller")
+    .select("buildId state bestSeller winningHunter")
     .sort({ position: 1, createdAt: 1 })
     .lean();
   const byBuild = new Map<string, { chosen: number; total: number; chosenIds: string[]; otherIds: string[] }>();
+  // Miniaturas da pasta: best seller + WinningHunter à frente, depois best seller.
+  const rank = (a: { bestSeller?: boolean | null; winningHunter?: boolean | null }) =>
+    a.bestSeller && a.winningHunter ? 0 : a.bestSeller ? 1 : 2;
+  assets.sort((x, y) => rank(x) - rank(y));
   for (const a of assets) {
     const key = String(a.buildId);
     const e = byBuild.get(key) ?? { chosen: 0, total: 0, chosenIds: [], otherIds: [] };
     e.total += 1;
     if (a.state === "chosen") {
       e.chosen += 1;
-      if (a.bestSeller) e.chosenIds.unshift(String(a._id));
-      else e.chosenIds.push(String(a._id));
+      e.chosenIds.push(String(a._id));
     } else e.otherIds.push(String(a._id));
     byBuild.set(key, e);
   }
