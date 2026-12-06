@@ -16,6 +16,7 @@ import {
   normalizeOperationTaskStatus,
   type OperationTaskStatus,
 } from "@/lib/operation-tasks-types";
+import { nextTaskNumber } from "@/lib/operation-tasks";
 import {
   normalizeAppViewMode,
   type AppViewMode,
@@ -439,6 +440,7 @@ const taskSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().max(2000).optional(),
   status: z.enum(["todo", "doing", "done"]).optional(),
+  priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
   storeId: z.string().trim().optional(),
   dueDate: z.string().trim().optional(),
   assigneeId: z.string().trim().optional(),
@@ -519,12 +521,15 @@ export async function createOperationTaskAction(
   );
   if (!assignee.ok) return { error: assignee.error };
 
+  const number = await nextTaskNumber(wsId);
   await OperationTask.create({
     workspaceId: wsId,
     storeId: storeOid,
     title: parsed.data.title,
     description: parsed.data.description ?? "",
     status,
+    priority: parsed.data.priority ?? "medium",
+    number,
     position,
     dueDate,
     assigneeId: assignee.id,
@@ -540,6 +545,9 @@ export async function updateOperationTaskAction(input: {
   title?: string;
   description?: string;
   status?: OperationTaskStatus;
+  priority?: "low" | "medium" | "high" | "urgent";
+  /** "" ou null = workspace (geral). */
+  storeId?: string | null;
   dueDate?: string | null;
   position?: number;
   assigneeId?: string | null;
@@ -564,7 +572,24 @@ export async function updateOperationTaskAction(input: {
   }
 
   const $set: Record<string, unknown> = {};
-  if (input.title !== undefined) $set.title = input.title.trim();
+  if (input.title !== undefined) {
+    const t = input.title.trim();
+    if (!t) return { error: "O título não pode ficar vazio." };
+    $set.title = t.slice(0, 200);
+  }
+  if (input.priority !== undefined) {
+    if (!["low", "medium", "high", "urgent"].includes(input.priority)) return { error: "Prioridade inválida." };
+    $set.priority = input.priority;
+  }
+  if (input.storeId !== undefined) {
+    if (!input.storeId) $set.storeId = null;
+    else {
+      if (!mongoose.isValidObjectId(input.storeId) || !canAccessStore(user.storeAccess, input.storeId)) {
+        return { error: "Sem acesso a esta loja." };
+      }
+      $set.storeId = new mongoose.Types.ObjectId(input.storeId);
+    }
+  }
   if (input.description !== undefined) $set.description = input.description.trim();
   if (input.status !== undefined) {
     $set.status = normalizeOperationTaskStatus(input.status);

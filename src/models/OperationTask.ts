@@ -34,6 +34,14 @@ const OperationTaskSchema = new Schema(
       default: null,
       index: true,
     },
+    /** Prioridade, como no Jira. */
+    priority: {
+      type: String,
+      enum: ["low", "medium", "high", "urgent"],
+      default: "medium",
+    },
+    /** Número sequencial no workspace (chave TAR-12). */
+    number: { type: Number, default: null },
     deletedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },

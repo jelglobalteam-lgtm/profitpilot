@@ -21,30 +21,23 @@ export default async function TarefasPage({
   if (!user) redirect("/login");
 
   const params = await searchParams;
-  const filterRaw = params.filter ?? "all";
-  const filter =
-    filterRaw === "workspace" || filterRaw === "store" ? filterRaw : "all";
-  const taskStore = params.taskStore ?? params.store ?? null;
-  const assigneeRaw = params.assignee ?? "all";
-  const assignee =
-    assigneeRaw === "mine" || assigneeRaw === "unassigned"
-      ? assigneeRaw
-      : "all";
+  // O quadro carrega tudo; os filtros são aplicados no navegador (instantâneos).
+  const scope = params.filter === "workspace" ? "workspace" : params.filter === "store" ? "store" : "all";
+  const taskStore = params.taskStore ?? params.store ?? "";
+  const initialStore = scope === "workspace" ? "workspace" : scope === "store" ? taskStore : "";
+  const initialMine = params.assignee === "mine";
+  const initialUnassigned = params.assignee === "unassigned";
 
-  const board = await buildOperationTaskBoard(user, {
-    scope: filter,
-    storeId: taskStore,
-    assignee,
-  });
+  const board = await buildOperationTaskBoard(user, { scope: "all", assignee: "all" });
   const canEdit = roleRank(user.role) >= roleRank("editor");
 
   return (
     <TarefasClient
       board={board}
       canEdit={canEdit}
-      initialFilter={filter}
-      initialStoreId={taskStore}
-      initialAssigneeFilter={assignee}
+      initialStore={initialStore}
+      initialMine={initialMine}
+      initialUnassigned={initialUnassigned}
     />
   );
 }

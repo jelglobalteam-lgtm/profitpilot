@@ -8,6 +8,7 @@ import { activeStoreQueryForUser } from "@/lib/store-scope";
 import type { CurrentUser } from "@/lib/auth";
 import { listWorkspaceMemberOptions } from "@/lib/members";
 import {
+  normalizeOperationTaskPriority,
   normalizeOperationTaskStatus,
   type OperationTaskBoard,
   type OperationTaskView,
@@ -25,6 +26,8 @@ type TaskRow = {
   title: string;
   description?: string | null;
   status?: string | null;
+  priority?: string | null;
+  number?: number | null;
   position?: number | null;
   storeId?: mongoose.Types.ObjectId | null;
   assigneeId?: mongoose.Types.ObjectId | null;
@@ -61,6 +64,33 @@ async function loadUserNameMap(
   return new Map(users.map((u) => [String(u._id), u.name ?? "—"]));
 }
 
+/** Dá número (TAR-n) às tarefas antigas que ainda não têm, pela ordem de criação. */
+async function ensureTaskNumbers(wsId: mongoose.Types.ObjectId) {
+  const missing = await OperationTask.find({ workspaceId: wsId, number: null })
+    .sort({ createdAt: 1 })
+    .select("_id")
+    .lean();
+  if (!missing.length) return;
+  const last = await OperationTask.findOne({ workspaceId: wsId, number: { $ne: null } })
+    .sort({ number: -1 })
+    .select("number")
+    .lean();
+  let n = last?.number ?? 0;
+  await OperationTask.bulkWrite(
+    missing.map((t) => ({ updateOne: { filter: { _id: t._id, number: null }, update: { $set: { number: ++n } } } })),
+  );
+}
+
+/** Próximo número de tarefa do workspace. */
+export async function nextTaskNumber(wsId: mongoose.Types.ObjectId): Promise<number> {
+  await ensureTaskNumbers(wsId);
+  const last = await OperationTask.findOne({ workspaceId: wsId, number: { $ne: null } })
+    .sort({ number: -1 })
+    .select("number")
+    .lean();
+  return (last?.number ?? 0) + 1;
+}
+
 export function mapOperationTaskRowToView(
   row: TaskRow,
   ctx: {
@@ -78,6 +108,8 @@ export function mapOperationTaskRowToView(
     title: row.title,
     description: (row.description ?? "").trim(),
     status,
+    priority: normalizeOperationTaskPriority(row.priority),
+    key: row.number ? `TAR-${row.number}` : null,
     position: row.position ?? 0,
     storeId: sid,
     storeName: sid ? (ctx.storeNameById.get(sid) ?? "—") : null,
@@ -147,6 +179,7 @@ export async function buildOperationTaskBoard(
     query.assigneeId = null;
   }
 
+  await ensureTaskNumbers(wsId);
   const rows = await OperationTask.find(query)
     .sort({ status: 1, position: 1, updatedAt: -1 })
     .lean();
