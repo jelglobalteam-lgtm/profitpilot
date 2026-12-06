@@ -8,6 +8,7 @@ import {
   ChevronUp,
   ChevronsUp,
   Equal,
+  Pencil,
   Plus,
   Search,
   Store,
@@ -556,6 +557,24 @@ function TaskCard({ task, dragging, onOpen }: { task: OperationTaskView; draggin
   );
 }
 
+/** Texto com os links (http/https) clicáveis, abertos noutro separador. */
+function Linkified({ text }: { text: string }) {
+  const parts = text.split(/(https?:\/\/[^\s<>"')\]]+)/g);
+  return (
+    <>
+      {parts.map((part, i) =>
+        /^https?:\/\//.test(part) ? (
+          <a key={i} href={part} target="_blank" rel="noreferrer" className="break-all text-accent underline underline-offset-2 hover:opacity-80">
+            {part}
+          </a>
+        ) : (
+          <span key={i}>{part}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 function TaskDialog({
   board,
   canEdit,
@@ -579,6 +598,8 @@ function TaskDialog({
 }) {
   const [d, setD] = useState<Draft>(initial);
   const [again, setAgain] = useState(false);
+  // Tarefa nova: edição ativa. Tarefa guardada: só leitura até carregar em Editar.
+  const [editing, setEditing] = useState(!task);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((cur) => ({ ...cur, [k]: v }));
   const dirty = JSON.stringify(d) !== JSON.stringify(initial);
   const ro = !canEdit;
@@ -642,29 +663,63 @@ function TaskDialog({
         </header>
 
         <div className="grid md:grid-cols-[1fr_15rem]">
-          <div className="space-y-4 p-5">
-            <input
-              autoFocus={!task}
-              value={d.title}
-              onChange={(e) => set("title", e.target.value)}
-              disabled={ro}
-              maxLength={200}
-              placeholder="O que é preciso fazer?"
-              aria-label="Título"
-              className="w-full rounded-lg border border-transparent bg-transparent px-1 py-1 text-xl font-semibold hover:border-border focus:border-border focus:outline-none"
-            />
-            <div>
-              <p className="mb-1.5 px-1 text-xs font-medium text-muted-foreground">Descrição</p>
-              <textarea
-                value={d.description}
-                onChange={(e) => set("description", e.target.value)}
-                disabled={ro}
-                rows={8}
-                maxLength={2000}
-                placeholder="Adicione detalhes, links ou passos…"
-                className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-sm"
-              />
-            </div>
+          <div className="max-h-[70vh] space-y-4 overflow-y-auto p-5">
+            {editing && !ro ? (
+              <>
+                <textarea
+                  autoFocus
+                  value={d.title}
+                  onChange={(e) => set("title", e.target.value.replace(/\n/g, " "))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      submit();
+                    }
+                  }}
+                  maxLength={200}
+                  rows={2}
+                  placeholder="O que é preciso fazer?"
+                  aria-label="Título"
+                  className="w-full resize-none rounded-lg border border-border bg-background px-2 py-1.5 text-lg font-semibold leading-snug focus:outline-none"
+                />
+                <div>
+                  <p className="mb-1.5 px-1 text-xs font-medium text-muted-foreground">Descrição</p>
+                  <textarea
+                    value={d.description}
+                    onChange={(e) => set("description", e.target.value)}
+                    rows={12}
+                    maxLength={2000}
+                    placeholder="Adicione detalhes, links ou passos…"
+                    className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-sm leading-relaxed"
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-start gap-2">
+                  <h2 className="min-w-0 flex-1 break-words text-xl font-semibold leading-snug">{d.title}</h2>
+                  {!ro && (
+                    <button
+                      type="button"
+                      onClick={() => setEditing(true)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
+                    >
+                      <Pencil className="h-3.5 w-3.5" /> Editar
+                    </button>
+                  )}
+                </div>
+                <div>
+                  <p className="mb-1.5 text-xs font-medium text-muted-foreground">Descrição</p>
+                  {d.description.trim() ? (
+                    <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                      <Linkified text={d.description} />
+                    </div>
+                  ) : (
+                    <p className="text-sm italic text-muted-foreground">Sem descrição.</p>
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
           <aside className="space-y-3 border-t border-border bg-muted/20 p-5 md:border-l md:border-t-0">
