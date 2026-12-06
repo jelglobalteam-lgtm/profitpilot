@@ -2,6 +2,7 @@ import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { OperationTask } from "@/models/OperationTask";
+import { TaskPerson } from "@/models/TaskPerson";
 import { TestCollection } from "@/models/TestCollection";
 import type { CurrentUser } from "@/lib/auth";
 import { activeStoreQueryForUser } from "@/lib/store-scope";
@@ -137,9 +138,12 @@ export async function buildOperationsTodayHub(
   const storeNameById = new Map(
     [...storeMeta.entries()].map(([id, m]) => [id, m.name]),
   );
+  const people = await TaskPerson.find({ workspaceId: wsId, deletedAt: null }).select("name").lean();
+  const personNameById = new Map(people.map((p) => [String(p._id), p.name]));
   const taskCtx = {
     storeNameById,
     userNameById,
+    personNameById,
     currentUserId: user.id,
   };
 

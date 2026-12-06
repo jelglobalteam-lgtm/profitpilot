@@ -31,6 +31,8 @@ export type WorkspaceMemberOption = {
   userId: string;
   name: string;
   isSelf: boolean;
+  /** Pessoa sem conta no ProfitPilot (ID "p:<id>"). */
+  external?: boolean;
 };
 
 export type OperationTaskView = {

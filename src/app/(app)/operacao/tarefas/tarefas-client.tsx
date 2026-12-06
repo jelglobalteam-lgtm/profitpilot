@@ -13,6 +13,7 @@ import {
   Search,
   Store,
   Trash2,
+  UserPlus,
   X,
 } from "lucide-react";
 import {
@@ -25,6 +26,8 @@ import {
   type OperationTaskView,
 } from "@/lib/operation-tasks-types";
 import {
+  addTaskPersonAction,
+  removeTaskPersonAction,
   createOperationTaskAction,
   deleteOperationTaskAction,
   moveOperationTaskAction,
@@ -158,6 +161,7 @@ export function TarefasClient({
   );
   const [priorityFilter, setPriorityFilter] = useState<OperationTaskPriority | "">("");
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [peopleOpen, setPeopleOpen] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<{ col: OperationTaskStatus; index: number } | null>(null);
 
@@ -267,7 +271,7 @@ export function TarefasClient({
               key={m.userId}
               type="button"
               onClick={() => togglePerson(m.userId)}
-              title={m.isSelf ? `${m.name} (eu)` : m.name}
+              title={m.isSelf ? `${m.name} (eu)` : m.external ? `${m.name} (sem conta)` : m.name}
               className={cn(
                 "relative rounded-full ring-2 transition-transform hover:z-10 hover:-translate-y-0.5",
                 people.includes(m.userId) ? "z-10 ring-accent" : "ring-background",
@@ -288,6 +292,16 @@ export function TarefasClient({
             <Avatar name={null} id={null} size="md" />
           </button>
         </div>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() => setPeopleOpen(true)}
+            title="Gerir pessoas (responsáveis sem conta)"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <UserPlus className="h-4 w-4" />
+          </button>
+        )}
 
         <button
           type="button"
@@ -449,6 +463,16 @@ export function TarefasClient({
         ))}
       </div>
 
+      {peopleOpen && (
+        <PeopleDialog
+          people={board.members.filter((m) => m.external)}
+          pending={pending}
+          onClose={() => setPeopleOpen(false)}
+          onAdd={(name, done) => refreshAfter(() => addTaskPersonAction(name), done)}
+          onRemove={(id) => refreshAfter(() => removeTaskPersonAction(id.replace(/^p:/, "")))}
+        />
+      )}
+
       {dialog && (
         <TaskDialog
           key={dialog.mode === "edit" ? dialog.task.id : `new-${dialog.seq}`}
@@ -508,6 +532,94 @@ export function TarefasClient({
           onDelete={(id) => refreshAfter(() => deleteOperationTaskAction(id), () => setDialog(null))}
         />
       )}
+    </div>
+  );
+}
+
+/** Pessoas sem conta no ProfitPilot que podem ser responsáveis de tarefas. */
+function PeopleDialog({
+  people,
+  pending,
+  onClose,
+  onAdd,
+  onRemove,
+}: {
+  people: Array<{ userId: string; name: string }>;
+  pending: boolean;
+  onClose: () => void;
+  onAdd: (name: string, done: () => void) => void;
+  onRemove: (id: string) => void;
+}) {
+  const [name, setName] = useState("");
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div role="dialog" aria-modal className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-[12vh]" onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md space-y-4 rounded-xl border border-border bg-surface p-5 shadow-2xl">
+        <div className="flex items-start gap-2">
+          <div className="flex-1">
+            <h2 className="text-lg font-semibold">Pessoas da equipa</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Responsáveis sem conta no ProfitPilot: pode atribuir-lhes tarefas, mas não entram na app.
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-md p-1.5 text-muted-foreground hover:bg-muted" aria-label="Fechar">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (name.trim().length < 2) return;
+            onAdd(name, () => setName(""));
+          }}
+        >
+          <input
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={60}
+            placeholder="Nome, ex.: Laura Alves"
+            className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm"
+          />
+          <button
+            type="submit"
+            disabled={pending || name.trim().length < 2}
+            className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
+          >
+            Adicionar
+          </button>
+        </form>
+        {people.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Ainda não há pessoas sem conta.</p>
+        ) : (
+          <ul className="divide-y divide-border rounded-lg border border-border">
+            {people.map((p) => (
+              <li key={p.userId} className="flex items-center gap-3 px-3 py-2">
+                <Avatar name={p.name} id={p.userId} />
+                <span className="flex-1 text-sm">{p.name}</span>
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => {
+                    if (window.confirm(`Tirar ${p.name} da lista? As tarefas dela ficam sem responsável.`)) onRemove(p.userId);
+                  }}
+                  className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-negative"
+                  title="Tirar da lista"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }

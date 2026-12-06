@@ -34,6 +34,12 @@ const OperationTaskSchema = new Schema(
       default: null,
       index: true,
     },
+    /** Responsável sem conta (pessoa da equipa em TaskPerson). */
+    assigneePersonId: {
+      type: Schema.Types.ObjectId,
+      ref: "TaskPerson",
+      default: null,
+    },
     /** Prioridade, como no Jira. */
     priority: {
       type: String,

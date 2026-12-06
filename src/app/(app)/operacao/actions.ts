@@ -12,6 +12,7 @@ import { Store } from "@/models/Store";
 import { TestCollection } from "@/models/TestCollection";
 import { TestProduct } from "@/models/TestProduct";
 import { OperationTask } from "@/models/OperationTask";
+import { TaskPerson } from "@/models/TaskPerson";
 import {
   normalizeOperationTaskStatus,
   type OperationTaskStatus,
@@ -450,16 +451,73 @@ async function resolveTaskAssigneeId(
   workspaceId: string,
   raw: string | undefined,
 ): Promise<
-  | { ok: true; id: mongoose.Types.ObjectId | null }
+  | { ok: true; id: mongoose.Types.ObjectId | null; personId: mongoose.Types.ObjectId | null }
   | { ok: false; error: string }
 > {
-  if (!raw?.length) return { ok: true, id: null };
+  if (!raw?.length) return { ok: true, id: null, personId: null };
+  // Pessoa sem conta: "p:<id>".
+  if (raw.startsWith("p:")) {
+    const pid = raw.slice(2);
+    if (!mongoose.Types.ObjectId.isValid(pid)) return { ok: false, error: "Responsável inválido." };
+    await connectToDatabase();
+    const person = await TaskPerson.findOne({
+      _id: new mongoose.Types.ObjectId(pid),
+      workspaceId: new mongoose.Types.ObjectId(workspaceId),
+      deletedAt: null,
+    })
+      .select("_id")
+      .lean();
+    if (!person) return { ok: false, error: "Responsável não encontrado." };
+    return { ok: true, id: null, personId: person._id };
+  }
   if (!mongoose.Types.ObjectId.isValid(raw)) {
     return { ok: false, error: "Responsável inválido." };
   }
   const ok = await isActiveWorkspaceMember(workspaceId, raw);
   if (!ok) return { ok: false, error: "Responsável não pertence ao workspace." };
-  return { ok: true, id: new mongoose.Types.ObjectId(raw) };
+  return { ok: true, id: new mongoose.Types.ObjectId(raw), personId: null };
+}
+
+function escapeRegex(v: string) {
+  return v.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
+}
+
+/** Acrescenta uma pessoa sem conta à lista de responsáveis das tarefas. */
+export async function addTaskPersonAction(name: string): Promise<{ ok?: boolean; error?: string }> {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+  if (!canEditOperations(user.role)) return { error: "Sem permissão." };
+  const clean = name.trim().replace(/\s+/g, " ").slice(0, 60);
+  if (clean.length < 2) return { error: "Escreva o nome da pessoa." };
+  await connectToDatabase();
+  const wsId = new mongoose.Types.ObjectId(user.workspaceId);
+  const exists = await TaskPerson.findOne({
+    workspaceId: wsId,
+    deletedAt: null,
+    name: new RegExp("^" + escapeRegex(clean) + "$", "i"),
+  })
+    .select("_id")
+    .lean();
+  if (exists) return { error: "Essa pessoa já está na lista." };
+  await TaskPerson.create({ workspaceId: wsId, name: clean });
+  revalidateTasks();
+  return { ok: true };
+}
+
+/** Tira uma pessoa sem conta da lista (as tarefas dela ficam sem responsável). */
+export async function removeTaskPersonAction(id: string): Promise<{ ok?: boolean; error?: string }> {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+  if (!canEditOperations(user.role)) return { error: "Sem permissão." };
+  if (!mongoose.Types.ObjectId.isValid(id)) return { error: "Pessoa inválida." };
+  await connectToDatabase();
+  const wsId = new mongoose.Types.ObjectId(user.workspaceId);
+  const pid = new mongoose.Types.ObjectId(id);
+  const r = await TaskPerson.updateOne({ _id: pid, workspaceId: wsId, deletedAt: null }, { $set: { deletedAt: new Date() } });
+  if (!r.matchedCount) return { error: "Pessoa não encontrada." };
+  await OperationTask.updateMany({ workspaceId: wsId, assigneePersonId: pid }, { $set: { assigneePersonId: null } });
+  revalidateTasks();
+  return { ok: true };
 }
 
 function revalidateTasks() {
@@ -533,6 +591,7 @@ export async function createOperationTaskAction(
     position,
     dueDate,
     assigneeId: assignee.id,
+    assigneePersonId: assignee.personId,
     createdBy: new mongoose.Types.ObjectId(user.id),
   });
 
@@ -607,6 +666,7 @@ export async function updateOperationTaskAction(input: {
   if (input.assigneeId !== undefined) {
     if (input.assigneeId === null || input.assigneeId === "") {
       $set.assigneeId = null;
+      $set.assigneePersonId = null;
     } else {
       const assignee = await resolveTaskAssigneeId(
         user.workspaceId,
@@ -614,6 +674,7 @@ export async function updateOperationTaskAction(input: {
       );
       if (!assignee.ok) return { error: assignee.error };
       $set.assigneeId = assignee.id;
+      $set.assigneePersonId = assignee.personId;
     }
   }
 

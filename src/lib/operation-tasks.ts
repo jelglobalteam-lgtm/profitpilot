@@ -4,6 +4,7 @@ import { connectToDatabase } from "@/lib/db";
 import { OperationTask } from "@/models/OperationTask";
 import { Store } from "@/models/Store";
 import { User } from "@/models/User";
+import { TaskPerson } from "@/models/TaskPerson";
 import { activeStoreQueryForUser } from "@/lib/store-scope";
 import type { CurrentUser } from "@/lib/auth";
 import { listWorkspaceMemberOptions } from "@/lib/members";
@@ -31,6 +32,7 @@ type TaskRow = {
   position?: number | null;
   storeId?: mongoose.Types.ObjectId | null;
   assigneeId?: mongoose.Types.ObjectId | null;
+  assigneePersonId?: mongoose.Types.ObjectId | null;
   dueDate?: Date | null;
   updatedAt?: Date | null;
 };
@@ -96,12 +98,15 @@ export function mapOperationTaskRowToView(
   ctx: {
     storeNameById: Map<string, string>;
     userNameById: Map<string, string>;
+    personNameById?: Map<string, string>;
     currentUserId: string;
   },
 ): OperationTaskView {
   const status = normalizeOperationTaskStatus(row.status ?? "todo");
   const sid = row.storeId ? String(row.storeId) : null;
-  const aid = row.assigneeId ? String(row.assigneeId) : null;
+  const uid = row.assigneeId ? String(row.assigneeId) : null;
+  const pid = row.assigneePersonId ? String(row.assigneePersonId) : null;
+  const aid = uid ?? (pid ? `p:${pid}` : null);
   const due = formatDue(row.dueDate ?? null);
   return {
     id: String(row._id),
@@ -114,7 +119,11 @@ export function mapOperationTaskRowToView(
     storeId: sid,
     storeName: sid ? (ctx.storeNameById.get(sid) ?? "—") : null,
     assigneeId: aid,
-    assigneeName: aid ? (ctx.userNameById.get(aid) ?? "—") : null,
+    assigneeName: uid
+      ? (ctx.userNameById.get(uid) ?? "—")
+      : pid
+        ? (ctx.personNameById?.get(pid) ?? "—")
+        : null,
     isAssignedToMe: Boolean(aid && aid === ctx.currentUserId),
     dueDate: due.iso,
     dueDateLabel: due.label,
@@ -146,6 +155,11 @@ export async function buildOperationTaskBoard(
     Store.find(activeStoreQueryForUser(user)).select("name").sort({ name: 1 }).lean(),
     listWorkspaceMemberOptions(user.workspaceId, user.id),
   ]);
+  const people = await TaskPerson.find({ workspaceId: wsId, deletedAt: null }).sort({ name: 1 }).lean();
+  const personNameById = new Map(people.map((p) => [String(p._id), p.name]));
+  members.push(
+    ...people.map((p) => ({ userId: `p:${String(p._id)}`, name: p.name, isSelf: false, external: true })),
+  );
 
   const stores = storeDocs.map((s) => ({ id: String(s._id), name: s.name }));
   const allowedStoreIds = new Set(stores.map((s) => s.id));
@@ -177,6 +191,7 @@ export async function buildOperationTaskBoard(
     query.assigneeId = new mongoose.Types.ObjectId(user.id);
   } else if (boardFilter.assignee === "unassigned") {
     query.assigneeId = null;
+    query.assigneePersonId = null;
   }
 
   await ensureTaskNumbers(wsId);
@@ -202,6 +217,7 @@ export async function buildOperationTaskBoard(
   const ctx = {
     storeNameById,
     userNameById,
+    personNameById,
     currentUserId: user.id,
   };
 
