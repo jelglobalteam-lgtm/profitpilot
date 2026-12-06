@@ -78,7 +78,17 @@ export async function getClientCredentialsToken(
         "A app e a loja têm de pertencer à mesma organização (client credentials só funciona em lojas tuas).",
       );
     }
-    throw new Error(`Não foi possível obter o token (${res.status}).`);
+    const lower = detail.toLowerCase();
+    if (lower.includes("not installed") || lower.includes("app_not_installed")) {
+      throw new Error(
+        `A app ProfitPilot não está instalada na loja ${domain}. Instale-a de novo (Dev Dashboard → app → Instalar) e tente outra vez.`,
+      );
+    }
+    const why = detail.trim();
+    throw new Error(
+      `A loja ${domain} recusou o acesso da app (${res.status}${why ? `: ${why}` : ""}). ` +
+        "Confirme no Dev Dashboard que a app continua instalada na loja e que a chave secreta não mudou.",
+    );
   }
 
   return {
