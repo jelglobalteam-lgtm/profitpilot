@@ -90,7 +90,17 @@ export async function copyImagesToStore(
       `mutation($files:[FileCreateInput!]!){ fileCreate(files:$files){ files{ id } userErrors{ message } } }`,
       {
         files: chunk.map((img) => {
-          const name = safeImageName(img.filename, "criativo");
+          // A Shopify exige que a extensão do nome seja igual à do URL de origem
+          // (ex.: o original foi guardado como .webp mas chamava-se .jpg).
+          const srcExt = (() => {
+            try {
+              return new URL(img.url).pathname.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase() ?? null;
+            } catch {
+              return null;
+            }
+          })();
+          let name = safeImageName(img.filename, "criativo");
+          if (srcExt) name = `${name.replace(/\.[a-z0-9]{2,5}$/i, "")}.${srcExt}`;
           return { originalSource: img.url, contentType: "IMAGE", filename: name, alt: name };
         }),
       },
