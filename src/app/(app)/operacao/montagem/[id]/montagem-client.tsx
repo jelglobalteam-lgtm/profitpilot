@@ -423,7 +423,8 @@ function Header({
             }}
           />
         )}
-        {canEdit && status === "done" && (
+        {/* Basta os criativos estarem OK: pode publicar anúncios sem importar produtos. */}
+        {canEdit && ok && status !== "published" && (
           <button
             type="button"
             disabled={disabled}
