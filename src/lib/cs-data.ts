@@ -38,6 +38,9 @@ function toTimeline(d: CsCaseDoc): CsCaseView["timeline"] {
         n: t.n || i + 1,
         at: at && !Number.isNaN(at.getTime()) ? at.toISOString() : null,
         summary: t.summary || t.text || "",
+        role: t.role === "cliente" || t.role === "nos" ? t.role : "",
+        emailOriginal: t.emailOriginal || "",
+        emailPt: t.emailPt || "",
       };
     });
 }

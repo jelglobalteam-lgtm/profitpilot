@@ -386,6 +386,28 @@ function Bubble({ role, meta, body, at, title }: { role: TlRole | "proposta"; me
   );
 }
 
+function EmailBubble({ role, at, pt, original }: { role: "cliente" | "nos"; at: string | null; pt: string; original: string }) {
+  const side = role === "cliente" ? "mr-auto" : "ml-auto";
+  const tone = role === "cliente" ? "border-border bg-muted/40" : "border-accent/40 bg-accent/15";
+  const when = at ? new Date(at).toLocaleString("pt-PT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  const main = pt || original;
+  return (
+    <div className={`${side} max-w-[80%] rounded-lg border p-2.5 text-sm ${tone}`}>
+      <p className="text-[11px] font-semibold uppercase tracking-wide opacity-70">
+        {role === "cliente" ? "Email do cliente" : "Email enviado por nós"}
+        {when ? ` · ${when}` : ""}
+      </p>
+      <p className="mt-1 whitespace-pre-wrap">{main}</p>
+      {pt && original && pt !== original ? (
+        <details className="mt-2 text-xs opacity-80">
+          <summary className="cursor-pointer">Texto original</summary>
+          <p className="mt-1 whitespace-pre-wrap">{original}</p>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 function Latest({ c }: { c: CsCaseView }) {
   const open = c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar";
   const title = open ? "Resposta proposta (por aprovar)" : "Última resposta guardada (já tratada)";
@@ -506,6 +528,15 @@ function Conversation({ c }: { c: CsCaseView }) {
       </div>
       <div className="mt-2 flex flex-col gap-2">
         {items.map((t, i) => {
+          if (t.role && (t.emailPt || t.emailOriginal)) {
+            // Email integral do lado certo; a observação da rotina fica ao centro.
+            return (
+              <div key={i} className="flex flex-col gap-2">
+                <EmailBubble role={t.role} at={t.at} pt={t.emailPt} original={t.emailOriginal} />
+                {t.summary ? <Bubble role="sistema" title="Observação" body={t.summary} at={t.at} /> : null}
+              </div>
+            );
+          }
           const role = classifyTimeline(t.summary);
           const { meta, body } = splitSummary(t.summary);
           return <Bubble key={i} role={role} meta={meta} body={body} at={t.at} />;
