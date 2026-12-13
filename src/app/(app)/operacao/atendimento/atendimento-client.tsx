@@ -193,9 +193,9 @@ function isAddress(c: CsCaseView): boolean {
   return c.issueType === "alteracao_morada" && c.status !== "resolvido" && c.status !== "respondido";
 }
 
-/** Pedidos de cancelamento ainda em aberto (1.ª e 2.ª resposta do 3b). */
+/** Pedidos de cancelamento em aberto e ainda sem decisão do Emanuel (1.ª e 2.ª resposta do 3b). */
 function isCancellation(c: CsCaseView): boolean {
-  return c.issueType === "cancelamento" && c.status !== "resolvido" && c.status !== "respondido";
+  return c.issueType === "cancelamento" && c.status !== "resolvido" && c.status !== "respondido" && !c.decision;
 }
 
 /** Casos em aberto em que o cliente ameaçou chargeback ou contestar o pagamento. */
