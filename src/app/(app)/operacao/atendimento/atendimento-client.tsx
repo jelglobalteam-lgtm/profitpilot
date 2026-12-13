@@ -162,11 +162,12 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
 
 /* ---------------------------------- Casos --------------------------------- */
 
-type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "pendente" | "moradas" | "ameaca";
+type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "pendente" | "moradas" | "cancelamentos" | "ameaca";
 
 const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "pendente", label: "Pendentes de si" },
   { key: "moradas", label: "Moradas" },
+  { key: "cancelamentos", label: "Cancelamentos" },
   { key: "ameaca", label: "⚠ Ameaças de chargeback" },
   { key: "para_aprovar", label: CS_STATUS_LABEL.para_aprovar },
   { key: "aprovado", label: "Aprovados, a enviar" },
@@ -192,6 +193,11 @@ function isAddress(c: CsCaseView): boolean {
   return c.issueType === "alteracao_morada" && c.status !== "resolvido" && c.status !== "respondido";
 }
 
+/** Pedidos de cancelamento ainda em aberto (1.ª e 2.ª resposta do 3b). */
+function isCancellation(c: CsCaseView): boolean {
+  return c.issueType === "cancelamento" && c.status !== "resolvido" && c.status !== "respondido";
+}
+
 /** Casos em aberto em que o cliente ameaçou chargeback ou contestar o pagamento. */
 function isThreat(c: CsCaseView): boolean {
   return !!c.threat && c.status !== "resolvido";
@@ -215,13 +221,23 @@ function CasesTab({ cases, mia, canEdit }: { cases: CsCaseView[]; mia: CsMiaMess
       m.set(groupOf(c), (m.get(groupOf(c)) ?? 0) + 1);
       if (isPending(c)) m.set("pendente", (m.get("pendente") ?? 0) + 1);
       if (isAddress(c)) m.set("moradas", (m.get("moradas") ?? 0) + 1);
+      if (isCancellation(c)) m.set("cancelamentos", (m.get("cancelamentos") ?? 0) + 1);
       if (isThreat(c)) m.set("ameaca", (m.get("ameaca") ?? 0) + 1);
     }
     return m;
   }, [cases]);
 
   const list = cases.filter(
-    (c) => (status === "pendente" ? isPending(c) : status === "moradas" ? isAddress(c) : status === "ameaca" ? isThreat(c) : groupOf(c) === status) && (store === "all" || c.store === store),
+    (c) =>
+      (status === "pendente"
+        ? isPending(c)
+        : status === "moradas"
+          ? isAddress(c)
+          : status === "cancelamentos"
+            ? isCancellation(c)
+            : status === "ameaca"
+              ? isThreat(c)
+              : groupOf(c) === status) && (store === "all" || c.store === store),
   );
   const current = cases.find((c) => c.id === selected) ?? null;
 
