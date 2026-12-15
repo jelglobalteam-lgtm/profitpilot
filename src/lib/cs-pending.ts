@@ -29,7 +29,7 @@ export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "sto
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const [cases, miaDrafts, coverage, shipments, quotes, cogsChanges, invoices, changeProblems] = await Promise.all([
-    CsCase.countDocuments({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null }),
+    CsCase.countDocuments({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } }),
     CsMiaMessage.countDocuments({ workspaceId: wid, deletedAt: null, direction: "pergunta", status: "rascunho" }),
     CsMiaCoverage.findOne({ workspaceId: wid }).lean<{ coveredUntil: Date | null } | null>(),
     CsShipment.find({ workspaceId: wid }).select("status lastEventAt orderedAt importedAt").lean<{ status: ShipmentStatus; lastEventAt: Date | null; orderedAt: Date | null; importedAt: Date }[]>(),

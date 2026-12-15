@@ -172,7 +172,7 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
 
 /* ---------------------------------- Casos --------------------------------- */
 
-type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "pendente" | "moradas" | "cancelamentos" | "ameaca";
+type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "pendente" | "moradas" | "cancelamentos" | "ameaca";
 
 const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "pendente", label: "Pendentes de si" },
@@ -182,6 +182,7 @@ const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "para_aprovar", label: CS_STATUS_LABEL.para_aprovar },
   { key: "aprovado", label: "Aprovados, a enviar" },
   { key: "rejeitado", label: "Rejeitados, a rever" },
+  { key: "rotina", label: "Com a rotina (sem proposta)" },
   ...CS_STATUSES.filter((s) => s !== "para_aprovar").map((s) => ({ key: s as CaseGroup, label: CS_STATUS_LABEL[s] })),
 ];
 
@@ -195,7 +196,16 @@ function groupOf(c: CsCaseView): CaseGroup {
     return "aprovado";
   }
   if (decidable && c.decision === "rejeitado") return "rejeitado";
+  if ((decidable || c.status === "escalar") && !c.decision && isPlaceholder(c)) return "rotina";
   return c.status;
+}
+
+/**
+ * Caso sem proposta: a rotina deixou o texto de aviso no lugar da resposta. O trabalho é da rotina, não do Emanuel
+ * (decisão de 15/12/2026: nunca fica pendente dele um tema que está pendente da rotina).
+ */
+function isPlaceholder(c: CsCaseView): boolean {
+  return /^\s*\[Sem resposta proposta/i.test(c.proposedReply);
 }
 
 /** Pedidos de confirmação ou alteração de morada ainda em aberto (a corrigir antes do envio). */
@@ -216,6 +226,8 @@ function isThreat(c: CsCaseView): boolean {
 /** Casos que esperam uma ação do Emanuel: para aprovar, escalados, reembolsos e moradas por ajustar na PrimeFlow. */
 function isPending(c: CsCaseView): boolean {
   const g = groupOf(c);
+  // Rejeitados (a rotina reescreve), aprovados (a rotina envia) e casos sem proposta estão com a rotina.
+  if (g === "aprovado" || g === "rejeitado" || g === "rotina") return false;
   return g === "para_aprovar" || g === "escalar" || g === "reembolso" || isAddress(c);
 }
 
