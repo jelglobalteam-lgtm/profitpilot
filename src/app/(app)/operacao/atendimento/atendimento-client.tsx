@@ -3,7 +3,7 @@
 import { compensationLabel, confirmationText, outOfFunnel } from "@/lib/cs-compensation";
 import { miaBatchMessage } from "@/lib/cs-quotes";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { PageTabs } from "@/components/page-tabs";
 import { cn } from "@/lib/utils";
 import {
@@ -207,6 +207,14 @@ function CasesTab({ cases, mia, canEdit }: { cases: CsCaseView[]; mia: CsMiaMess
   const [status, setStatus] = useState<CaseGroup>("pendente");
   const [store, setStore] = useState<CsStoreKey | "all">("all");
   const [selected, setSelected] = useState<string | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  // Ao abrir outro caso: o painel volta ao início; no telemóvel salta para o caso.
+  useEffect(() => {
+    const el = detailRef.current;
+    if (!selected || !el) return;
+    el.scrollTop = 0;
+    if (window.matchMedia("(max-width: 1023px)").matches) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [selected]);
   const [help, setHelp] = useState(false);
 
   const counts = useMemo(() => {
@@ -312,7 +320,11 @@ function CasesTab({ cases, mia, canEdit }: { cases: CsCaseView[]; mia: CsMiaMess
             </button>
           ))}
         </div>
-        <div>
+        {/* Fixo ao rolar a lista (computador): o caso aberto fica sempre à vista, com scroll próprio. */}
+        <div
+          ref={detailRef}
+          className="scroll-mt-20 lg:sticky lg:top-16 lg:self-start lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto lg:overscroll-contain"
+        >
           {current ? (
             <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} canEdit={canEdit} />
           ) : (
