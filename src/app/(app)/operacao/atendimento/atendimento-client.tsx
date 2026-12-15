@@ -29,6 +29,8 @@ import type { CogsChangeView } from "@/lib/cs-cogs-data";
 import { ShipmentsTab } from "./shipments-tab";
 import { InvoicesTab } from "./invoices-tab";
 import { ReviewTab } from "./review-tab";
+import { ChangesTab, CaseChanges } from "./changes-tab";
+import type { ChangeView } from "@/lib/cs-change-data";
 import { HelpFunnels } from "./help-funnels";
 import type { ReviewItemView } from "@/lib/cs-review-data";
 import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useConfirmMiaSend, useMiaCoverage, type MiaCoverageView } from "./mia-send-guard";
@@ -96,13 +98,13 @@ function useRun() {
   return { run, pending, error };
 }
 
-export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoices, reviewItems, attentionTabs, canEdit, initialTab, miaCoverage }: { data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
+export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage }: { data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
   const [tab, setTab] = useState(
-    ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "avaliar", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
+    ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
   );
   // Ao carregar na faixa de pendentes já dentro do Atendimento, o endereço muda (?tab=) mas o componente mantém-se: seguir o separador pedido.
   useEffect(() => {
-    if (initialTab && ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "avaliar", "geral"].includes(initialTab)) setTab(initialTab);
+    if (initialTab && ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab)) setTab(initialTab);
   }, [initialTab]);
   const open = data.cases.filter((c) => c.status !== "resolvido" && c.status !== "respondido");
   const alerts = useMemo(() => computeCsAlerts(data.cases, data.mia), [data.cases, data.mia]);
@@ -141,11 +143,12 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
           { id: "envios", label: "Envios", badge: withBang("envios", pill(shipments.filter((s) => shipmentAlert({ status: s.status, lastEventAt: s.lastEventAt ? new Date(s.lastEventAt) : null, orderedAt: s.orderedAt ? new Date(s.orderedAt) : null })).length)) },
           { id: "faturas", label: "Faturas", badge: withBang("faturas", pill(invoices.issues.filter((i) => i.level === "alto").length)) },
           { id: "prazos", label: "Prazos e alertas", badge: withBang("prazos", pill(alerts.length), alerts.some((a) => a.level === "critico")) },
+          { id: "alteracoes", label: "Alterações", badge: withBang("alteracoes", pill(changes.filter((c) => c.status === "problema").length)) },
           { id: "avaliar", label: "Por avaliar", badge: pill(reviewItems.filter((i) => i.status === "por_avaliar").length) },
           { id: "geral", label: "Visão geral" },
         ]}
       />
-      {tab === "casos" && <CasesTab cases={data.cases} mia={data.mia} canEdit={canEdit} />}
+      {tab === "casos" && <CasesTab cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
       {tab === "mia" && <MiaTab messages={data.mia} canEdit={canEdit} />}
       {tab === "produtos" && <ProductsTab cases={data.cases} />}
@@ -153,6 +156,13 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
       {tab === "faturas" && <InvoicesTab data={invoices} canEdit={canEdit} />}
       {tab === "prazos" && <DeadlinesTab alerts={alerts} />}
+      {tab === "alteracoes" && (
+        <ChangesTab
+          changes={changes}
+          caseNames={Object.fromEntries(data.cases.map((c) => [c.id, `${c.customerName}${c.orderNumber ? ` (${c.orderNumber})` : ""}`]))}
+          canEdit={canEdit}
+        />
+      )}
       {tab === "avaliar" && <ReviewTab items={reviewItems} canEdit={canEdit} />}
       {tab === "geral" && <OverviewTab cases={data.cases} />}
     </div>
@@ -209,7 +219,7 @@ function isPending(c: CsCaseView): boolean {
   return g === "para_aprovar" || g === "escalar" || g === "reembolso" || isAddress(c);
 }
 
-function CasesTab({ cases, mia, canEdit }: { cases: CsCaseView[]; mia: CsMiaMessageView[]; canEdit: boolean }) {
+function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const [status, setStatus] = useState<CaseGroup>("pendente");
   const [store, setStore] = useState<CsStoreKey | "all">("all");
   const [selected, setSelected] = useState<string | null>(null);
@@ -330,7 +340,7 @@ function CasesTab({ cases, mia, canEdit }: { cases: CsCaseView[]; mia: CsMiaMess
         </div>
         <div>
           {current ? (
-            <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} canEdit={canEdit} />
+            <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} />
           ) : (
             <p className="rounded-lg border border-border bg-surface p-4 text-sm text-muted-foreground">
               Selecione um caso para ver o resumo e a resposta proposta.
@@ -562,7 +572,7 @@ function Conversation({ c }: { c: CsCaseView }) {
   );
 }
 
-function CaseCard({ c, mia, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[]; canEdit: boolean }) {
+function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const { run, pending, error } = useRun();
   const [dialog, setDialog] = useState<"rejeitado" | "escalado" | null>(null);
   const [reason, setReason] = useState("");
@@ -658,6 +668,7 @@ function CaseCard({ c, mia, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[];
         </div>
       )}
       {c.issueType === "alteracao_morada" && <AddressStatus c={c} mia={mia} />}
+      <CaseChanges changes={changes} />
       <Latest c={c} />
 
       <details className="rounded-lg border border-border p-3 text-sm">

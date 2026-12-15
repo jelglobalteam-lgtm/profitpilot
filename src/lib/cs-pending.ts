@@ -6,6 +6,7 @@ import { CsCase } from "@/models/CsCase";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { CsShipment } from "@/models/CsShipment";
+import { CsChange } from "@/models/CsChange";
 import { loadQuotes } from "@/lib/cs-quote-data";
 import { loadCogsChanges } from "@/lib/cs-cogs-data";
 import { loadInvoices } from "@/lib/cs-invoice-data";
@@ -27,7 +28,7 @@ export function miaExportRange(coveredUntil: Date | null, now = new Date()) {
 export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "storeAccess">): Promise<PendingItem[]> {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
-  const [cases, miaDrafts, coverage, shipments, quotes, cogsChanges, invoices] = await Promise.all([
+  const [cases, miaDrafts, coverage, shipments, quotes, cogsChanges, invoices, changeProblems] = await Promise.all([
     CsCase.countDocuments({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null }),
     CsMiaMessage.countDocuments({ workspaceId: wid, deletedAt: null, direction: "pergunta", status: "rascunho" }),
     CsMiaCoverage.findOne({ workspaceId: wid }).lean<{ coveredUntil: Date | null } | null>(),
@@ -35,12 +36,14 @@ export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "sto
     loadQuotes(user),
     loadCogsChanges(user),
     loadInvoices(user.workspaceId),
+    CsChange.countDocuments({ workspaceId: wid, deletedAt: null, status: "problema" }),
   ]);
   const items: PendingItem[] = [];
   const add = (key: string, label: string, count: number, tab: string) => count > 0 && items.push({ key, label, count, tab });
 
   add("casos", plural(cases, "caso para decidir", "casos para decidir"), cases, "casos");
   add("mia-rascunho", plural(miaDrafts, "pergunta por enviar à Mia", "perguntas por enviar à Mia"), miaDrafts, "mia");
+  add("alteracoes", plural(changeProblems, "alteração com problema (Shopify ou PrimeFlow)", "alterações com problema (Shopify ou PrimeFlow)"), changeProblems, "alteracoes");
 
   const range = miaExportRange(coverage?.coveredUntil ?? null);
   if (!range) add("mia-export", "Exportar a conversa da Mia", 1, "mia");
