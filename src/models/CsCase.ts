@@ -15,6 +15,12 @@ const TimelineSchema = new Schema(
     summary: { type: String, default: "" },
     /** Entradas antigas gravadas com "text" em vez de "summary". */
     text: { type: String, default: "" },
+    /** Email integral: "cliente" (recebido) ou "nos" (enviado). Vazio nas notas da rotina. */
+    role: { type: String, default: "" },
+    /** Texto integral do email na língua original, sem cortes. */
+    emailOriginal: { type: String, default: "" },
+    /** Tradução integral para PT-PT (vazio se o email já está em português). */
+    emailPt: { type: String, default: "" },
   },
   { _id: false },
 );

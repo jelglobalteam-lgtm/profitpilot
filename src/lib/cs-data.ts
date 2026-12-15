@@ -38,6 +38,9 @@ function toTimeline(d: CsCaseDoc): CsCaseView["timeline"] {
         n: t.n || i + 1,
         at: at && !Number.isNaN(at.getTime()) ? at.toISOString() : null,
         summary: t.summary || t.text || "",
+        role: t.role === "cliente" || t.role === "nos" ? t.role : "",
+        emailOriginal: t.emailOriginal || "",
+        emailPt: t.emailPt || "",
       };
     });
 }
@@ -78,6 +81,24 @@ function lastCustomerAt(timeline: CsCaseView["timeline"], stored: Date | null | 
   return Math.min(best, now);
 }
 
+/**
+ * Último email do cliente mostrado no cartão. A rotina grava o texto integral de cada email do cliente na cronologia
+ * (role "cliente", emailOriginal, emailPt) e nem sempre atualiza os campos lastCustomerEmail*: a 15/12/2026 havia 36
+ * casos com o cartão a mostrar um email antigo ou nenhum. A cronologia manda; os campos ficam como reserva.
+ */
+function lastCustomerEmail(
+  timeline: CsCaseView["timeline"],
+  d: CsCaseDoc,
+): { lastCustomerEmailOriginal: string; lastCustomerEmailPt: string } {
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    const t = timeline[i];
+    if (t.role === "cliente" && (t.emailOriginal || t.emailPt)) {
+      return { lastCustomerEmailOriginal: t.emailOriginal || t.emailPt, lastCustomerEmailPt: t.emailPt || t.emailOriginal };
+    }
+  }
+  return { lastCustomerEmailOriginal: d.lastCustomerEmailOriginal ?? "", lastCustomerEmailPt: d.lastCustomerEmailPt ?? "" };
+}
+
 /** Ameaça de chargeback ou de contestar o pagamento no banco ou no PayPal, gravada pela rotina (threatAt). */
 function threatOf(d: CsCaseDoc): CsCaseView["threat"] {
   return d.threatAt ? { at: new Date(d.threatAt).toISOString(), text: d.threatText ?? "" } : null;
@@ -105,8 +126,7 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
     timeline,
     offered: d.offered ?? "",
     requests: d.requests ?? "",
-    lastCustomerEmailOriginal: d.lastCustomerEmailOriginal ?? "",
-    lastCustomerEmailPt: d.lastCustomerEmailPt ?? "",
+    ...lastCustomerEmail(timeline, d),
     templateId: d.templateId ?? "",
     templateLabel: d.templateLabel ?? "",
     proposedReply: d.proposedReply ?? "",

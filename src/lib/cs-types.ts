@@ -100,6 +100,9 @@ export type CsTimelineEntry = {
   n: number;
   at: string | null;
   summary: string;
+  role: "cliente" | "nos" | "";
+  emailOriginal: string;
+  emailPt: string;
 };
 
 export type CsCaseView = {

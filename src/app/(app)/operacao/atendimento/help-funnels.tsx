@@ -79,9 +79,16 @@ const FUNNELS: Funnel[] = [
     title: "Troca de cor ou tamanho antes de receber",
     steps: [
       { n: "1", title: "Falta informação", text: "Email curto a pedir só o que falta (cor, tamanho).", mode: "auto" },
-      { n: "2", title: "A Mia ainda não processou", text: "Solicitação especial na PrimeFlow «Alterar tamanho/variante», com a ligação da variante.", mode: "auto" },
-      { n: "3", title: "Já processada, expedida ou outro artigo", text: "Pedido à Mia com a ligação da variante. Outro artigo: o Emanuel decide o preço.", mode: "mia" },
-      { n: "4", title: "Resposta ao cliente", text: "«Tomámos nota, estamos a verificar.» Depois, o resultado logo que se saiba, sem prometer.", mode: "aprovacao" },
+      {
+        n: "2",
+        title: "Ainda por pagar na PrimeFlow",
+        text: "Sem pagamento nosso e sem rastreio (ícone vermelho «€» na lista de pedidos): a rotina troca no Shopify (mesmo preço, sem avisar o cliente), carrega em «Atualizar do Shopify», confirma a parte nova e cancela a parte antiga se ainda estiver ativa. Nunca cancela nada pago.",
+        mode: "auto",
+      },
+      { n: "3", title: "Já paga, com ou sem rastreio", text: "Pedido à Mia no grupo, com a parte e a ligação da variante; ela altera à mão. Já não se abrem Solicitações especiais.", mode: "mia" },
+      { n: "4", title: "Preço diferente", text: "Outro artigo com outro preço de venda, ou custo maior: decide o Emanuel.", mode: "aprovacao" },
+      { n: "5", title: "Resposta ao cliente", text: "Troca feita por nós: confirma a alteração. Pedida à Mia: «tomámos nota, estamos a verificar» e depois o resultado logo que se saiba, sem prometer.", mode: "aprovacao" },
+      { n: "!", title: "Validação do chefe", text: "Cada troca fica registada no separador Alterações; a rotina chefe confere de hora a hora o Shopify e a PrimeFlow e avisa se algo não ficou bem." },
     ],
   },
   {
@@ -101,6 +108,11 @@ const FUNNELS: Funnel[] = [
     steps: [
       { n: "1", title: "Dentro dos limites", text: "Último evento com a data e o link de rastreio da loja.", mode: "aprovacao" },
       {
+        n: "!",
+        title: "Data de expedição",
+        text: "Só se diz em que dia foi expedida se foi nos 3 primeiros dias depois da encomenda. Se foi mais tarde, diz-se só que já foi expedida, com o rastreio e o link.",
+      },
+      {
         n: "2",
         title: "Parado além dos limites",
         text: "Informação recebida há mais de 5 dias, em trânsito parado há mais de 8, saiu para entrega há mais de 2. «Estamos a verificar com o transportador», com o link do 17track, e pedido à Mia.",
@@ -110,7 +122,7 @@ const FUNNELS: Funnel[] = [
       {
         n: "4",
         title: "Diz entregue e não recebeu",
-        text: "Ao cliente: verificar vizinhos, portaria e caixa do correio; estamos a verificar. À Mia: pedir o comprovativo de entrega ao transportador. Caso vermelho, decide o Emanuel.",
+        text: "Ao cliente: verificar vizinhos, portaria e caixa do correio; estamos a verificar. À Mia, no grupo: pedir o comprovativo de entrega ao transportador. Caso vermelho, decide o Emanuel.",
         mode: "aprovacao",
       },
       { n: "5", title: "Tentativa falhada ou para levantar", text: "Contacto do transportador da última milha e onde levantar.", mode: "aprovacao" },
@@ -121,7 +133,7 @@ const FUNNELS: Funnel[] = [
     label: "Morada",
     title: "Alteração de morada",
     steps: [
-      { n: "1", title: "Ajuste na PrimeFlow", text: "Morada exatamente como o cliente a escreveu. Se não der, pedido à Mia.", mode: "auto" },
+      { n: "1", title: "Ajuste na PrimeFlow", text: "Morada exatamente como o cliente a escreveu, conferida depois pelo chefe. Se não der, pedido à Mia.", mode: "auto" },
       {
         n: "2",
         title: "Confirmação ao cliente",
