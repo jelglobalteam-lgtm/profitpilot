@@ -5,6 +5,9 @@ const SESSION_COOKIE = "pp_session";
 
 const AUTH_PATHS = new Set(["/login", "/registo"]);
 
+/** Páginas públicas (exigidas pela Google para o ecrã de consentimento OAuth). */
+const PUBLIC_PATHS = new Set(["/privacidade", "/termos"]);
+
 const PUBLIC_FILE = /\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff2?)$/i;
 
 function hasSession(request: NextRequest): boolean {
@@ -73,7 +76,7 @@ export function middleware(request: NextRequest) {
 
   // /login e /registo: NÃO redirecionar só porque existe cookie.
   // Cookie inválido/órfão (sem membership) causava loop infinito login↔dashboard.
-  if (AUTH_PATHS.has(pathname)) {
+  if (AUTH_PATHS.has(pathname) || PUBLIC_PATHS.has(pathname)) {
     return applySecurityHeaders(NextResponse.next());
   }
 
