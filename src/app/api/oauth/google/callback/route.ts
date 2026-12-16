@@ -57,6 +57,7 @@ async function exchangeGoogleCode(
   });
 
   return (await res.json()) as {
+    scope?: string;
     refresh_token?: string;
     access_token?: string;
     id_token?: string;
@@ -200,6 +201,17 @@ export async function GET(request: Request) {
       json.error_description ??
         json.error ??
         "Sem refresh token — tenta outra vez e aceita todas as permissões.",
+    );
+    return NextResponse.redirect(dest);
+  }
+
+  if (
+    json.scope &&
+    !json.scope.split(" ").includes("https://www.googleapis.com/auth/adwords")
+  ) {
+    dest.searchParams.set(
+      "oauth_error",
+      "Faltou marcar a permissão da Google Ads no ecrã da Google. Autoriza de novo e marca a caixa «Ver e gerir os dados do Google Ads».",
     );
     return NextResponse.redirect(dest);
   }

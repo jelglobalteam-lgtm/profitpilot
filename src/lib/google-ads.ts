@@ -364,6 +364,17 @@ export function humanizeGoogleAdsError(
   const m = raw.toLowerCase();
   const idHint = customerId ? ` (${customerId})` : "";
 
+  /* Já traduzido numa camada anterior — não embrulhar outra vez. */
+  if (raw.startsWith("Sem permissão") || raw.startsWith("O Gmail autorizou")) {
+    return raw;
+  }
+  if (m.includes("insufficient authentication scopes")) {
+    return (
+      "O Gmail autorizou o ProfitPilot sem a permissão da Google Ads (a caixa «Ver e gerir os dados do Google Ads» ficou por marcar). " +
+      "Carrega em «Autorizar novo Gmail», entra com o mesmo Gmail e marca essa caixa antes de continuar."
+    );
+  }
+
   if (
     m.includes("caller does not have permission") ||
     m.includes("permission_denied") ||
