@@ -29,6 +29,7 @@ async function exchangeGoogleCode(
   code: string,
   redirectUri: string,
 ): Promise<{
+  scope?: string;
   refresh_token?: string;
   access_token?: string;
   id_token?: string;
