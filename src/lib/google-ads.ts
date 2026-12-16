@@ -312,6 +312,26 @@ export async function refreshGoogleAccessToken(
   return json.access_token;
 }
 
+type GoogleApiErrorBody = {
+  message?: string;
+  status?: string;
+  details?: Array<{ errors?: Array<{ message?: string; errorCode?: Record<string, string> }> }>;
+};
+
+/** Junta a mensagem principal com os detalhes (errorCode e mensagens) da Google Ads API. */
+function describeGoogleApiError(httpStatus: number, err: GoogleApiErrorBody | undefined, text: string): string {
+  const parts: string[] = [];
+  for (const d of err?.details ?? []) {
+    for (const e of d.errors ?? []) {
+      const code = e.errorCode ? Object.entries(e.errorCode).map(([k, v]) => `${k}=${v}`).join(", ") : "";
+      parts.push([e.message, code && `(${code})`].filter(Boolean).join(" "));
+    }
+  }
+  const head = err?.message ?? (text ? text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200) : "");
+  const base = `Google Ads API HTTP ${httpStatus}${err?.status ? ` ${err.status}` : ""}${head ? `: ${head}` : ""}`;
+  return parts.length ? `${base} — ${parts.join("; ")}` : base;
+}
+
 export function isGooglePermissionError(message: string): boolean {
   const m = message.toLowerCase();
   return (
@@ -407,13 +427,19 @@ async function googleAdsSearchOnce<T>(
         cache: "no-store",
       },
     );
-    const json = (await res.json()) as {
+    const text = await res.text();
+    let json: {
       results?: T[];
       nextPageToken?: string;
-      error?: { message?: string; status?: string };
-    };
+      error?: GoogleApiErrorBody;
+    } = {};
+    try {
+      json = JSON.parse(text);
+    } catch {
+      /* resposta sem JSON (ex.: HTML de erro) */
+    }
     if (!res.ok) {
-      const raw = json.error?.message ?? `Google Ads API HTTP ${res.status}`;
+      const raw = describeGoogleApiError(res.status, json.error, text);
       throw new GoogleAdsApiError(humanizeGoogleAdsError(raw, cid));
     }
     all.push(...(json.results ?? []));
