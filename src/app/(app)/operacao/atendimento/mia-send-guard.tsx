@@ -13,7 +13,7 @@ export function miaUninterpreted(c: MiaCoverageView): boolean {
 }
 
 export const MIA_ROUTINE_HINT =
-  "Há mensagens da Mia importadas que a rotina ainda não leu. Corra a rotina de email da RivaSylt (ou peça ao Claude para a lançar) e só depois copie: até lá, a mensagem pode repetir pedidos que a Mia já respondeu e não traz as respostas aos clientes.";
+  "Há mensagens da Mia importadas que a rotina ainda não leu. Quem as lê é a «Rotina horária Customer Service: RivaSylt», que corre de hora a hora ao minuto 05 (para não esperar, peça ao Claude no chat do projeto para a lançar já). Só copie depois de ela correr: até lá, a mensagem pode repetir pedidos que a Mia já respondeu e não traz as respostas aos clientes.";
 
 const fmt = (d: Date) =>
   d.toLocaleString("pt-PT", {
