@@ -295,10 +295,15 @@ export async function refreshGoogleAccessToken(
     error_description?: string;
   };
   if (!res.ok || !json.access_token) {
+    if (json.error === "invalid_grant") {
+      throw new GoogleAdsApiError(
+        "A autorização do Gmail na Google expirou ou foi revogada (invalid_grant). " +
+          "Em Definições → Integrações → Google Ads, carregue em «Autorizar novo Gmail» e entre com o mesmo Gmail.",
+      );
+    }
     throw new GoogleAdsApiError(
-      json.error_description ??
-        json.error ??
-        "Não foi possível renovar o token Google.",
+      [json.error, json.error_description].filter(Boolean).join(": ") ||
+        `Não foi possível renovar o token Google (HTTP ${res.status}).`,
     );
   }
   const ttlSec =
@@ -592,12 +597,15 @@ async function fetchAccessibleCustomerIds(
     headers,
     cache: "no-store",
   });
-  const json = (await res.json()) as {
-    resourceNames?: string[];
-    error?: { message?: string };
-  };
+  const text = await res.text();
+  let json: { resourceNames?: string[]; error?: GoogleApiErrorBody } = {};
+  try {
+    json = JSON.parse(text);
+  } catch {
+    /* sem JSON */
+  }
   if (!res.ok) {
-    const raw = json.error?.message ?? "Não foi possível listar contas Google Ads.";
+    const raw = describeGoogleApiError(res.status, json.error, text);
     throw new GoogleAdsApiError(humanizeGoogleAdsError(raw));
   }
   return (json.resourceNames ?? []).map((r) => r.replace("customers/", ""));
