@@ -18,7 +18,10 @@
     "exceljs": "^4.4.0",
     "fflate": "^0.8.3",
     "googleapis": "^175.0.0",
+    "html-to-text": "^10.0.1",
+    "imapflow": "^2.15.0",
     "lucide-react": "^1.18.0",
+    "mailparser": "^3.15.5",
     "mongoose": "^9.7.0",
     "next": "16.2.9",
     "next-themes": "^0.4.6",
@@ -35,6 +38,7 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
+    "@types/html-to-text": "^9.0.4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
