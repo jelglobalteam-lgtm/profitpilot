@@ -26,6 +26,7 @@ import {
 import { CollectionBuild } from "@/models/CollectionBuild";
 import { pendingImportCopies, saveImportCopies } from "@/lib/collection-build/direct-import";
 import type { ProductCopy } from "@/lib/collection-build/import-copy";
+import { MAIL_TOOLS, callMailTool } from "@/lib/mailbox";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -212,6 +213,7 @@ const TOOLS = [
       required: ["build_id", "store"],
     },
   },
+  ...MAIL_TOOLS,
 ];
 
 function rpcResult(id: RpcReq["id"], result: unknown) {
@@ -288,6 +290,7 @@ const BACKUPS: BackupStore = {
 };
 
 async function callTool(name: string, args: Json) {
+  if (name.startsWith("mail_")) return callMailTool(name, args);
   const stores = await loadStores();
   if (name === "collection_import_pending") {
     const out = await pendingImportCopies(args.tag ? String(args.tag) : undefined);
