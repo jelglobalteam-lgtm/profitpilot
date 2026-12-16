@@ -2,6 +2,7 @@ import "server-only";
 import mongoose, { Types } from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { AdPlatformCredential } from "@/models/AdPlatformCredential";
+import { AdAccount } from "@/models/AdAccount";
 import {
   encryptAdCredentials,
   decryptAdCredentials,
@@ -68,7 +69,94 @@ async function upsertWorkspacePlatformCredential(
     throw new Error("Não foi possível guardar o login Google.");
   }
 
+  if (platform === "google") {
+    await propagateGoogleTokenToAdAccounts(workspaceId, email, refreshToken);
+  }
+
   return { id: String(row._id), loginEmail: row.loginEmail };
+}
+
+/**
+ * Cada conta Google Ads guarda uma cópia do refresh token de quando foi ligada.
+ * Ao reautorizar o Gmail, actualiza essas cópias (mantém o loginCustomerId/MCC)
+ * para o sync não continuar a usar um token expirado.
+ */
+async function propagateGoogleTokenToAdAccounts(
+  workspaceId: Types.ObjectId | string,
+  loginEmail: string,
+  refreshToken: string,
+  allowUnlinked = false,
+): Promise<number> {
+  const token = refreshToken.trim();
+  if (!token) return 0;
+  const email = normalizeEmail(loginEmail);
+  const accounts = await AdAccount.find({
+    workspaceId: new mongoose.Types.ObjectId(workspaceId),
+    platform: "google",
+    deletedAt: null,
+  })
+    .select("_id credentials linkedLoginEmail")
+    .lean();
+
+  let updated = 0;
+  for (const acc of accounts) {
+    const linked = normalizeEmail(acc.linkedLoginEmail ?? "");
+    if (linked ? linked !== email : !allowUnlinked) continue;
+    let current: GoogleCredentials;
+    try {
+      current = decryptAdCredentials<GoogleCredentials>(acc.credentials);
+    } catch {
+      current = { refreshToken: "" };
+    }
+    if (current.refreshToken?.trim() === token) continue;
+    const next: Record<string, string> = { refreshToken: token };
+    if (current.loginCustomerId?.trim()) {
+      next.loginCustomerId = current.loginCustomerId.trim();
+    }
+    await AdAccount.updateOne(
+      { _id: acc._id },
+      {
+        $set: {
+          credentials: encryptAdCredentials(next),
+          status: "active",
+          lastSyncError: null,
+          ...(linked ? {} : { linkedLoginEmail: email }),
+        },
+      },
+    );
+    updated += 1;
+  }
+  return updated;
+}
+
+/** Garante que as contas Google Ads usam o token mais recente do Gmail do workspace. */
+export async function refreshGoogleAdAccountTokens(
+  workspaceId: Types.ObjectId | string,
+): Promise<number> {
+  await connectToDatabase();
+  const creds = await AdPlatformCredential.find({
+    workspaceId: new mongoose.Types.ObjectId(workspaceId),
+    platform: "google",
+    deletedAt: null,
+  })
+    .select("loginEmail credentials")
+    .lean();
+  let total = 0;
+  for (const c of creds) {
+    let token = "";
+    try {
+      token = decryptAdCredentials<GoogleCredentials>(c.credentials).refreshToken ?? "";
+    } catch {
+      continue;
+    }
+    total += await propagateGoogleTokenToAdAccounts(
+      workspaceId,
+      c.loginEmail,
+      token,
+      creds.length === 1,
+    );
+  }
+  return total;
 }
 
 export async function upsertWorkspaceGoogleCredential(

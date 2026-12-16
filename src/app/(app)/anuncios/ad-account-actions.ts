@@ -489,6 +489,12 @@ export async function syncAdAccountsNowAction(
   const store = await findStoreForUser(user, storeId, "_id");
   if (!store) return { error: "Loja não encontrada ou sem acesso." };
   try {
+    {
+      const { refreshGoogleAdAccountTokens } = await import(
+        "@/lib/ad-platform-credentials"
+      );
+      await refreshGoogleAdAccountTokens(user.workspaceId);
+    }
     if (options?.fullBackfill) {
       // Backfill completo (45 dias) — só para cron ou pedido explícito
       const { syncMissingAdMetricsForStore } = await import(
