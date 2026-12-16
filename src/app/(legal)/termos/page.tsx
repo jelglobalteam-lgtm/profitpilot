@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-export const metadata: Metadata = { title: "Termos de Utilização · ProfitPilot" };
+export const metadata: Metadata = { title: "Termos de Utilização" };
 
 export default function TermosPage() {
   return (
