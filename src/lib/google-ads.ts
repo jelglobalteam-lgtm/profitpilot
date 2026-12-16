@@ -375,7 +375,8 @@ export function humanizeGoogleAdsError(
       `Sem permissão na conta Google Ads${idHint}. Confirma: (1) o Gmail em Definições é o que aceitou o convite; ` +
       `(2) o projeto Google Cloud do Client ID tem acesso Explorer/Basic/Standard à Ads API (Google Cloud Console → Google Ads API); ` +
       `(3) se a conta foi partilhada via MCC, indica o Customer ID do gestor (MCC) ao ligar a conta; ` +
-      `(4) o Customer ID da conta está correcto. O gasto manual continua a funcionar.`
+      `(4) o Customer ID da conta está correcto. O gasto manual continua a funcionar. ` +
+      `Detalhe da Google: ${raw}`
     );
   }
   if (m.includes("test account")) {
