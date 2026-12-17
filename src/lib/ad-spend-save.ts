@@ -147,3 +147,30 @@ export function totalBaseFromBuilt(day: BuiltAdSpendDay): number {
 export function totalBaseFromLines(lines: AdSpendLineStored[]): number {
   return lines.reduce((s, l) => s + adSpendLineTotalBase(l), 0);
 }
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+/**
+ * Volta a calcular a taxa de agência (%) de uma plataforma num dia já
+ * gravado, sobre o gasto que lá está e com o câmbio desse dia (sem pedir
+ * nada à plataforma). As outras plataformas e a fee fixa ficam iguais.
+ */
+export function reapplyAgencyFeeToLines(
+  lines: AdSpendLineStored[],
+  platform: AdSpendLineStored["platform"],
+  agencyFeePercent: number,
+): BuiltAdSpendDay {
+  const next = lines.map((l) => {
+    if (l.platform !== platform) return l;
+    const pct = agencyFeePercent > 0 ? agencyFeePercent : 0;
+    return {
+      ...l,
+      agencyFeePercent: pct,
+      agencyFeeAmount: pct > 0 ? round2((l.amount * pct) / 100) : 0,
+      inputAgencyFeeAmount: pct > 0 ? round2((l.inputAmount * pct) / 100) : null,
+    };
+  });
+  return summarizeAdSpendLines(next);
+}
