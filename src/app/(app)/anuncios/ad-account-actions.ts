@@ -1,5 +1,7 @@
 "use server";
 
+import { after } from "next/server";
+
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import mongoose from "mongoose";
@@ -723,7 +725,19 @@ export async function updateAdAccountFeesAction(
   });
   if (!ok) return { error: "Conta não encontrada." };
 
+  // A taxa de agência passa a valer também para os dias já importados.
+  const { reapplyAgencyFeeForAccount } = await import("@/lib/ad-agency-fee-reapply");
+  const reapplied = await reapplyAgencyFeeForAccount(user.workspaceId, accountId);
+  if (reapplied.applied) {
+    const storeId = reapplied.storeId;
+    after(async () => {
+      const { reconcileDailyMetricsForStore } = await import("@/lib/daily-metrics-snapshot");
+      await reconcileDailyMetricsForStore(storeId, { maxDays: 400 });
+    });
+  }
+
   revalidatePath("/anuncios");
+  revalidatePath("/dashboard");
   return { ok: true };
 }
 

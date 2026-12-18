@@ -78,8 +78,9 @@ export function AdAccountFeesForm({
         </div>
       </div>
       <p className="text-xs text-muted-foreground">
-        Soma ao gasto reportado pela plataforma — entra no lucro e no ROAS das
-        campanhas.
+        Soma ao gasto reportado pela plataforma e entra no lucro e no ROAS das
+        campanhas. Ao guardar, a taxa de agência aplica-se também a todos os dias
+        já importados desta conta.
       </p>
       {state.error && <p className="text-xs text-negative">{state.error}</p>}
       {state.ok && <p className="text-xs text-positive">Fees guardadas.</p>}
