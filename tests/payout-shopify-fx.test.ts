@@ -94,3 +94,49 @@ describe("shopifyOrderConversionPercent", () => {
     );
   });
 });
+
+describe("payout com cobranças de upsell e transferência para o banco", () => {
+  const order = (totalPrice: number, fees: number) => ({
+    totalPrice,
+    netRevenue: totalPrice,
+    refunded: 0,
+    fees,
+  });
+  const tx = (type: string, netPayout: number, id: string | null) => ({
+    type,
+    netPayout,
+    associatedOrderId: id,
+    adjustmentsStoreAmount: null,
+  });
+
+  it("ignora a própria transferência e não conta duas vezes a encomenda com upsell", () => {
+    // Duas cobranças da mesma encomenda e a TRANSFER em negativo.
+    const { netStore, fxRate, usedShopifyRate } = computePayoutNetInStoreCurrency(
+      [
+        tx("CHARGE", 66.4, "a"),
+        tx("CHARGE", 59.74, "a"),
+        tx("CHARGE", 100, "b"),
+        tx("TRANSFER", -226.14, null),
+      ],
+      new Map([
+        ["a", order(124.8, 7.3)],
+        ["b", order(97, 4)],
+      ]),
+      0.934,
+    );
+    assert.equal(usedShopifyRate, true);
+    assert.equal(fxRate, 0.93);
+    assert.equal(netStore, 210.31);
+  });
+
+  it("volta à taxa de mercado quando a taxa derivada é impossível", () => {
+    const r = computePayoutNetInStoreCurrency(
+      [tx("CHARGE", 100, "a")],
+      new Map([["a", order(160, 0)]]),
+      0.93,
+    );
+    assert.equal(r.usedShopifyRate, false);
+    assert.equal(r.netStore, 93);
+  });
+});
+

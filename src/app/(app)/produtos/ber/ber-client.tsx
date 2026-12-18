@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, RefreshCw } from "lucide-react";
 import { Sensitive } from "@/components/privacy-mode";
+import { useFreshStoreData } from "@/hooks/use-fresh-store-data";
 import { useWorkspace } from "@/components/workspace-context";
 import { periodQueryFromSearchParams } from "@/lib/period";
 import { cn, formatCurrency } from "@/lib/utils";
@@ -129,10 +130,17 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
   const searchParams = useSearchParams();
   const periodKey = periodQueryFromSearchParams(searchParams);
 
-  const { data, isError, isLoading } = useQuery({
+  const { data, isError, isLoading, refetch } = useQuery({
     queryKey: ["ber-analysis", workspaceId, storeId, periodKey],
     queryFn: () => fetchAnalysis(storeId, searchParams),
     staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+  const fresh = useFreshStoreData({
+    storeId,
+    lastSyncAt: data?.lastSyncAt,
+    adsUrl: "/api/products/ber-analysis",
+    onFresh: () => refetch(),
   });
 
   if (isLoading && !data) {
@@ -171,12 +179,20 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
       source: "Fornecedor (COGS)",
     },
     {
-      label: "Taxa UE",
+      label: "Taxa UE no preço",
       tone: "cost",
-      uses: ["prime", "real", "listed", "agency"],
+      uses: ["prime", "listed"],
+      value: (r) => money(r.unitRuleEuFee),
+      total: money(t.ruleEuFees),
+      source: "5 € por artigo",
+    },
+    {
+      label: "Taxa UE paga",
+      tone: "cost",
+      uses: ["real", "agency"],
       value: (r) => money(r.unitEuFee),
       total: money(t.euFees),
-      source: "Regra da app",
+      source: "5 € por encomenda",
     },
     {
       label: "Preço anunciado",
@@ -509,7 +525,8 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
           Os pontos em cada coluna indicam em que BER esse valor entra. Preço
           pago já inclui descontos. Taxas de pagamento e comissão de agência
           repartidas pela faturação de cada produto; taxa UE do dia repartida
-          pelas unidades. ROAS mínimo para lucro = BER real × (1 + comissão ÷
+          pelas unidades. Nos BER de preço a taxa UE conta inteira em cada artigo,
+          porque a encomenda pode ter só esse. ROAS mínimo para lucro = BER real × (1 + comissão ÷
           gasto em anúncios).
         </p>
       </div>

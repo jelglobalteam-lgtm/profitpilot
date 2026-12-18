@@ -21,6 +21,9 @@ import {
   orderNetRevenueBase,
 } from "@/lib/order-money";
 import { appliesEuCategoryFees, sumEuCategoryFeesByDay } from "@/lib/eu-category-fees";
+import { euCustomsFeePerOrderEurForDay } from "@/lib/eu-category-fees-types";
+import { storesWithEuTax } from "@/lib/store-eu-tax";
+import { AdAccount } from "@/models/AdAccount";
 import { getBaseCurrency } from "@/lib/manual-cogs";
 import type { CogsMode } from "@/lib/cogs-modes";
 import type { PeriodInput } from "@/lib/period";
@@ -42,6 +45,9 @@ export type StoreBerAnalysis = BerAnalysis & {
   /** Unidades vendidas sem custo de produto definido. */
   unitsMissingCost: number;
   euFeeApplied: boolean;
+  /** Última leitura das encomendas e do gasto em anúncios (ISO). */
+  lastSyncAt: string | null;
+  adsSyncAt: string | null;
 };
 
 type LeanLine = {
@@ -66,7 +72,7 @@ export async function buildStoreBerAnalysis(
     deletedAt: null,
     ...NON_ARCHIVED_STORE_FILTER,
   })
-    .select("name currency ianaTimezone cogsMode")
+    .select("name currency ianaTimezone cogsMode lastSyncAt analyticsSessionCountry")
     .lean();
   if (!store) return null;
 
@@ -119,6 +125,7 @@ export async function buildStoreBerAnalysis(
   const euByDay = euFeeApplied
     ? await sumEuCategoryFeesByDay(store._id, dayKeys)
     : new Map<string, number>();
+  const paysEuTax = (await storesWithEuTax([store])).get(String(store._id)) ?? true;
   const unitsByDay = new Map<string, number>();
   for (const o of orders) {
     const key = dateKeyInTimezone(new Date(o.orderDate), tz);
@@ -171,6 +178,7 @@ export async function buildStoreBerAnalysis(
         currentListRevenue: (current ?? li.unitPrice ?? 0) * qty * fx,
         productCost,
         euFee: euPerUnit * qty,
+        ruleEuFee: paysEuTax ? euCustomsFeePerOrderEurForDay(dayKey) * qty : 0,
         paymentFees: feesBase * share,
       });
     }
@@ -194,6 +202,11 @@ export async function buildStoreBerAnalysis(
     agencyFee,
   });
 
+  const ad = await AdAccount.findOne({ storeId: store._id, deletedAt: null, status: "active" })
+    .sort({ lastSyncAt: -1 })
+    .select("lastSyncAt")
+    .lean();
+
   return {
     ...analysis,
     storeName: store.name,
@@ -204,5 +217,7 @@ export async function buildStoreBerAnalysis(
     costsByProductAvailable: cogsMode === "shopify" || cogsMode === "variant",
     unitsMissingCost,
     euFeeApplied,
+    lastSyncAt: store.lastSyncAt ? new Date(store.lastSyncAt).toISOString() : null,
+    adsSyncAt: ad?.lastSyncAt ? new Date(ad.lastSyncAt).toISOString() : null,
   };
 }

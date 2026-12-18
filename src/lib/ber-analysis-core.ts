@@ -1,7 +1,9 @@
 /**
  * Análise BER por produto (cálculo puro, sem acesso à BD).
  *
- * Quatro leituras do BER, todas com o mesmo custo de produto e taxa UE:
+ * Quatro leituras do BER, todas com o mesmo custo de produto. A taxa UE é por
+ * encomenda: nos blocos de preço conta inteira em cada artigo (5 €), nos blocos
+ * reais conta o que se paga de facto, repartido pelas unidades do dia:
  *  - Prime + UE   → preço anunciado ÷ (preço anunciado − custo − taxa UE)
  *  - Real         → preço pago ÷ (preço pago − custo − taxa UE − taxas pagamento)
  *  - Anunciado    → preço anunciado ÷ (preço anunciado − custo − taxa UE − taxas pagamento)
@@ -24,8 +26,10 @@ export type BerAnalysisLineInput = {
   currentListRevenue: number;
   /** Custo de produto (fornecedor) das unidades, moeda base. */
   productCost: number;
-  /** Taxa UE atribuída às unidades, moeda base. */
+  /** Taxa UE que se paga de facto (por encomenda), repartida pelas unidades, moeda base. */
   euFee: number;
+  /** Taxa UE da regra de preço: inteira em cada unidade (a encomenda pode ter só uma), moeda base. */
+  ruleEuFee?: number;
   /** Taxas de pagamento atribuídas, moeda base. */
   paymentFees: number;
 };
@@ -45,6 +49,8 @@ export type BerAnalysisRow = {
   units: number;
   unitCost: number;
   unitEuFee: number;
+  /** Taxa UE por unidade usada nos blocos de preço (Prime + UE e Anunciado). */
+  unitRuleEuFee: number;
   /** Bloco «Prime + UE» (preço anunciado, sem taxas de pagamento). */
   primeUe: { price: number; margin: number; ber: number | null };
   /** Bloco «Real» (preço pago pelo cliente). */
@@ -78,6 +84,7 @@ export type BerAnalysisTotals = {
   revenue: number;
   productCost: number;
   euFees: number;
+  ruleEuFees: number;
   paymentFees: number;
   /** Faturação − custo − taxa UE − taxas pagamento. */
   grossMargin: number;
@@ -131,6 +138,7 @@ export function computeBerAnalysis(input: BerAnalysisInput): BerAnalysis {
     prev.listRevenueAtSale += l.listRevenueAtSale;
     prev.currentListRevenue += l.currentListRevenue;
     prev.productCost += l.productCost;
+    prev.ruleEuFee = (prev.ruleEuFee ?? prev.euFee) + (l.ruleEuFee ?? l.euFee);
     prev.euFee += l.euFee;
     prev.paymentFees += l.paymentFees;
   }
@@ -143,6 +151,7 @@ export function computeBerAnalysis(input: BerAnalysisInput): BerAnalysis {
     const u = p.units;
     const unitCost = p.productCost / u;
     const unitEuFee = p.euFee / u;
+    const unitRuleEuFee = (p.ruleEuFee ?? p.euFee) / u;
     const paid = p.paidRevenue / u;
     const listed =
       (p.currentListRevenue > 0 ? p.currentListRevenue : p.listRevenueAtSale) /
@@ -153,9 +162,9 @@ export function computeBerAnalysis(input: BerAnalysisInput): BerAnalysis {
     const realMargin = paid - unitCost - unitEuFee - realFees;
 
     const listedFees = listed * feeRate;
-    const listedMargin = listed - unitCost - unitEuFee - listedFees;
+    const listedMargin = listed - unitCost - unitRuleEuFee - listedFees;
 
-    const primeUeMargin = listed - unitCost - unitEuFee;
+    const primeUeMargin = listed - unitCost - unitRuleEuFee;
 
     const agencyShare = revenue > 0 ? p.paidRevenue / revenue : 0;
     const unitAgency = (agencyFee * agencyShare) / u;
@@ -167,6 +176,7 @@ export function computeBerAnalysis(input: BerAnalysisInput): BerAnalysis {
       units: u,
       unitCost,
       unitEuFee,
+      unitRuleEuFee,
       primeUe: {
         price: listed,
         margin: primeUeMargin,
@@ -206,12 +216,13 @@ export function computeBerAnalysis(input: BerAnalysisInput): BerAnalysis {
   const units = rows.reduce((s, r) => s + r.units, 0);
   const productCost = sum((r) => r.unitCost);
   const euFees = sum((r) => r.unitEuFee);
+  const ruleEuFees = sum((r) => r.unitRuleEuFee);
   const paymentFees = sum((r) => r.real.fees);
   const grossMargin = revenue - productCost - euFees - paymentFees;
   const currentListRevenue = sum((r) => r.listed.price);
-  const primeUeMargin = currentListRevenue - productCost - euFees;
+  const primeUeMargin = currentListRevenue - productCost - ruleEuFees;
   const listedFees = sum((r) => r.listed.fees);
-  const listedMargin = currentListRevenue - productCost - euFees - listedFees;
+  const listedMargin = currentListRevenue - productCost - ruleEuFees - listedFees;
   const realWithAgencyMargin = grossMargin - agencyFee;
 
   const adSpend = input.adSpend;
@@ -228,6 +239,7 @@ export function computeBerAnalysis(input: BerAnalysisInput): BerAnalysis {
       revenue,
       productCost,
       euFees,
+      ruleEuFees,
       paymentFees,
       grossMargin,
       grossMarginPct: pct(grossMargin, revenue),

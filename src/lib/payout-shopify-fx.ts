@@ -77,55 +77,62 @@ export function deriveShopifyFxRate(
   return storeSum / payoutSum;
 }
 
+/**
+ * O próprio pagamento ao banco vem na lista como TRANSFER, com o valor do
+ * payout em negativo. Não é uma venda: se entrar na soma, anula o payout.
+ */
+export function isPayoutOwnTransfer(type: string): boolean {
+  return /^(TRANSFER|PAYOUT)/i.test(type.trim());
+}
+
+/** Desvio máximo aceite entre a taxa derivada das encomendas e a do mercado. */
+const MAX_RATE_DRIFT = 0.12;
+
 export function computePayoutNetInStoreCurrency(
   bts: PayoutBalanceTx[],
   ordersById: Map<string, OrderStoreAmounts>,
   fallbackRate: number | null,
 ): { netStore: number; fxRate: number | null; usedShopifyRate: boolean } {
+  const sales = bts.filter((bt) => !isPayoutOwnTransfer(bt.type));
+
+  // Uma encomenda com upsell tem várias cobranças, cada uma ligada ao total da
+  // encomenda: só as que têm uma única transação servem para derivar a taxa.
+  const txPerOrder = new Map<string, number>();
+  for (const bt of sales) {
+    if (!bt.associatedOrderId) continue;
+    txPerOrder.set(
+      bt.associatedOrderId,
+      (txPerOrder.get(bt.associatedOrderId) ?? 0) + 1,
+    );
+  }
+
   const pairs: Array<{ storeAmount: number; payoutAmount: number }> = [];
-  let netStore = 0;
-  let orphanNet = 0;
-
-  for (const bt of bts) {
-    const order = bt.associatedOrderId
-      ? (ordersById.get(bt.associatedOrderId) ?? null)
-      : null;
-    const storeAmt = orderStoreAmountForBalanceTx(bt, order);
+  for (const bt of sales) {
+    if (bt.netPayout === 0) continue;
+    const id = bt.associatedOrderId;
+    const explicit =
+      bt.adjustmentsStoreAmount != null && bt.adjustmentsStoreAmount !== 0;
+    if (!explicit && (!id || (txPerOrder.get(id) ?? 0) > 1)) continue;
+    const storeAmt = orderStoreAmountForBalanceTx(
+      bt,
+      id ? (ordersById.get(id) ?? null) : null,
+    );
     if (storeAmt != null) {
-      netStore += storeAmt;
-      if (bt.netPayout !== 0) {
-        pairs.push({ storeAmount: storeAmt, payoutAmount: bt.netPayout });
-      }
-    } else {
-      orphanNet += bt.netPayout;
+      pairs.push({ storeAmount: storeAmt, payoutAmount: bt.netPayout });
     }
   }
 
-  const shopifyRate = deriveShopifyFxRate(pairs);
-  let usedShopifyRate = shopifyRate != null;
-
-  if (orphanNet !== 0) {
-    const rate = shopifyRate ?? fallbackRate;
-    if (rate != null) {
-      netStore += orphanNet * rate;
-      usedShopifyRate = shopifyRate != null;
-    }
-  }
-
-  if (netStore === 0 && bts.length > 0 && fallbackRate != null) {
-    const payoutNet = bts.reduce((s, bt) => s + bt.netPayout, 0);
-    netStore = payoutNet * fallbackRate;
-    usedShopifyRate = false;
-    return {
-      netStore: roundMoney(netStore),
-      fxRate: fallbackRate,
-      usedShopifyRate,
-    };
-  }
+  const derived = deriveShopifyFxRate(pairs);
+  const usedShopifyRate =
+    derived != null &&
+    (fallbackRate == null ||
+      Math.abs(derived / fallbackRate - 1) <= MAX_RATE_DRIFT);
+  const rate = usedShopifyRate ? derived : fallbackRate;
+  const net = sales.reduce((s, bt) => s + bt.netPayout, 0);
 
   return {
-    netStore: roundMoney(netStore),
-    fxRate: shopifyRate ?? fallbackRate,
+    netStore: rate != null ? roundMoney(net * rate) : 0,
+    fxRate: rate,
     usedShopifyRate,
   };
 }

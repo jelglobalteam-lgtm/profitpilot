@@ -6,10 +6,10 @@ import { AttentionBang } from "@/components/attention-bang";
 import type { InvoiceFinding } from "@/lib/cs-invoice-check";
 import {
   INVOICE_KIND_LABEL,
-  prepaidBalance,
   type InvoiceKind,
 } from "@/lib/cs-invoices";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
+import { MiaTaxCard } from "./mia-tax-card";
 import { useConfirmMiaSend } from "./mia-send-guard";
 import { addCsInvoiceAction, importInvoicePdfAction, checkMiaInvoiceAction, dismissCsInvoiceIssueAction, setCsInvoicePaidAction } from "./invoice-actions";
 
@@ -111,7 +111,6 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
   const [pdf, setPdf] = useState<File | null>(null);
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setF((x) => ({ ...x, [k]: e.target.value }));
-  const balance = prepaidBalance(data.invoices);
 
   function parseLines(text: string) {
     return text
@@ -153,14 +152,7 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
   const input = "w-full rounded-md border border-border bg-background px-2 py-1 text-sm";
   return (
     <div className="space-y-5">
-      <p className="text-sm text-muted-foreground">
-        As faturas da Mia são de imposto aduaneiro da UE, pagas a partir de um saldo pré-pago que o Emanuel recarrega. A
-        agência cobra 10% do gasto em Google Ads. Registe cada fatura e a app confere os valores, o saldo e os prazos.
-      </p>
-      <div className="rounded-lg border border-border bg-surface p-3 text-sm">
-        Saldo pré-pago de impostos da Mia segundo a app:{" "}
-        <span className={balance < 0 ? "font-semibold text-negative" : "font-semibold"}>{money(balance, "EUR")}</span>
-      </div>
+      <MiaTaxCard data={data} />
 
       {data.issues.length > 0 && (
         <ul className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">

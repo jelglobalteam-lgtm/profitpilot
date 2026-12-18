@@ -82,6 +82,7 @@ import {
 
 /** Campos da loja atualizados durante o sync — persistidos com updateOne (sem __v). */
 export type StoreSyncPersist = {
+  currency?: string;
   scopes?: string[];
   ianaTimezone?: string | null;
   lastSyncAt?: Date;
@@ -1528,6 +1529,10 @@ export async function syncOrdersPage(
       const netRevenue = orderNetRevenue({ subtotal, totalPrice, refunded });
       const feesForBase = existingFees.get(o.id) ?? 0;
 
+      const orderCurrency =
+        o.currentTotalPriceSet?.shopMoney.currencyCode?.toUpperCase() ??
+        storeCurrency;
+
       const manualCogs = revertCogs
         ? null
         : (existingManualCogs.get(o.id) ?? null);
@@ -1542,7 +1547,7 @@ export async function syncOrdersPage(
           shipping,
           fees: feesForBase,
         },
-        storeCurrency,
+        orderCurrency,
         baseCurrency,
         orderDate,
         tz,
@@ -1555,13 +1560,12 @@ export async function syncOrdersPage(
 
       const refundLines = await buildRefundLines(
         o.refunds ?? [],
-        storeCurrency,
+        orderCurrency,
         baseCurrency,
         tz,
       );
 
-      const currency =
-        o.currentTotalPriceSet?.shopMoney.currencyCode ?? store.currency;
+      const currency = orderCurrency;
       const payload: OrderSetPayload = {
         name: o.name,
         orderDate,
@@ -2150,6 +2154,42 @@ export type SyncResult = {
 };
 
 /** Token Shopify fresco + domínio normalizado para uma loja. */
+/** Volta a converter para a moeda base as encomendas já importadas (sem pedir nada à Shopify). */
+export async function reconvertStoreOrdersToBase(
+  storeId: StoreDoc["_id"],
+  workspaceId: string,
+  storeCurrency: string,
+  storeTimeZone: string | null,
+): Promise<number> {
+  const workspace = await Workspace.findById(workspaceId)
+    .select("baseCurrency")
+    .lean();
+  const baseCurrency = workspace?.baseCurrency ?? "EUR";
+  const orders = await Order.find({ storeId })
+    .select(
+      "orderDate currency subtotal totalPrice refunded netRevenue cogs shipping fees manualCogs",
+    )
+    .lean();
+  const ops: AnyBulkWriteOperation[] = [];
+  for (const o of orders) {
+    const amountsBase = await buildOrderAmountsBase(
+      o,
+      o.currency || storeCurrency,
+      baseCurrency,
+      new Date(o.orderDate),
+      storeTimeZone,
+      o.manualCogs,
+    );
+    ops.push({
+      updateOne: { filter: { _id: o._id }, update: { $set: { amountsBase } } },
+    });
+  }
+  if (ops.length) {
+    await Order.bulkWrite(ops as never, { ordered: false });
+  }
+  return ops.length;
+}
+
 export async function prepareShopifySyncContext(storeId: string): Promise<{
   store: StoreDoc;
   domain: string;
@@ -2176,25 +2216,45 @@ export async function prepareShopifySyncContext(storeId: string): Promise<{
     .filter(Boolean);
 
   let ianaTimezone = store.ianaTimezone ?? undefined;
-  // Override manual do utilizador tem prioridade — não sobrescrever com o da Shopify.
-  if (store.timezoneSource !== "manual") {
-    try {
-      const shop = await testShopifyConnection(domain, accessToken);
-      if (shop.ianaTimezone) {
-        ianaTimezone = shop.ianaTimezone;
-      }
-    } catch {
-      /* sync continua se o ping da shop falhar */
+  let currency = store.currency ?? undefined;
+  try {
+    const shop = await testShopifyConnection(domain, accessToken);
+    // Override manual do utilizador tem prioridade — não sobrescrever com o da Shopify.
+    if (store.timezoneSource !== "manual" && shop.ianaTimezone) {
+      ianaTimezone = shop.ianaTimezone;
     }
+    // A moeda da loja pode mudar depois de a ligar (lojas criadas em USD e
+    // passadas a EUR/GBP). Sem isto, as vendas ficam convertidas pela taxa errada.
+    if (shop.currencyCode) currency = shop.currencyCode.toUpperCase();
+  } catch {
+    /* sync continua se o ping da shop falhar */
   }
+
+  const currencyChanged =
+    Boolean(currency) && currency !== (store.currency ?? "").toUpperCase();
 
   await persistStoreSyncFields(store._id, {
     scopes,
     ...(ianaTimezone ? { ianaTimezone } : {}),
+    ...(currencyChanged ? { currency } : {}),
   });
 
+  if (currencyChanged && currency) {
+    await reconvertStoreOrdersToBase(
+      store._id,
+      String(store.workspaceId),
+      currency,
+      ianaTimezone ?? null,
+    );
+  }
+
   return {
-    store: { ...store, scopes, ...(ianaTimezone ? { ianaTimezone } : {}) },
+    store: {
+      ...store,
+      scopes,
+      ...(ianaTimezone ? { ianaTimezone } : {}),
+      ...(currency ? { currency } : {}),
+    },
     domain,
     accessToken,
   };

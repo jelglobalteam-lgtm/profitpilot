@@ -1,4 +1,5 @@
 import { euCustomsFeePerOrderEurForDay } from "@/lib/eu-category-fees-types";
+import type { MiaTaxReport } from "@/lib/cs-mia-tax";
 export const INVOICE_KINDS = ["mia_imposto", "mia_recarga", "agencia_google"] as const;
 /** Identificador da loja RivaSylt IT nas faturas da Mia ("Store Name" no PDF). */
 export const RIVASYLT_IT_STORE_ID = "7ff85d-50";
@@ -157,21 +158,46 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now()): Invoic
   return out;
 }
 
-/** Intervalos de importação: Mia de 3 em 3 dias, agência Google semanal. */
-export const MIA_IMPORT_DAYS = 3;
-export const GOOGLE_IMPORT_DAYS = 7;
+/** Dias sem conversa nova a partir dos quais o saldo e as faturas podem estar atrasados. */
+export const CHAT_STALE_DAYS = 2;
+/** A agência fatura o mês anterior: acima disto há comissão por faturar ou fatura por importar. */
+export const AGENCY_ACCRUAL_DAYS = 35;
 
-/** Avisos de faturas por importar, a partir da data da última fatura registada de cada tipo. */
-export function missingInvoiceAlerts(invoices: InvoiceView[], now = Date.now()): InvoiceIssue[] {
+/**
+ * Avisos de faturas a partir da conversa da Mia e do gasto registado na app.
+ * Só entra o que pede uma ação: saldo em falta, conversa parada, fatura sem
+ * lista, valor acima da tarifa e comissão da agência sem fatura.
+ */
+export function conversationInvoiceAlerts(
+  tax: Pick<MiaTaxReport, "balance" | "withoutList" | "invoices" | "coveredUntil">,
+  agency: { from: string | null; to: string | null; fee: number; currency: string; lastInvoice: string | null },
+  now = Date.now(),
+): InvoiceIssue[] {
   const out: InvoiceIssue[] = [];
-  const check = (kind: InvoiceKind, days: number, label: string) => {
-    const dates = invoices.filter((i) => i.kind === kind).map((i) => new Date(i.issueDate).getTime());
-    const last = dates.length ? Math.max(...dates) : null;
-    const age = last == null ? null : Math.floor((now - last) / 86_400_000);
-    if (age == null) out.push({ invoiceId: "", level: "alto", message: `Ainda não importou nenhuma ${label}.` });
-    else if (age >= days) out.push({ invoiceId: "", level: "alto", message: `Falta importar ${label}: a última registada é de há ${age} dias (importe de ${days} em ${days} dias).` });
-  };
-  check("mia_imposto", MIA_IMPORT_DAYS, "fatura de imposto da Mia");
-  check("agencia_google", GOOGLE_IMPORT_DAYS, "fatura da agência Google");
+  const d = (x: Date) => x.toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit" });
+  const alert = (level: "alto" | "medio", message: string) => out.push({ invoiceId: "", level, message });
+
+  if (tax.balance && tax.balance.value < 0) {
+    alert("alto", `Saldo de impostos da Mia negativo: ${eur(tax.balance.value)} em ${d(tax.balance.at)}. Enquanto não for carregado, ela pode reter encomendas.`);
+  }
+  if (tax.coveredUntil) {
+    const days = Math.floor((now - tax.coveredUntil.getTime()) / 86_400_000);
+    if (days >= CHAT_STALE_DAYS) {
+      alert("medio", `A conversa da Mia só está lida até ${d(tax.coveredUntil)}: o saldo e as faturas depois dessa data não estão aqui. Exporte e importe a conversa.`);
+    }
+  }
+  for (const i of tax.withoutList) {
+    if (now - i.at.getTime() > 14 * 86_400_000) continue;
+    alert("medio", `${i.number} (${eur(i.amount)}) veio sem a lista de encomendas. Peça a lista à Mia para a poder conferir.`);
+  }
+  for (const i of tax.invoices) {
+    if (i.above > 0) alert("alto", `${i.number}: cobra ${eur(i.above)} acima da tarifa por encomenda.`);
+  }
+  if (agency.from && agency.to) {
+    const days = Math.floor((now - Date.parse(`${agency.from}T00:00:00Z`)) / 86_400_000);
+    if (days >= AGENCY_ACCRUAL_DAYS) {
+      alert("alto", `Comissão da agência sem fatura na app desde ${d(new Date(`${agency.from}T12:00:00Z`))}: cerca de ${eur(agency.fee, agency.currency)}. Última fatura registada: ${agency.lastInvoice ?? "nenhuma"}.`);
+    }
+  }
   return out;
 }

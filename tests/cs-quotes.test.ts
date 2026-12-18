@@ -25,16 +25,21 @@ test("mensagem à Mia não indica desconto", () => {
   assert.doesNotMatch(m, /discount|%|target/i);
 });
 
-import { checkInvoices, missingInvoiceAlerts } from "../src/lib/cs-invoices.ts";
+import { checkInvoices, conversationInvoiceAlerts } from "../src/lib/cs-invoices.ts";
 
-test("avisos de faturas por importar", () => {
-  const now = Date.parse("2026-11-08T00:00:00Z");
-  const base = { id: "1", number: "A", dueDate: null, currency: "EUR", amount: 5, paid: true, quantity: null, orderFrom: null, orderTo: null, miaBalance: null, periodFrom: null, periodTo: null, lines: [], notes: "", appSpend: null };
-  const mia = { ...base, kind: "mia_imposto" as const, issueDate: "2026-11-07T00:00:00Z" };
-  const g = { ...base, kind: "agencia_google" as const, issueDate: "2026-11-05T00:00:00Z" };
-  assert.equal(missingInvoiceAlerts([mia, g], now).length, 0);
-  assert.equal(missingInvoiceAlerts([{ ...mia, issueDate: "2026-11-01T00:00:00Z" }, g], now).length, 1);
-  assert.equal(missingInvoiceAlerts([], now).length, 2);
+test("avisos de faturas a partir da conversa e do gasto", () => {
+  const now = Date.parse("2026-12-17T12:00:00Z");
+  const ok = { balance: { value: 12, at: new Date("2026-12-17T08:00:00Z") }, withoutList: [], invoices: [], coveredUntil: new Date("2026-12-17T08:00:00Z") };
+  const agency = { from: "2026-12-01", to: "2026-12-16", fee: 90, currency: "USD", lastInvoice: "INF-1" };
+  assert.equal(conversationInvoiceAlerts(ok, agency, now).length, 0);
+  const bad = conversationInvoiceAlerts(
+    { ...ok, balance: { value: -50.25, at: new Date("2026-12-15T07:45:00Z") }, coveredUntil: new Date("2026-12-14T07:45:00Z") },
+    { ...agency, from: "2026-11-05", fee: 100.5 },
+    now,
+  );
+  assert.equal(bad.length, 3);
+  assert.match(bad[0].message, /-50\.25 €/);
+  assert.match(bad[2].message, /100\.50? USD/);
 });
 
 test("lacuna entre intervalos de faturas da Mia", () => {
