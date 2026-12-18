@@ -61,7 +61,15 @@ function daysAgoLisbon(iso: string): number {
 }
 
 /** Resumo da lista visível pela data do último email do cliente: "65 emails em aberto · último email do cliente: 15 há 18 dias · …" (mais antigos primeiro). */
-function AgeSummary({ days }: { days: number[] }) {
+function AgeSummary({
+  days,
+  active,
+  onPick,
+}: {
+  days: number[];
+  active: number | null;
+  onPick: (d: number | null) => void;
+}) {
   const byDay = new Map<number, number>();
   for (const d of days) byDay.set(d, (byDay.get(d) ?? 0) + 1);
   const rows = [...byDay.entries()].sort((a, b) => b[0] - a[0]);
@@ -72,10 +80,27 @@ function AgeSummary({ days }: { days: number[] }) {
         {days.length} {days.length === 1 ? "email em aberto" : "emails em aberto"} · último email do cliente:
       </span>
       {rows.map(([d, n]) => (
-        <Pill key={d} tone={ageTone(d)}>
-          {n} {dayLabel(d)}
-        </Pill>
+        <button
+          key={d}
+          type="button"
+          onClick={() => onPick(active === d ? null : d)}
+          title={active === d ? "Mostrar todos" : `Mostrar só os emails cujo cliente escreveu ${dayLabel(d)}`}
+          className={cn(
+            "rounded-md",
+            active === d && "ring-2 ring-accent",
+            active !== null && active !== d && "opacity-40 hover:opacity-100",
+          )}
+        >
+          <Pill tone={ageTone(d)}>
+            {n} {dayLabel(d)}
+          </Pill>
+        </button>
       ))}
+      {active !== null && (
+        <button type="button" onClick={() => onPick(null)} className="text-xs text-accent underline">
+          Ver todos
+        </button>
+      )}
     </p>
   );
 }
@@ -261,6 +286,7 @@ function isPending(c: CsCaseView): boolean {
 function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const [status, setStatus] = useState<CaseGroup>("pendente");
   const [store, setStore] = useState<CsStoreKey | "all">("all");
+  const [ageFilter, setAgeFilter] = useState<number | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const detailRef = useRef<HTMLDivElement>(null);
   // Ao abrir outro caso: o painel volta ao início; no telemóvel salta para o caso.
@@ -284,7 +310,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
     return m;
   }, [cases]);
 
-  const list = cases.filter(
+  const byStatus = cases.filter(
     (c) =>
       (status === "pendente"
         ? isPending(c)
@@ -296,6 +322,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
               ? isThreat(c)
               : groupOf(c) === status) && (store === "all" || c.store === store),
   );
+  const list = ageFilter === null ? byStatus : byStatus.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
   const current = cases.find((c) => c.id === selected) ?? null;
 
   return (
@@ -307,6 +334,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
             type="button"
             onClick={() => {
               setStatus(s);
+              setAgeFilter(null);
               setSelected(null);
             }}
             className={cn(
@@ -334,7 +362,10 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
       {help && <HelpFunnels onClose={() => setHelp(false)} />}
       <select
         value={store}
-        onChange={(e) => setStore(e.target.value as CsStoreKey | "all")}
+        onChange={(e) => {
+          setStore(e.target.value as CsStoreKey | "all");
+          setAgeFilter(null);
+        }}
         className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
       >
         <option value="all">Todas as lojas</option>
@@ -344,8 +375,15 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           </option>
         ))}
       </select>
-      {list.length > 0 && status !== "respondido" && status !== "resolvido" && (
-        <AgeSummary days={list.map((c) => daysAgoLisbon(c.lastCustomerAt))} />
+      {byStatus.length > 0 && status !== "respondido" && status !== "resolvido" && (
+        <AgeSummary
+          days={byStatus.map((c) => daysAgoLisbon(c.lastCustomerAt))}
+          active={ageFilter}
+          onPick={(d) => {
+            setAgeFilter(d);
+            setSelected(null);
+          }}
+        />
       )}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
