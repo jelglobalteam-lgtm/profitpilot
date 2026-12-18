@@ -53,7 +53,14 @@ const TONE_CLASS = {
   vermelho: "bg-negative/10 text-negative",
 } as const;
 
-/** Resumo por antiguidade da lista visível: "65 emails em aberto: 15 há 18 dias · 25 há 17 dias · …" (mais antigos primeiro). */
+/** Dias de calendário (Europe/Lisbon) entre a data indicada e hoje. */
+function daysAgoLisbon(iso: string): number {
+  const key = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+  const toUtc = (k: string) => Date.UTC(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, Number(k.slice(8, 10)));
+  return Math.max(0, Math.round((toUtc(key(new Date())) - toUtc(key(new Date(iso)))) / 86_400_000));
+}
+
+/** Resumo da lista visível pela data do último email do cliente: "65 emails em aberto · último email do cliente: 15 há 18 dias · …" (mais antigos primeiro). */
 function AgeSummary({ days }: { days: number[] }) {
   const byDay = new Map<number, number>();
   for (const d of days) byDay.set(d, (byDay.get(d) ?? 0) + 1);
@@ -62,7 +69,7 @@ function AgeSummary({ days }: { days: number[] }) {
   return (
     <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
       <span className="font-medium text-foreground">
-        {days.length} {days.length === 1 ? "email em aberto" : "emails em aberto"}:
+        {days.length} {days.length === 1 ? "email em aberto" : "emails em aberto"} · último email do cliente:
       </span>
       {rows.map(([d, n]) => (
         <Pill key={d} tone={ageTone(d)}>
@@ -338,7 +345,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
         ))}
       </select>
       {list.length > 0 && status !== "respondido" && status !== "resolvido" && (
-        <AgeSummary days={list.map((c) => c.ageDays)} />
+        <AgeSummary days={list.map((c) => daysAgoLisbon(c.lastCustomerAt))} />
       )}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
