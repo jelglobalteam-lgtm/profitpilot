@@ -1,0 +1,191 @@
+import type { CompensationKind } from "@/lib/cs-compensation";
+
+/**
+ * Execução das compensações confirmadas pelo Emanuel na app (reembolso parcial, crédito de loja e
+ * cancelamento), pela API da Shopify. Regras do ficheiro 22, 3c, e da rotina diária: só com a confirmação
+ * dele, só pelo valor certo, nunca duas vezes. A rede e a base de dados entram por `CompDeps`.
+ */
+
+export type CompCase = {
+  id: string;
+  store: string;
+  orderNumber: string;
+  customerEmail: string;
+  customerName: string;
+  deletedAt: Date | null;
+  compensation: {
+    kind: CompensationKind;
+    percent: number;
+    amount: number;
+    status: string;
+    confirmedAt: Date | null;
+    confirmedBy: string | null;
+    attempts: number;
+    startedAt: Date | null;
+  } | null;
+};
+
+export type CompOrder = {
+  id: string;
+  name: string;
+  email: string;
+  currency: string;
+  customerId: string | null;
+  cancelled: boolean;
+  fulfilled: boolean;
+  openDispute: boolean;
+  /** Artigos que continuam na encomenda, com descontos e sem portes. */
+  itemsPaid: number;
+  received: number;
+  refunded: number;
+  refunds: Array<{ id: string; amount: number; createdAt: Date; note: string }>;
+  sales: Array<{ id: string; gateway: string; amount: number; refunded: number }>;
+};
+
+export type ShopResult = { ok: true; id: string } | { ok: false; certain: boolean; error: string };
+
+export interface CompDeps {
+  loadCase(id: string): Promise<CompCase | null>;
+  readOrder(c: CompCase): Promise<CompOrder | null>;
+  /** Créditos de loja dados a este cliente desde a data. Lança erro se não houver permissão para os ler. */
+  readCredits(c: CompCase, order: CompOrder, since: Date): Promise<Array<{ id: string; amount: number }>>;
+  /** confirmada -> em_execucao numa só operação; false se outra execução chegou primeiro. */
+  reserve(c: CompCase, now: Date): Promise<boolean>;
+  refund(c: CompCase, order: CompOrder, parts: Array<{ parentId: string; gateway: string; amount: number }>, note: string): Promise<ShopResult>;
+  credit(c: CompCase, order: CompOrder): Promise<ShopResult>;
+  cancel(c: CompCase, order: CompOrder, note: string): Promise<ShopResult>;
+  finish(c: CompCase, status: "executada" | "confirmada" | "falhada", info: { transactionId?: string; error?: string; summary: string }, now: Date): Promise<void>;
+}
+
+export type CompOutcome = { done: boolean; preview?: boolean; message: string };
+
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+const near = (a: number, b: number) => Math.abs(a - b) <= 0.01 + 1e-9;
+const money = (n: number, cur: string) => `${n.toFixed(2).replace(".", ",")} ${cur}`;
+export const compNote = (id: string) => `ProfitPilot caso ${id}`;
+const MAX_ATTEMPTS = 3;
+
+/** Conta certa: parcial e crédito sobre os artigos, sem portes; cancelamento devolve tudo o que o cliente pagou. */
+export function expectedAmount(kind: CompensationKind, percent: number, o: Pick<CompOrder, "itemsPaid" | "received" | "refunded">) {
+  if (kind === "cancelamento") return round2(o.received - o.refunded);
+  return round2((percent / 100) * (o.itemsPaid - o.refunded));
+}
+
+/** Reparte o reembolso pelos pagamentos que ainda têm valor por devolver. */
+export function splitRefund(amount: number, sales: CompOrder["sales"]) {
+  const parts: Array<{ parentId: string; gateway: string; amount: number }> = [];
+  let left = round2(amount);
+  for (const s of sales) {
+    const free = round2(s.amount - s.refunded);
+    if (left <= 0 || free <= 0) continue;
+    const take = Math.min(left, free);
+    parts.push({ parentId: s.id, gateway: s.gateway, amount: round2(take) });
+    left = round2(left - take);
+  }
+  return left > 0 ? null : parts;
+}
+
+export function compBlocker(c: CompCase, o: CompOrder): { fatal: boolean; why: string } | null {
+  const k = c.compensation!;
+  if (o.openDispute) return { fatal: false, why: "a encomenda tem uma disputa aberta: decide o Emanuel." };
+  if (o.email.trim().toLowerCase() !== c.customerEmail.trim().toLowerCase()) {
+    return { fatal: false, why: `o email da encomenda (${o.email || "vazio"}) não é o do caso (${c.customerEmail}): confirmar que é o mesmo cliente.` };
+  }
+  if (o.cancelled) return { fatal: true, why: "a encomenda já está cancelada no Shopify." };
+  if (o.refunded > 0) return { fatal: true, why: `a encomenda já tem ${money(o.refunded, o.currency)} reembolsados.` };
+  if (k.kind === "cancelamento" && o.fulfilled) {
+    return { fatal: true, why: "a encomenda já tem expedição: o Emanuel tem de anular o processamento antes de cancelar." };
+  }
+  const right = expectedAmount(k.kind, k.percent, o);
+  if (!near(k.amount, right)) {
+    return { fatal: true, why: `o valor gravado é ${money(k.amount, o.currency)} e a conta certa é ${money(right, o.currency)}.` };
+  }
+  if (k.kind === "credito" && !o.customerId) return { fatal: true, why: "a encomenda não tem cliente associado no Shopify." };
+  if (k.kind === "reembolso_parcial" && !splitRefund(k.amount, o.sales)) {
+    return { fatal: true, why: "não há pagamento na Shopify com valor suficiente para devolver." };
+  }
+  return null;
+}
+
+/** Procura o resultado de uma execução anterior que parou a meio. */
+async function findPrevious(deps: CompDeps, c: CompCase, o: CompOrder): Promise<string | null> {
+  const k = c.compensation!;
+  const since = k.startedAt ?? k.confirmedAt ?? new Date(0);
+  if (k.kind === "credito") {
+    return (await deps.readCredits(c, o, since)).find((x) => near(x.amount, k.amount))?.id ?? null;
+  }
+  const hit = o.refunds.find((r) => r.note.includes(c.id) || (r.createdAt >= since && near(r.amount, k.amount)));
+  if (hit) return hit.id;
+  return k.kind === "cancelamento" && o.cancelled ? o.id : null;
+}
+
+export async function runCompensation(
+  deps: CompDeps,
+  input: { caseId: string; confirm?: boolean; now?: Date },
+): Promise<CompOutcome> {
+  const now = input.now ?? new Date();
+  const c = await deps.loadCase(input.caseId);
+  if (!c || c.deletedAt) return { done: false, message: "Caso não encontrado." };
+  const k = c.compensation;
+  const label = `${c.orderNumber} ${c.customerName}`.trim();
+  const held = (why: string): CompOutcome => ({ done: false, message: `NÃO EXECUTADA ${label}: ${why}` });
+  if (!k) return held("o caso não tem compensação.");
+  if (!["confirmada", "em_execucao"].includes(k.status)) return held(`a compensação está «${k.status}»; só se executa depois de o Emanuel a confirmar na app.`);
+  if (!k.confirmedAt || !k.confirmedBy) return held("não tem o registo da confirmação do Emanuel.");
+  if (k.status === "em_execucao" && k.startedAt && now.getTime() - k.startedAt.getTime() < 10 * 60_000) {
+    return held("está a ser executada neste momento.");
+  }
+
+  const o = await deps.readOrder(c);
+  if (!o) return held("não foi possível ler a encomenda no Shopify.");
+  const what = `${k.kind === "credito" ? "Crédito de loja" : k.kind === "cancelamento" ? "Cancelamento com reembolso" : "Reembolso"} de ${money(k.amount, o.currency)} (${k.percent}%)`;
+
+  if (k.status === "em_execucao") {
+    const id = await findPrevious(deps, c, o);
+    if (input.confirm !== true) {
+      return { done: false, preview: true, message: `${label}: uma execução anterior parou a meio; ${id ? `já existe no Shopify (${id}), falta registar` : "nada foi emitido, volta a confirmada"}. Repetir com confirm=true.` };
+    }
+    if (id) {
+      await deps.finish(c, "executada", { transactionId: id, summary: `${what} confirmado no Shopify (${id}) depois de uma execução interrompida.` }, now);
+      return { done: true, message: `REGISTADA ${label}: ${what} já existia no Shopify.` };
+    }
+    await deps.finish(c, "confirmada", { summary: `${what}: execução anterior interrompida e nada emitido no Shopify; volta a confirmada.` }, now);
+    return held("a execução anterior não emitiu nada; voltou a confirmada. Executar de novo.");
+  }
+
+  const blocked = compBlocker(c, o);
+  if (blocked) {
+    if (blocked.fatal && input.confirm === true) {
+      await deps.finish(c, "falhada", { error: blocked.why, summary: `${what} não executado: ${blocked.why}` }, now);
+    }
+    return held(blocked.why);
+  }
+  if (input.confirm !== true) {
+    return { done: false, preview: true, message: `PRÉ-VISUALIZAÇÃO (nada executado) ${label}: ${what}, confirmado pelo Emanuel. O cliente recebe a notificação da Shopify. Repetir com confirm=true.` };
+  }
+  if (!(await deps.reserve(c, now))) return held("outra execução já a está a tratar ou o caso mudou.");
+
+  const note = compNote(c.id);
+  const r =
+    k.kind === "credito"
+      ? await deps.credit(c, o)
+      : k.kind === "cancelamento"
+        ? await deps.cancel(c, o, note)
+        : await deps.refund(c, o, splitRefund(k.amount, o.sales)!, note);
+  if (r.ok) {
+    await deps.finish(c, "executada", { transactionId: r.id, summary: `${what} executado no Shopify (${r.id}), com notificação ao cliente.` }, now);
+    return { done: true, message: `EXECUTADA ${label}: ${what} (${r.id}). A resposta do caso já pode ser enviada.` };
+  }
+  if (!r.certain) {
+    return held(`a ligação à Shopify falhou a meio (${r.error}). Não repetir: a execução seguinte lê o Shopify e regista o que aconteceu.`);
+  }
+  const attempt = k.attempts + 1;
+  const last = attempt >= MAX_ATTEMPTS;
+  await deps.finish(
+    c,
+    last ? "falhada" : "confirmada",
+    { error: r.error, summary: `Tentativa ${attempt} de ${MAX_ATTEMPTS} falhada: ${r.error}${last ? "; fica para o Emanuel" : "; volta a tentar na próxima execução"}` },
+    now,
+  );
+  return held(`a Shopify recusou (${r.error}). Tentativa ${attempt} de ${MAX_ATTEMPTS}.`);
+}

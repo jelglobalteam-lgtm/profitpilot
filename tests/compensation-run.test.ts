@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  compBlocker,
+  expectedAmount,
+  runCompensation,
+  splitRefund,
+  type CompCase,
+  type CompDeps,
+  type CompOrder,
+  type ShopResult,
+} from "../src/lib/compensation-run-core.ts";
+
+const NOW = new Date("2026-12-18T14:00:00Z");
+type Comp = NonNullable<CompCase["compensation"]>;
+
+function makeCase(k: Partial<Comp> = {}, over: Partial<CompCase> = {}): CompCase {
+  return {
+    id: "6afae9909d89065ede3b45e0",
+    store: "rivasylt-it",
+    orderNumber: "#1635",
+    customerEmail: "Cliente@example.com",
+    customerName: "Cliente",
+    deletedAt: null,
+    compensation: {
+      kind: "reembolso_parcial",
+      percent: 10,
+      amount: 8.24,
+      status: "confirmada",
+      confirmedAt: new Date("2026-12-18T09:00:00Z"),
+      confirmedBy: "u1",
+      attempts: 0,
+      startedAt: null,
+      ...k,
+    },
+    ...over,
+  };
+}
+// Valores da #1635: artigos 82,43, portes 3,45, total 85,88.
+function makeOrder(over: Partial<CompOrder> = {}): CompOrder {
+  return {
+    id: "gid://shopify/Order/1",
+    name: "#1635",
+    email: "cliente@example.com",
+    currency: "EUR",
+    customerId: "gid://shopify/Customer/1",
+    cancelled: false,
+    fulfilled: false,
+    openDispute: false,
+    itemsPaid: 82.43,
+    received: 85.88,
+    refunded: 0,
+    refunds: [],
+    sales: [{ id: "t1", gateway: "shopify_payments", amount: 85.88, refunded: 0 }],
+    ...over,
+  };
+}
+function makeDeps(c: CompCase, o: CompOrder | null, result: ShopResult = { ok: true, id: "R1" }, credits: Array<{ id: string; amount: number }> = []) {
+  const log = { calls: [] as string[], status: c.compensation!.status, error: "" };
+  const go = (name: string) => async () => {
+    log.calls.push(name);
+    return result;
+  };
+  const deps: CompDeps = {
+    loadCase: async () => ({ ...c, compensation: { ...c.compensation!, status: log.status } }),
+    readOrder: async () => o,
+    readCredits: async () => credits,
+    reserve: async () => {
+      if (log.status !== "confirmada") return false;
+      log.status = "em_execucao";
+      return true;
+    },
+    refund: go("refund"),
+    credit: go("credit"),
+    cancel: go("cancel"),
+    finish: async (_c, status, info) => {
+      log.status = status;
+      log.error = info.error ?? "";
+    },
+  };
+  return { deps, log };
+}
+const run = (d: CompDeps, confirm = true) => runCompensation(d, { caseId: "x", confirm, now: NOW });
+
+describe("conta da compensação", () => {
+  it("parcial e crédito sobre os artigos, sem portes; cancelamento com tudo o que foi pago", () => {
+    const o = makeOrder();
+    assert.equal(expectedAmount("reembolso_parcial", 10, o), 8.24);
+    assert.equal(expectedAmount("credito", 50, o), 41.22);
+    assert.equal(expectedAmount("cancelamento", 100, o), 85.88);
+  });
+  it("reparte por vários pagamentos e recusa se não chegar", () => {
+    const sales = [
+      { id: "a", gateway: "g", amount: 5, refunded: 1 },
+      { id: "b", gateway: "g", amount: 10, refunded: 0 },
+    ];
+    assert.deepEqual(splitRefund(6, sales)!.map((p) => p.amount), [4, 2]);
+    assert.equal(splitRefund(15, sales), null);
+  });
+});
+
+describe("compBlocker", () => {
+  const why = (k: Partial<Comp>, o: Partial<CompOrder>) => compBlocker(makeCase(k), makeOrder(o))?.why ?? null;
+  it("aceita a conta certa e recusa as outras", () => {
+    assert.equal(why({}, {}), null);
+    assert.match(why({ amount: 8.59 }, {})!, /conta certa é 8,24/);
+    assert.equal(why({ kind: "cancelamento", percent: 100, amount: 85.88 }, {}), null);
+    assert.match(why({ kind: "cancelamento", percent: 100, amount: 82.43 }, {})!, /conta certa é 85,88/);
+  });
+  it("recusa disputa, reembolso anterior, encomenda de outro email e cancelar o que já foi expedido", () => {
+    assert.match(why({}, { openDispute: true })!, /disputa/);
+    assert.match(why({}, { refunded: 5 })!, /já tem/);
+    assert.match(why({}, { email: "outro@example.com" })!, /mesmo cliente/);
+    assert.match(why({ kind: "cancelamento", percent: 100, amount: 85.88 }, { fulfilled: true })!, /expedição/);
+  });
+});
+
+describe("runCompensation", () => {
+  it("só executa o que o Emanuel confirmou", async () => {
+    for (const status of ["proposta", "executada", "falhada"]) {
+      const { deps, log } = makeDeps(makeCase({ status }), makeOrder());
+      assert.equal((await run(deps)).done, false);
+      assert.deepEqual(log.calls, []);
+    }
+    const { deps, log } = makeDeps(makeCase({ confirmedBy: null }), makeOrder());
+    assert.match((await run(deps)).message, /registo da confirmação/);
+    assert.deepEqual(log.calls, []);
+  });
+  it("sem confirm não executa; com confirm executa uma só vez", async () => {
+    const { deps, log } = makeDeps(makeCase(), makeOrder());
+    assert.equal((await run(deps, false)).preview, true);
+    assert.deepEqual(log.calls, []);
+    assert.equal((await run(deps)).done, true);
+    assert.equal((await run(deps)).done, false);
+    assert.deepEqual([log.calls, log.status], [["refund"], "executada"]);
+  });
+  it("valor errado fica falhada, com a conta certa escrita", async () => {
+    const { deps, log } = makeDeps(makeCase({ amount: 8.89 }), makeOrder());
+    await run(deps);
+    assert.deepEqual([log.calls, log.status], [[], "falhada"]);
+    assert.match(log.error, /8,24/);
+  });
+  it("recusa da Shopify volta a confirmada e à terceira fica falhada", async () => {
+    const refused: ShopResult = { ok: false, certain: true, error: "recusado" };
+    const a = makeDeps(makeCase(), makeOrder(), refused);
+    await run(a.deps);
+    assert.equal(a.log.status, "confirmada");
+    const b = makeDeps(makeCase({ attempts: 2 }), makeOrder(), refused);
+    await run(b.deps);
+    assert.equal(b.log.status, "falhada");
+  });
+  it("falha incerta fica reservada; depois lê-se o Shopify antes de decidir", async () => {
+    const startedAt = new Date("2026-12-18T13:00:00Z");
+    const first = makeDeps(makeCase(), makeOrder(), { ok: false, certain: false, error: "timeout" });
+    await run(first.deps);
+    assert.equal(first.log.status, "em_execucao");
+
+    const existing = makeOrder({ refunded: 8.24, refunds: [{ id: "R9", amount: 8.24, createdAt: new Date("2026-12-18T13:00:05Z"), note: "" }] });
+    const found = makeDeps(makeCase({ status: "em_execucao", startedAt }), existing);
+    assert.equal((await run(found.deps)).done, true);
+    assert.deepEqual([found.log.calls, found.log.status], [[], "executada"]);
+
+    const none = makeDeps(makeCase({ status: "em_execucao", startedAt }), makeOrder());
+    assert.equal((await run(none.deps)).done, false);
+    assert.deepEqual([none.log.calls, none.log.status], [[], "confirmada"]);
+  });
+  it("não confunde um crédito antigo do mesmo valor com outro valor", async () => {
+    const c = makeCase({ kind: "credito", percent: 50, amount: 41.22, status: "em_execucao", startedAt: new Date("2026-12-18T13:00:00Z") });
+    const other = makeDeps(c, makeOrder(), undefined, [{ id: "C1", amount: 10 }]);
+    await run(other.deps);
+    assert.equal(other.log.status, "confirmada");
+    const same = makeDeps(c, makeOrder(), undefined, [{ id: "C2", amount: 41.22 }]);
+    assert.equal((await run(same.deps)).done, true);
+  });
+});

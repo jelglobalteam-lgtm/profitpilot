@@ -27,6 +27,8 @@ import { CollectionBuild } from "@/models/CollectionBuild";
 import { pendingImportCopies, saveImportCopies } from "@/lib/collection-build/direct-import";
 import type { ProductCopy } from "@/lib/collection-build/import-copy";
 import { MAIL_TOOLS, callMailTool } from "@/lib/mailbox";
+import { CASE_TOOLS, callCaseTool } from "@/lib/mail/case-send";
+import { executeCaseCompensation } from "@/lib/compensation-run";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -214,6 +216,19 @@ const TOOLS = [
     },
   },
   ...MAIL_TOOLS,
+  ...CASE_TOOLS,
+  {
+    name: "case_compensation_run",
+    description:
+      "Executa no Shopify a compensação de um caso que o Emanuel confirmou na app: reembolso parcial, crédito de loja ou cancelamento com reembolso. " +
+      "Não aceita valores: refaz a conta com a encomenda (parcial e crédito sobre os artigos, sem portes; cancelamento com o total pago) e recusa se não bater, " +
+      "se houver disputa, se já houver reembolso ou se a encomenda for de outro email. Nunca executa duas vezes. Sem confirm=true só mostra o que faria.",
+    inputSchema: {
+      type: "object",
+      properties: { case_id: { type: "string" }, confirm: { type: "boolean" } },
+      required: ["case_id"],
+    },
+  },
 ];
 
 function rpcResult(id: RpcReq["id"], result: unknown) {
@@ -292,6 +307,18 @@ const BACKUPS: BackupStore = {
 async function callTool(name: string, args: Json) {
   if (name.startsWith("mail_")) return callMailTool(name, args);
   const stores = await loadStores();
+  if (name.startsWith("case_")) {
+    const gql = async (shopDomain: string, query: string, variables: Json) => {
+      const store = stores.find((s) => normalizeShopDomain(s.shopDomain ?? "") === shopDomain);
+      if (!store) throw new Error(`loja ${shopDomain} não está ligada`);
+      return runOnStore(store, query, variables);
+    };
+    if (name === "case_compensation_run") {
+      const r = await executeCaseCompensation(gql, String(args.case_id ?? ""), args.confirm === true);
+      return text(r.message, !r.done && !r.preview);
+    }
+    return callCaseTool(name, args, gql);
+  }
   if (name === "collection_import_pending") {
     const out = await pendingImportCopies(args.tag ? String(args.tag) : undefined);
     return text(out.length ? JSON.stringify(out, null, 2) : "Nenhum produto à espera de texto.");

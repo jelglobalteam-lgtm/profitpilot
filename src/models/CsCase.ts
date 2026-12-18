@@ -36,6 +36,10 @@ const CompensationSchema = new Schema(
     executedAt: { type: Date, default: null },
     transactionId: { type: String, default: "" },
     error: { type: String, default: "" },
+    /** Tentativas e início da execução em curso (src/lib/compensation-run-core.ts). */
+    attempts: { type: Number, default: 0 },
+    startedAt: { type: Date, default: null },
+    lastAttemptAt: { type: Date, default: null },
   },
   { _id: false },
 );
@@ -110,6 +114,11 @@ const CsCaseSchema = new Schema(
     threatAt: { type: Date, default: null },
     threatText: { type: String, default: "" },
     decidedAt: { type: Date, default: null },
+    /** Envio da resposta pela ligação de email: reserva, enviado ou falhou (ver src/lib/mail/case-send-core.ts). */
+    sendState: {
+      type: new Schema({ stage: String, messageId: String, at: Date, error: String }, { _id: false }),
+      default: null,
+    },
     decidedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     openedAt: { type: Date, default: () => new Date() },
     deletedAt: { type: Date, default: null },

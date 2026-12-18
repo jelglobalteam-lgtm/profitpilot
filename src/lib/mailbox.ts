@@ -45,7 +45,7 @@ const NO_CREDS =
   "Caixa sem credenciais: o Emanuel tem de guardar a palavra-passe desta caixa no cofre de acessos da app " +
   "(Definições, categoria «Email / conta», utilizador = endereço completo, loja associada). Até lá, usar o webmail.";
 
-async function resolveMailbox(arg: unknown): Promise<MailboxCred> {
+export async function resolveMailbox(arg: unknown): Promise<MailboxCred> {
   const wanted = String(arg ?? "").trim();
   if (!wanted) {
     throw new MailError(

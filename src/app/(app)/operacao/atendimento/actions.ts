@@ -136,6 +136,7 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
   const notSentYet = c.status === "para_aprovar" || c.status === "reembolso";
   if (approved && !notSentYet) return { error: "A resposta já foi enviada; já não é possível reverter a aprovação." };
   if (!approved && c.decision !== "nao_responder") return { error: "Não há decisão para reverter." };
+  if (c.sendState?.stage === "a_enviar") return { error: "A resposta está a ser enviada neste momento; já não é possível reverter." };
   const comp = c.compensation;
   if (comp && (comp.status === "em_execucao" || comp.status === "executada")) {
     return { error: "A compensação já está a ser executada ou foi executada; já não é possível reverter aqui." };
@@ -159,7 +160,7 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
       : "Aprovação revertida pelo Emanuel antes do envio: não enviar; o caso volta a Para aprovar.";
   // O filtro repete o estado lido: se a rotina enviou ou mudou o caso entretanto, não se reverte nada.
   const r = await CsCase.updateOne(
-    { _id: c._id, workspaceId: wid, decision: c.decision, status: c.status },
+    { _id: c._id, workspaceId: wid, decision: c.decision, status: c.status, "sendState.stage": { $ne: "a_enviar" } },
     { $set: set, $push: { timeline: { at: new Date(), n: nextN, summary } } },
   );
   if (r.modifiedCount === 0) return { error: "O caso mudou entretanto (a rotina pode já ter enviado). Atualize a página." };

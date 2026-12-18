@@ -114,7 +114,7 @@ export function parseHost(url: string): { host: string; port: number } {
   return { host: DEFAULT_HOST, port: DEFAULT_PORT };
 }
 
-async function withClient<T>(cred: MailboxCred, fn: (c: ImapFlow) => Promise<T>): Promise<T> {
+export async function withClient<T>(cred: MailboxCred, fn: (c: ImapFlow) => Promise<T>): Promise<T> {
   const client = new ImapFlow({
     host: cred.host,
     port: cred.port,
@@ -164,7 +164,7 @@ const SPECIAL: Array<[RegExp, string]> = [
   [/^(arquivo|archive|archivio|archiv|archief)$/i, "\\Archive"],
 ];
 
-function isSelectable(f: ListResponse) {
+export function isSelectable(f: ListResponse) {
   return ![...(f.flags ?? [])].some((x) => /\\noselect|\\nonexistent/i.test(x));
 }
 
@@ -327,7 +327,7 @@ function htmlAsText(html: string): string {
 }
 
 /** Texto do email: a parte text/plain, ou o HTML convertido quando não há texto simples. */
-function bodyText(parsed: ParsedMail, structure?: MessageStructureObject): string {
+export function bodyText(parsed: ParsedMail, structure?: MessageStructureObject): string {
   const plain = cleanText(parsed.text);
   const html = typeof parsed.html === "string" ? parsed.html : "";
   if (html && (!plain || (structure && !hasPlainPart(structure)))) {
@@ -341,7 +341,7 @@ function bodyText(parsed: ParsedMail, structure?: MessageStructureObject): strin
   return plain;
 }
 
-async function parseSource(source: Buffer): Promise<ParsedMail> {
+export async function parseSource(source: Buffer): Promise<ParsedMail> {
   return simpleParser(source, PARSE_OPTIONS);
 }
 

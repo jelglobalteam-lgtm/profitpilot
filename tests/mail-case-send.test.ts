@@ -1,0 +1,289 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { simpleParser } from "mailparser";
+import { buildRaw, smtpTarget } from "../src/lib/mail/case-mail.ts";
+import {
+  caseBlocker,
+  compose,
+  messageIdFor,
+  replySubject,
+  sendCaseReply,
+  senderOf,
+  storesOfMailbox,
+  threadBlocker,
+  type SendCase,
+  type SendDeps,
+  type SmtpResult,
+  type Thread,
+} from "../src/lib/mail/case-send-core.ts";
+
+const NOW = new Date("2026-12-18T14:00:00Z");
+const DECIDED = new Date("2026-12-18T10:00:00Z");
+const REPLY =
+  "Gentile Franco,\n\nla ringraziamo per il suo messaggio. Può seguire il pacco qui: https://riva-sylt.it/apps/parcelpanel.\n\nCordiali saluti,\nServizio Clienti RivaSylt";
+
+function makeCase(over: Partial<SendCase> = {}): SendCase {
+  return {
+    id: "6b23ccdef7f0708bc8c15889",
+    store: "rivasylt-it",
+    status: "para_aprovar",
+    decision: "aprovado",
+    decidedAt: DECIDED,
+    deletedAt: null,
+    customerName: "Franco",
+    customerEmail: "franco@example.com",
+    language: "IT",
+    orderNumber: "#1010",
+    templateLabel: "Rastreio",
+    proposedReply: REPLY,
+    proposedReplyPt: "Caro Franco, ...",
+    timeline: [{ n: 1, at: new Date("2026-12-18T08:00:00Z"), summary: "1.º email", role: "cliente" }],
+    openedAt: new Date("2026-12-18T08:00:00Z"),
+    lastCustomerEmailAt: null,
+    compensationStatus: null,
+    cancelSecondDueAt: null,
+    addressAdjusted: null,
+    attachments: [],
+    sendState: null,
+    ...over,
+  };
+}
+
+function makeThread(over: Partial<Thread> = {}): Thread {
+  return {
+    received: [
+      {
+        folder: "INBOX.Por aprovar",
+        uid: 7,
+        date: new Date("2026-12-18T08:01:00Z"),
+        messageId: "<a1@gmail.com>",
+        references: ["<a0@gmail.com>"],
+        subject: "Sollecito",
+        text: "Dov'è il mio ordine?",
+      },
+    ],
+    sent: [],
+    ...over,
+  };
+}
+
+type Log = { sends: number; finished: string[]; released: string[]; tidied: number; state: SendCase["sendState"] };
+
+function makeDeps(
+  c: SendCase | null,
+  opts: { thread?: Thread; smtp?: SmtpResult; inSent?: boolean; dispute?: boolean; reserve?: boolean } = {},
+): { deps: SendDeps; log: Log } {
+  const log: Log = { sends: 0, finished: [], released: [], tidied: 0, state: c?.sendState ?? null };
+  const deps: SendDeps = {
+    loadCase: async () => (c ? { ...c, sendState: log.state } : null),
+    readThread: async () => opts.thread ?? makeThread(),
+    sentByMessageId: async () => opts.inSent ?? false,
+    readOrder: async () => ({ openDispute: opts.dispute ?? false }),
+    reserve: async (_c, messageId, now) => {
+      if (opts.reserve === false) return false;
+      log.state = { stage: "a_enviar", messageId, at: now };
+      return true;
+    },
+    release: async (_id, messageId, error, now) => {
+      log.released.push(error);
+      log.state = { stage: "falhou", messageId, at: now, error };
+    },
+    send: async () => {
+      log.sends++;
+      return opts.smtp ?? { ok: true };
+    },
+    finish: async (_c, messageId, after, _s, now) => {
+      log.finished.push(after);
+      log.state = { stage: "enviado", messageId, at: now };
+    },
+    tidy: async () => {
+      log.tidied++;
+      return [];
+    },
+  };
+  return { deps, log };
+}
+
+describe("caseBlocker", () => {
+  const why = (over: Partial<SendCase>, checked: string[] = []) => caseBlocker(makeCase(over), NOW, new Set(checked));
+
+  it("deixa passar uma resposta aprovada e completa", () => {
+    assert.equal(why({}), null);
+    assert.equal(why({ decision: "aprovado_com_edicao", status: "reembolso", compensationStatus: "executada" }), null);
+  });
+  it("nunca envia sem aprovação, nem um caso já tratado, nem da Alma Vicentina", () => {
+    for (const decision of [null, "rejeitado", "escalado", "nao_responder"]) assert.match(why({ decision })!, /aprovação/);
+    assert.match(why({ status: "a_aguardar_cliente" })!, /já foi enviada/);
+    assert.match(why({ deletedAt: NOW })!, /apagado/);
+    assert.match(why({ store: "alma-vicentina" })!, /não envia/);
+  });
+  it("retém até a compensação estar executada", () => {
+    for (const s of ["proposta", "confirmada", "em_execucao", "falhada"]) {
+      assert.match(why({ compensationStatus: s })!, /compensação/);
+    }
+  });
+  it("retém marcadores, avisos da rotina e textos cortados", () => {
+    assert.match(why({ proposedReply: REPLY.replace("Franco", "[TABELLA DELLE MISURE]") })!, /marcador/);
+    assert.match(why({ proposedReply: `NÃO APROVAR\n${REPLY}` })!, /aviso/);
+    assert.match(why({ proposedReply: "[Sem resposta proposta] ver email" })!, /aviso/);
+    assert.match(why({ proposedReply: "Gentile Franco,\n\nla ringraziamo per il suo mess" })!, /assinatura/);
+  });
+  it("retém quando o texto promete um anexo que não existe", () => {
+    const body = REPLY.replace("Può seguire", "La fotografia è in allegato. Può seguire");
+    assert.match(why({ proposedReply: body })!, /anexo/);
+    assert.equal(why({ proposedReply: body }, ["anexo"]), null);
+    assert.match(why({ proposedReply: body, attachments: [{ name: "casaco.jpg" }] })!, /não está guardado/);
+    assert.equal(why({ proposedReply: body, attachments: [{ name: "casaco.jpg", imageId: "x" }] }), null);
+  });
+  it("pede a leitura do Shopify com mais de 48 h ou com data de expedição", () => {
+    const old = new Date("2026-12-15T10:00:00Z");
+    assert.match(why({ decidedAt: old })!, /Shopify/);
+    assert.equal(why({ decidedAt: old }, ["shopify"]), null);
+    const dated = REPLY.replace("Può", "L'ordine è stato spedito il 12 dicembre. Può");
+    assert.match(why({ proposedReply: dated })!, /expedida/);
+  });
+  it("retém se a última rejeição não tem proposta nova", () => {
+    const base = makeCase().timeline;
+    const rejected = { n: 2, at: DECIDED, summary: "Rejeitado: muda o tom" };
+    assert.match(why({ timeline: [...base, rejected] })!, /rejeição/);
+    assert.equal(why({ timeline: [...base, rejected, { n: 3, at: DECIDED, summary: "Nova proposta segundo a nota" }] }), null);
+  });
+  it("respeita a hora mínima da segunda resposta de cancelamento", () => {
+    assert.match(why({ cancelSecondDueAt: new Date("2026-12-18T18:00:00Z") })!, /hora mínima/);
+    assert.equal(why({ cancelSecondDueAt: new Date("2026-12-18T12:00:00Z") }), null);
+  });
+  it("não volta a enviar a mesma aprovação, mas aceita uma aprovação posterior", () => {
+    const sent = (at: string) => ({ stage: "enviado" as const, messageId: "<x>", at: new Date(at) });
+    assert.match(why({ sendState: sent("2026-12-18T11:00:00Z") })!, /já foi enviada/);
+    assert.equal(why({ sendState: sent("2026-12-17T11:00:00Z") }), null);
+  });
+});
+
+describe("threadBlocker", () => {
+  const c = makeCase();
+  const none = new Set<string>();
+  it("retém sem email do cliente na caixa", () => {
+    assert.match(threadBlocker(c, makeThread({ received: [] }), none)!, /nenhum email/);
+  });
+  it("retém se o cliente escreveu depois da aprovação, mesmo com confirmações", () => {
+    const t = makeThread();
+    t.received.push({ ...t.received[0], uid: 8, date: new Date("2026-12-18T12:00:00Z") });
+    assert.match(threadBlocker(c, t, new Set(["emails", "enviados"]))!, /depois da aprovação/);
+  });
+  it("retém se há um email anterior à aprovação que o caso não conhece", () => {
+    const t = makeThread();
+    t.received.push({ ...t.received[0], uid: 8, date: new Date("2026-12-18T09:30:00Z") });
+    assert.match(threadBlocker(c, t, none)!, /não está no caso/);
+    assert.equal(threadBlocker(c, t, new Set(["emails"])), null);
+  });
+  it("reconhece o mesmo texto já enviado, apesar de espaços e aspas diferentes", () => {
+    const sent = [{ date: new Date("2026-12-16T09:00:00Z"), messageId: "<s>", text: REPLY.replace(/\n\n/g, "\n \n\n") }];
+    assert.match(threadBlocker(c, makeThread({ sent }), new Set(["enviados"]))!, /já saiu/);
+  });
+  it("outro email nosso depois da aprovação pede confirmação", () => {
+    const sent = [{ date: new Date("2026-12-18T11:00:00Z"), messageId: "<s>", text: "Altro testo" }];
+    assert.match(threadBlocker(c, makeThread({ sent }), none)!, /outro email/);
+    assert.equal(threadBlocker(c, makeThread({ sent }), new Set(["enviados"])), null);
+  });
+});
+
+describe("compose", () => {
+  it("responde no fio, ao cliente do caso e com o nome da loja", () => {
+    const m = compose(makeCase(), makeThread().received[0]);
+    assert.deepEqual(m.from, { name: "RivaSylt", address: "info@rivasylt.it" });
+    assert.equal(m.to, "franco@example.com");
+    assert.equal(m.subject, "Re: Sollecito");
+    assert.equal(m.inReplyTo, "<a1@gmail.com>");
+    assert.deepEqual(m.references, ["<a0@gmail.com>", "<a1@gmail.com>"]);
+    assert.ok(m.text.startsWith(REPLY));
+    assert.match(m.text, /Franco ha scritto:\n> Dov'è il mio ordine\?/);
+    assert.match(m.html, /<a href="https:\/\/riva-sylt\.it\/apps\/parcelpanel">/);
+  });
+  it("não deixa passar HTML do cliente", () => {
+    const t = { ...makeThread().received[0], text: '<img src=x onerror="a()">' };
+    assert.ok(!compose(makeCase(), t).html.includes("<img"));
+  });
+  it("não repete o Re: e trata assunto vazio", () => {
+    assert.equal(replySubject("RE: CANCELLED", "x"), "RE: CANCELLED");
+    assert.equal(replySubject("R: Reso", "x"), "R: Reso");
+    assert.equal(replySubject("AW: Bestellung", "x"), "AW: Bestellung");
+    assert.equal(replySubject("  ", "Marlow & Co"), "Re: Marlow & Co");
+  });
+  it("gera um email válido, com o mesmo Message-ID para a mesma aprovação", async () => {
+    const c = makeCase();
+    const m = compose(c, makeThread().received[0]);
+    assert.equal(m.messageId, messageIdFor(c));
+    const raw = await buildRaw(m, [{ filename: "casaco.jpg", content: Buffer.from("abc"), contentType: "image/jpeg" }], NOW);
+    const p = await simpleParser(raw);
+    assert.equal(p.messageId, m.messageId);
+    assert.equal(p.inReplyTo, "<a1@gmail.com>");
+    assert.equal(p.subject, "Re: Sollecito");
+    assert.ok(p.text!.includes("Può seguire il pacco"));
+    assert.equal(p.attachments[0].filename, "casaco.jpg");
+    assert.ok(!/(^|[^\r])\n/.test(raw.toString("latin1")), "linhas terminadas em CRLF");
+  });
+});
+
+describe("sendCaseReply", () => {
+  it("sem confirm só mostra", async () => {
+    const { deps, log } = makeDeps(makeCase());
+    const r = await sendCaseReply(deps, { caseId: "x", now: NOW });
+    assert.equal(r.preview, true);
+    assert.match(r.message, /nada enviado/);
+    assert.equal(log.sends, 0);
+    assert.equal(log.state, null);
+  });
+  it("envia uma vez, regista e arruma", async () => {
+    const { deps, log } = makeDeps(makeCase());
+    const r = await sendCaseReply(deps, { caseId: "x", after: "respondido", confirm: true, now: NOW });
+    assert.equal(r.sent, true);
+    assert.deepEqual([log.sends, log.finished, log.tidied], [1, ["respondido"], 1]);
+    const again = await sendCaseReply(deps, { caseId: "x", confirm: true, now: NOW });
+    assert.equal(again.sent, false);
+    assert.equal(log.sends, 1);
+  });
+  it("não envia se outra execução reservou primeiro, nem com disputa aberta", async () => {
+    const a = makeDeps(makeCase(), { reserve: false });
+    assert.equal((await sendCaseReply(a.deps, { caseId: "x", confirm: true, now: NOW })).sent, false);
+    const b = makeDeps(makeCase(), { dispute: true });
+    assert.match((await sendCaseReply(b.deps, { caseId: "x", confirm: true, now: NOW })).message, /disputa/);
+    assert.equal(a.log.sends + b.log.sends, 0);
+  });
+  it("uma recusa certa liberta o caso para nova tentativa", async () => {
+    const { deps, log } = makeDeps(makeCase(), { smtp: { ok: false, certain: true, error: "550" } });
+    const r = await sendCaseReply(deps, { caseId: "x", confirm: true, now: NOW });
+    assert.match(r.message, /Nada saiu/);
+    assert.equal(log.state?.stage, "falhou");
+    assert.equal(log.finished.length, 0);
+  });
+  it("uma falha incerta nunca se repete às cegas", async () => {
+    const opts: { smtp: SmtpResult; inSent: boolean } = { smtp: { ok: false, certain: false, error: "timeout" }, inSent: false };
+    const { deps, log } = makeDeps(makeCase(), opts);
+    await sendCaseReply(deps, { caseId: "x", confirm: true, now: NOW });
+    assert.equal(log.state?.stage, "a_enviar");
+    const soon = await sendCaseReply(deps, { caseId: "x", confirm: true, now: new Date(NOW.getTime() + 60_000) });
+    assert.match(soon.message, /a decorrer/);
+    const later = new Date(NOW.getTime() + 30 * 60_000);
+    assert.match((await sendCaseReply(deps, { caseId: "x", confirm: true, now: later })).message, /não se sabe se o email saiu/);
+    assert.equal(log.sends, 1);
+    opts.inSent = true;
+    const found = await sendCaseReply(deps, { caseId: "x", confirm: true, now: later });
+    assert.equal(found.sent, true);
+    assert.equal(log.sends, 1);
+    assert.deepEqual(log.finished, ["a_aguardar_cliente"]);
+  });
+  it("recusa um destino desconhecido e um caso que não existe", async () => {
+    const { deps } = makeDeps(makeCase());
+    assert.match((await sendCaseReply(deps, { caseId: "x", after: "lixo", now: NOW })).message, /inválido/);
+    assert.match((await sendCaseReply(makeDeps(null).deps, { caseId: "x", now: NOW })).message, /não encontrado/);
+  });
+});
+
+describe("caixas", () => {
+  it("cada loja envia da sua caixa", () => {
+    assert.equal(senderOf("rivasylt-de")?.mailbox, "info@rivasylt.it");
+    assert.equal(senderOf("alma-vicentina"), null);
+    assert.deepEqual(storesOfMailbox("INFO@rivasylt.it"), ["rivasylt-it", "rivasylt-de"]);
+    assert.deepEqual(smtpTarget({ host: "imap.hostinger.com" }), { host: "smtp.hostinger.com", port: 465, secure: true });
+  });
+});
