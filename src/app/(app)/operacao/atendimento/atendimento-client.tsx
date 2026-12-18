@@ -53,6 +53,26 @@ const TONE_CLASS = {
   vermelho: "bg-negative/10 text-negative",
 } as const;
 
+/** Resumo por antiguidade da lista visível: "65 emails em aberto: 15 há 18 dias · 25 há 17 dias · …" (mais antigos primeiro). */
+function AgeSummary({ days }: { days: number[] }) {
+  const byDay = new Map<number, number>();
+  for (const d of days) byDay.set(d, (byDay.get(d) ?? 0) + 1);
+  const rows = [...byDay.entries()].sort((a, b) => b[0] - a[0]);
+  const dayLabel = (d: number) => (d === 0 ? "hoje" : d === 1 ? "há 1 dia" : `há ${d} dias`);
+  return (
+    <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+      <span className="font-medium text-foreground">
+        {days.length} {days.length === 1 ? "email em aberto" : "emails em aberto"}:
+      </span>
+      {rows.map(([d, n]) => (
+        <Pill key={d} tone={ageTone(d)}>
+          {n} {dayLabel(d)}
+        </Pill>
+      ))}
+    </p>
+  );
+}
+
 function Pill({ tone, children }: { tone: keyof typeof TONE_CLASS; children: React.ReactNode }) {
   return (
     <span className={cn("rounded-md px-2 py-0.5 text-xs font-medium", TONE_CLASS[tone])}>
@@ -317,6 +337,9 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           </option>
         ))}
       </select>
+      {list.length > 0 && status !== "respondido" && status !== "resolvido" && (
+        <AgeSummary days={list.map((c) => c.ageDays)} />
+      )}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="space-y-2">
