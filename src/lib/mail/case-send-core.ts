@@ -194,11 +194,18 @@ export type ThreadMessage = {
   /** Texto novo do email, sem a parte citada. */
   text: string;
 };
-export type SentMessage = { date: Date; messageId: string; text: string };
+export type SentMessage = {
+  date: Date;
+  messageId: string;
+  /** Texto nosso, sem a parte citada. */
+  text: string;
+  subject?: string;
+  references?: string[];
+};
 export type Thread = {
   /** Emails deste cliente na caixa, em qualquer pasta menos Enviados, Rascunhos, Lixo e Spam. */
   received: ThreadMessage[];
-  /** Emails nossos para este cliente nos últimos 14 dias. */
+  /** Emails nossos para este cliente nos últimos 30 dias. */
   sent: SentMessage[];
 };
 
@@ -242,6 +249,52 @@ export function latestReceived(t: Thread): ThreadMessage {
   return [...t.received].sort((a, b) => b.date.getTime() - a.date.getTime())[0];
 }
 
+/** Email em cima do qual sai a resposta: o do cliente ou o nosso. */
+export type ReplyBase = {
+  date: Date;
+  messageId: string;
+  references: string[];
+  subject: string;
+  text: string;
+  /** true quando a base é um email nosso (o cliente ainda não respondeu). */
+  ours?: boolean;
+  /** Só nos emails do cliente: pasta e uid, para a pré-visualização. */
+  folder?: string;
+  uid?: number;
+};
+
+const bareSubject = (s: string) =>
+  s
+    .replace(/^\s*((re|r|aw|antw|sv|odp|res|fw|fwd|wg|i)\s*(\[\d+\])?\s*:\s*)+/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+/**
+ * Ficheiro 09, "Responder no mesmo fio" (decisão do Emanuel, 07/12/2026): se o último email da conversa é do
+ * cliente, responde-se a esse; se é nosso e o cliente ainda não respondeu (2.ª resposta de cancelamento,
+ * seguimento do "vamos verificar", confirmação de morada), responde-se em cima do nosso último email enviado.
+ * Um email nosso conta como da conversa quando cita um email do cliente (References) ou tem o mesmo assunto.
+ */
+export function replyBase(t: Thread): ReplyBase {
+  const latest = latestReceived(t);
+  const ids = new Set(t.received.map((m) => m.messageId).filter(Boolean));
+  const subject = bareSubject(latest.subject);
+  const ours = t.sent
+    .filter((s) => s.messageId && s.date.getTime() > latest.date.getTime())
+    .filter((s) => (s.references ?? []).some((r) => ids.has(r)) || (!!subject && bareSubject(s.subject ?? "") === subject))
+    .sort((a, b) => b.date.getTime() - a.date.getTime())[0];
+  if (!ours) return latest;
+  return {
+    date: ours.date,
+    messageId: ours.messageId,
+    references: ours.references ?? [],
+    subject: ours.subject || latest.subject,
+    text: ours.text,
+    ours: true,
+  };
+}
+
 export function replySubject(original: string, storeName: string): string {
   const s = original.replace(/\s+/g, " ").trim();
   if (!s) return `Re: ${storeName}`;
@@ -280,7 +333,7 @@ export type Composed = {
   references: string[];
 };
 
-export function compose(c: SendCase, target: ThreadMessage): Composed {
+export function compose(c: SendCase, target: ReplyBase): Composed {
   const sender = senderOf(c.store)!;
   const lang = (c.language || "").slice(0, 2).toUpperCase();
   const key = LOCALE[lang] ? lang : "EN";
@@ -292,7 +345,7 @@ export function compose(c: SendCase, target: ThreadMessage): Composed {
     hour: "2-digit",
     minute: "2-digit",
   }).format(target.date);
-  const head = QUOTE_HEAD[key](when, c.customerName.trim() || c.customerEmail);
+  const head = QUOTE_HEAD[key](when, target.ours ? sender.name : c.customerName.trim() || c.customerEmail);
   const body = c.proposedReply.replace(/\r/g, "").trim();
   const quoted = target.text.trim().slice(0, 4000);
   const text = quoted ? `${body}\n\n${head}\n${quoted.split("\n").map((l) => `> ${l}`).join("\n")}` : body;
@@ -386,7 +439,7 @@ export async function sendCaseReply(
     if (order?.note) orderNote = order.note;
   }
 
-  const target = latestReceived(thread);
+  const target = replyBase(thread);
   const mail = compose(c, target);
   const dest = AFTER_SEND[after];
   if (input.confirm !== true) {
@@ -396,7 +449,9 @@ export async function sendCaseReply(
       message: [
         `PRÉ-VISUALIZAÇÃO (nada enviado) ${label}`,
         `De: ${mail.from.name} <${mail.from.address}> · Para: ${mail.to} · Assunto: ${mail.subject}`,
-        `Em resposta ao email de ${fmt(target.date)} (${target.folder}, uid ${target.uid})`,
+        target.ours
+          ? `Em resposta ao nosso último email, de ${fmt(target.date)} (o cliente ainda não respondeu; ficheiro 09, mesmo fio)`
+          : `Em resposta ao email do cliente de ${fmt(target.date)} (${target.folder}, uid ${target.uid})`,
         `Depois do envio: estado «${dest.status}», email para «${dest.folder}»${c.attachments.length ? `, ${c.attachments.length} anexo(s)` : ""}`,
         orderNote,
         "---",

@@ -6,6 +6,7 @@ import {
   caseBlocker,
   compose,
   messageIdFor,
+  replyBase,
   replySubject,
   sendCaseReply,
   senderOf,
@@ -221,6 +222,64 @@ describe("compose", () => {
     assert.ok(p.text!.includes("Può seguire il pacco"));
     assert.equal(p.attachments[0].filename, "casaco.jpg");
     assert.ok(!/(^|[^\r])\n/.test(raw.toString("latin1")), "linhas terminadas em CRLF");
+  });
+});
+
+describe("replyBase (ficheiro 09, responder no mesmo fio)", () => {
+  const ours = (over: Partial<Thread["sent"][number]> = {}) => ({
+    date: new Date("2026-12-18T09:00:00Z"),
+    messageId: "<cs-1@rivasylt.it>",
+    text: "Gentile Franco, stiamo verificando e le scriveremo appena possibile.",
+    subject: "Re: Sollecito",
+    references: ["<a0@gmail.com>", "<a1@gmail.com>"],
+    ...over,
+  });
+
+  it("o cliente escreveu por último: responde ao email do cliente", () => {
+    const t = makeThread({ sent: [ours({ date: new Date("2026-12-17T09:00:00Z") })] });
+    const b = replyBase(t);
+    assert.equal(b.ours, undefined);
+    assert.equal(b.messageId, "<a1@gmail.com>");
+  });
+
+  it("nós escrevemos por último e o cliente não respondeu: responde em cima do nosso email", () => {
+    const b = replyBase(makeThread({ sent: [ours()] }));
+    assert.equal(b.ours, true);
+    const m = compose(makeCase(), b);
+    assert.equal(m.inReplyTo, "<cs-1@rivasylt.it>");
+    assert.deepEqual(m.references, ["<a0@gmail.com>", "<a1@gmail.com>", "<cs-1@rivasylt.it>"]);
+    assert.equal(m.subject, "Re: Sollecito");
+    assert.match(m.text, /RivaSylt ha scritto:\n> Gentile Franco, stiamo verificando/);
+    assert.ok(!m.text.includes("Dov'è il mio ordine"), "não cita o email antigo do cliente");
+  });
+
+  it("com vários emails nossos, usa o mais recente", () => {
+    const t = makeThread({
+      sent: [ours({ messageId: "<cs-1@rivasylt.it>" }), ours({ messageId: "<cs-2@rivasylt.it>", date: new Date("2026-12-18T09:30:00Z") })],
+    });
+    assert.equal(replyBase(t).messageId, "<cs-2@rivasylt.it>");
+  });
+
+  it("o cliente respondeu depois do nosso email: volta a responder ao cliente", () => {
+    const t = makeThread({ sent: [ours({ date: new Date("2026-12-18T07:00:00Z") })] });
+    assert.equal(replyBase(t).messageId, "<a1@gmail.com>");
+  });
+
+  it("reconhece o nosso email pelo assunto quando não tem References", () => {
+    const b = replyBase(makeThread({ sent: [ours({ references: [], subject: "R: Sollecito" })] }));
+    assert.equal(b.ours, true);
+  });
+
+  it("ignora um email nosso de outra conversa", () => {
+    const b = replyBase(makeThread({ sent: [ours({ references: [], subject: "Il tuo ordine #2000" })] }));
+    assert.equal(b.ours, undefined);
+    assert.equal(b.messageId, "<a1@gmail.com>");
+  });
+
+  it("a pré-visualização diz em cima de que email sai", async () => {
+    const { deps } = makeDeps(makeCase(), { thread: makeThread({ sent: [ours()] }) });
+    const r = await sendCaseReply(deps, { caseId: "x", now: NOW, checked: ["enviados"] });
+    assert.match(r.message, /Em resposta ao nosso último email/);
   });
 });
 
