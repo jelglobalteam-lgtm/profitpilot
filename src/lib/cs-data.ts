@@ -7,6 +7,11 @@ import { CsCaseImage } from "@/models/CsCaseImage";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import type { CompensationStatus } from "@/lib/cs-compensation";
 import { pickLastCustomerEmail } from "@/lib/cs-card-format";
+import { addressNoticeWindow } from "@/lib/cs-address";
+
+function noticeView(w: { sentAt: Date; deadline: Date } | null): { sentAt: string; deadline: string } | null {
+  return w ? { sentAt: w.sentAt.toISOString(), deadline: w.deadline.toISOString() } : null;
+}
 import { CS_SEED_TEMPLATES } from "@/lib/cs-seed";
 import type {
   CsCaseView,
@@ -59,7 +64,7 @@ function lastSentAt(timeline: CsCaseView["timeline"], now: number): number | nul
 
 /** Entradas da cronologia que registam um email (ou formulário) recebido do cliente. */
 const CUSTOMER_RE =
-  /^\s*(caso reaberto[.:]?\s*)?(\d+\.?\s*[ºª]?\s*(email|contacto|mensagem)|\d+ emails|email\b(?!\s+movido)|cliente\b|formul[áa]rio|pr[ée]-venda|novo email|nova mensagem)|^rotina[^:]{0,40}:\s*(o )?cliente (responde|volta a escrever|escreve|reenvia|insiste|envia)/i;
+  /^\s*(caso reaberto[.:]?\s*)?(\d+\.?\s*[ºª]?\s*(email|contacto|mensagem)|\d+ emails|email\b(?!\s+movido|\s+de\s+morada\s+com\s+erro\s+enviado)|cliente\b|formul[áa]rio|pr[ée]-venda|novo email|nova mensagem)|^rotina[^:]{0,40}:\s*(o )?cliente (responde|volta a escrever|escreve|reenvia|insiste|envia)/i;
 
 /**
  * Data do último email recebido do cliente. Usa o campo gravado pela rotina (lastCustomerEmailAt) e, na falta dele,
@@ -170,6 +175,8 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
     lastSentHours: sentMs === null ? null : (now - sentMs) / HOUR_MS,
     threat: threatOf(d),
     lastCustomerAt: new Date(lastCustomerAt(timeline, d.lastCustomerEmailAt, d.openedAt, now)).toISOString(),
+    customerWrote: !!d.lastCustomerEmailAt || timeline.some((t) => !!t.at && CUSTOMER_RE.test(t.summary)),
+    addressNotice: noticeView(addressNoticeWindow(timeline)),
     openedAt: new Date(d.openedAt).toISOString(),
     createdAt: new Date(d.createdAt ?? d.openedAt).toISOString(),
     updatedAt: new Date(d.updatedAt).toISOString(),
