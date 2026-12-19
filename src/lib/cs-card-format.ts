@@ -97,3 +97,45 @@ export function headline(text: string, max = 160): { head: string; rest: boolean
   }
   return { head, rest };
 }
+
+/** Texto sem espaços repetidos, para comparar emails gravados em sítios diferentes. */
+function norm(s: string): string {
+  return s.replace(/\s+/g, " ").trim();
+}
+
+/** Um email com menos de 3 caracteres visíveis conta como vazio (há entradas gravadas só com "."). */
+function realText(s: string | undefined | null): string {
+  return s && norm(s).replace(/[^\p{L}\p{N}]/gu, "").length >= 3 ? s : "";
+}
+
+/**
+ * Último email do cliente para o cartão: original e tradução em português.
+ * A cronologia manda (a rotina nem sempre atualiza os campos lastCustomerEmail*), mas muitas entradas da
+ * cronologia só trazem o original; nesse caso usa-se a tradução dos campos do caso quando o original é o mesmo
+ * email. Se o email mais recente da cronologia não tem texto, valem os campos do caso. Sem tradução conhecida, pt fica vazio e o cartão mostra o original com essa indicação.
+ */
+export function pickLastCustomerEmail(
+  timeline: { role?: string; emailOriginal: string; emailPt: string }[],
+  fields: { original: string; pt: string },
+): { original: string; pt: string } {
+  const fOrig = realText(fields.original);
+  const fPt = realText(fields.pt);
+  let newest = true;
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    const t = timeline[i];
+    if (t.role !== "cliente") continue;
+    const orig = realText(t.emailOriginal);
+    const pt = realText(t.emailPt);
+    if (!orig && !pt) {
+      // O email mais recente do cliente ficou sem texto na cronologia: os campos do caso são mais recentes
+      // do que qualquer email anterior da cronologia.
+      if (newest && (fOrig || fPt)) break;
+      newest = false;
+      continue;
+    }
+    if (pt) return { original: orig || pt, pt };
+    const same = !!fOrig && norm(fOrig).slice(0, 60) === norm(orig).slice(0, 60);
+    return { original: orig, pt: same && fPt && norm(fPt) !== norm(fOrig) ? fPt : "" };
+  }
+  return { original: fOrig, pt: fPt && norm(fPt) !== norm(fOrig) ? fPt : "" };
+}

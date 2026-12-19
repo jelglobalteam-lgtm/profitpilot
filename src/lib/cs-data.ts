@@ -6,6 +6,7 @@ import { CsTemplate, type CsTemplateDoc } from "@/models/CsTemplate";
 import { CsCaseImage } from "@/models/CsCaseImage";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import type { CompensationStatus } from "@/lib/cs-compensation";
+import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 import { CS_SEED_TEMPLATES } from "@/lib/cs-seed";
 import type {
   CsCaseView,
@@ -90,13 +91,9 @@ function lastCustomerEmail(
   timeline: CsCaseView["timeline"],
   d: CsCaseDoc,
 ): { lastCustomerEmailOriginal: string; lastCustomerEmailPt: string } {
-  for (let i = timeline.length - 1; i >= 0; i--) {
-    const t = timeline[i];
-    if (t.role === "cliente" && (t.emailOriginal || t.emailPt)) {
-      return { lastCustomerEmailOriginal: t.emailOriginal || t.emailPt, lastCustomerEmailPt: t.emailPt || t.emailOriginal };
-    }
-  }
-  return { lastCustomerEmailOriginal: d.lastCustomerEmailOriginal ?? "", lastCustomerEmailPt: d.lastCustomerEmailPt ?? "" };
+  const r = pickLastCustomerEmail(timeline, { original: d.lastCustomerEmailOriginal ?? "", pt: d.lastCustomerEmailPt ?? "" });
+  // lastCustomerEmailPt vazio quando não há tradução: o cartão mostra o original e diz que falta a tradução.
+  return { lastCustomerEmailOriginal: r.original, lastCustomerEmailPt: r.pt };
 }
 
 /** Ameaça de chargeback ou de contestar o pagamento no banco ou no PayPal, gravada pela rotina (threatAt). */

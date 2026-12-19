@@ -44,3 +44,34 @@ test("headline tira o prefixo da rotina e corta textos longos", () => {
   const h = headline("a ".repeat(200), 20);
   assert.ok(h.head.endsWith("…") && h.rest);
 });
+
+import { pickLastCustomerEmail } from "@/lib/cs-card-format";
+
+test("pickLastCustomerEmail usa a tradução dos campos quando a cronologia só tem o original", () => {
+  const tl = [{ role: "cliente", emailOriginal: "Ciao, dove è il mio ordine?", emailPt: "" }];
+  const r = pickLastCustomerEmail(tl, { original: "Ciao,  dove è il mio ordine?", pt: "Olá, onde está a minha encomenda?" });
+  assert.deepEqual(r, { original: "Ciao, dove è il mio ordine?", pt: "Olá, onde está a minha encomenda?" });
+});
+
+test("pickLastCustomerEmail não mistura a tradução de outro email", () => {
+  const tl = [{ role: "cliente", emailOriginal: "Nuovo messaggio diverso", emailPt: "" }];
+  const r = pickLastCustomerEmail(tl, { original: "Messaggio vecchio", pt: "Mensagem antiga" });
+  assert.deepEqual(r, { original: "Nuovo messaggio diverso", pt: "" });
+});
+
+test("pickLastCustomerEmail prefere a tradução da cronologia e ignora entradas quase vazias", () => {
+  const tl = [
+    { role: "cliente", emailOriginal: "Grazie", emailPt: "Obrigado" },
+    { role: "cliente", emailOriginal: ".", emailPt: "" },
+  ];
+  assert.deepEqual(pickLastCustomerEmail(tl, { original: "", pt: "" }), { original: "Grazie", pt: "Obrigado" });
+  assert.deepEqual(pickLastCustomerEmail([], { original: "Ciao a tutti", pt: "Olá a todos" }), { original: "Ciao a tutti", pt: "Olá a todos" });
+});
+
+test("pickLastCustomerEmail usa os campos quando o email mais recente da cronologia ficou sem texto", () => {
+  const tl = [
+    { role: "cliente", emailOriginal: "Messaggio vecchio", emailPt: "Mensagem antiga" },
+    { role: "cliente", emailOriginal: "", emailPt: "" },
+  ];
+  assert.deepEqual(pickLastCustomerEmail(tl, { original: "Messaggio nuovo", pt: "Mensagem nova" }), { original: "Messaggio nuovo", pt: "Mensagem nova" });
+});
