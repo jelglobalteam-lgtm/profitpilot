@@ -284,7 +284,8 @@ function isPending(c: CsCaseView): boolean {
   const g = groupOf(c);
   // Rejeitados (a rotina reescreve), aprovados (a rotina envia) e casos sem proposta estão com a rotina.
   if (g === "aprovado" || g === "rejeitado" || g === "rotina") return false;
-  return g === "para_aprovar" || g === "escalar" || g === "reembolso" || isAddress(c);
+  // Moradas: só com proposta para aprovar ou escaladas (já incluídas acima); à espera do cliente são das rotinas (19/12/2026).
+  return g === "para_aprovar" || g === "escalar" || g === "reembolso";
 }
 
 function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
@@ -425,7 +426,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
                 <span className="text-muted-foreground">
                   {c.lastSentHours === null ? "Sem envios" : `Último envio ${sinceLabel(c.lastSentHours)}`}
                 </span>
-                <span className="text-muted-foreground">· Cliente escreveu {fmtDay(c.lastCustomerAt)}</span>
+                <span className="text-muted-foreground">· {c.customerWrote ? `Cliente escreveu ${fmtDay(c.lastCustomerAt)}` : "Cliente ainda não escreveu"}</span>
               </p>
             </button>
           ))}
@@ -757,7 +758,17 @@ function AddressStatus({ c, mia }: { c: CsCaseView; mia: CsMiaMessageView[] }) {
     clientTone = "border-warning/60 bg-warning/10";
     clientText = "Cliente: falta avisar que a morada foi atualizada. O cliente não vai escrever outra vez, por isso a rotina prepara a confirmação e fica em Para aprovar.";
   }
-  const nextStep = adj
+  // Aviso de morada enviado por nós e o cliente ainda não respondeu: nada a fazer pelo Emanuel (ficheiro 09, 19/12/2026).
+  const waiting = !adj && !last && !!c.addressNotice && c.status === "a_aguardar_cliente";
+  if (waiting) {
+    primeTone = "border-border";
+    prime = "Por alterar: à espera da morada do cliente.";
+    miaTone = "border-border";
+    miaText = "Não é preciso pedido à Mia (encomenda por expedir).";
+  }
+  const nextStep = waiting && c.addressNotice
+    ? `Aviso de morada enviado a ${fmtWhen(c.addressNotice.sentAt)}. À espera do cliente. Se não responder até ${fmtWhen(c.addressNotice.deadline)}, a rotina confirma a morada atual no Shopify e na PrimeFlow.`
+    : adj
     ? informed
       ? "Tratado: nada a fazer."
       : "Nada a fazer na PrimeFlow (já alterada pela rotina). Só falta aprovar a confirmação ao cliente."
@@ -765,7 +776,7 @@ function AddressStatus({ c, mia }: { c: CsCaseView; mia: CsMiaMessageView[] }) {
       ? "À espera da resposta da Mia."
       : last?.status === "rascunho"
         ? "Envie o pedido à Mia (secção Mia)."
-        : "A rotina ainda não tratou a morada.";
+        : "A morada ainda não foi alterada. A alteração é da rotina.";
   return (
     <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
       <p className="text-[13px] font-medium">Ponto de situação da morada</p>
@@ -944,7 +955,6 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
   // Reverter: aprovação ainda por enviar, ou "não responder"; nunca com a compensação já em execução ou executada.
   const compBusy = comp?.status === "em_execucao" || comp?.status === "executada";
   const canRevert = (groupOf(c) === "aprovado" || c.decision === "nao_responder") && !compBusy;
-  const showAddressButton = isAddress(c) && !c.addressAdjusted?.done;
 
   return (
     <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
@@ -964,18 +974,9 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
         {c.lastSentHours === null
           ? "Ainda não enviámos nenhum email a este cliente."
           : `Último email enviado ao cliente ${sinceLabel(c.lastSentHours)}.`}{" "}
-        Último email do cliente a {fmtDay(c.lastCustomerAt)}.
+        {c.customerWrote ? `Último email do cliente a ${fmtDay(c.lastCustomerAt)}.` : "O cliente ainda não escreveu."}
       </p>
       <CaseSummary c={c} />
-      {showAddressButton && !canDecide && (
-        <div className="rounded-lg border border-accent/40 bg-accent/10 p-3 text-sm">
-          <p className="font-medium">Não há email para responder neste caso.</p>
-          <p className="mt-1 text-muted-foreground">
-            Está nos pendentes porque a morada da encomenda ainda não foi corrigida na PrimeFlow. Depois de a corrigir, carregue em
-            «Já ajustado na PrimeFlow». Se o cliente voltar a escrever, a rotina prepara a resposta e aparece aqui para aprovar.
-          </p>
-        </div>
-      )}
       {c.threat && (
         <div className="rounded-lg border border-negative/60 bg-negative/10 p-3 text-sm">
           <p className="flex items-center gap-1.5 text-[13px] font-medium text-negative"><TriangleAlert className="h-4 w-4" aria-hidden /> O cliente ameaçou chargeback ou contestar o pagamento</p>
@@ -1033,7 +1034,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       )}
       {error && <p className="text-sm text-negative">{error}</p>}
 
-      {canEdit && (canDecide || showAddressButton || c.status === "escalar" || c.status === "reembolso") && (
+      {canEdit && (canDecide || c.status === "escalar" || c.status === "reembolso") && (
         <div className="flex flex-wrap gap-2">
           {canDecide && (<>
           <button
@@ -1075,16 +1076,6 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
             🔕 Não responder
           </button>
           </>)}
-          {showAddressButton && (
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => run(() => closeCsCaseAction({ caseId: c.id, addressAdjusted: true }))}
-              className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
-            >
-              Já ajustado na PrimeFlow
-            </button>
-          )}
           {(c.status === "escalar" || c.status === "reembolso") && (
             <button
               type="button"
