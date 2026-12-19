@@ -955,6 +955,15 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
         Último email do cliente a {fmtDay(c.lastCustomerAt)}.
       </p>
       <CaseSummary c={c} />
+      {showAddressButton && !canDecide && (
+        <div className="rounded-lg border border-accent/40 bg-accent/10 p-3 text-sm">
+          <p className="font-medium">Não há email para responder neste caso.</p>
+          <p className="mt-1 text-muted-foreground">
+            Está nos pendentes porque a morada da encomenda ainda não foi corrigida na PrimeFlow. Depois de a corrigir, carregue em
+            «Já ajustado na PrimeFlow». Se o cliente voltar a escrever, a rotina prepara a resposta e aparece aqui para aprovar.
+          </p>
+        </div>
+      )}
       {c.threat && (
         <div className="rounded-lg border border-negative/60 bg-negative/10 p-3 text-sm">
           <p className="flex items-center gap-1.5 text-[13px] font-medium text-negative"><TriangleAlert className="h-4 w-4" aria-hidden /> O cliente ameaçou chargeback ou contestar o pagamento</p>
