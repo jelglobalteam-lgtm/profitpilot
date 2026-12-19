@@ -39,6 +39,7 @@ import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useConfirmMiaSend, us
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { CS_PHASES, CS_RULES, computeCsAlerts, type CsAlertLevel } from "@/lib/cs-rules";
+import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
   importMiaChatAction,
   sendMiaBatchAction,
@@ -1195,7 +1196,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
 /* -------------------------------- Templates -------------------------------- */
 
 /** Aprovações seguidas sem edição necessárias para um template poder seguir sem aprovação. */
-const AUTONOMY_THRESHOLD = 20;
+
 
 function TemplatesTab({ templates, canEdit }: { templates: CsTemplateView[]; canEdit: boolean }) {
   return (
@@ -1203,7 +1204,8 @@ function TemplatesTab({ templates, canEdit }: { templates: CsTemplateView[]; can
       <p className="text-sm text-muted-foreground">
         Por defeito, todos os templates exigem a sua aprovação. Com {AUTONOMY_THRESHOLD} aprovações sem edição,
         o template fica pronto para autonomia e o botão pisca; só passa a seguir sozinho quando o ativar. Os que
-        seguem sozinhos mostram o aviso «Envio automático ativo».
+        seguem sozinhos mostram o aviso «Envio automático ativo». Uma resposta que rejeitou ou que o Chefe reviu
+        antes de a aprovar conta como editada, não como aprovação sem edição.
       </p>
       {templates.map((t) => (
         <TemplateRow key={t.id} t={t} canEdit={canEdit} />

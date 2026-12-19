@@ -19,6 +19,7 @@ import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsEvent } from "@/models/CsEvent";
 import { CS_QUICK_ACTIONS, type CsStoreKey } from "@/lib/cs-types";
 import { compensationError, outOfFunnel } from "@/lib/cs-compensation";
+import { templateCountField, type TemplateCountField } from "@/lib/cs-template-count";
 
 type Result = { ok?: boolean; error?: string };
 
@@ -93,12 +94,23 @@ export async function decideCsCaseAction(
   // updateOne evita a validação do documento inteiro (dados antigos) a bloquear a decisão.
   await CsCase.updateOne({ _id: c._id, workspaceId: wid }, { $set: set });
 
-  // Contadores do template: só aprovações contam (sem edição vs com edição).
+  // Contadores do template: só aprovações contam. "Sem edição" só quando a proposta não foi rejeitada
+  // pelo Emanuel nem revista pelo Chefe desde o último envio (decisão de 19/12/2026); senão conta como editada.
   if (c.templateId && oid(c.templateId)) {
+    let field: TemplateCountField | null = null;
     if (decision === "aprovado") {
-      await CsTemplate.updateOne({ _id: c.templateId, workspaceId: wid }, { $inc: { approvedClean: 1 } });
-    } else if (decision === "aprovado_com_edicao") {
-      await CsTemplate.updateOne({ _id: c.templateId, workspaceId: wid }, { $inc: { approvedEdited: 1 } });
+      const rejections = await CsEvent.find({ workspaceId: wid, caseId: c._id, type: "decisao:rejeitado" }, { createdAt: 1 }).lean();
+      field = templateCountField({
+        decision,
+        timeline: c.timeline as { at?: Date; role?: string; summary?: string }[] | undefined,
+        sendState: c.sendState,
+        rejectedAt: rejections.map((r) => r.createdAt as Date),
+      });
+    } else if (decision === "aprovado_com_edicao") field = "approvedEdited";
+    if (field) {
+      await CsTemplate.updateOne({ _id: c.templateId, workspaceId: wid }, { $inc: { [field]: 1 } });
+      // Guarda o contador usado, para a reversão descontar no mesmo.
+      await CsCase.updateOne({ _id: c._id, workspaceId: wid }, { $set: { templateCountedAs: field } });
     }
   }
 
@@ -142,7 +154,7 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
     return { error: "A compensação já está a ser executada ou foi executada; já não é possível reverter aqui." };
   }
 
-  const set: Record<string, unknown> = { decision: null, decidedAt: null, decidedBy: null, managerNote: "" };
+  const set: Record<string, unknown> = { decision: null, decidedAt: null, decidedBy: null, managerNote: "", templateCountedAs: "" };
   if (c.decision === "nao_responder") {
     set.status = "para_aprovar";
     set.emailFiledAt = null;
@@ -167,7 +179,13 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
 
   // A aprovação tinha somado um ao template; ao reverter, desconta-se.
   if (approved && c.templateId && oid(c.templateId)) {
-    const field = c.decision === "aprovado" ? "approvedClean" : "approvedEdited";
+    const counted = c.templateCountedAs;
+    const field =
+      counted === "approvedClean" || counted === "approvedEdited"
+        ? counted
+        : c.decision === "aprovado"
+          ? "approvedClean"
+          : "approvedEdited";
     await CsTemplate.updateOne({ _id: c.templateId, workspaceId: wid, [field]: { $gt: 0 } }, { $inc: { [field]: -1 } });
   }
   await CsEvent.create({
