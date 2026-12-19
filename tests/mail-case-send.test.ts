@@ -149,6 +149,42 @@ describe("caseBlocker", () => {
     assert.match(why({ timeline: [...base, rejected] })!, /rejeição/);
     assert.equal(why({ timeline: [...base, rejected, { n: 3, at: DECIDED, summary: "Nova proposta segundo a nota" }] }), null);
   });
+  describe("aprovação depois de uma rejeição (19/12/2026)", () => {
+    const at = (hm: string) => new Date(`2026-12-18T${hm}:00Z`);
+    const first = { n: 1, at: at("08:00"), summary: "1.º email", role: "cliente" };
+    const rejected = { n: 2, at: at("09:45"), summary: "Rejeitado pela tarefa de envios: falta confirmar um dado." };
+
+    it("liberta quando a rotina mantém o texto e o Emanuel aprova depois", () => {
+      const kept = { n: 3, at: at("10:09"), summary: "Rotina 10:05: texto mantido; a dúvida fica para o Emanuel. Para aprovar." };
+      assert.equal(why({ decidedAt: at("10:15"), timeline: [first, rejected, kept] }), null);
+    });
+    it("liberta quando a rotina corrige o texto sem escrever «proposta» e o Emanuel aprova depois", () => {
+      const fixed = { n: 3, at: at("10:09"), summary: "Rotina 10:05: tirada a frase em causa. Resto igual. Para aprovar." };
+      const held = { n: 4, at: at("10:39"), summary: "Envio retido (nuvem): aprovação mantida." };
+      assert.equal(why({ decidedAt: at("10:33"), timeline: [first, rejected, fixed, held] }), null);
+    });
+    it("liberta quando o Emanuel aprova depois da rejeição sem nenhuma entrada nova", () => {
+      assert.equal(why({ decidedAt: at("10:15"), timeline: [first, rejected] }), null);
+    });
+    it("retém quando a aprovação é anterior ou igual à rejeição", () => {
+      assert.match(why({ decidedAt: at("09:00"), timeline: [first, rejected] })!, /rejeição/);
+      assert.match(why({ decidedAt: at("09:45"), timeline: [first, rejected] })!, /rejeição/);
+    });
+    it("retém quando a rejeição não tem data", () => {
+      assert.match(why({ decidedAt: at("10:15"), timeline: [first, { ...rejected, at: null }] })!, /rejeição/);
+    });
+    it("retém quando há proposta para aprovar escrita depois da aprovação", () => {
+      const later = { n: 3, at: at("10:30"), summary: "Rotina 10:30: texto ajustado ao email novo. Para aprovar." };
+      assert.match(why({ decidedAt: at("10:15"), timeline: [first, rejected, later] })!, /mais recente/);
+      const undated = { ...later, at: null };
+      assert.match(why({ decidedAt: at("10:15"), timeline: [first, rejected, undated] })!, /mais recente/);
+    });
+    it("retém quando há outra rejeição depois da aprovação", () => {
+      const again = { n: 4, at: at("10:30"), summary: "Rejeitado: ainda falta confirmar." };
+      const kept = { n: 3, at: at("10:09"), summary: "Texto mantido. Para aprovar." };
+      assert.match(why({ decidedAt: at("10:15"), timeline: [first, rejected, kept, again] })!, /rejeição/);
+    });
+  });
   it("respeita a hora mínima da segunda resposta de cancelamento", () => {
     assert.match(why({ cancelSecondDueAt: new Date("2026-12-18T18:00:00Z") })!, /hora mínima/);
     assert.equal(why({ cancelSecondDueAt: new Date("2026-12-18T12:00:00Z") }), null);

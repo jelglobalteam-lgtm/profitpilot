@@ -130,6 +130,38 @@ export const SENDABLE_STATUSES = ["para_aprovar", "reembolso"];
 
 const entryText = (e: TimelineEntry) => `${e.summary ?? ""}${e.text ?? ""}`.trim();
 
+/** Entrada da rotina que escreve ou deixa uma proposta para aprovar. */
+const PROPOSAL_ENTRY = /propost|reescrit|para aprovar/i;
+
+/**
+ * Depois de uma rejeição, a resposta só sai se:
+ * a) a cronologia tem uma proposta nova depois da rejeição; ou
+ * b) o Emanuel aprovou depois da rejeição (decidedAt posterior à entrada «Rejeitado») e a proposta que aprovou
+ *    é a mais recente, isto é, nenhuma entrada de proposta foi escrita depois da aprovação (nem sem data).
+ * O caso b) cobre a rotina que mantém o texto (ou o corrige sem escrever «proposta») e o Emanuel que o aprova
+ * na mesma (19/12/2026). Uma rejeição posterior à aprovação continua a reter.
+ */
+export function rejectionBlocker(c: Pick<SendCase, "timeline" | "decidedAt">): string | null {
+  let rejected = -1;
+  c.timeline.forEach((e, i) => {
+    if (/^Rejeitado\b/i.test(entryText(e))) rejected = i;
+  });
+  if (rejected < 0) return null;
+  const after = c.timeline.slice(rejected + 1);
+  if (after.some((e) => /propost|reescrit/i.test(entryText(e)))) return null;
+
+  const rejectedAt = time(c.timeline[rejected].at);
+  const decided = time(c.decidedAt);
+  if (Number.isNaN(rejectedAt) || Number.isNaN(decided) || decided <= rejectedAt) {
+    return "a última rejeição ainda não tem proposta nova na cronologia nem aprovação posterior.";
+  }
+  const newer = after.find((e) => PROPOSAL_ENTRY.test(entryText(e)) && !(time(e.at) <= decided));
+  if (newer) {
+    return `há uma proposta na cronologia (${fmt(newer.at)}) depois da aprovação de ${fmt(c.decidedAt)}: a aprovação não é da proposta mais recente.`;
+  }
+  return null;
+}
+
 /** Motivo para não enviar que se vê só pelo caso, ou null se pode seguir. */
 export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string> = new Set()): string | null {
   const sender = senderOf(c.store);
@@ -158,14 +190,8 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
     return `a hora mínima da segunda resposta de cancelamento é ${fmt(c.cancelSecondDueAt)}.`;
   }
 
-  // A proposta tem de ser posterior à última rejeição.
-  let rejected = -1;
-  c.timeline.forEach((e, i) => {
-    if (/^Rejeitado\b/i.test(entryText(e))) rejected = i;
-  });
-  if (rejected >= 0 && !c.timeline.slice(rejected + 1).some((e) => /propost|reescrit/i.test(entryText(e)))) {
-    return "a última rejeição ainda não tem proposta nova na cronologia.";
-  }
+  const blocked = rejectionBlocker(c);
+  if (blocked) return blocked;
 
   if (c.attachments.length) {
     const missing = c.attachments.filter((a) => !a.imageId).map((a) => a.name || "sem nome");
