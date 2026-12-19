@@ -651,7 +651,12 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
       <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
         <SectionLabel at={lastIn?.at ?? c.lastCustomerAt}>Último email do cliente</SectionLabel>
         {hasClient ? (
-          <p className="whitespace-pre-wrap">{c.lastCustomerEmailPt || c.lastCustomerEmailOriginal}</p>
+          <>
+            <p className="whitespace-pre-wrap">{c.lastCustomerEmailPt || c.lastCustomerEmailOriginal}</p>
+            {!c.lastCustomerEmailPt && c.language.toUpperCase() !== "PT" && (
+              <p className="text-xs text-warning">Texto original ({c.language}): a rotina não gravou a tradução deste email.</p>
+            )}
+          </>
         ) : (
           <p className="text-muted-foreground">Sem texto do email.</p>
         )}
