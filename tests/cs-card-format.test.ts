@@ -75,3 +75,20 @@ test("pickLastCustomerEmail usa os campos quando o email mais recente da cronolo
   ];
   assert.deepEqual(pickLastCustomerEmail(tl, { original: "Messaggio nuovo", pt: "Mensagem nova" }), { original: "Messaggio nuovo", pt: "Mensagem nova" });
 });
+
+import { threadEmails } from "@/lib/cs-card-format";
+
+test("threadEmails junta o email do cliente guardado só nos dados do caso, na sua data", () => {
+  const tl = [
+    { n: 1, at: "2026-12-03T14:15:00Z", role: "", emailOriginal: "", emailPt: "" },
+    { n: 2, at: "2026-12-16T16:03:00Z", role: "nos", emailOriginal: "Caro cliente", emailPt: "Caro cliente" },
+  ];
+  const r = threadEmails(tl, { original: "Vorrei sapere se è spedito", pt: "Queria saber se foi expedido", at: "2026-12-03T14:15:00Z" });
+  assert.deepEqual(r.map((e) => [e.role, e.fromCase]), [["cliente", true], ["nos", false]]);
+});
+
+test("threadEmails não duplica um email que já está na cronologia", () => {
+  const tl = [{ n: 1, at: "2026-12-03T14:15:00Z", role: "cliente", emailOriginal: "Vorrei sapere se è spedito", emailPt: "" }];
+  const r = threadEmails(tl, { original: "Vorrei sapere se è spedito", pt: "Queria saber se foi expedido", at: "2026-12-03T14:15:00Z" });
+  assert.equal(r.length, 1);
+});

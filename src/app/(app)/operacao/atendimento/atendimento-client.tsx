@@ -7,7 +7,7 @@ import { TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { PageTabs } from "@/components/page-tabs";
 import { cn } from "@/lib/utils";
-import { HISTORY_LABEL, decisionPoints, headline, highlightParts, historyKind, type HistoryKind } from "@/lib/cs-card-format";
+import { HISTORY_LABEL, decisionPoints, headline, highlightParts, historyKind, threadEmails, type HistoryKind } from "@/lib/cs-card-format";
 import {
   CS_DECISION_LABEL,
   CS_ISSUE_LABEL,
@@ -790,14 +790,25 @@ function sortedTimeline(c: CsCaseView) {
 }
 
 /** Só os emails trocados, por ordem: cliente à esquerda, nós à direita. */
+function caseEmails(c: CsCaseView) {
+  return threadEmails(c.timeline, { original: c.lastCustomerEmailOriginal, pt: c.lastCustomerEmailPt, at: c.lastCustomerAt });
+}
+
 function EmailThread({ c }: { c: CsCaseView }) {
-  const emails = sortedTimeline(c).filter((t) => t.role && (t.emailPt || t.emailOriginal));
+  const emails = caseEmails(c);
   if (!emails.length) return <p className="text-sm text-muted-foreground">Ainda não há emails guardados neste caso. O que a rotina registou está no Histórico.</p>;
+  const missing = c.timeline.some((t) => !t.emailOriginal && !t.emailPt && /resposta\s+(aprovada\s+)?enviada/i.test(t.summary));
   return (
     <div className="flex flex-col gap-2">
-      {emails.map((t, i) => (
-        <EmailBubble key={i} role={t.role as "cliente" | "nos"} at={t.at} pt={t.emailPt} original={t.emailOriginal} />
+      {emails.map((e, i) => (
+        <div key={i} className="flex flex-col">
+          <EmailBubble role={e.role} at={e.at} pt={e.pt} original={e.original} />
+          {e.fromCase && <p className="mr-auto mt-0.5 text-[11px] text-muted-foreground">Texto guardado só nos dados do caso (a rotina não o pôs na cronologia).</p>}
+        </div>
       ))}
+      {missing && (
+        <p className="text-xs text-muted-foreground">Há respostas nossas enviadas sem o texto guardado; estão no Histórico, só com o resumo.</p>
+      )}
     </div>
   );
 }
@@ -847,7 +858,7 @@ type MoreTab = "emails" | "historico" | "dados";
 /** "Ver mais" arrumado em três separadores: emails, histórico da rotina e dados do caso. */
 function MoreDetails({ c }: { c: CsCaseView }) {
   const [tab, setTab] = useState<MoreTab>("emails");
-  const emailCount = c.timeline.filter((t) => t.role && (t.emailPt || t.emailOriginal)).length;
+  const emailCount = caseEmails(c).length;
   const tabs: [MoreTab, string][] = [
     ["emails", `Emails (${emailCount})`],
     ["historico", `Histórico (${c.timeline.length})`],
@@ -955,6 +966,15 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
         Último email do cliente a {fmtDay(c.lastCustomerAt)}.
       </p>
       <CaseSummary c={c} />
+      {showAddressButton && !canDecide && (
+        <div className="rounded-lg border border-accent/40 bg-accent/10 p-3 text-sm">
+          <p className="font-medium">Não há email para responder neste caso.</p>
+          <p className="mt-1 text-muted-foreground">
+            Está nos pendentes porque a morada da encomenda ainda não foi corrigida na PrimeFlow. Depois de a corrigir, carregue em
+            «Já ajustado na PrimeFlow». Se o cliente voltar a escrever, a rotina prepara a resposta e aparece aqui para aprovar.
+          </p>
+        </div>
+      )}
       {c.threat && (
         <div className="rounded-lg border border-negative/60 bg-negative/10 p-3 text-sm">
           <p className="flex items-center gap-1.5 text-[13px] font-medium text-negative"><TriangleAlert className="h-4 w-4" aria-hidden /> O cliente ameaçou chargeback ou contestar o pagamento</p>

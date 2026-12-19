@@ -139,3 +139,30 @@ export function pickLastCustomerEmail(
   }
   return { original: fOrig, pt: fPt && norm(fPt) !== norm(fOrig) ? fPt : "" };
 }
+
+export type ThreadEmail = { role: "cliente" | "nos"; at: string | null; pt: string; original: string; fromCase: boolean };
+
+/**
+ * Emails para o separador "Emails": os da cronologia e, se o último email do cliente só estiver guardado nos
+ * campos do caso (a rotina registou-o na cronologia só como resumo, sem o texto), esse email também, na sua data.
+ */
+export function threadEmails(
+  timeline: { n: number; at: string | null; role?: string; emailOriginal: string; emailPt: string }[],
+  last: { original: string; pt: string; at: string | null },
+): ThreadEmail[] {
+  const list: ThreadEmail[] = [...timeline]
+    .sort((a, b) => (a.n || 999) - (b.n || 999))
+    .filter((t) => (t.role === "cliente" || t.role === "nos") && (t.emailPt || t.emailOriginal))
+    .map((t) => ({ role: t.role as "cliente" | "nos", at: t.at, pt: t.emailPt, original: t.emailOriginal, fromCase: false }));
+  const text = realText(last.original) || realText(last.pt);
+  if (!text) return list;
+  const key = (s: string) => norm(s).slice(0, 60);
+  const known = list.some((e) => e.role === "cliente" && [e.original, e.pt].some((s) => s && (key(s) === key(last.original) || key(s) === key(last.pt))));
+  if (known) return list;
+  const extra: ThreadEmail = { role: "cliente", at: last.at, pt: realText(last.pt), original: realText(last.original) || realText(last.pt), fromCase: true };
+  const t0 = last.at ? Date.parse(last.at) : NaN;
+  const idx = Number.isNaN(t0) ? -1 : list.findIndex((e) => e.at !== null && Date.parse(e.at) > t0);
+  if (idx === -1) list.push(extra);
+  else list.splice(idx, 0, extra);
+  return list;
+}
