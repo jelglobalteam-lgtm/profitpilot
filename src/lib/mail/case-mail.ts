@@ -15,7 +15,7 @@ import type { Composed, SentMessage, SmtpResult, Thread, ThreadMessage } from "@
 /** Parte de IMAP e SMTP do envio das respostas aprovadas. As decisões estão em case-send-core.ts. */
 
 const MAX_TEXT_SOURCE = 15 * 1024 * 1024;
-const SENT_WINDOW_DAYS = 14;
+const SENT_WINDOW_DAYS = 30;
 
 export type SmtpTarget = { host: string; port: number; secure: boolean; tls?: { rejectUnauthorized?: boolean } };
 
@@ -105,7 +105,13 @@ export async function readThread(cred: MailboxCred, email: string, now = new Dat
         const found = await searchIn(c, sentBox, { to: email, since }, 8);
         for (const m of found) {
           if (!isTo(m, email)) continue;
-          sent.push({ date: dateOf(m), messageId: m.envelope?.messageId ?? "", text: await textOf(c, m) });
+          sent.push({
+            date: dateOf(m),
+            messageId: m.envelope?.messageId ?? "",
+            text: await textOf(c, m),
+            subject: m.envelope?.subject ?? "",
+            references: referencesOf(m),
+          });
         }
       } finally {
         lock.release();
