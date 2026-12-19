@@ -13,6 +13,12 @@ test("decisionPoints põe o pedido em destaque e o resto em tópicos", () => {
   assert.deepEqual(r.points, ["Crédito de 50% aceite por escrito.", "Conta: 50% de 80,00 € = 40,00 €."]);
 });
 
+test("decisionPoints mantém as opções numeradas juntas no pedido", () => {
+  const r = decisionPoints("Cliente diz que já foi reembolsado. Decide: (1) aprovar assim; (2) reembolsar as luvas; (3) outra.");
+  assert.deepEqual(r.ask, ["Decide: (1) aprovar assim; (2) reembolsar as luvas; (3) outra."]);
+  assert.deepEqual(r.points, ["Cliente diz que já foi reembolsado."]);
+});
+
 test("decisionPoints sem pergunta devolve só tópicos", () => {
   const r = decisionPoints("Cliente aceita a troca. Encomenda provisória criada.");
   assert.equal(r.ask.length, 0);

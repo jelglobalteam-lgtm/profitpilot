@@ -22,7 +22,7 @@ export function highlightParts(text: string): TextPart[] {
 }
 
 /**
- * Parte um texto corrido em frases. Corta em ";" e depois de ".", "!" ou "?" seguidos de espaço e de
+ * Parte um texto corrido em frases. Corta em ";" (menos antes de uma opção numerada, "(2)") e depois de ".", "!" ou "?" seguidos de espaço e de
  * maiúscula, número ou parêntese, para não partir datas (09/12), valores (37,40 €) nem "Sr.".
  */
 export function splitSentences(text: string, semicolons = true): string[] {
@@ -30,7 +30,7 @@ export function splitSentences(text: string, semicolons = true): string[] {
   if (!clean) return [];
   const out: string[] = [];
   let start = 0;
-  const re = semicolons ? /[.!?](?=\s+[A-ZÀ-ÖØ-Þ0-9(«"'])|;(?=\s)/g : /[.!?](?=\s+[A-ZÀ-ÖØ-Þ0-9(«"'])/g;
+  const re = semicolons ? /[.!?](?=\s+[A-ZÀ-ÖØ-Þ0-9(«"'])|;(?=\s+(?!\(\d))/g : /[.!?](?=\s+[A-ZÀ-ÖØ-Þ0-9(«"'])/g;
   for (const m of clean.matchAll(re)) {
     const end = (m.index ?? 0) + 1;
     const before = clean.slice(Math.max(start, end - 4), end);
@@ -45,7 +45,7 @@ export function splitSentences(text: string, semicolons = true): string[] {
 }
 
 /** Frases que pedem uma ação ao gestor: a pergunta final ou um pedido para confirmar, decidir ou criar. */
-const ASK = /\?\s*$|^(confirme|decida|diga|indique|aprove|aprova|prefere|quer|deve|escolha|crie)\b|\b(é preciso|tem de|falta)\b/i;
+const ASK = /\?\s*$|^(confirme|decide|decida|diga|indique|aprove|aprova|prefere|quer|deve|escolha|crie)\b|\b(é preciso|tem de|falta)\b/i;
 
 /**
  * Texto da caixa "Preciso da sua decisão" em tópicos: o que se pede (destacado em cima) e o contexto.
