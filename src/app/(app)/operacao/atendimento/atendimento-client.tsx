@@ -35,6 +35,7 @@ import { ReviewTab } from "./review-tab";
 import { ChangesTab, CaseChanges } from "./changes-tab";
 import type { ChangeView } from "@/lib/cs-change-data";
 import { HelpFunnels } from "./help-funnels";
+import { PhotoGallery } from "./photo-gallery";
 import type { ReviewItemView } from "@/lib/cs-review-data";
 import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useConfirmMiaSend, useMiaCoverage, type MiaCoverageView } from "./mia-send-guard";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
@@ -504,19 +505,22 @@ function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
   if (state.error) return <p className="mt-1 text-xs opacity-70">{state.error}</p>;
   const photos = state.photos ?? [];
   if (!photos.length) return <p className="mt-1 text-xs opacity-70">O email não tem fotografias anexadas.</p>;
+  const ok = photos.filter((p) => p.dataUrl);
+  const failed = photos.filter((p) => !p.dataUrl);
   return (
-    <div className="mt-2 flex flex-wrap gap-2">
-      {photos.map((p) =>
-        p.dataUrl ? (
-          <a key={p.index} href={p.dataUrl} download={p.name.replace(/\.(heic|heif|hif)$/i, "") + ".jpg"} title={p.converted ? `${p.name} (convertida para JPG)` : p.name}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={p.dataUrl} alt={p.name} className="h-36 w-auto max-w-[240px] rounded-md border border-border object-cover" />
-          </a>
-        ) : (
-          <span key={p.index} className="text-xs opacity-70">{p.name}: não foi possível converter</span>
-        ),
-      )}
-    </div>
+    <>
+      <PhotoGallery
+        thumbClassName="h-36 w-auto max-w-[240px] rounded-md border border-border object-cover"
+        photos={ok.map((p) => ({
+          src: p.dataUrl as string,
+          name: p.converted ? `${p.name} (convertida para JPG)` : p.name,
+          downloadName: p.name.replace(/\.(heic|heif|hif)$/i, "") + ".jpg",
+        }))}
+      />
+      {failed.map((p) => (
+        <p key={p.index} className="text-xs opacity-70">{p.name}: não foi possível converter</p>
+      ))}
+    </>
   );
 }
 
@@ -612,14 +616,10 @@ function CustomerPhotos({ c }: { c: CsCaseView }) {
     return (
       <div>
         <SectionLabel>Fotografias do cliente ({c.images.length})</SectionLabel>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {c.images.map((im) => (
-            <a key={im.id} href={`/api/cs-images/${im.id}`} target="_blank" rel="noreferrer" title={im.name}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={`/api/cs-images/${im.id}`} alt={im.name || "Fotografia do cliente"} className="h-28 w-auto max-w-[200px] rounded-md border border-border object-cover" />
-            </a>
-          ))}
-        </div>
+        <PhotoGallery
+          thumbClassName="h-28 w-auto max-w-[200px] rounded-md border border-border object-cover"
+          photos={c.images.map((im) => ({ src: `/api/cs-images/${im.id}`, name: im.name || "Fotografia do cliente" }))}
+        />
       </div>
     );
   }
