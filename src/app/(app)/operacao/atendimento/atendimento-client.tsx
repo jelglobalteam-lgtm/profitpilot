@@ -635,7 +635,7 @@ function CustomerPhotos({ c }: { c: CsCaseView }) {
 }
 
 /**
- * O essencial lado a lado: o último email do cliente e a resposta que propomos.
+ * O essencial como numa conversa: o último email do cliente em cima, à esquerda, e a resposta que propomos por baixo, à direita.
  * O texto que segue para o cliente (na língua dele) abre-se e edita-se aqui, sem ir ao "Ver mais".
  */
 function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string; setReply: (v: string) => void; canEdit: boolean }) {
@@ -647,8 +647,8 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
   if (!hasClient && !hasReply && !hasPhotos) return null;
   const lastIn = [...c.timeline].reverse().find((t) => t.role === "cliente");
   return (
-    <div className="grid gap-3 md:grid-cols-2">
-      <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
+    <div className="flex flex-col gap-3">
+      <div className="mr-auto w-full max-w-[85%] space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
         <SectionLabel at={lastIn?.at ?? c.lastCustomerAt}>Último email do cliente</SectionLabel>
         {hasClient ? (
           <>
@@ -668,7 +668,7 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
         )}
         <CustomerPhotos c={c} />
       </div>
-      <div className={`space-y-2 rounded-lg border p-3 text-sm ${open ? "border-dashed border-accent bg-accent/5" : "border-accent/40 bg-accent/10"}`}>
+      <div className={`ml-auto w-full max-w-[85%] space-y-2 rounded-lg border p-3 text-sm ${open ? "border-dashed border-accent bg-accent/5" : "border-accent/40 bg-accent/10"}`}>
         <div className="flex flex-wrap items-center gap-2">
           <SectionLabel>{open ? "Resposta proposta (por aprovar)" : "Última resposta guardada (já tratada)"}</SectionLabel>
           {edited && <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">Editada</span>}
