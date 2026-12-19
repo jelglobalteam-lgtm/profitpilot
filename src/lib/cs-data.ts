@@ -202,6 +202,7 @@ function toMiaView(d: CsMiaMessageDoc): CsMiaMessageView {
     textEn: d.textEn ?? "",
     reply: d.reply ?? "",
     followUp: d.followUp ?? "",
+    sentCount: typeof d.sentCount === "number" ? d.sentCount : 0,
     reviewed: d.reviewed !== false,
     replyReviewed: typeof d.replyReviewed === "boolean" ? d.replyReviewed : null,
     createdAt: new Date(d.createdAt).toISOString(),

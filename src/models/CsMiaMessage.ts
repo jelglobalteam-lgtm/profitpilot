@@ -20,6 +20,8 @@ const CsMiaMessageSchema = new Schema(
     textEn: { type: String, default: "" },
     reply: { type: String, default: "" },
     followUp: { type: String, default: "" },
+    /** Vezes que seguiu para a Mia (1.º envio e lembretes); ao 3.º deixa de entrar na mensagem junta (ficheiro 22). */
+    sentCount: { type: Number, default: 0 },
     /** Respostas importadas da conversa: false até o Emanuel as rever. */
     reviewed: { type: Boolean, default: true },
     /**

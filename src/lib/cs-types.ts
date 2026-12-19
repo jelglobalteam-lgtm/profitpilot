@@ -174,6 +174,8 @@ export type CsMiaMessageView = {
   textEn: string;
   reply: string;
   followUp: string;
+  /** Vezes que o pedido seguiu para a Mia (o 1.º envio e os lembretes). Pedidos anteriores a 19/12/2026 começam em 0. */
+  sentCount: number;
   reviewed: boolean;
   /** false: a resposta foi ligada pelo número da encomenda e ainda ninguém leu se responde mesmo. */
   replyReviewed: boolean | null;
