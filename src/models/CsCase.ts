@@ -114,6 +114,8 @@ const CsCaseSchema = new Schema(
     threatAt: { type: Date, default: null },
     threatText: { type: String, default: "" },
     decidedAt: { type: Date, default: null },
+    /** Contador do template somado pela última aprovação (approvedClean ou approvedEdited), para a reversão o descontar. */
+    templateCountedAs: { type: String, default: "" },
     /** Envio da resposta pela ligação de email: reserva, enviado ou falhou (ver src/lib/mail/case-send-core.ts). */
     sendState: {
       type: new Schema({ stage: String, messageId: String, at: Date, error: String }, { _id: false }),
