@@ -1,0 +1,53 @@
+import type { CsMiaMessageView } from "@/lib/cs-types";
+
+/**
+ * Mensagem junta para a Mia: perguntas novas (rascunhos) e lembretes (pedidos "enviada" sem resposta há mais de 18 h).
+ * Regras do lembrete (ficheiro 22, REVISÃO DOS RASCUNHOS À MIA, LEMBRETES; decisão do Emanuel, 19/12/2026):
+ * - cita sempre o número da encomenda ou a ligação do produto (nunca "the parcel");
+ * - ao 3.º lembrete do mesmo pedido não se lembra mais: decide o Emanuel.
+ */
+export const MIA_REMINDER_HOURS = 18;
+/** Envios do mesmo pedido (o 1.º e os lembretes) a partir dos quais deixa de entrar na mensagem junta. */
+export const MIA_MAX_SENDS = 3;
+
+export type MiaHeld = { message: CsMiaMessageView; why: string };
+export type MiaBatchPlan = {
+  fresh: CsMiaMessageView[];
+  reminders: CsMiaMessageView[];
+  /** Fora da mensagem junta, com o motivo: o Emanuel decide. */
+  held: MiaHeld[];
+  waiting: CsMiaMessageView[];
+};
+
+const orderNums = (s: string) => [...s.matchAll(/#\s?(\d{3,6})\b/g)].map((x) => x[1]);
+/** Texto do lembrete: o seguimento escrito pela rotina depois de uma resposta intermédia, ou a pergunta original. */
+export const reminderText = (m: Pick<CsMiaMessageView, "followUp" | "textEn">) => m.followUp.trim() || m.textEn;
+const identifies = (s: string) => orderNums(s).length > 0 || /https?:\/\//.test(s);
+
+export function planMiaBatch(messages: CsMiaMessageView[], now: number): MiaBatchPlan {
+  const questions = messages.filter((m) => m.direction === "pergunta");
+  const staleAt = now - MIA_REMINDER_HOURS * 3_600_000;
+  const fresh = questions.filter((m) => m.status === "rascunho");
+  // Encomendas já citadas num rascunho novo ou num pedido enviado há menos de 18 h não voltam a aparecer como lembrete.
+  const recentNums = new Set([
+    ...fresh.flatMap((m) => orderNums(m.textEn)),
+    ...questions.filter((m) => m.status === "enviada" && new Date(m.updatedAt).getTime() >= staleAt).flatMap((m) => orderNums(m.textEn)),
+  ]);
+  const reminders: CsMiaMessageView[] = [];
+  const held: MiaHeld[] = [];
+  for (const m of questions) {
+    if (m.status !== "enviada" || new Date(m.updatedAt).getTime() >= staleAt) continue;
+    const nums = orderNums(m.textEn);
+    if (nums.length > 0 && nums.every((n) => recentNums.has(n))) continue;
+    if ((m.sentCount ?? 0) >= MIA_MAX_SENDS) {
+      held.push({ message: m, why: `já foi enviado ${m.sentCount} vezes sem resposta definitiva: decide o Emanuel` });
+    } else if (!identifies(reminderText(m))) {
+      held.push({ message: m, why: "o lembrete não diz a encomenda nem o produto: a rotina tem de o reescrever" });
+    } else {
+      reminders.push(m);
+    }
+  }
+  const out = new Set([...fresh, ...reminders, ...held.map((h) => h.message)]);
+  const waiting = questions.filter((m) => m.status === "enviada" && !out.has(m));
+  return { fresh, reminders, held, waiting };
+}

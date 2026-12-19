@@ -430,7 +430,7 @@ export async function importMiaChatAction(input: { text: string; miaName: string
     for (const l of sent) {
       await CsMiaMessage.updateOne(
         { _id: l.questionId, workspaceId: wid },
-        { $set: { status: "enviada", updatedAt: l.at } },
+        { $set: { status: "enviada", updatedAt: l.at }, $inc: { sentCount: 1 } },
         { timestamps: false },
       );
       const d = drafts.find((x) => String(x._id) === l.questionId);
@@ -515,7 +515,7 @@ export async function sendMiaBatchAction(input: { ids: string[] }): Promise<Resu
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const msgs = await CsMiaMessage.find({ _id: { $in: ids }, workspaceId: wid }).select("caseId").lean();
-  await CsMiaMessage.updateMany({ _id: { $in: msgs.map((m) => m._id) }, workspaceId: wid }, { $set: { status: "enviada" } });
+  await CsMiaMessage.updateMany({ _id: { $in: msgs.map((m) => m._id) }, workspaceId: wid }, { $set: { status: "enviada" }, $inc: { sentCount: 1 } });
   for (const m of msgs) {
     if (!m.caseId) continue;
     const c = await CsCase.findOne({ _id: m.caseId, workspaceId: wid }).select("timeline").lean();

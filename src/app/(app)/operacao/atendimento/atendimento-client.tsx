@@ -2,6 +2,7 @@
 
 import { compensationLabel, confirmationText, outOfFunnel } from "@/lib/cs-compensation";
 import { miaBatchMessage } from "@/lib/cs-quotes";
+import { planMiaBatch, reminderText } from "@/lib/cs-mia-batch";
 import { useRouter } from "next/navigation";
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
@@ -1316,28 +1317,10 @@ function MiaTab({ messages, canEdit }: { messages: CsMiaMessageView[]; canEdit: 
   const [copied, setCopied] = useState(false);
   const confirmSend = useConfirmMiaSend();
   const uninterpreted = miaUninterpreted(useMiaCoverage());
-  const questions = messages.filter((m) => m.direction === "pergunta");
-  const staleAt = Date.now() - 18 * 3_600_000;
-  // Por enviar: perguntas novas e lembretes (sem resposta há mais de 18 h), numa só mensagem.
-  const fresh = questions.filter((m) => m.status === "rascunho");
-  // Encomendas já citadas num rascunho novo não voltam a aparecer como lembrete (evita pedir o mesmo duas vezes).
-  const orderNums = (s: string) => [...s.matchAll(/#\s?(\d{3,6})\b/g)].map((x) => x[1]);
-  // O mesmo para encomendas citadas num pedido enviado há menos de 18 h (por exemplo um lembrete novo sobre o mesmo comprovativo).
-  const recentNums = new Set([
-    ...fresh.flatMap((m) => orderNums(m.textEn)),
-    ...questions
-      .filter((m) => m.status === "enviada" && new Date(m.updatedAt).getTime() >= staleAt)
-      .flatMap((m) => orderNums(m.textEn)),
-  ]);
-  const reminders = questions.filter((m) => {
-    if (m.status !== "enviada" || new Date(m.updatedAt).getTime() >= staleAt) return false;
-    const nums = orderNums(m.textEn);
-    return !(nums.length > 0 && nums.every((n) => recentNums.has(n)));
-  });
+  const { fresh, reminders, held, waiting } = planMiaBatch(messages, Date.now());
   const toSend = [...fresh, ...reminders];
-  const waiting = questions.filter((m) => m.status === "enviada" && !toSend.includes(m));
   // Depois de uma resposta intermédia da Mia, o lembrete usa o texto de seguimento escrito pela rotina, não a pergunta original.
-  const text = miaBatchMessage(fresh.map((m) => m.textEn), reminders.map((m) => m.followUp.trim() || m.textEn));
+  const text = miaBatchMessage(fresh.map((m) => m.textEn), reminders.map(reminderText));
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -1367,6 +1350,16 @@ function MiaTab({ messages, canEdit }: { messages: CsMiaMessageView[]; canEdit: 
                 {copied ? "Copiado e marcado como enviado" : "Copiar e marcar como enviado"}
               </button>
             )}
+          </div>
+        )}
+        {held.length > 0 && (
+          <div className="space-y-1 rounded-lg border border-negative/40 bg-surface p-3 text-sm">
+            <p className="font-medium">Lembretes parados (não entram na mensagem)</p>
+            {held.map(({ message: m, why }) => (
+              <p key={m.id} className="text-muted-foreground">
+                {m.textPt} <span className="font-medium text-negative">({why})</span>
+              </p>
+            ))}
           </div>
         )}
         {waiting.length > 0 && (
