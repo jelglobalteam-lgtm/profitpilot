@@ -526,6 +526,45 @@ function EmailBubble({ role, at, pt, original }: { role: "cliente" | "nos"; at: 
   );
 }
 
+type EmailPhoto = { index: number; name: string; converted: boolean; dataUrl: string | null };
+
+/** Mostra as fotografias do email do cliente já em JPG (a app converte as HEIC do iPhone). */
+function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
+  const [state, setState] = useState<{ key: string; photos?: EmailPhoto[]; error?: string } | null>(null);
+  const key = `${caseId}|${url}`;
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/cs-cases/${caseId}/photos`)
+      .then(async (r) => {
+        const j = (await r.json().catch(() => ({}))) as { photos?: EmailPhoto[]; error?: string };
+        if (!alive) return;
+        setState(r.ok ? { key, photos: j.photos ?? [] } : { key, error: j.error || "Não foi possível carregar as fotografias." });
+      })
+      .catch(() => alive && setState({ key, error: "Não foi possível carregar as fotografias." }));
+    return () => {
+      alive = false;
+    };
+  }, [caseId, key]);
+  if (!state || state.key !== key) return <p className="mt-1 text-xs opacity-70">A carregar as fotografias do email…</p>;
+  if (state.error) return <p className="mt-1 text-xs opacity-70">{state.error}</p>;
+  const photos = state.photos ?? [];
+  if (!photos.length) return <p className="mt-1 text-xs opacity-70">O email não tem fotografias anexadas.</p>;
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      {photos.map((p) =>
+        p.dataUrl ? (
+          <a key={p.index} href={p.dataUrl} download={p.name.replace(/\.(heic|heif|hif)$/i, "") + ".jpg"} title={p.converted ? `${p.name} (convertida para JPG)` : p.name}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={p.dataUrl} alt={p.name} className="h-36 w-auto max-w-[240px] rounded-md border border-border object-cover" />
+          </a>
+        ) : (
+          <span key={p.index} className="text-xs opacity-70">{p.name}: não foi possível converter</span>
+        ),
+      )}
+    </div>
+  );
+}
+
 function Latest({ c }: { c: CsCaseView }) {
   const open = c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar";
   const title = open ? "Resposta proposta (por aprovar)" : "Última resposta guardada (já tratada)";
@@ -549,6 +588,7 @@ function Latest({ c }: { c: CsCaseView }) {
       {c.photosLink && c.images.length === 0 && (
         <div className="mr-auto max-w-[92%] rounded-lg border border-border bg-muted/40 p-2.5 text-sm">
           <p className="text-[11px] font-semibold uppercase tracking-wide opacity-70">Fotografias do cliente</p>
+          <EmailPhotos caseId={c.id} url={c.photosLink.url} />
           <a href={c.photosLink.url} target="_blank" rel="noreferrer" className="mt-1 inline-block font-medium text-primary underline">
             {c.photosLink.count > 0 ? `Ver as ${c.photosLink.count} fotografias no email original` : "Ver as fotografias no email original"}
           </a>
