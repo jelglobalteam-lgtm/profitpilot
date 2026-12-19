@@ -3,9 +3,11 @@
 import { compensationLabel, confirmationText, outOfFunnel } from "@/lib/cs-compensation";
 import { miaBatchMessage } from "@/lib/cs-quotes";
 import { useRouter } from "next/navigation";
+import { TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { PageTabs } from "@/components/page-tabs";
 import { cn } from "@/lib/utils";
+import { HISTORY_LABEL, decisionPoints, headline, highlightParts, historyKind, type HistoryKind } from "@/lib/cs-card-format";
 import {
   CS_DECISION_LABEL,
   CS_ISSUE_LABEL,
@@ -454,56 +456,6 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 
-type TlRole = "cliente" | "nos" | "decisao" | "sistema";
-
-function classifyTimeline(summary: string): TlRole {
-  const t = summary.trim();
-  if (/^(\d+\.[ºª]\s+)?(resposta\s+(aprovada\s+)?enviada|resposta nossa|pedido enviado)/i.test(t)) return "nos";
-  if (/^\d+\.[ªº]\s+resposta\s+aprovada/i.test(t)) return "nos";
-  if (/^(aprovado|rejeitado|escalado)/i.test(t)) return "decisao";
-  if (/^(\d+\.[ºª]\s+)?(email|formul[aá]rio|cliente|novo email)/i.test(t)) return "cliente";
-  return "sistema";
-}
-
-function splitSummary(summary: string): { meta: string; body: string } {
-  const i = summary.indexOf(": ");
-  if (i > 0 && i < 80) return { meta: summary.slice(0, i), body: summary.slice(i + 2) };
-  return { meta: "", body: summary };
-}
-
-const ROLE_LABEL: Record<TlRole, string> = {
-  cliente: "Cliente",
-  nos: "Nós (enviado)",
-  decisao: "Decisão",
-  sistema: "Rotina",
-};
-
-function Bubble({ role, meta, body, at, title }: { role: TlRole | "proposta"; meta?: string; body: string; at?: string | null; title?: string }) {
-  const label = title ?? (role === "proposta" ? "Resposta proposta (por aprovar)" : ROLE_LABEL[role]);
-  const side = role === "cliente" ? "mr-auto" : role === "nos" || role === "proposta" ? "ml-auto" : "mx-auto";
-  const tone =
-    role === "cliente"
-      ? "border-border bg-muted/40"
-      : role === "nos"
-        ? "border-accent/40 bg-accent/15"
-        : role === "proposta"
-          ? "border-dashed border-accent bg-accent/5"
-          : role === "decisao"
-            ? "border-warning/60 bg-warning/10"
-            : "border-border bg-transparent text-muted-foreground";
-  const when = at ? new Date(at).toLocaleString("pt-PT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
-  return (
-    <div className={`${side} max-w-[92%] rounded-lg border p-2.5 text-sm ${tone}`}>
-      <p className="text-[11px] font-semibold uppercase tracking-wide opacity-70">
-        {label}
-        {when ? ` · ${when}` : ""}
-      </p>
-      {meta ? <p className="mt-0.5 text-xs opacity-70">{meta}</p> : null}
-      <p className="mt-1 whitespace-pre-wrap">{body}</p>
-    </div>
-  );
-}
-
 function EmailBubble({ role, at, pt, original }: { role: "cliente" | "nos"; at: string | null; pt: string; original: string }) {
   const side = role === "cliente" ? "mr-auto" : "ml-auto";
   const tone = role === "cliente" ? "border-border bg-muted/40" : "border-accent/40 bg-accent/15";
@@ -565,37 +517,182 @@ function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
   );
 }
 
-function Latest({ c }: { c: CsCaseView }) {
-  const open = c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar";
-  const title = open ? "Resposta proposta (por aprovar)" : "Última resposta guardada (já tratada)";
-  if (!c.lastCustomerEmailPt && !c.proposedReplyPt && c.images.length === 0 && !c.photosLink) return null;
+/** Texto com valores (€, %, n.º de encomenda) a negrito, para se lerem à primeira. */
+function Highlighted({ text }: { text: string }) {
   return (
-    <div className="flex flex-col gap-2">
-      {c.lastCustomerEmailPt ? <Bubble role="cliente" meta="Último email do cliente (PT)" body={c.lastCustomerEmailPt} /> : null}
-      {c.images.length > 0 && (
-        <div className="mr-auto max-w-[92%] rounded-lg border border-border bg-muted/40 p-2.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wide opacity-70">Fotografias do cliente ({c.images.length})</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {c.images.map((im) => (
-              <a key={im.id} href={`/api/cs-images/${im.id}`} target="_blank" rel="noreferrer" title={im.name}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={`/api/cs-images/${im.id}`} alt={im.name || "Fotografia do cliente"} className="h-36 w-auto max-w-[240px] rounded-md border border-border object-cover" />
-              </a>
-            ))}
-          </div>
+    <>
+      {highlightParts(text).map((p, i) =>
+        p.strong ? (
+          <strong key={i} className="font-semibold tabular-nums">
+            {p.text}
+          </strong>
+        ) : (
+          <span key={i}>{p.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+/** Caixa "Preciso da sua decisão": o que se pede em cima, o contexto em tópicos e o campo da resposta. */
+function DecisionBox({ question, value, onChange, disabled }: { question: string; value: string; onChange: (v: string) => void; disabled: boolean }) {
+  const { ask, points } = decisionPoints(question);
+  return (
+    <div className="space-y-2 rounded-lg border border-warning/60 bg-warning/10 p-3">
+      <p className="text-[13px] font-semibold text-warning">Preciso da sua decisão</p>
+      {ask.length > 0 && (
+        <div className="space-y-1 text-sm font-medium">
+          {ask.map((s, i) => (
+            <p key={i}>
+              <Highlighted text={s} />
+            </p>
+          ))}
         </div>
       )}
-      {c.photosLink && c.images.length === 0 && (
-        <div className="mr-auto max-w-[92%] rounded-lg border border-border bg-muted/40 p-2.5 text-sm">
-          <p className="text-[11px] font-semibold uppercase tracking-wide opacity-70">Fotografias do cliente</p>
-          <EmailPhotos caseId={c.id} url={c.photosLink.url} />
-          <a href={c.photosLink.url} target="_blank" rel="noreferrer" className="mt-1 inline-block font-medium text-primary underline">
-            {c.photosLink.count > 0 ? `Ver as ${c.photosLink.count} fotografias no email original` : "Ver as fotografias no email original"}
-          </a>
-          <p className="text-xs opacity-70">Abre no webmail do Hostinger (é preciso ter a sessão iniciada).</p>
-        </div>
+      {points.length > 0 && (
+        <ul className="list-disc space-y-1 pl-5 text-sm">
+          {points.map((s, i) => (
+            <li key={i}>
+              <Highlighted text={s} />
+            </li>
+          ))}
+        </ul>
       )}
-      {c.proposedReplyPt ? <Bubble role="proposta" title={title} body={c.proposedReplyPt} /> : null}
+      <textarea
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        rows={2}
+        placeholder="A sua decisão (fica registada e eu ajusto a resposta)"
+        className="w-full rounded-lg border border-border bg-background p-2 text-sm"
+      />
+    </div>
+  );
+}
+
+/** Resumo do caso em quatro linhas: porquê, o que pede agora, o que já oferecemos e a entrega. */
+function CaseSummary({ c }: { c: CsCaseView }) {
+  const rows: [string, string][] = [
+    ["Motivo", c.complaintReason],
+    ["Pede agora", c.requests],
+    ["Já oferecido", c.offered],
+    ["Entrega", c.trackingStatus],
+  ];
+  const shown = rows.filter(([, v]) => v && v.trim());
+  if (!shown.length) return null;
+  return (
+    <dl className="grid gap-x-4 gap-y-1.5 rounded-lg border border-border p-3 text-sm sm:grid-cols-[max-content_1fr]">
+      {shown.map(([k, v]) => (
+        <div key={k} className="contents">
+          <dt className="text-[13px] font-medium text-muted-foreground">{k}</dt>
+          <dd className="line-clamp-2" title={v}>
+            <Highlighted text={v} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function SectionLabel({ children, at }: { children: React.ReactNode; at?: string | null }) {
+  return (
+    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+      {children}
+      {at ? ` · ${fmtWhen(at)}` : ""}
+    </p>
+  );
+}
+
+/** Fotografias do cliente (guardadas na app ou lidas do email original). */
+function CustomerPhotos({ c }: { c: CsCaseView }) {
+  if (c.images.length > 0) {
+    return (
+      <div>
+        <SectionLabel>Fotografias do cliente ({c.images.length})</SectionLabel>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {c.images.map((im) => (
+            <a key={im.id} href={`/api/cs-images/${im.id}`} target="_blank" rel="noreferrer" title={im.name}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={`/api/cs-images/${im.id}`} alt={im.name || "Fotografia do cliente"} className="h-28 w-auto max-w-[200px] rounded-md border border-border object-cover" />
+            </a>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (!c.photosLink) return null;
+  return (
+    <div className="text-sm">
+      <SectionLabel>Fotografias do cliente</SectionLabel>
+      <EmailPhotos caseId={c.id} url={c.photosLink.url} />
+      <a href={c.photosLink.url} target="_blank" rel="noreferrer" className="mt-1 inline-block font-medium text-accent underline">
+        {c.photosLink.count > 0 ? `Ver as ${c.photosLink.count} fotografias no email original` : "Ver as fotografias no email original"}
+      </a>
+      <p className="text-xs text-muted-foreground">Abre no webmail do Hostinger (é preciso ter a sessão iniciada).</p>
+    </div>
+  );
+}
+
+/**
+ * O essencial lado a lado: o último email do cliente e a resposta que propomos.
+ * O texto que segue para o cliente (na língua dele) abre-se e edita-se aqui, sem ir ao "Ver mais".
+ */
+function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string; setReply: (v: string) => void; canEdit: boolean }) {
+  const open = c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar";
+  const edited = reply !== c.proposedReply;
+  const hasClient = !!(c.lastCustomerEmailPt || c.lastCustomerEmailOriginal);
+  const hasReply = !!(c.proposedReplyPt || c.proposedReply);
+  const hasPhotos = c.images.length > 0 || !!c.photosLink;
+  if (!hasClient && !hasReply && !hasPhotos) return null;
+  const lastIn = [...c.timeline].reverse().find((t) => t.role === "cliente");
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
+        <SectionLabel at={lastIn?.at ?? c.lastCustomerAt}>Último email do cliente</SectionLabel>
+        {hasClient ? (
+          <p className="whitespace-pre-wrap">{c.lastCustomerEmailPt || c.lastCustomerEmailOriginal}</p>
+        ) : (
+          <p className="text-muted-foreground">Sem texto do email.</p>
+        )}
+        {c.lastCustomerEmailPt && c.lastCustomerEmailOriginal && c.lastCustomerEmailOriginal !== c.lastCustomerEmailPt && (
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer">Texto original ({c.language})</summary>
+            <p className="mt-1 whitespace-pre-wrap">{c.lastCustomerEmailOriginal}</p>
+          </details>
+        )}
+        <CustomerPhotos c={c} />
+      </div>
+      <div className={`space-y-2 rounded-lg border p-3 text-sm ${open ? "border-dashed border-accent bg-accent/5" : "border-accent/40 bg-accent/10"}`}>
+        <div className="flex flex-wrap items-center gap-2">
+          <SectionLabel>{open ? "Resposta proposta (por aprovar)" : "Última resposta guardada (já tratada)"}</SectionLabel>
+          {edited && <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">Editada</span>}
+        </div>
+        {hasReply ? (
+          <p className="whitespace-pre-wrap">{c.proposedReplyPt || c.proposedReply}</p>
+        ) : (
+          <p className="text-muted-foreground">Sem resposta proposta.</p>
+        )}
+        {c.proposedReply && (
+          <details className="text-xs" open={edited}>
+            <summary className="cursor-pointer text-muted-foreground">
+              {canEdit && open ? `Ver e editar o texto que segue (${c.language})` : `Texto que segue (${c.language})`}
+            </summary>
+            <textarea
+              value={reply}
+              onChange={(e) => setReply(e.target.value)}
+              disabled={!canEdit || !open}
+              rows={8}
+              className="mt-1 w-full rounded-lg border border-border bg-background p-2 text-sm"
+            />
+            {edited && (
+              <button type="button" onClick={() => setReply(c.proposedReply)} className="text-xs text-muted-foreground underline">
+                Repor o texto proposto
+              </button>
+            )}
+          </details>
+        )}
+        {c.templateLabel && <p className="text-xs text-muted-foreground">Modelo: {c.templateLabel}</p>}
+      </div>
     </div>
   );
 }
@@ -605,7 +702,7 @@ function fmtDay(iso: string): string {
 }
 
 function fmtWhen(iso: string | null | undefined): string {
-  return iso ? new Date(iso).toLocaleString("pt-PT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  return iso ? new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
 }
 
 /** Ponto de situação de um pedido de alteração de morada: PrimeFlow e Mia. */
@@ -673,34 +770,132 @@ function AddressStatus({ c, mia }: { c: CsCaseView; mia: CsMiaMessageView[] }) {
   );
 }
 
-function Conversation({ c }: { c: CsCaseView }) {
-  const items = [...c.timeline].sort((a, b) => (a.n || 999) - (b.n || 999) || 0);
-  if (items.length === 0) return null;
+const KIND_TONE: Record<HistoryKind, string> = {
+  cliente: "bg-muted text-foreground",
+  nos: "bg-accent/15 text-accent",
+  decisao: "bg-warning/15 text-warning",
+  chefe: "bg-muted text-muted-foreground",
+  retido: "bg-negative/10 text-negative",
+  rotina: "bg-muted text-muted-foreground",
+};
+
+function sortedTimeline(c: CsCaseView) {
+  return [...c.timeline].sort((a, b) => (a.n || 999) - (b.n || 999));
+}
+
+/** Só os emails trocados, por ordem: cliente à esquerda, nós à direita. */
+function EmailThread({ c }: { c: CsCaseView }) {
+  const emails = sortedTimeline(c).filter((t) => t.role && (t.emailPt || t.emailOriginal));
+  if (!emails.length) return <p className="text-sm text-muted-foreground">Ainda não há emails guardados neste caso. O que a rotina registou está no Histórico.</p>;
   return (
-    <div>
-      <p className="text-[13px] font-medium text-muted-foreground">Conversa ({items.length})</p>
-      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-        <span>Cliente à esquerda</span>
-        <span>Nós à direita</span>
-        <span>Notas da rotina e decisões ao centro</span>
-      </div>
-      <div className="mt-2 flex flex-col gap-2">
-        {items.map((t, i) => {
-          if (t.role && (t.emailPt || t.emailOriginal)) {
-            // Email integral do lado certo; a observação da rotina fica ao centro.
-            return (
-              <div key={i} className="flex flex-col gap-2">
-                <EmailBubble role={t.role} at={t.at} pt={t.emailPt} original={t.emailOriginal} />
-                {t.summary ? <Bubble role="sistema" title="Observação" body={t.summary} at={t.at} /> : null}
-              </div>
-            );
-          }
-          const role = classifyTimeline(t.summary);
-          const { meta, body } = splitSummary(t.summary);
-          return <Bubble key={i} role={role} meta={meta} body={body} at={t.at} />;
-        })}
-      </div>
+    <div className="flex flex-col gap-2">
+      {emails.map((t, i) => (
+        <EmailBubble key={i} role={t.role as "cliente" | "nos"} at={t.at} pt={t.emailPt} original={t.emailOriginal} />
+      ))}
     </div>
+  );
+}
+
+/** Uma linha por passo (mais recente primeiro): data, tipo e a primeira frase; o resto abre ao carregar. */
+function HistoryList({ c }: { c: CsCaseView }) {
+  const items = sortedTimeline(c).reverse();
+  if (!items.length) return <p className="text-sm text-muted-foreground">Sem histórico.</p>;
+  return (
+    <ol className="divide-y divide-border rounded-lg border border-border">
+      {items.map((t, i) => {
+        const kind = historyKind(t);
+        const { head, rest } = headline(t.summary);
+        const row = (
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="w-20 shrink-0 text-xs tabular-nums text-muted-foreground">{fmtWhen(t.at) || "—"}</span>
+            <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${KIND_TONE[kind]}`}>{HISTORY_LABEL[kind]}</span>
+            <span className="min-w-0 flex-1">
+              <Highlighted text={head || "(sem nota)"} />
+            </span>
+          </div>
+        );
+        return (
+          <li key={i} className="p-2 text-sm">
+            {rest ? (
+              <details>
+                <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+                  {row}
+                  <span className="ml-[5.5rem] text-xs text-muted-foreground underline">ver tudo</span>
+                </summary>
+                <p className="mt-1 whitespace-pre-wrap pl-[5.5rem] text-muted-foreground">
+                  <Highlighted text={t.summary} />
+                </p>
+              </details>
+            ) : (
+              row
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+type MoreTab = "emails" | "historico" | "dados";
+
+/** "Ver mais" arrumado em três separadores: emails, histórico da rotina e dados do caso. */
+function MoreDetails({ c }: { c: CsCaseView }) {
+  const [tab, setTab] = useState<MoreTab>("emails");
+  const emailCount = c.timeline.filter((t) => t.role && (t.emailPt || t.emailOriginal)).length;
+  const tabs: [MoreTab, string][] = [
+    ["emails", `Emails (${emailCount})`],
+    ["historico", `Histórico (${c.timeline.length})`],
+    ["dados", "Dados do caso"],
+  ];
+  return (
+    <details className="rounded-lg border border-border p-3 text-sm">
+      <summary className="cursor-pointer font-medium text-muted-foreground">Ver mais: emails, histórico e dados do caso</summary>
+      <div className="mt-3 space-y-3">
+        <div role="tablist" className="flex flex-wrap gap-1 border-b border-border">
+          {tabs.map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={tab === k}
+              onClick={() => setTab(k)}
+              className={cn(
+                "-mb-px border-b-2 px-3 py-1.5 text-sm font-medium",
+                tab === k ? "border-accent text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {tab === "emails" && (
+          <>
+            <p className="text-xs text-muted-foreground">Todos os emails, do mais antigo ao mais recente. Cliente à esquerda, nós à direita.</p>
+            <EmailThread c={c} />
+          </>
+        )}
+        {tab === "historico" && (
+          <>
+            <p className="text-xs text-muted-foreground">O que a rotina, o Chefe e as decisões registaram, do mais recente ao mais antigo.</p>
+            <HistoryList c={c} />
+          </>
+        )}
+        {tab === "dados" && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Email">{c.customerEmail}</Field>
+            <Field label="Valor">{c.orderValue}</Field>
+            <Field label="Tipo de caso">{CS_ISSUE_LABEL[c.issueType]}</Field>
+            <Field label="Modelo de resposta">{c.templateLabel}</Field>
+            <Field label="Estado e rastreio">{c.trackingStatus}</Field>
+            <Field label="Motivo">{c.complaintReason}</Field>
+            <Field label="Ofertas feitas e recusadas">{c.offered}</Field>
+            <Field label="O que o cliente pede agora">{c.requests}</Field>
+            <Field label="A sua última nota">{c.managerNote}</Field>
+            <Field label="Caso aberto a">{fmtWhen(c.openedAt)}</Field>
+          </div>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -739,6 +934,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
         <h2 className="text-lg font-semibold">{c.customerName || c.customerEmail}</h2>
         <Pill tone={c.classification}>{c.classification}</Pill>
         {c.decision === "nao_responder" && <NoReplyBadge />}
+        <span className="rounded-full border border-border px-2 py-0.5 text-xs">{CS_ISSUE_LABEL[c.issueType]}</span>
         <span className="text-xs text-muted-foreground">
           {CS_STORE_LABEL[c.store]} · {c.language}
         </span>
@@ -752,27 +948,14 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
           : `Último email enviado ao cliente ${sinceLabel(c.lastSentHours)}.`}{" "}
         Último email do cliente a {fmtDay(c.lastCustomerAt)}.
       </p>
+      <CaseSummary c={c} />
       {c.threat && (
         <div className="rounded-lg border border-negative/60 bg-negative/10 p-3 text-sm">
-          <p className="text-[13px] font-medium text-negative">⚠ O cliente ameaçou chargeback ou contestar o pagamento</p>
+          <p className="flex items-center gap-1.5 text-[13px] font-medium text-negative"><TriangleAlert className="h-4 w-4" aria-hidden /> O cliente ameaçou chargeback ou contestar o pagamento</p>
           {c.threat.text && <p className="mt-1 whitespace-pre-wrap">{c.threat.text}</p>}
           <p className="mt-1 text-xs text-muted-foreground">
             Registar tudo com datas, não reembolsar por fora e ver se já há disputa aberta.
           </p>
-        </div>
-      )}
-      {c.decisionQuestion && (
-        <div className="space-y-2 rounded-lg border border-warning/60 bg-warning/10 p-3">
-          <p className="text-[13px] font-medium">Preciso da sua decisão</p>
-          <p className="whitespace-pre-wrap text-sm">{c.decisionQuestion}</p>
-          <textarea
-            value={decisionText}
-            onChange={(e) => setDecisionText(e.target.value)}
-            disabled={!canEdit}
-            rows={3}
-            placeholder="A sua decisão (fica registada e eu ajusto a resposta)"
-            className="w-full rounded-lg border border-border bg-background p-2 text-sm"
-          />
         </div>
       )}
       {c.pfDispute && c.pfDispute.status !== "resolvida" && (
@@ -801,39 +984,10 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       )}
       {c.issueType === "alteracao_morada" && <AddressStatus c={c} mia={mia} />}
       <CaseChanges changes={changes} />
-      <Latest c={c} />
-
-      <details className="rounded-lg border border-border p-3 text-sm">
-        <summary className="cursor-pointer font-medium text-muted-foreground">Ver mais</summary>
-        <div className="mt-3 space-y-3">
-          <Conversation c={c} />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Email">{c.customerEmail}</Field>
-            <Field label="Valor">{c.orderValue}</Field>
-            <Field label="Estado e rastreio">{c.trackingStatus}</Field>
-            <Field label="Template">{c.templateLabel}</Field>
-          </div>
-          <Field label="A sua última nota">{c.managerNote}</Field>
-          <Field label="Ofertas feitas e recusadas">{c.offered}</Field>
-          <Field label="O que o cliente pede agora">{c.requests}</Field>
-          <div>
-            <p className="text-[13px] font-medium text-muted-foreground">Email original ({c.language})</p>
-            <p className="mt-1 whitespace-pre-wrap">{c.lastCustomerEmailOriginal}</p>
-          </div>
-          <div>
-            <p className="text-[13px] font-medium text-muted-foreground">
-              Resposta proposta ({c.language}), editável
-            </p>
-            <textarea
-              value={reply}
-              onChange={(e) => setReply(e.target.value)}
-              disabled={!canEdit}
-              rows={8}
-              className="mt-1 w-full rounded-lg border border-border bg-background p-2 text-sm"
-            />
-          </div>
-        </div>
-      </details>
+      <Latest c={c} reply={reply} setReply={setReply} canEdit={canEdit} />
+      {c.decisionQuestion && (
+        <DecisionBox question={c.decisionQuestion} value={decisionText} onChange={setDecisionText} disabled={!canEdit} />
+      )}
 
       {refundLocked && (
         <p className="text-xs text-warning">
@@ -928,6 +1082,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
           </button>
         </div>
       )}
+      <MoreDetails c={c} />
       {skipping && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="w-full max-w-md space-y-3 rounded-lg border border-border bg-surface p-4">
