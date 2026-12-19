@@ -9,6 +9,7 @@ import {
 } from "imapflow";
 import { convert as htmlToText } from "html-to-text";
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
+import { MIN_PHOTO_BYTES, isHeic, isPhotoAttachment, photoToJpeg } from "@/lib/mail/photos";
 
 /**
  * Ferramentas mail_* do conector MCP: falam com a caixa de email da loja por IMAP.
@@ -242,7 +243,7 @@ function structureSummary(node?: MessageStructureObject) {
     const isFile = disp === "attachment" || (Boolean(fname) && !type.startsWith("text/"));
     if (!isFile) return;
     files++;
-    if (type.startsWith("image/") && (x.size ?? 0) >= 15_000) images++;
+    if (isPhotoAttachment({ contentType: type, filename: fname, size: x.size })) images++;
   };
   if (node) walk(node);
   return { files, images, forwarded };
@@ -524,10 +525,11 @@ async function readOne(
       continue;
     }
     const inline = a.related || (a.contentDisposition || "").toLowerCase() === "inline";
-    const isPhoto = type.startsWith("image/") && a.size >= 15_000;
+    const isPhoto = isPhotoAttachment(a);
     if (isPhoto) photos++;
-    if (inline && type.startsWith("image/") && a.size < 15_000) continue; // logótipos de assinaturas
-    files.push(`[${i}] ${a.filename || "(sem nome)"} (${type || "?"}, ${kb(a.size)}${inline ? ", no corpo" : ""})`);
+    if (inline && type.startsWith("image/") && a.size < MIN_PHOTO_BYTES) continue; // logótipos de assinaturas
+    const heic = isHeic(type, a.filename, a.content) ? ", HEIC: mail_attachment converte para JPG" : "";
+    files.push(`[${i}] ${a.filename || "(sem nome)"} (${type || "?"}, ${kb(a.size)}${inline ? ", no corpo" : ""}${heic})`);
   }
   if (files.length) head.push(`Anexos: ${files.join(" · ")}`);
   if (photos) head.push(`Fotografias: ${photos} (ver com mail_attachment)`);
@@ -570,7 +572,7 @@ async function mailAttachment(cred: MailboxCred, args: Json): Promise<McpResult>
           ? [index]
           : atts
               .map((a, i) => ({ a, i }))
-              .filter(({ a }) => (a.contentType || "").toLowerCase().startsWith("image/") && a.size >= 15_000)
+              .filter(({ a }) => isPhotoAttachment(a))
               .map(({ i }) => i)
               .slice(0, 6);
       if (!wanted.length) return ok(`uid ${uid}: sem fotografias. Anexos: ${atts.length}.`);
@@ -583,8 +585,8 @@ async function mailAttachment(cred: MailboxCred, args: Json): Promise<McpResult>
         }
         const type = (a.contentType || "").toLowerCase();
         const label = `[${i}] ${a.filename || "(sem nome)"} (${type}, ${kb(a.size)})`;
-        if (type.startsWith("image/")) {
-          const img = await toViewableImage(a.content, type, maxPx);
+        if (type.startsWith("image/") || isHeic(type, a.filename, a.content)) {
+          const img = await toViewableImage(a.content, type, maxPx, a.filename);
           if (img) {
             content.push({ type: "text", text: label });
             content.push({ type: "image", data: img.data, mimeType: img.mimeType });
@@ -608,21 +610,14 @@ async function toViewableImage(
   buf: Buffer,
   type: string,
   maxPx: number,
+  filename?: string,
 ): Promise<{ data: string; mimeType: string } | null> {
-  try {
-    const sharp = (await import("sharp")).default;
-    const out = await sharp(buf, { failOn: "none" })
-      .rotate()
-      .resize({ width: maxPx, height: maxPx, fit: "inside", withoutEnlargement: true })
-      .jpeg({ quality: 78 })
-      .toBuffer();
-    return { data: out.toString("base64"), mimeType: "image/jpeg" };
-  } catch {
-    if (/^image\/(jpeg|png|gif|webp)$/.test(type) && buf.length <= 3_500_000) {
-      return { data: buf.toString("base64"), mimeType: type };
-    }
-    return null;
+  const out = await photoToJpeg(buf, { type, filename, maxPx, quality: 78 });
+  if (out) return { data: out.data.toString("base64"), mimeType: out.mimeType };
+  if (/^image\/(jpeg|png|gif|webp)$/.test(type) && buf.length <= 3_500_000) {
+    return { data: buf.toString("base64"), mimeType: type };
   }
+  return null;
 }
 
 async function mailSearch(cred: MailboxCred, args: Json): Promise<McpResult> {
@@ -858,7 +853,7 @@ export const MAIL_TOOLS = [
   {
     name: "mail_attachment",
     description:
-      "Mostra as fotografias de um email (imagens reduzidas a 1280 px) ou o anexo 'index' (número da lista de anexos de mail_read). " +
+      "Mostra as fotografias de um email (reduzidas a 1280 px e convertidas para JPG, também as HEIC do iPhone) ou o anexo 'index' (número da lista de anexos de mail_read). " +
       "Sem 'index' devolve até 6 fotografias.",
     inputSchema: {
       type: "object",
