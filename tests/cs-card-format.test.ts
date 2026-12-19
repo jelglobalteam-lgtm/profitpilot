@@ -1,0 +1,40 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { decisionPoints, headline, highlightParts, historyKind, splitSentences } from "@/lib/cs-card-format";
+
+test("splitSentences não parte datas, valores nem abreviaturas", () => {
+  const s = splitSentences("Custo de 37,40 € (já enviado a 18/12). Falar com o Sr. Silva amanhã; depois Confirmar 2,5 kg.");
+  assert.deepEqual(s, ["Custo de 37,40 € (já enviado a 18/12).", "Falar com o Sr. Silva amanhã", "depois Confirmar 2,5 kg."]);
+});
+
+test("decisionPoints põe o pedido em destaque e o resto em tópicos", () => {
+  const r = decisionPoints("Crédito de 50% aceite por escrito. Conta: 50% de 80,00 € = 40,00 €. Confirme a compensação. Aprova o envio?");
+  assert.deepEqual(r.ask, ["Confirme a compensação.", "Aprova o envio?"]);
+  assert.deepEqual(r.points, ["Crédito de 50% aceite por escrito.", "Conta: 50% de 80,00 € = 40,00 €."]);
+});
+
+test("decisionPoints sem pergunta devolve só tópicos", () => {
+  const r = decisionPoints("Cliente aceita a troca. Encomenda provisória criada.");
+  assert.equal(r.ask.length, 0);
+  assert.equal(r.points.length, 2);
+});
+
+test("highlightParts destaca euros, percentagens e encomendas", () => {
+  const strong = highlightParts("Reembolso de 10% (8,50 €) na #1000 e #D1.").filter((p) => p.strong).map((p) => p.text);
+  assert.deepEqual(strong, ["10%", "8,50 €", "#1000", "#D1"]);
+});
+
+test("historyKind classifica as notas da cronologia", () => {
+  assert.equal(historyKind({ role: "cliente", summary: "x" }), "cliente");
+  assert.equal(historyKind({ role: "", summary: "Proposta conferida pelo chefe" }), "chefe");
+  assert.equal(historyKind({ role: "", summary: "Envio retido pela rotina: sem browser." }), "retido");
+  assert.equal(historyKind({ role: "", summary: "Aprovado pelo gestor sem edição." }), "decisao");
+  assert.equal(historyKind({ role: "", summary: "Rotina loja 19/12 10:05: tudo pago." }), "rotina");
+});
+
+test("headline tira o prefixo da rotina e corta textos longos", () => {
+  assert.deepEqual(headline("Rotina Loja 19/12 10:05: Encomenda paga. Proposta pronta."), { head: "Encomenda paga.", rest: true });
+  assert.deepEqual(headline("Email 1580 (16/12): recebeu; pede tamanho M."), { head: "recebeu; pede tamanho M.", rest: false });
+  const h = headline("a ".repeat(200), 20);
+  assert.ok(h.head.endsWith("…") && h.rest);
+});
