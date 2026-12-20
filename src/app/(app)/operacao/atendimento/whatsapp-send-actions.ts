@@ -17,12 +17,13 @@ async function owner() {
 }
 
 /** Aprova a mensagem junta para a Mia e põe-na na fila: a ponte envia-a na leitura seguinte (até 15 min). */
-export async function approveMiaBatchWhatsAppAction(input: { ids: string[]; text: string }): Promise<Result> {
+export async function approveMiaBatchWhatsAppAction(input: { ids: string[]; text: string; textPt: string }): Promise<Result> {
   const { user, error } = await owner();
   if (error) return { error };
   const r = await requestOutbox({
     workspaceId: new mongoose.Types.ObjectId(user.workspaceId),
     text: input.text,
+    textPt: input.textPt,
     requestedBy: "emanuel",
     reason: "Mensagem junta do separador Mia",
     miaMessageIds: (input.ids ?? []).map(String),

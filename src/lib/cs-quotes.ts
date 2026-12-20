@@ -98,3 +98,23 @@ export function miaBatchMessage(texts: string[], reminders: string[] = []): stri
   if (old.length) parts.push(`${news.length ? "Also, a" : "A"} gentle reminder, I'm still waiting for your answer on ${old.length === 1 ? "my earlier question" : "my earlier questions"}:\n\n${list(old)}`);
   return `Hi Mia,\n\n${parts.join("\n\n")}\n\nThank you.`;
 }
+
+/**
+ * A mesma mensagem junta em português, para o Emanuel ver o que aprova (a Mia recebe sempre a versão em inglês).
+ * Usa o textPt de cada pedido; nos lembretes, a pergunta original em português.
+ */
+export function miaBatchMessagePt(texts: string[], reminders: string[] = []): string {
+  const clean = (list: string[]) =>
+    list
+      .map((t) => t.trim().replace(/^Ol[áa]( Mia)?,?\s*/i, "").replace(/\s*Obrigad[oa]\.?\s*$/i, "").trim())
+      .filter(Boolean)
+      .map((b) => b.charAt(0).toUpperCase() + b.slice(1));
+  const news = clean(texts);
+  const old = clean(reminders);
+  if (news.length === 0 && old.length === 0) return "";
+  const list = (l: string[]) => (l.length === 1 ? l[0] : l.map((b, i) => `${i + 1}. ${b}`).join("\n\n"));
+  const parts: string[] = [];
+  if (news.length) parts.push(news.length === 1 ? news[0] : `Algumas perguntas:\n\n${list(news)}`);
+  if (old.length) parts.push(`${news.length ? "E um" : "Um"} lembrete: ainda aguardo a sua resposta ${old.length === 1 ? "à pergunta anterior" : "às perguntas anteriores"}:\n\n${list(old)}`);
+  return `Olá Mia,\n\n${parts.join("\n\n")}\n\nObrigado.`;
+}

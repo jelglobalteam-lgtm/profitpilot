@@ -9,7 +9,10 @@ const WhatsAppOutboxSchema = new Schema(
   {
     workspaceId: { type: Schema.Types.ObjectId, ref: "Workspace", required: true },
     chatJid: { type: String, required: true },
+    /** O que sai no WhatsApp (para a Mia, em inglês). */
     text: { type: String, required: true },
+    /** Tradução em português, para o Emanuel ver o que aprova (vazio quando o texto já é português). */
+    textPt: { type: String, default: "" },
     /** Impressão digital do texto (textHash), para reconhecer a mensagem quando a ponte a lê de volta. */
     hash: { type: String, required: true },
     category: { type: String, enum: ["dinheiro", "reembolso", "reclamacao", "operacional"], required: true },

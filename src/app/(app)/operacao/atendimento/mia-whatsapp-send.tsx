@@ -12,7 +12,41 @@ export type MiaWhatsAppSend = {
   canApprove: boolean;
   policy: string;
   outbox: OutboxView[];
+  /** Últimas mensagens da conversa com a Mia, com a tradução quando já existe. */
+  chat: MiaChatLine[];
 };
+
+export type MiaChatLine = { id: string; at: string; from: "mia" | "emanuel"; text: string; textPt: string };
+
+/** Original em inglês, que abre e fecha (como nos emails). É o que segue para a Mia. */
+export function OriginalText({ text, label = "Texto original (inglês, é o que segue para a Mia)" }: { text: string; label?: string }) {
+  return (
+    <details className="rounded-md border border-border p-2 text-xs">
+      <summary className="cursor-pointer font-medium text-muted-foreground">{label}</summary>
+      <p className="mt-1 whitespace-pre-wrap">{text}</p>
+    </details>
+  );
+}
+
+/** Conversa do grupo da Mia em português; o original abre e fecha. Sem tradução, mostra o original e di-lo. */
+export function MiaChatView({ chat }: { chat: MiaChatLine[] }) {
+  if (!chat.length) return null;
+  return (
+    <div className="max-h-[32rem] space-y-2 overflow-y-auto rounded-lg border border-border bg-surface p-3 text-sm">
+      <p className="font-medium">Últimas mensagens do grupo</p>
+      {chat.map((m) => (
+        <div key={m.id} className={`space-y-1 rounded-md p-2 ${m.from === "mia" ? "bg-background" : "bg-accent/10"}`}>
+          <p className="text-xs text-muted-foreground">
+            {m.from === "mia" ? "Grupo" : "JEL"} · {when(m.at)}
+            {!m.textPt && " · tradução por fazer"}
+          </p>
+          <p className="whitespace-pre-wrap">{m.textPt || m.text}</p>
+          {m.textPt && <OriginalText text={m.text} label="Texto original" />}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 const STATUS: Record<string, { label: string; tone: string }> = {
   por_aprovar: { label: "À espera do seu sim", tone: "text-warning" },
@@ -27,7 +61,7 @@ const CATEGORY: Record<string, string> = { dinheiro: "Dinheiro", reembolso: "Ree
 const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", dateStyle: "short", timeStyle: "short" });
 
 /** Botão "Aprovar e enviar pelo WhatsApp" da mensagem junta. */
-export function MiaWhatsAppApprove({ send, ids, text }: { send: MiaWhatsAppSend; ids: string[]; text: string }) {
+export function MiaWhatsAppApprove({ send, ids, text, textPt }: { send: MiaWhatsAppSend; ids: string[]; text: string; textPt: string }) {
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
   const router = useRouter();
@@ -40,7 +74,7 @@ export function MiaWhatsAppApprove({ send, ids, text }: { send: MiaWhatsAppSend;
         disabled={pending || queued}
         onClick={() =>
           start(async () => {
-            const r = await approveMiaBatchWhatsAppAction({ ids, text });
+            const r = await approveMiaBatchWhatsAppAction({ ids, text, textPt: textPt || text });
             setMsg(r.error ?? "Aprovada. Sai pelo WhatsApp na próxima leitura (até 15 min).");
             router.refresh();
           })
@@ -94,7 +128,8 @@ export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
               </span>
             </p>
             {o.reason && <p className="text-xs text-muted-foreground">Porquê: {o.reason}</p>}
-            <p className="whitespace-pre-wrap">{o.text}</p>
+            <p className="whitespace-pre-wrap">{o.textPt || o.text}</p>
+            {o.textPt && o.textPt !== o.text && <OriginalText text={o.text} label={o.destino === "mia" ? "Texto original (inglês, é o que segue para a Mia)" : "Texto que segue"} />}
             {o.error && <p className="text-xs text-negative">{o.error}</p>}
             {send.canApprove && ["por_aprovar", "falhou", "por_confirmar", "aprovada"].includes(o.status) && (
               <div className="flex gap-2">

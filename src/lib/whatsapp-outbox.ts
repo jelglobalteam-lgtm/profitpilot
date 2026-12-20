@@ -46,6 +46,8 @@ function chatFor(b: BridgeChats | null, destino: OutboxDestino): string {
 export async function requestOutbox(input: {
   workspaceId: Wid;
   text: string;
+  /** Tradução em português do que se envia (obrigatória para a Mia, que recebe em inglês). */
+  textPt?: string;
   /** Grupo de destino (por defeito o da Mia). */
   destino?: OutboxDestino;
   requestedBy: string;
@@ -60,6 +62,8 @@ export async function requestOutbox(input: {
   if (!clean.ok) return clean;
   const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: input.workspaceId }).lean<(BridgeChats & { sendPolicy?: string }) | null>();
   const destino: OutboxDestino = input.destino === "equipa" ? "equipa" : "mia";
+  const textPt = String(input.textPt ?? "").trim().slice(0, 6000);
+  if (destino === "mia" && !textPt) return { ok: false, error: "Falta a tradução em português (text_pt): o Emanuel aprova a ler em português." };
   const chatJid = chatFor(b, destino);
   if (!b || !chatJid)
     return { ok: false, error: `Escolha primeiro o grupo ${destino === "equipa" ? "da equipa (Chefe JEL)" : "da Mia"} em Operação > WhatsApp.` };
@@ -101,6 +105,7 @@ export async function requestOutbox(input: {
     workspaceId: input.workspaceId,
     chatJid,
     text: clean.text,
+    textPt,
     hash,
     category,
     status,
@@ -225,6 +230,7 @@ async function markSent(wid: Wid, id: string, waMsgId: string, now: Date) {
 export type OutboxView = {
   id: string;
   destino: OutboxDestino;
+  textPt: string;
   text: string;
   category: OutboxCategory;
   status: OutboxStatus;
@@ -246,6 +252,7 @@ export async function listOutbox(workspaceId: Wid, limit = 30): Promise<OutboxVi
   return rows.map((r) => ({
     id: String(r._id),
     destino: b?.teamChatJid && r.chatJid === b.teamChatJid ? ("equipa" as const) : ("mia" as const),
+    textPt: r.textPt ?? "",
     text: r.text,
     category: r.category as OutboxCategory,
     status: r.status as OutboxStatus,
