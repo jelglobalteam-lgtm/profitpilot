@@ -25,7 +25,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     if (!mongoose.isValidObjectId(id)) return NextResponse.json({ error: "Montagem inválida." }, { status: 400 });
     await connectToDatabase();
     const build = await CollectionBuild.findOne({ _id: id, workspaceId: user.workspaceId, deletedAt: null })
-      .select("storeId importRun")
+      .select("storeId importRun importConfirmedAt")
       .lean();
     if (!build || !canAccessStore(user.storeAccess, String(build.storeId))) {
       return NextResponse.json({ error: "Montagem não encontrada." }, { status: 404 });
@@ -43,6 +43,10 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
         awaiting: 0,
         message: "A importação está a correr no servidor. Esta página atualiza sozinha.",
       });
+    }
+    // Carregar em «Importar» na app confirma o resumo.
+    if (!build.importConfirmedAt) {
+      await CollectionBuild.updateOne({ _id: id }, { $set: { importConfirmedAt: new Date() } });
     }
     const body = (await request.json().catch(() => ({}))) as { runId?: string };
     const runId = String(body.runId ?? "").slice(0, 64) || "sem-id";

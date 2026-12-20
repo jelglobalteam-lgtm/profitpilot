@@ -134,6 +134,10 @@ const CollectionBuildSchema = new Schema(
      * (link enviado no grupo «Chefe JEL»). null = criada na app.
      */
     origin: { type: Schema.Types.Mixed, default: null },
+    /** Resumo do que a importação vai fazer, mostrado antes de começar (ver import-checks ImportPlan). */
+    importPlan: { type: Schema.Types.Mixed, default: null },
+    /** Quando o resumo foi confirmado. Com resumo e sem confirmação, a importação não arranca. */
+    importConfirmedAt: { type: Date, default: null },
     /** Importação a correr sem o navegador: { until, startedAt, message, phase, more }. */
     importRun: { type: Schema.Types.Mixed, default: null },
     /** Relatório das alterações feitas e da verificação contra as regras (ver import-report). */

@@ -4,7 +4,7 @@ import { connectToDatabase } from "@/lib/db";
 import { Store } from "@/models/Store";
 import { CollectionBuild } from "@/models/CollectionBuild";
 import { adminGqlFor, type AdminGql } from "@/lib/collection-build/shopify-admin";
-import { publicationIds, sourceCollectionTitle, type StoreLean } from "@/lib/collection-build/service";
+import { publicationIds, shopLocale, sourceCollectionTitle, type StoreLean } from "@/lib/collection-build/service";
 import { rateBetween, sourceCurrency, type ImportItem } from "@/lib/collection-build/direct-import";
 import type { CopyStore } from "@/lib/collection-build/import-copy";
 import {
@@ -13,7 +13,9 @@ import {
   describeChanges,
   expectedPrice,
   type ImportCheck,
+  type ImportPlan,
   type ImportReport,
+  type PlanStore,
   type LiveProduct,
   type ReportProduct,
   type ReportStore,
@@ -285,4 +287,71 @@ export async function buildImportReport(buildId: string, opts: { resetReview?: b
   if (opts.resetReview) set.importReview = null;
   await CollectionBuild.updateOne({ _id: build._id }, { $set: set });
   return report;
+}
+
+/**
+ * Resumo do que a importação vai fazer (lojas, etiqueta, câmbios, exemplos de
+ * preço, tamanhos, línguas). Grava-o na montagem; a importação só arranca
+ * depois de confirmado.
+ */
+export async function buildImportPlan(buildId: string): Promise<ImportPlan> {
+  await connectToDatabase();
+  const build = await CollectionBuild.findOne({ _id: buildId, deletedAt: null });
+  if (!build) throw new Error("Montagem não encontrada.");
+  const baseId = String(build.storeId);
+  const otherIds = build.importStoresChosen ? (build.importStoreIds ?? []).map(String) : [];
+  const docs = (await Store.find({ _id: { $in: [baseId, ...otherIds] }, deletedAt: null }).lean()) as StoreLean[];
+  const byId = new Map(docs.map((s) => [String(s._id), s]));
+  const domains = [...new Set(build.sources.map((l) => l.domain))];
+  const srcCurrency = domains[0] ? await sourceCurrency(domains[0]) : "EUR";
+
+  const info = async (id: string, from: string): Promise<PlanStore | null> => {
+    const s = byId.get(id);
+    if (!s) return null;
+    const loc = await shopLocale(adminGqlFor(s)).catch(() => null);
+    const currency = loc?.currency || s.currency || "EUR";
+    return {
+      id,
+      name: loc?.name || s.name,
+      currency,
+      lang: (loc?.locale || "en").slice(0, 2).toLowerCase(),
+      rate: await rateBetween(from, currency),
+      ukSizes: currency === "GBP",
+    };
+  };
+  const base = await info(baseId, srcCurrency);
+  if (!base) throw new Error("A loja base não tem ligação à Shopify.");
+  const others = (await Promise.all(otherIds.map((id) => info(id, base.currency)))).filter((x): x is PlanStore => !!x);
+
+  const seen = new Set<string>();
+  const products: Array<{ title: string; price: number }> = [];
+  for (const l of build.sources) {
+    for (const p of l.products ?? []) {
+      if (seen.has(p.key)) continue;
+      seen.add(p.key);
+      products.push({ title: p.title ?? "", price: p.price ?? 0 });
+    }
+  }
+  const examples = products
+    .filter((p) => p.price > 0)
+    .slice(0, 3)
+    .map((p) => {
+      const basePrice = expectedPrice(p.price, base.rate);
+      const prices: Record<string, number | null> = { [base.id]: basePrice };
+      for (const o of others) prices[o.id] = basePrice == null ? null : expectedPrice(basePrice, o.rate);
+      return { title: p.title, sourcePrice: p.price, prices };
+    });
+  const plan: ImportPlan = {
+    at: new Date().toISOString(),
+    tag: build.importCollectionTag || build.tag,
+    title: sourceCollectionTitle(build) || build.title,
+    urls: build.sources.map((l) => l.url),
+    sourceCurrency: srcCurrency,
+    products: products.length,
+    examples,
+    base,
+    others,
+  };
+  await CollectionBuild.updateOne({ _id: build._id }, { $set: { importPlan: plan, importConfirmedAt: null } });
+  return plan;
 }

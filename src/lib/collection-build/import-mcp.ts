@@ -4,8 +4,9 @@ import { after } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { CollectionBuild } from "@/models/CollectionBuild";
 import { buildImportReport } from "@/lib/collection-build/import-report";
-import { reportMessage, type ImportReport } from "@/lib/collection-build/import-checks";
+import { planMessage, reportMessage, type ImportPlan, type ImportReport } from "@/lib/collection-build/import-checks";
 import {
+  adjustImport,
   runImportInBackground,
   startImportFromLinks,
   whatsAppImportRequests,
@@ -22,7 +23,8 @@ import type { ImportItem } from "@/lib/collection-build/direct-import";
  */
 
 const FLOW =
-  "Fluxo: collection_import_requests (links no grupo «Chefe JEL») → collection_import_start → " +
+  "Fluxo: collection_import_requests (links no grupo «Chefe JEL») → collection_import_start (cria a montagem e o RESUMO do que vai ser feito; " +
+  "não importa ainda) → mostrar o resumo a quem pediu e esperar a confirmação ou os ajustes → collection_import_run com confirm=true → " +
   "collection_import_pending + collection_import_save até não faltar texto (a importação continua sozinha) → " +
   "collection_import_run sem confirm para ver o estado → collection_import_report quando estiver concluída.";
 
@@ -39,10 +41,12 @@ export const IMPORT_TOOLS = [
   {
     name: "collection_import_start",
     description:
-      "Cria a montagem a partir de links (coleções ou produtos de outras lojas) e começa a importação no servidor. " +
+      "Cria a montagem a partir de links (coleções ou produtos de outras lojas) e devolve o resumo do que a importação vai fazer " +
+      "(lojas, etiqueta, câmbios e exemplos de preço, tamanhos, línguas, coleção), que também fica na app. NÃO importa: mostre o resumo " +
+      "a quem pediu e só depois da confirmação chame collection_import_run com confirm=true. " +
       "'whatsapp_msg_id' (de collection_import_requests) ou 'urls'. 'tag' opcional (por defeito a seguinte AC###; usar a da mensagem se houver). " +
       "'base_store' opcional (por defeito a loja com mais montagens, hoje a RivaSylt). 'stores' opcional: outras lojas (por defeito as ativas; as em pausa, como a Essenza Vera, só se forem pedidas). " +
-      "Uma mensagem só cria uma montagem (repetir devolve a mesma). Cria produtos ativos nas lojas: requer confirm=true. " +
+      "Uma mensagem só cria uma montagem (repetir devolve a mesma). Requer confirm=true. " +
       FLOW,
     inputSchema: {
       type: "object",
@@ -59,12 +63,19 @@ export const IMPORT_TOOLS = [
   {
     name: "collection_import_run",
     description:
-      "Estado da importação de uma montagem ('build_id' ou 'tag'). Com confirm=true continua a importação no servidor " +
+      "Estado da importação de uma montagem ('build_id' ou 'tag'), com o resumo e o ajuste pedido na app, se houver. " +
+      "Antes de confirmar, 'tag' e/ou 'stores' (outras lojas; [] = só a base) ajustam o resumo e devolvem-no de novo. " +
+      "Com confirm=true confirma o resumo e importa no servidor (só depois de quem pediu confirmar o resumo; cria produtos ativos nas lojas) " +
       "(até ~4,5 min por chamada; não é preciso a app aberta). Quando faltam textos, use collection_import_pending/save: " +
       "ao ficarem completos a importação continua sozinha.",
     inputSchema: {
       type: "object",
-      properties: { build_id: { type: "string" }, tag: { type: "string" }, confirm: { type: "boolean" } },
+      properties: {
+        build_id: { type: "string" },
+        tag: { type: "string" },
+        stores: { type: "array", items: { type: "string" } },
+        confirm: { type: "boolean" },
+      },
     },
   },
   {
@@ -105,6 +116,8 @@ async function findBuild(args: Json) {
 function statusOf(b: {
   _id: unknown;
   tag: string;
+  importPlan?: unknown;
+  importConfirmedAt?: Date | null;
   importItems?: unknown;
   importRun?: unknown;
   importReport?: unknown;
@@ -115,6 +128,8 @@ function statusOf(b: {
   const running = Boolean(run?.until && new Date(run.until) > new Date());
   const awaiting = items.filter((i) => i.status === "awaiting_copy").length;
   const review = (b.importReview ?? null) as { status?: string; note?: string } | null;
+  const plan = (b.importPlan ?? null) as ImportPlan | null;
+  const waitingConfirm = Boolean(plan && !b.importConfirmedAt);
   return {
     build_id: String(b._id),
     tag: b.tag,
@@ -127,7 +142,12 @@ function statusOf(b: {
     report_ready: Boolean(b.importReport),
     review: review?.status ?? null,
     review_note: review?.note ?? "",
-    next: b.importReport
+    waiting_confirmation: waitingConfirm,
+    plan_note: plan?.note ?? "",
+    plan_message: waitingConfirm && plan ? planMessage(plan, appUrl(String(b._id))) : null,
+    next: waitingConfirm
+      ? "Resumo por confirmar: mostre plan_message a quem pediu; depois da confirmação (e dos ajustes) chame collection_import_run com confirm=true."
+      : b.importReport
       ? "Concluída: chame collection_import_report."
       : awaiting
         ? "Faltam textos: collection_import_pending e collection_import_save (a importação continua sozinha)."
@@ -179,22 +199,34 @@ export async function callImportTool(name: string, args: Json) {
       stores: Array.isArray(args.stores) ? (args.stores as unknown[]).map(String) : undefined,
       origin,
     });
-    if (!r.existed && r.products > 0) kickImport(r.buildId);
     return json({
       ...r,
-      started: !r.existed && r.products > 0,
+      plan_message: r.plan ? planMessage(r.plan, appUrl(r.buildId)) : null,
       next: r.existed
         ? "Esta mensagem já tinha montagem: use collection_import_run sem confirm para ver o estado."
         : r.products
-          ? "Importação a começar no servidor. Daqui a ~1 min chame collection_import_pending (textos) e depois collection_import_run para o estado."
+          ? "Mostre plan_message a quem pediu (antes de importar). Depois da confirmação chame collection_import_run com confirm=true; " +
+            "se pedir ajustes, faça-os (lojas, etiqueta) e volte a mostrar o resumo."
           : "Os links não têm produtos: veja linkErrors.",
       app: appUrl(r.buildId) ?? null,
     });
   }
   if (name === "collection_import_run") {
     const b = await findBuild(args);
+    const wantsAdjust = Array.isArray(args.stores) || (args.build_id && args.tag);
+    if (wantsAdjust && !b.importConfirmedAt && args.confirm !== true) {
+      const plan = await adjustImport(String(b._id), {
+        tag: args.build_id && args.tag ? String(args.tag) : undefined,
+        stores: Array.isArray(args.stores) ? (args.stores as unknown[]).map(String) : undefined,
+      });
+      return json({ build_id: String(b._id), adjusted: true, plan_message: planMessage(plan, appUrl(String(b._id))) });
+    }
     const st = statusOf(b);
     if (args.confirm === true && !st.running && !st.report_ready) {
+      if (!b.importConfirmedAt) {
+        b.importConfirmedAt = new Date();
+        await b.save();
+      }
       kickImport(String(b._id));
       return json({ ...st, started: true, next: "A continuar no servidor: volte a ver daqui a 1 a 2 minutos." });
     }

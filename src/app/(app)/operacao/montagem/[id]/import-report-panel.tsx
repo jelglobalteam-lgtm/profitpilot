@@ -7,7 +7,13 @@ import { useEffect, useState } from "react";
 import { AlertCircle, Check, ExternalLink, MessageSquare, RotateCcw } from "lucide-react";
 import type { BuildView } from "@/lib/collection-build/views";
 import { cn } from "@/lib/utils";
-import { refreshImportReportAction, setImportReviewAction } from "../actions";
+import { planMessage } from "@/lib/collection-build/import-checks";
+import {
+  confirmImportAction,
+  refreshImportReportAction,
+  setImportPlanNoteAction,
+  setImportReviewAction,
+} from "../actions";
 
 type RunFn = (
   label: string,
@@ -29,7 +35,9 @@ const money = (n: number | null, cur: string) =>
  */
 export function ImportReportPanel({ view, run, disabled }: { view: BuildView; run: RunFn; disabled: boolean }) {
   const router = useRouter();
-  const { origin, run: bg, report, review } = view.importInfo;
+  const { origin, run: bg, report, review, plan, confirmedAt } = view.importInfo;
+  const [planNote, setPlanNote] = useState(plan?.note ?? "");
+  const [adjusting, setAdjusting] = useState(false);
   const [note, setNote] = useState(review?.status === "changes" ? review.note : "");
   const [asking, setAsking] = useState(false);
   const [showProducts, setShowProducts] = useState(false);
@@ -41,7 +49,8 @@ export function ImportReportPanel({ view, run, disabled }: { view: BuildView; ru
     return () => clearInterval(t);
   }, [bg?.running, router]);
 
-  if (!origin && !bg && !report) return null;
+  if (!origin && !bg && !report && !plan) return null;
+  const waitingConfirm = Boolean(plan && !confirmedAt);
   const card = "rounded-xl border border-border bg-surface";
   const errors = report?.checks.filter((c) => c.level === "erro") ?? [];
   const warnings = report?.checks.filter((c) => c.level === "aviso") ?? [];
@@ -56,6 +65,63 @@ export function ImportReportPanel({ view, run, disabled }: { view: BuildView; ru
             {origin.sender ? `, por ${origin.sender}` : ""}.
           </span>
         </p>
+      )}
+
+      {waitingConfirm && plan && (
+        <div className="space-y-2 rounded-lg border border-accent/40 bg-accent/5 p-3">
+          <h3 className="text-sm font-semibold">Antes de importar: o que vai ser feito</h3>
+          <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed">
+            {planMessage(plan).split("\n").slice(2, -2).join("\n")}
+          </pre>
+          <p className="text-sm font-medium">Falta alguma coisa ou quer ajustar algo antes de importar?</p>
+          {adjusting ? (
+            <div className="space-y-2">
+              <textarea
+                value={planNote}
+                onChange={(e) => setPlanNote(e.target.value)}
+                rows={3}
+                maxLength={2000}
+                placeholder="Ex.: não importar para a Marlow; etiqueta AC070; lembrar a tabela de tamanhos."
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={disabled || !planNote.trim()}
+                  onClick={() => {
+                    run("A guardar o ajuste", () => setImportPlanNoteAction({ id: view.id, note: planNote }));
+                    setAdjusting(false);
+                  }}
+                  className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground disabled:opacity-50"
+                >
+                  Enviar ao Chefe
+                </button>
+                <button type="button" onClick={() => setAdjusting(false)} className="rounded-lg border border-border px-3 py-1.5 text-xs">
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => run("A confirmar e a começar a importação", () => confirmImportAction(view.id))}
+                className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground disabled:opacity-50"
+              >
+                <Check className="h-3.5 w-3.5" /> Confirmar e importar
+              </button>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => setAdjusting(true)}
+                className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+              >
+                Pedir ajuste
+              </button>
+            </div>
+          )}
+        </div>
       )}
 
       {bg?.running && (

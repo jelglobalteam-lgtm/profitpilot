@@ -7,7 +7,7 @@ import { Store } from "@/models/Store";
 import { CollectionBuild } from "@/models/CollectionBuild";
 import { CollectionBuildAsset } from "@/models/CollectionBuildAsset";
 import { buildWarnings } from "@/lib/collection-build/service";
-import type { ImportReport } from "@/lib/collection-build/import-checks";
+import type { ImportPlan, ImportReport } from "@/lib/collection-build/import-checks";
 
 export type BuildListRow = {
   id: string;
@@ -122,6 +122,9 @@ export type BuildView = {
     origin: { kind: string; at: string; sender: string; text: string } | null;
     /** Importação a correr no servidor (sem o navegador). */
     run: { running: boolean; message: string; done: number; total: number } | null;
+    /** Resumo do que vai ser feito e se já foi confirmado. */
+    plan: ImportPlan | null;
+    confirmedAt: string | null;
     /** Relatório das alterações e da verificação contra as regras. */
     report: ImportReport | null;
     /** Validação do Emanuel. */
@@ -233,6 +236,8 @@ export async function getBuildView(user: CurrentUser, id: string): Promise<Build
           total: r.total ?? 0,
         };
       })(),
+      plan: (b.importPlan ?? null) as ImportPlan | null,
+      confirmedAt: b.importConfirmedAt ? new Date(b.importConfirmedAt).toISOString() : null,
       report: (b.importReport ?? null) as ImportReport | null,
       review: (() => {
         const r = b.importReview as { status?: string; note?: string; at?: Date | string } | null;

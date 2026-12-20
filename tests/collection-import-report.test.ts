@@ -7,6 +7,7 @@ import {
   describeChanges,
   expectedPrice,
   hasHouseEnding,
+  planMessage,
   reportMessage,
   type ImportReport,
   type LiveProduct,
@@ -150,5 +151,30 @@ describe("importação: pedidos no WhatsApp", () => {
     assert.equal(tagInText("https://a.com/collections/x"), null);
     assert.equal(nextTag(["AC035", "AC035_3", "AC062", "AC0000", "ZX001"]), "AC063");
     assert.equal(nextTag([]), "AC001");
+  });
+});
+
+describe("importação: resumo antes de importar", () => {
+  it("diz lojas, etiqueta, câmbios, exemplo de preço, tamanhos e acaba com a pergunta", () => {
+    const msg = planMessage({
+      at: "2026-12-20T22:00:00.000Z",
+      tag: "AC063",
+      title: "Swetry",
+      urls: ["https://exemplo.com/collections/x"],
+      sourceCurrency: "PLN",
+      products: 12,
+      examples: [{ title: "Nina", sourcePrice: 159.95, prices: { b: 39.95, u: 34.95 } }],
+      base: { id: "b", name: "Loja IT", currency: "EUR", lang: "it", rate: 0.23, ukSizes: false },
+      others: [{ id: "u", name: "Loja UK", currency: "GBP", lang: "en", rate: 0.85, ukSizes: true }],
+      note: "sem a Loja UK",
+    });
+    assert.match(msg, /^Antes de importar AC063: Swetry \(12 produtos\)\./);
+    assert.match(msg, /Lojas: Loja IT \(base\), Loja UK\./);
+    assert.match(msg, /PLN→EUR 0,23; EUR→GBP 0,85 \(Loja UK\)/);
+    assert.match(msg, /Nina: 159,95 PLN → Loja IT 39,95 EUR · Loja UK 34,95 GBP/);
+    assert.match(msg, /em Loja UK passam a UK/);
+    assert.match(msg, /italiano, inglês/);
+    assert.match(msg, /Ajuste pedido: sem a Loja UK/);
+    assert.match(msg, /Falta alguma coisa ou quer ajustar algo antes de eu importar\?$/);
   });
 });

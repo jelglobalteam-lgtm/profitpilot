@@ -290,3 +290,82 @@ export function reportMessage(r: ImportReport, appUrl?: string): string {
   lines.push("As alterações estão bem feitas? Quer mais alguma alteração?");
   return lines.join("\n");
 }
+
+/* ------------------------------------------------------------------ */
+/* Resumo antes de importar                                            */
+/* ------------------------------------------------------------------ */
+
+export type PlanStore = { id: string; name: string; currency: string; lang: string; rate: number; ukSizes: boolean };
+
+/** O que a importação vai fazer, mostrado antes de começar (a importação só avança depois de confirmar). */
+export type ImportPlan = {
+  at: string;
+  tag: string;
+  title: string;
+  urls: string[];
+  sourceCurrency: string;
+  products: number;
+  /** Até 3 exemplos de preço: origem → loja base → outras lojas. */
+  examples: Array<{ title: string; sourcePrice: number; prices: Record<string, number | null> }>;
+  base: PlanStore;
+  others: PlanStore[];
+  /** Pedido de ajuste escrito na app antes de confirmar. */
+  note?: string;
+};
+
+const LANG_NAME: Record<string, string> = {
+  it: "italiano",
+  nl: "neerlandês",
+  en: "inglês",
+  pt: "português",
+  de: "alemão",
+  fr: "francês",
+  es: "espanhol",
+};
+
+/** Resumo em texto simples do que vai ser feito, a acabar com a pergunta. */
+export function planMessage(p: ImportPlan, appUrl?: string): string {
+  const all = [p.base, ...p.others];
+  const lines: string[] = [];
+  lines.push(`Antes de importar ${p.tag}: ${p.title} (${p.products} ${p.products === 1 ? "produto" : "produtos"}).`);
+  lines.push("");
+  lines.push("O que vou fazer:");
+  lines.push(
+    `• Lojas: ${p.base.name} (base)${p.others.length ? `, ${p.others.map((s) => s.name).join(", ")}` : ""}. Os produtos que já existirem só recebem as etiquetas.`,
+  );
+  lines.push(`• Etiqueta: ${p.tag}, mais o código JEL, 10DESCONTO e source-<id> em cada produto novo.`);
+  const rates = all
+    .map((s, i) => {
+      const from = i === 0 ? p.sourceCurrency : p.base.currency;
+      return s.rate !== 1 ? `${from}→${s.currency} ${fmtRate(s.rate)}${i === 0 ? "" : ` (${s.name})`}` : "";
+    })
+    .filter(Boolean);
+  lines.push(
+    `• Preços: ${rates.length ? `câmbio ${rates.join("; ")}, ` : "mesma moeda, "}arredondados para x4,95 ou x9,95; preço riscado com o desconto da origem.`,
+  );
+  for (const e of p.examples) {
+    const parts = all.map((s) => {
+      const v = e.prices[s.id];
+      return v == null ? "" : `${s.name} ${v.toFixed(2).replace(".", ",")} ${s.currency}`;
+    });
+    lines.push(`   ex.: ${e.title}: ${e.sourcePrice.toFixed(2).replace(".", ",")} ${p.sourceCurrency} → ${parts.filter(Boolean).join(" · ")}`);
+  }
+  const uk = all.filter((s) => s.ukSizes).map((s) => s.name);
+  if (uk.length) lines.push(`• Tamanhos: em ${uk.join(", ")} passam a UK (S = UK 8 (S), M = UK 10 (M)…).`);
+  lines.push(
+    `• Textos: título, descrição, tipo e SEO reescritos em ${[...new Set(all.map((s) => LANG_NAME[s.lang] ?? s.lang))].join(", ")}, sem o nome nem os links da origem, com a frase de fecho de cada loja.`,
+  );
+  lines.push("• Imagens da origem (até 20), stock não controlado, ativos em todos os canais.");
+  lines.push(`• Coleção automática pela etiqueta ${p.tag} em cada loja, pela ordem da origem, com o nome traduzido.`);
+  if (p.note) {
+    lines.push("");
+    lines.push(`Ajuste pedido: ${p.note}`);
+  }
+  if (appUrl) {
+    lines.push("");
+    lines.push(`Na app: ${appUrl}`);
+  }
+  lines.push("");
+  lines.push("Falta alguma coisa ou quer ajustar algo antes de eu importar?");
+  return lines.join("\n");
+}

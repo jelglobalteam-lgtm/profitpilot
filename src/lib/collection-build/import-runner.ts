@@ -11,7 +11,8 @@ import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { ensureCollectionBuildIndexes } from "@/lib/collection-build/indexes";
 import { newSourceLink, refreshSources, sourceCollectionTitle } from "@/lib/collection-build/service";
 import { importStep, type ImportItem } from "@/lib/collection-build/direct-import";
-import { buildImportReport } from "@/lib/collection-build/import-report";
+import { buildImportPlan, buildImportReport } from "@/lib/collection-build/import-report";
+import type { ImportPlan } from "@/lib/collection-build/import-checks";
 import {
   IMPORT_GROUP_NAME,
   linksInText,
@@ -60,6 +61,9 @@ async function setRun(buildId: string, run: RunState) {
  */
 export async function runImportInBackground(buildId: string): Promise<RunState | null> {
   await connectToDatabase();
+  // Com resumo por confirmar, não arranca (quem pediu ainda pode ajustar).
+  const gate = await CollectionBuild.findOne({ _id: buildId, deletedAt: null }).select("importPlan importConfirmedAt").lean();
+  if (!gate || (gate.importPlan && !gate.importConfirmedAt)) return null;
   const started = Date.now();
   const now = new Date();
   const lock = await CollectionBuild.findOneAndUpdate(
@@ -194,6 +198,8 @@ export type StartResult = {
   linkErrors: string[];
   ignoredOwnLinks: string[];
   existed: boolean;
+  /** Resumo do que vai ser feito (null se os links não tiverem produtos ou a montagem já existia). */
+  plan: ImportPlan | null;
 };
 
 export async function startImportFromLinks(input: StartInput): Promise<StartResult> {
@@ -211,6 +217,7 @@ export async function startImportFromLinks(input: StartInput): Promise<StartResu
         linkErrors: [],
         ignoredOwnLinks: [],
         existed: true,
+        plan: (prev.importPlan ?? null) as ImportPlan | null,
       };
     }
   }
@@ -267,16 +274,19 @@ export async function startImportFromLinks(input: StartInput): Promise<StartResu
   await CollectionBuild.updateOne({ _id: doc._id }, { $set: { title } });
   linkErrors.push(...fresh.sources.filter((s) => s.error).map((s) => `${s.url}: ${s.error}`));
   const otherStores = others.map((s) => s.name);
+  const count = new Set(fresh.sources.flatMap((s) => (s.products ?? []).map((p) => p.key))).size;
+  const plan = count ? await buildImportPlan(String(doc._id)) : null;
   return {
     buildId: String(doc._id),
     tag,
     title,
     baseStore: base.name,
     otherStores,
-    products: new Set(fresh.sources.flatMap((s) => (s.products ?? []).map((p) => p.key))).size,
+    products: count,
     linkErrors,
     ignoredOwnLinks: own,
     existed: false,
+    plan,
   };
 }
 
@@ -318,7 +328,7 @@ export async function whatsAppImportRequests(days = 7): Promise<{ group: string 
   const stores = await shopifyStores(String(bridge.workspaceId));
   const ownHosts = stores.flatMap((s) => [s.shopDomain ?? "", s.displayUrl ?? ""]);
   const builds = await CollectionBuild.find({ "origin.msgId": { $in: rows.map((r) => r.msgId) }, deletedAt: null })
-    .select("tag origin importRun importReport importReview importItems")
+    .select("tag origin importRun importReport importReview importItems importPlan importConfirmedAt")
     .lean();
   const byMsg = new Map(builds.map((b) => [String((b.origin as { msgId?: string } | null)?.msgId ?? ""), b]));
   const requests: WhatsAppImportRequest[] = [];
@@ -334,6 +344,8 @@ export async function whatsAppImportRequests(days = 7): Promise<{ group: string 
       const review = b.importReview as { status?: string } | null;
       const state = b.importReport
         ? "importada"
+        : b.importPlan && !b.importConfirmedAt
+          ? "resumo por confirmar"
         : run?.until && new Date(run.until) > new Date()
           ? "a importar"
           : items.some((i) => i.status === "awaiting_copy")
@@ -386,4 +398,25 @@ export async function whatsAppOrigin(msgId: string): Promise<{ origin: WhatsAppO
     links: linksInText(m.text),
     tag: tagInText(m.text),
   };
+}
+
+/**
+ * Ajustes ao resumo antes de confirmar: etiqueta e lojas. Refaz o resumo.
+ * Depois de confirmada, a montagem já não se ajusta por aqui.
+ */
+export async function adjustImport(buildId: string, input: { tag?: string; stores?: string[] }): Promise<ImportPlan> {
+  await connectToDatabase();
+  const b = await CollectionBuild.findOne({ _id: buildId, deletedAt: null });
+  if (!b) throw new Error("Montagem não encontrada.");
+  if (b.importConfirmedAt) throw new Error("A importação já foi confirmada: os ajustes fazem-se nas lojas ou numa montagem nova.");
+  const tag = (input.tag ?? "").toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  if (tag.length >= 2) b.tag = tag;
+  if (input.stores) {
+    const sameWs = (await shopifyStores(String(b.workspaceId))).filter((s) => String(s._id) !== String(b.storeId));
+    const picked = input.stores.map((k) => pickStore(sameWs, k)).filter((s): s is StoreRow => !!s);
+    b.set("importStoreIds", picked.map((s) => s._id));
+    b.importStoresChosen = true;
+  }
+  await b.save();
+  return buildImportPlan(buildId);
 }
