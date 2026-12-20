@@ -891,7 +891,7 @@ function CustomerPhotos({ c }: { c: CsCaseView }) {
 function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string; setReply: (v: string) => void; canEdit: boolean }) {
   const open = c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar";
   const edited = reply !== c.proposedReply;
-  const hasClient = !!(c.lastCustomerEmailPt || c.lastCustomerEmailOriginal);
+  const hasClient = !!(c.lastCustomerEmailNewerSummary || c.lastCustomerEmailPt || c.lastCustomerEmailOriginal);
   const hasReply = !!(c.proposedReplyPt || c.proposedReply);
   const hasPhotos = c.images.length > 0 || !!c.photosLink;
   if (!hasClient && !hasReply && !hasPhotos) return null;
@@ -900,7 +900,12 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
     <div className="flex flex-col gap-3">
       <div className="mr-auto w-full max-w-[85%] space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
         <SectionLabel at={lastIn?.at ?? c.lastCustomerAt}>Último email do cliente</SectionLabel>
-        {hasClient ? (
+        {c.lastCustomerEmailNewerSummary ? (
+          <>
+            <p className="whitespace-pre-wrap">{c.lastCustomerEmailNewerSummary}</p>
+            <p className="text-xs text-warning">Resumo da rotina: o texto deste email não foi guardado. Leia o email original antes de decidir.</p>
+          </>
+        ) : hasClient ? (
           <>
             <p className="whitespace-pre-wrap">{c.lastCustomerEmailPt || c.lastCustomerEmailOriginal}</p>
             {!c.lastCustomerEmailPt && c.language.toUpperCase() !== "PT" && (
@@ -910,7 +915,7 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
         ) : (
           <p className="text-muted-foreground">Sem texto do email.</p>
         )}
-        {c.lastCustomerEmailPt && c.lastCustomerEmailOriginal && c.lastCustomerEmailOriginal !== c.lastCustomerEmailPt && (
+        {!c.lastCustomerEmailNewerSummary && c.lastCustomerEmailPt && c.lastCustomerEmailOriginal && c.lastCustomerEmailOriginal !== c.lastCustomerEmailPt && (
           <details className="text-xs text-muted-foreground">
             <summary className="cursor-pointer">Texto original ({c.language})</summary>
             <p className="mt-1 whitespace-pre-wrap">{c.lastCustomerEmailOriginal}</p>
@@ -1051,7 +1056,7 @@ function sortedTimeline(c: CsCaseView) {
 
 /** Só os emails trocados, por ordem: cliente à esquerda, nós à direita. */
 function caseEmails(c: CsCaseView) {
-  return threadEmails(c.timeline, { original: c.lastCustomerEmailOriginal, pt: c.lastCustomerEmailPt, at: c.lastCustomerAt });
+  return threadEmails(c.timeline, { original: c.lastCustomerEmailOriginal, pt: c.lastCustomerEmailPt, at: c.lastCustomerAt, fieldsAt: c.lastCustomerEmailAt });
 }
 
 function EmailThread({ c }: { c: CsCaseView }) {
