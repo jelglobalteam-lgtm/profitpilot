@@ -7,6 +7,7 @@ import {
   addressMismatches,
   addressPlanReport,
   balanceReport,
+  topupsReport,
   bypassOrderIds,
   bypassReport,
   fetchParts,
@@ -248,4 +249,21 @@ describe("cotações", () => {
     assert.equal(perProductReport(r, "ok"), "produto 575: NÃO feito (Product is already in bidding)");
     assert.equal(perProductReport({ success: true, data: [{ product_id: 1, success: true, message: "Quotation accepted successfully" }] }, "ok"), "produto 1: feito (Quotation accepted successfully)");
   });
+});
+
+it("carregamentos: total por estado, saldo e uma linha por carregamento", () => {
+  const out = topupsReport([
+    {
+      balance_summary: { balance: 12.5 },
+      topups: [
+        { id: 1, amount: "100.00", currency: "EUR", status: "approved", payment_method: "Manual payment", reference: "", description: "transfer", submitted_at: "2099-01-02 10:00:00", status_changed_at: "2099-01-02 12:00:00" },
+        { id: 2, amount: "50.00", currency: "EUR", status: "pending", payment_method: "", reference: "R1", description: "", submitted_at: "2099-01-03 10:00:00", status_changed_at: "2099-01-03 10:00:00" },
+      ],
+    },
+  ]);
+  const lines = out.split("\n");
+  assert.match(lines[0], /2 carregamento\(s\): approved 1 \(100,00 €\), pending 1 \(50,00 €\)\. Saldo disponível: 12,50 €\./);
+  assert.match(lines[1], /2099-01-02 10:00:00 · 100,00 € · approved · mudou 2099-01-02 12:00:00 · Manual payment · nota: transfer · \[id 1\]/);
+  assert.match(lines[2], /50,00 € · pending · ref\. R1 · \[id 2\]/);
+  assert.match(topupsReport([{ balance_summary: { balance: 0 }, topups: [] }]), /Nenhum carregamento/);
 });
