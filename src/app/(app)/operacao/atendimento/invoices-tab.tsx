@@ -8,7 +8,7 @@ import type { InvoiceFinding } from "@/lib/cs-invoice-check";
 import { INVOICE_KIND_LABEL, invoiceActions, type InvoiceKind } from "@/lib/cs-invoices";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { useConfirmMiaSend } from "./mia-send-guard";
-import { addCsInvoiceAction, importInvoicePdfAction, checkMiaInvoiceAction, setCsInvoicePaidAction, markInvoiceAsksSentAction } from "./invoice-actions";
+import { addCsInvoiceAction, importInvoicePdfAction, checkMiaInvoiceAction, setCsInvoicePaidAction } from "./invoice-actions";
 
 function LineChecker({ canEdit }: { canEdit: boolean }) {
   const [fee, setFee] = useState("5");
@@ -100,7 +100,6 @@ const money = (n: number, c: string) =>
 
 export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boolean }) {
   const router = useRouter();
-  const confirmSend = useConfirmMiaSend();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [kind, setKind] = useState<InvoiceKind>("mia_imposto");
@@ -110,8 +109,10 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
     setF((x) => ({ ...x, [k]: e.target.value }));
   const balance = data.balance;
   const actions = invoiceActions(data.issues);
-  const todo = actions.pay.length + actions.messages.length;
-  const [copied, setCopied] = useState<string | null>(null);
+  const approval = data.miaApproval;
+  // Pedidos à Mia ainda sem mensagem na fila: a ponte prepara-a na leitura seguinte.
+  const preparing = actions.miaAsks.filter((i) => !approval?.items.includes(i.message));
+  const todo = actions.pay.length + (approval ? 1 : 0);
   const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
   function parseLines(text: string) {
@@ -162,37 +163,25 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
         {actions.pay.map((i, n) => (
           <p key={`p${n}`} className="text-sm">{i.message}</p>
         ))}
-        {actions.messages.map((m) => (
-          <div key={m.to} className="space-y-2 text-sm">
+        {approval && (
+          <div className="space-y-2 text-sm">
             <p>
-              Aprovar uma mensagem à {m.to} com {m.count === 1 ? "1 pedido" : `${m.count} pedidos`}:
-              <InfoTip text="A app encontrou diferenças a nosso desfavor e juntou tudo numa só mensagem, em inglês. Copie, confira e envie no grupo; depois carregue em «Já enviei» para que deixe de aparecer." />
+              Aprovar a mensagem à Mia com {approval.count === 1 ? "1 pedido" : `${approval.count} pedidos`}:
+              <InfoTip text="A app encontrou diferenças a nosso desfavor e juntou-as numa só mensagem, em inglês, com o português ao lado. Depois de a aprovar no separador Mia, sai sozinha pelo WhatsApp na leitura seguinte (até 15 minutos)." />
             </p>
             <ul className="list-disc space-y-0.5 pl-5 text-muted-foreground">
-              {m.summary.map((s, n) => <li key={n}>{s}</li>)}
+              {approval.items.map((s, n) => <li key={n}>{s}</li>)}
             </ul>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => confirmSend(() => { void navigator.clipboard.writeText(m.text); setCopied(m.to); })}
-                className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground"
-              >
-                Copiar mensagem à {m.to}
-              </button>
-              {canEdit && (
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() => start(async () => { await markInvoiceAsksSentAction({ messages: m.summary }); router.refresh(); })}
-                  className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
-                >
-                  Já enviei
-                </button>
-              )}
-              {copied === m.to && <span className="self-center text-xs text-muted-foreground">Copiada.</span>}
-            </div>
+            <a href="?tab=mia" className="inline-block rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground">
+              Rever e aprovar
+            </a>
           </div>
-        ))}
+        )}
+        {preparing.length > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {preparing.length === 1 ? "1 pedido à Mia está" : `${preparing.length} pedidos à Mia estão`} a ser preparados numa mensagem; aparece aqui para aprovar em até 15 minutos.
+          </p>
+        )}
       </div>
 
       <details className="space-y-5">

@@ -11,6 +11,7 @@ import { CsMiaLedgerNote } from "@/models/CsMiaLedgerNote";
 import { Store } from "@/models/Store";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
+import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { isInvoiceInScope, checkInvoices, bankRechargeIssues, ledgerIssues, miaLedgerBalance, miaBalanceIssues, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
 
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
@@ -109,9 +110,21 @@ export async function loadInvoices(workspaceId: string) {
     1,
   ).map((m) => ({ paymentId: m.paymentId, found: !!m.bank }));
   const balance = miaLedgerBalance(ledgerViews);
-  // Pedidos ao fornecedor que o Emanuel já enviou (mensagem conjunta, "Já enviei").
-  const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("sentInvoiceAsks").lean<{ sentInvoiceAsks?: string[] }>();
-  const sent = new Set(cov?.sentInvoiceAsks ?? []);
+  // Pedidos à Mia que já estão numa mensagem da fila do WhatsApp: por aprovar (o Emanuel aprova no separador Mia)
+  // ou já aprovados/enviados (deixam de aparecer). Mensagens canceladas ou falhadas voltam a ser pedidos por enviar.
+  const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("invoiceAsks").lean<{ invoiceAsks?: { message: string; outboxId: mongoose.Types.ObjectId }[] }>();
+  const links = cov?.invoiceAsks ?? [];
+  const outbox = links.length
+    ? await WhatsAppOutbox.find({ _id: { $in: links.map((l) => l.outboxId) } }).select("_id status").lean<{ _id: mongoose.Types.ObjectId; status: string }[]>()
+    : [];
+  const statusOf = new Map(outbox.map((o) => [String(o._id), o.status]));
+  const sent = new Set<string>();
+  const awaiting = new Map<string, string>();
+  for (const l of links) {
+    const s = statusOf.get(String(l.outboxId));
+    if (s === "por_aprovar") awaiting.set(l.message, String(l.outboxId));
+    else if (s && s !== "cancelada" && s !== "falhou") sent.add(l.message);
+  }
   const issues = [
     ...announced,
     ...miaBalanceIssues(balance),
@@ -127,6 +140,9 @@ export async function loadInvoices(workspaceId: string) {
   const storeNames: Record<string, string> = {};
   for (const s of stores) if (s.shopDomain) storeNames[s.shopDomain.replace(/\.myshopify\.com$/, "")] = s.name;
   const bridge = await WhatsAppBridge.findOne({ workspaceId: wid }).select("invoiceSyncAt").lean<{ invoiceSyncAt?: Date | null }>();
-  return { invoices, issues, balance, storeNames, syncedAt: iso(bridge?.invoiceSyncAt) };
+  // Pedido à Mia à espera do sim do Emanuel (a mensagem que os leva), para o botão do topo.
+  const waiting = issues.filter((i) => awaiting.has(i.message));
+  const miaApproval = waiting.length ? { count: waiting.length, outboxId: awaiting.get(waiting[0].message) as string, items: waiting.map((i) => i.message) } : null;
+  return { invoices, issues, balance, storeNames, syncedAt: iso(bridge?.invoiceSyncAt), miaApproval };
 }
 export type InvoiceData = Awaited<ReturnType<typeof loadInvoices>>;

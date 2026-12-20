@@ -10,8 +10,11 @@ const CsMiaCoverageSchema = new Schema(
     interpretedUntil: { type: Date, default: null },
     /** Última vez que a ponte WhatsApp entregou mensagens da conversa com a Mia (vazio = só importação manual). */
     bridgeReadAt: { type: Date, default: null },
-    /** Avisos de faturas cujo pedido ao fornecedor o Emanuel já enviou ("Já enviei"), pelo texto do aviso. */
-    sentInvoiceAsks: { type: [String], default: [] },
+    /** Pedidos à Mia da conferência de faturas que já entraram numa mensagem da fila do WhatsApp (texto do aviso e mensagem). */
+    invoiceAsks: {
+      type: [{ message: { type: String, required: true }, outboxId: { type: Schema.Types.ObjectId, ref: "WhatsAppOutbox", required: true } }],
+      default: [],
+    },
   },
   { timestamps: true, collection: "cs_mia_coverage" },
 );

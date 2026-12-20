@@ -282,5 +282,8 @@ export async function catchUpMiaFromWhatsApp(bridgeId: mongoose.Types.ObjectId, 
     { _id: bridgeId },
     { $set: { invoiceSyncDocId: r.lastDoc, invoiceSyncMsgId: r.lastMsg, invoiceSyncAt: new Date() } },
   );
+  // Diferenças a nosso desfavor passam a uma mensagem à Mia por aprovar (fila do WhatsApp), sem passos à mão.
+  const { queueInvoiceAsks } = await import("@/lib/invoice-asks");
+  await queueInvoiceAsks(workspaceId).catch(() => null);
   return { faturas: r.faturas, saldos: r.saldos, recargas: r.recargas, agencia: r.agencia, extrato: r.extrato };
 }

@@ -283,30 +283,26 @@ export function bankRechargeIssues(recharges: RechargeView[], matches: { payment
 
 /**
  * O que o ecrã de faturas pede ao Emanuel, e só isso: dinheiro (fatura da agência vencida, saldo da Mia negativo)
- * e uma única mensagem a aprovar por fornecedor, com todos os pedidos juntos. O resto (lacunas, faturas por chegar,
- * descrições diferentes) é trabalho da rotina e do Chefe e fica no detalhe.
+ * e pedidos à Mia, que seguem juntos numa só mensagem pela fila do WhatsApp (ele aprova no separador Mia).
+ * O resto (lacunas, faturas por chegar, pedidos à agência, descrições diferentes) é trabalho da rotina e do Chefe.
  */
-export type InvoiceActions = {
-  pay: InvoiceIssue[];
-  messages: { to: "Mia" | "agência"; text: string; count: number; invoiceIds: string[]; summary: string[] }[];
-  others: InvoiceIssue[];
-};
+export type InvoiceActions = { pay: InvoiceIssue[]; miaAsks: InvoiceIssue[]; others: InvoiceIssue[] };
+export const isPayIssue = (i: InvoiceIssue) => /^O saldo pré-pago de impostos da Mia está negativo|venceu há \d+ dia/.test(i.message);
 export function invoiceActions(issues: InvoiceIssue[]): InvoiceActions {
-  const isPay = (i: InvoiceIssue) => /^O saldo pré-pago de impostos da Mia está negativo|venceu há \d+ dia/.test(i.message);
-  const pay = issues.filter(isPay);
-  const asks = issues.filter((i) => !isPay(i) && i.to && i.ask);
-  const others = issues.filter((i) => !isPay(i) && !(i.to && i.ask));
-  const messages: InvoiceActions["messages"] = [];
-  for (const to of ["Mia", "agência"] as const) {
-    const list = asks.filter((i) => i.to === to);
-    if (!list.length) continue;
-    const body = (s: string) => s.replace(/^Hi( Mia)?,\s*/i, "").replace(/^./, (c) => c.toUpperCase());
-    const hello = to === "Mia" ? "Hi Mia" : "Hi";
-    const text =
-      list.length === 1
-        ? (list[0].ask as string)
-        : `${hello}, could you please check the following points?\n${list.map((i, n) => `${n + 1}. ${body(i.ask as string)}`).join("\n")}`;
-    messages.push({ to, text, count: list.length, invoiceIds: list.map((i) => i.invoiceId).filter(Boolean), summary: list.map((i) => i.message) });
-  }
-  return { pay, messages, others };
+  const pay = issues.filter(isPayIssue);
+  const miaAsks = issues.filter((i) => !isPayIssue(i) && i.to === "Mia" && i.ask);
+  const others = issues.filter((i) => !isPayIssue(i) && !(i.to === "Mia" && i.ask));
+  return { pay, miaAsks, others };
 }
+
+/** Uma só mensagem à Mia com todos os pedidos (em inglês) e o mesmo em português, para o Emanuel aprovar. */
+export function miaAskMessage(asks: InvoiceIssue[]): { text: string; textPt: string } | null {
+  if (!asks.length) return null;
+  if (asks.length === 1) return { text: asks[0].ask as string, textPt: `Olá Mia, ${lower(asks[0].message)}` };
+  const body = (s: string) => s.replace(/^Hi( Mia)?,\s*/i, "").replace(/^./, (c) => c.toUpperCase());
+  return {
+    text: `Hi Mia, could you please check the following points?\n${asks.map((i, n) => `${n + 1}. ${body(i.ask as string)}`).join("\n")}`,
+    textPt: `Olá Mia, pode verificar estes pontos?\n${asks.map((i, n) => `${n + 1}. ${i.message}`).join("\n")}`,
+  };
+}
+const lower = (s: string) => s.replace(/^./, (c) => c.toLowerCase());
