@@ -4,7 +4,8 @@ import { connectToDatabase } from "@/lib/db";
 import { AdCampaignDay } from "@/models/AdCampaignDay";
 import { CsInvoice, type CsInvoiceDoc } from "@/models/CsInvoice";
 import { CsMiaInvoiceNote } from "@/models/CsMiaInvoiceNote";
-import { isInvoiceInScope, checkInvoices, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
+import { CsMiaLedgerNote } from "@/models/CsMiaLedgerNote";
+import { isInvoiceInScope, checkInvoices, ledgerIssues, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
 
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
 const key = (d: Date) => d.toISOString().slice(0, 10);
@@ -42,6 +43,9 @@ export async function loadInvoices(workspaceId: string) {
       lines: (d.lines ?? []).map((l) => ({ label: l.label ?? "", spend: l.spend ?? 0, fee: l.fee ?? 0 })),
       notes: d.notes ?? "",
       appSpend,
+      storeName: d.storeName ?? "",
+      rangeText: d.rangeText ?? "",
+      label: d.label ?? "",
     });
   }
   const notes = await CsMiaInvoiceNote.find({ workspaceId: wid }).lean<{ number: string; amount: number | null }[]>();
@@ -53,7 +57,11 @@ export async function loadInvoices(workspaceId: string) {
       level: "alto",
       message: `A Mia enviou na conversa a fatura ${n.number}${n.amount != null ? ` (${n.amount} €)` : ""} e ainda não foi importada. Importe o PDF.`,
     }));
-  const issues = [...announced, ...missingInvoiceAlerts(invoices), ...checkInvoices(invoices)].filter(
+  const ledger = await CsMiaLedgerNote.find({ workspaceId: wid, stated: { $ne: null }, computed: { $ne: null } })
+    .sort({ at: 1 })
+    .lean<{ at: Date; expr: string; stated: number; computed: number }[]>();
+  const ledgerViews = ledger.map((n) => ({ at: new Date(n.at).toISOString(), expr: n.expr, stated: n.stated, computed: n.computed }));
+  const issues = [...announced, ...missingInvoiceAlerts(invoices), ...checkInvoices(invoices), ...ledgerIssues(ledgerViews)].filter(
     (i) => !i.invoiceId || !(dismissed.get(i.invoiceId) ?? []).includes(i.message),
   );
   return { invoices, issues };

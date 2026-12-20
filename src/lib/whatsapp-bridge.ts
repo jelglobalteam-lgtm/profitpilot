@@ -9,6 +9,7 @@ import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { createHash } from "node:crypto";
 import { DOC_MAX_BYTES, modeAfterRun, startMode, type BridgeMessageInput, type BridgeRequest } from "@/lib/whatsapp-bridge-core";
 import { extractDocText } from "@/lib/whatsapp-docs";
+import { importMiaDocumentText, importMiaMessageText } from "@/lib/mia-whatsapp-sync";
 
 /** Lógica de servidor da ponte WhatsApp: o que a execução no GitHub pede e entrega. */
 
@@ -50,6 +51,11 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
         })),
         { ordered: false },
       );
+      // Saldos e recargas da Mia: guardados à parte para a conferência de faturas. Uma falha aqui não trava a ponte.
+      for (const m of req.mensagens) {
+        if (m.kind !== "texto" || !m.text) continue;
+        await importMiaMessageText(wid, m.text, new Date(m.at)).catch(() => null);
+      }
     }
     if (req.grupos.length) {
       await WhatsAppChat.bulkWrite(
@@ -105,6 +111,8 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
       },
       { upsert: true },
     );
+    // Faturas e saldos da Mia: passam sozinhos para a conferência de faturas. Uma falha aqui não trava a ponte.
+    if (status === "lido") await importMiaDocumentText(wid, req.parte || m.fileName, text).catch(() => null);
     const parts = await WhatsAppDocument.find({ workspaceId: wid, chatJid: m.chatJid, msgId: m.msgId }).select("status").lean();
     const summary = parts.some((p) => p.status === "lido") ? "lido" : parts.some((p) => p.status === "erro") ? "erro" : "sem_texto";
     await WhatsAppMessage.updateOne(

@@ -11,7 +11,7 @@ import {
 } from "@/lib/cs-invoices";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { useConfirmMiaSend } from "./mia-send-guard";
-import { addCsInvoiceAction, importInvoicePdfAction, checkMiaInvoiceAction, dismissCsInvoiceIssueAction, setCsInvoicePaidAction } from "./invoice-actions";
+import { addCsInvoiceAction, importInvoicePdfAction, checkMiaInvoiceAction, dismissCsInvoiceIssueAction, setCsInvoicePaidAction, syncMiaWhatsAppAction } from "./invoice-actions";
 
 function LineChecker({ canEdit }: { canEdit: boolean }) {
   const [fee, setFee] = useState("5");
@@ -112,6 +112,20 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setF((x) => ({ ...x, [k]: e.target.value }));
   const balance = prepaidBalance(data.invoices);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+
+  function syncWhatsApp() {
+    setError(null);
+    setSyncMsg(null);
+    start(async () => {
+      const r = await syncMiaWhatsAppAction();
+      if (r.error) setError(r.error);
+      else {
+        setSyncMsg(`Lido do WhatsApp: ${r.faturas ?? 0} faturas novas, ${r.saldos ?? 0} saldos e ${r.recargas ?? 0} recargas.`);
+        router.refresh();
+      }
+    });
+  }
 
   function parseLines(text: string) {
     return text
@@ -155,8 +169,22 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">
         As faturas da Mia são de imposto aduaneiro da UE, pagas a partir de um saldo pré-pago que o Emanuel recarrega. A
-        agência cobra 10% do gasto em Google Ads. Registe cada fatura e a app confere os valores, o saldo e os prazos.
+        agência cobra 10% do gasto em Google Ads. As faturas e os saldos que a Mia envia no WhatsApp entram sozinhos; a app
+        refaz as contas e confere os valores, o saldo e os prazos. O que a Mia escreve nunca se dá como certo.
       </p>
+      {canEdit && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <button
+            type="button"
+            disabled={pending}
+            onClick={syncWhatsApp}
+            className="rounded-md border border-border px-3 py-1 text-sm hover:bg-muted disabled:opacity-60"
+          >
+            {pending ? "A ler..." : "Ler faturas do WhatsApp"}
+          </button>
+          {syncMsg && <span className="text-muted-foreground">{syncMsg}</span>}
+        </div>
+      )}
       <div className="rounded-lg border border-border bg-surface p-3 text-sm">
         Saldo pré-pago de impostos da Mia segundo a app:{" "}
         <span className={balance < 0 ? "font-semibold text-negative" : "font-semibold"}>{money(balance, "EUR")}</span>
