@@ -9,6 +9,8 @@ import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { AGENCY_WHATSAPP_FROM, MIA_INVOICES_FROM } from "@/lib/cs-invoices";
 import { parseAgencyInvoicePdf } from "@/lib/agency-invoice-pdf";
+import { matchPayments, parseBankStatement, type BankLine } from "@/lib/bank-statement";
+import { CsBankLine } from "@/models/CsBankLine";
 import { parseWhatsAppExport } from "@/lib/cs-whatsapp";
 import { parseMiaInvoicePdf, parseMiaLedgerLine } from "@/lib/mia-invoice-pdf";
 
@@ -21,7 +23,7 @@ import { parseMiaInvoicePdf, parseMiaLedgerLine } from "@/lib/mia-invoice-pdf";
  * Nada aqui aceita como certo o que se escreve nos grupos: a conferência compara tudo (cs-invoices.ts).
  */
 
-export type MiaSyncResult = { faturas: number; saldos: number; recargas: number; agencia: number };
+export type MiaSyncResult = { faturas: number; saldos: number; recargas: number; agencia: number; extrato?: number };
 
 const scopeDay = `${MIA_INVOICES_FROM.slice(0, 4)}-${MIA_INVOICES_FROM.slice(4, 6)}-${MIA_INVOICES_FROM.slice(6, 8)}`;
 const hash = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
@@ -81,6 +83,65 @@ async function saveAgencyInvoice(wid: mongoose.Types.ObjectId, text: string): Pr
   return r.upsertedCount > 0;
 }
 
+/** Nome de ficheiro de extrato (CSV ou folha), em inglês ou português. */
+const BANK_FILE = /(statement|extrato|transactions|movimentos|transa[cç][oõ]es)/i;
+
+/** Grava os movimentos de um extrato e marca como pagas as faturas da agência cujo pagamento aparece nele. */
+async function saveBankStatement(wid: mongoose.Types.ObjectId, part: string, text: string): Promise<number> {
+  const lines = parseBankStatement(text);
+  if (!lines) return 0;
+  let saved = 0;
+  for (const l of lines) {
+    const key = `${l.date}|${l.amount.toFixed(2)}|${l.currency}|${hash(l.description)}`;
+    const r = await CsBankLine.updateOne(
+      { workspaceId: wid, key },
+      { $setOnInsert: { date: l.date, amount: l.amount, currency: l.currency, description: l.description, source: part.slice(0, 200) } },
+      { upsert: true },
+    );
+    saved += r.upsertedCount;
+  }
+  await markAgencyPaidFromBank(wid);
+  return saved;
+}
+
+/**
+ * Faturas da agência por pagar cujo valor sai do banco até 14 dias depois da fatura (sozinha, ou somada à seguinte,
+ * quando se pagaram duas juntas): passam a pagas, com a data e a origem nas notas.
+ */
+export async function markAgencyPaidFromBank(wid: mongoose.Types.ObjectId): Promise<number> {
+  const bank = await CsBankLine.find({ workspaceId: wid, amount: { $lt: 0 } }).select("date amount currency description").lean<BankLine[]>();
+  if (!bank.length) return 0;
+  const unpaid = await CsInvoice.find({ workspaceId: wid, kind: "agencia_google", paid: false, deletedAt: null })
+    .sort({ issueDate: 1 })
+    .lean<{ _id: mongoose.Types.ObjectId; number: string; issueDate: Date; amount: number; currency: string }[]>();
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  let marked = 0;
+  const done = new Set<string>();
+  const mark = async (ids: mongoose.Types.ObjectId[], l: BankLine, together: string) => {
+    const note = ` Paga segundo o extrato do banco: ${l.date}, ${Math.abs(l.amount).toFixed(2)} ${l.currency}${together}.`;
+    for (const id of ids) {
+      await CsInvoice.updateOne({ _id: id, paid: false }, [{ $set: { paid: true, notes: { $concat: [{ $ifNull: ["$notes", ""] }, note] } } }]);
+      done.add(String(id));
+    }
+    bank.splice(bank.indexOf(l), 1);
+    marked += ids.length;
+  };
+  for (let i = 0; i < unpaid.length; i++) {
+    const a = unpaid[i];
+    if (done.has(String(a._id))) continue;
+    const one = matchPayments([{ id: "a", date: day(a.issueDate), amount: a.amount, currency: a.currency }], bank, 0, 14, false);
+    if (one[0]?.bank) {
+      await mark([a._id], one[0].bank, "");
+      continue;
+    }
+    const b = unpaid[i + 1];
+    if (!b || b.currency !== a.currency) continue;
+    const pair = matchPayments([{ id: "ab", date: day(b.issueDate), amount: Math.round((a.amount + b.amount) * 100) / 100, currency: a.currency }], bank, 0, 14, false);
+    if (pair[0]?.bank) await mark([a._id, b._id], pair[0].bank, ` (${a.number} e ${b.number} pagas juntas)`);
+  }
+  return marked;
+}
+
 /** Grava uma mensagem de saldo e as recargas que traz. Devolve quantos saldos e recargas novos. */
 async function saveLedger(wid: mongoose.Types.ObjectId, text: string, at: Date): Promise<{ saldos: number; recargas: number }> {
   const l = parseMiaLedgerLine(text);
@@ -123,7 +184,9 @@ const MIA_TEXT = /All\s+left|＄|\$\s*=|Invoice\s+No/i;
 /** Texto de um documento acabado de chegar pela ponte (um PDF ou um ficheiro de dentro de um zip). */
 export async function importMiaDocumentText(wid: mongoose.Types.ObjectId, part: string, text: string): Promise<MiaSyncResult> {
   const out: MiaSyncResult = { faturas: 0, saldos: 0, recargas: 0, agencia: 0 };
-  if (/WIN-WIN\s+FULFILLMENT/i.test(text)) {
+  if (BANK_FILE.test(part) && /\.(csv|xlsx?|txt)$/i.test(part)) {
+    out.extrato = await saveBankStatement(wid, part, text);
+  } else if (/WIN-WIN\s+FULFILLMENT/i.test(text)) {
     out.faturas += Number(await saveInvoice(wid, text));
   } else if (/\bINF-(?:[A-Z]-)?\d{4}-\d+\b/.test(text) && /Google Ads/i.test(text) && /management fee|FEE \(10%\)|FEE DUE/i.test(text)) {
     out.agencia += Number(await saveAgencyInvoice(wid, text));
@@ -153,10 +216,11 @@ export async function syncMiaFromWhatsApp(workspaceId: string): Promise<MiaSyncR
   const add = (r: MiaSyncResult) => {
     out.faturas += r.faturas;
     out.agencia += r.agencia;
+    out.extrato = (out.extrato ?? 0) + (r.extrato ?? 0);
     out.saldos += r.saldos;
     out.recargas += r.recargas;
   };
-  const docs = await WhatsAppDocument.find({ workspaceId: wid, status: "lido", $or: [{ part: /WWLLY|INF-|\.txt$/i }, { fileName: /WWLLY|INF-/i }] })
+  const docs = await WhatsAppDocument.find({ workspaceId: wid, status: "lido", $or: [{ part: /WWLLY|INF-|\.txt$|statement|extrato|transactions|movimentos/i }, { fileName: /WWLLY|INF-|statement|extrato|transactions|movimentos/i }] })
     .select("part fileName text")
     .lean<{ part: string; fileName: string; text: string }[]>();
   for (const d of docs) {

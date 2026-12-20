@@ -239,3 +239,23 @@ export function missingInvoiceAlerts(invoices: InvoiceView[], now = Date.now()):
   check("agencia_google", GOOGLE_IMPORT_DAYS, "fatura da agência Google");
   return out;
 }
+
+/** Recarga que a Mia diz ter recebido, com o valor em dólares tirado do registo ("… 100 USD …"). */
+export type RechargeView = { id: string; date: string; usd: number; eur: number };
+
+/**
+ * Recargas anunciadas pela Mia sem saída correspondente no extrato do banco (mesmo valor em USD, até 4 dias antes
+ * ou 1 dia depois do anúncio). Só se avalia o período coberto pelo extrato.
+ */
+export function bankRechargeIssues(recharges: RechargeView[], matches: { paymentId: string; found: boolean }[]): InvoiceIssue[] {
+  const byId = new Map(recharges.map((r) => [r.id, r]));
+  return matches
+    .filter((m) => !m.found)
+    .map((m) => byId.get(m.paymentId))
+    .filter((r): r is RechargeView => !!r)
+    .map((r) => ({
+      invoiceId: r.id,
+      level: "alto" as const,
+      message: `A Mia anunciou a ${r.date} uma recarga de ${r.usd} USD (${eur(r.eur)}) e o extrato do banco não tem nenhum pagamento desse valor nesses dias. Confirmar se o pagamento existiu ou se a recarga está repetida.`,
+    }));
+}

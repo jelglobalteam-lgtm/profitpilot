@@ -121,7 +121,7 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
       const r = await syncMiaWhatsAppAction();
       if (r.error) setError(r.error);
       else {
-        setSyncMsg(`Lido do WhatsApp: ${r.faturas ?? 0} faturas da Mia novas, ${r.agencia ?? 0} da agência, ${r.saldos ?? 0} saldos e ${r.recargas ?? 0} recargas.`);
+        setSyncMsg(`Lido do WhatsApp: ${r.faturas ?? 0} faturas da Mia novas, ${r.agencia ?? 0} da agência, ${r.saldos ?? 0} saldos, ${r.recargas ?? 0} recargas e ${r.extrato ?? 0} movimentos do extrato.`);
         router.refresh();
       }
     });
@@ -171,7 +171,8 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
         As faturas da Mia são de imposto aduaneiro da UE, pagas a partir de um saldo pré-pago que o Emanuel recarrega. A
         agência cobra 10% do gasto em Google Ads. As faturas da Mia e da agência e os saldos que chegam ao WhatsApp entram
         sozinhos; a app refaz as contas e confere os valores, o saldo, o gasto de cada conta Google e os prazos. O que se
-        escreve nos grupos nunca se dá como certo. Uma fatura só se marca como paga depois de ver o pagamento no extrato.
+        escreve nos grupos nunca se dá como certo. Uma fatura só se marca como paga depois de ver o pagamento no extrato: o extrato mensal do banco (CSV
+        enviado ao grupo, com «extrato» ou «statement» no nome) marca sozinho as faturas da agência pagas e confere as recargas.
       </p>
       {canEdit && (
         <div className="flex flex-wrap items-center gap-2 text-sm">

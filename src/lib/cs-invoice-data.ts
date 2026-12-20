@@ -2,11 +2,13 @@ import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { AdAccount } from "@/models/AdAccount";
+import { CsBankLine } from "@/models/CsBankLine";
+import { matchPayments, type BankLine } from "@/lib/bank-statement";
 import { AdCampaignDay } from "@/models/AdCampaignDay";
 import { CsInvoice, type CsInvoiceDoc } from "@/models/CsInvoice";
 import { CsMiaInvoiceNote } from "@/models/CsMiaInvoiceNote";
 import { CsMiaLedgerNote } from "@/models/CsMiaLedgerNote";
-import { isInvoiceInScope, checkInvoices, ledgerIssues, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
+import { isInvoiceInScope, checkInvoices, bankRechargeIssues, ledgerIssues, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
 
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
 const key = (d: Date) => d.toISOString().slice(0, 10);
@@ -90,7 +92,25 @@ export async function loadInvoices(workspaceId: string) {
     .sort({ at: 1 })
     .lean<{ at: Date; expr: string; stated: number; computed: number }[]>();
   const ledgerViews = ledger.map((n) => ({ at: new Date(n.at).toISOString(), expr: n.expr, stated: n.stated, computed: n.computed }));
-  const issues = [...announced, ...missingInvoiceAlerts(invoices), ...checkInvoices(invoices), ...ledgerIssues(ledgerViews)].filter(
+  // Recargas anunciadas pela Mia contra as saídas do extrato do banco (só no período que o extrato cobre).
+  const bank = await CsBankLine.find({ workspaceId: wid, amount: { $lt: 0 } }).select("date amount currency description").lean<BankLine[]>();
+  const recharges: RechargeView[] = invoices
+    .filter((i) => i.kind === "mia_recarga")
+    .map((i) => ({ id: i.id, date: i.issueDate.slice(0, 10), usd: Number(i.number.match(/(\d+(?:\.\d+)?)\s*USD/)?.[1] ?? NaN), eur: i.amount }))
+    .filter((r) => Number.isFinite(r.usd));
+  const rechargeMatches = matchPayments(
+    recharges.map((r) => ({ id: r.id, date: r.date, amount: r.usd, currency: "USD" })),
+    bank,
+    4,
+    1,
+  ).map((m) => ({ paymentId: m.paymentId, found: !!m.bank }));
+  const issues = [
+    ...announced,
+    ...missingInvoiceAlerts(invoices),
+    ...checkInvoices(invoices),
+    ...ledgerIssues(ledgerViews),
+    ...bankRechargeIssues(recharges, rechargeMatches),
+  ].filter(
     (i) => !i.invoiceId || !(dismissed.get(i.invoiceId) ?? []).includes(i.message),
   );
   return { invoices, issues };
