@@ -111,10 +111,10 @@ function liveDeps(gql: StoreGql): SendDeps {
       try {
         const res = (await gql(
           SHOP_BY_STORE[store],
-          `query($q: String!) { orders(first: 5, query: $q) { nodes { name cancelledAt disputes { status } } } }`,
+          `query($q: String!) { orders(first: 5, query: $q) { nodes { name email cancelledAt disputes { status } } } }`,
           { q: `name:${wanted}` },
         )) as {
-          data?: { orders?: { nodes?: Array<{ name: string; cancelledAt: string | null; disputes?: Array<{ status: string }> }> } };
+          data?: { orders?: { nodes?: Array<{ name: string; email?: string | null; cancelledAt: string | null; disputes?: Array<{ status: string }> }> } };
           errors?: Array<{ message: string }>;
         };
         const order = res.data?.orders?.nodes?.find((o) => o.name === wanted);
@@ -124,6 +124,7 @@ function liveDeps(gql: StoreGql): SendDeps {
         return {
           openDispute: (order.disputes ?? []).some((x) => /NEEDS_RESPONSE|UNDER_REVIEW/i.test(x.status)),
           note: order.cancelledAt ? `Aviso: ${wanted} está cancelada no Shopify.` : undefined,
+          email: order.email ?? null,
         };
       } catch (e) {
         return { openDispute: false, note: `Aviso: não foi possível ler ${wanted} no Shopify (${e instanceof Error ? e.message : "erro"}).` };
@@ -261,13 +262,15 @@ export const CASE_TOOLS = [
   {
     name: "case_reply_send",
     description:
-      "Envia a resposta aprovada de um caso, no fio do último email do cliente, sem abrir o webmail. Só sai o texto guardado no caso, só com a " +
+      "Envia a resposta aprovada de um caso, no fio do último email do cliente, sem abrir o webmail. Se o cliente nunca escreveu para a caixa, sai um " +
+      "email novo (assunto com o número da encomenda), só para o email da encomenda no Shopify ou com checked «endereco». Só sai o texto guardado no caso, só com a " +
       "aprovação do Emanuel e só para o cliente do caso: não aceita texto nem destinatário. Retém, com o motivo, se o cliente escreveu depois da " +
       "aprovação, se há um email por ler, compensação por executar, disputa aberta, marcador por preencher, anexo em falta, texto cortado ou já enviado. " +
       "Depois regista na cronologia, muda o estado, guarda a cópia em Enviados e arruma o email. " +
       "'after': a_aguardar_cliente (omissão), a_aguardar_fornecedor, respondido ou disputas_e_reembolsos. " +
       "'checked': confirmações feitas por quem chama, só depois de as fazer: «shopify» (aprovação com mais de 48 h ou texto com data de expedição), " +
-      "«anexo» (o texto fala de um anexo do cliente), «emails» (o email por ler está coberto pela resposta), «enviados» (o outro email enviado não substitui esta resposta). " +
+      "«anexo» (o texto fala de um anexo do cliente), «emails» (o email por ler está coberto pela resposta), «enviados» (o outro email enviado não substitui esta resposta), " +
+      "«endereco» (o cliente nunca escreveu e o endereço do caso, diferente do da encomenda, foi conferido). " +
       "Sem confirm=true só mostra o que sairia.",
     inputSchema: {
       type: "object",
