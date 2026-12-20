@@ -173,3 +173,31 @@ describe("runCompensation", () => {
     assert.equal((await run(same.deps)).done, true);
   });
 });
+
+describe("compensação negociada pelo Emanuel na execução", () => {
+  // Base negociada: 2 artigos de 30,00 € pagos numa encomenda de 82,43 €; 40% = 24,00 €.
+  const negotiated = { kind: "reembolso_parcial" as const, percent: 40, amount: 24, baseAmount: 60, negotiatedAt: new Date("2026-12-18T09:00:00Z") };
+
+  it("a conta usa a base negociada", () => {
+    assert.equal(expectedAmount("reembolso_parcial", 40, makeOrder(), 60), 24);
+    assert.equal(compBlocker(makeCase(negotiated), makeOrder()), null);
+  });
+  it("sem a marca, não executa (e não marca falhada)", () => {
+    const b = compBlocker(makeCase({ ...negotiated, negotiatedAt: null }), makeOrder());
+    assert.equal(b?.fatal, false);
+    assert.match(b?.why ?? "", /negociada pelo Emanuel/);
+    const off = compBlocker(makeCase({ percent: 40, amount: 32.97 }), makeOrder());
+    assert.match(off?.why ?? "", /negociada pelo Emanuel/);
+  });
+  it("a base nunca passa o valor pago pelos artigos", () => {
+    const b = compBlocker(makeCase({ ...negotiated, baseAmount: 90, amount: 36 }), makeOrder());
+    assert.equal(b?.fatal, true);
+    assert.match(b?.why ?? "", /passa o valor pago/);
+  });
+  it("executa o reembolso negociado com a marca", async () => {
+    const { deps, log } = makeDeps(makeCase(negotiated), makeOrder());
+    const r = await runCompensation(deps, { caseId: "x", confirm: true, now: NOW });
+    assert.equal(r.done, true);
+    assert.deepEqual(log.calls, ["refund"]);
+  });
+});

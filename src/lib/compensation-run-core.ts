@@ -1,4 +1,4 @@
-import type { CompensationKind } from "@/lib/cs-compensation";
+import { needsNegotiation, negotiatedBaseError, type CompensationKind } from "@/lib/cs-compensation";
 
 /**
  * Execução das compensações confirmadas pelo Emanuel na app (reembolso parcial, crédito de loja e
@@ -17,6 +17,10 @@ export type CompCase = {
     kind: CompensationKind;
     percent: number;
     amount: number;
+    /** Base negociada (valor pago pelos artigos em causa); null = todos os artigos que ficaram. */
+    baseAmount?: number | null;
+    /** Marca "negociada pelo Emanuel" dada na app; obrigatória fora do funil ou com base negociada. */
+    negotiatedAt?: Date | null;
     status: string;
     confirmedAt: Date | null;
     confirmedBy: string | null;
@@ -65,9 +69,18 @@ const money = (n: number, cur: string) => `${n.toFixed(2).replace(".", ",")} ${c
 export const compNote = (id: string) => `ProfitPilot caso ${id}`;
 const MAX_ATTEMPTS = 3;
 
-/** Conta certa: parcial e crédito sobre os artigos, sem portes; cancelamento devolve tudo o que o cliente pagou. */
-export function expectedAmount(kind: CompensationKind, percent: number, o: Pick<CompOrder, "itemsPaid" | "received" | "refunded">) {
+/**
+ * Conta certa: parcial e crédito sobre os artigos, sem portes; cancelamento devolve tudo o que o cliente pagou.
+ * Com base negociada pelo Emanuel (só alguns artigos), a percentagem é sobre essa base.
+ */
+export function expectedAmount(
+  kind: CompensationKind,
+  percent: number,
+  o: Pick<CompOrder, "itemsPaid" | "received" | "refunded">,
+  baseAmount: number | null = null,
+) {
   if (kind === "cancelamento") return round2(o.received - o.refunded);
+  if (baseAmount !== null) return round2((percent / 100) * baseAmount);
   return round2((percent / 100) * (o.itemsPaid - o.refunded));
 }
 
@@ -87,6 +100,13 @@ export function splitRefund(amount: number, sales: CompOrder["sales"]) {
 
 export function compBlocker(c: CompCase, o: CompOrder): { fatal: boolean; why: string } | null {
   const k = c.compensation!;
+  const base = k.baseAmount ?? null;
+  // Fora do funil ou com base negociada, só com a marca do Emanuel: uma rotina não a pode dar.
+  if (needsNegotiation(k) && !k.negotiatedAt) {
+    return { fatal: false, why: "a compensação está fora do funil e não tem a marca «negociada pelo Emanuel»: só ele a pode dar, na app." };
+  }
+  const baseBad = negotiatedBaseError(k);
+  if (baseBad) return { fatal: true, why: baseBad };
   if (o.openDispute) return { fatal: false, why: "a encomenda tem uma disputa aberta: decide o Emanuel." };
   if (o.email.trim().toLowerCase() !== c.customerEmail.trim().toLowerCase()) {
     return { fatal: false, why: `o email da encomenda (${o.email || "vazio"}) não é o do caso (${c.customerEmail}): confirmar que é o mesmo cliente.` };
@@ -96,7 +116,11 @@ export function compBlocker(c: CompCase, o: CompOrder): { fatal: boolean; why: s
   if (k.kind === "cancelamento" && o.fulfilled) {
     return { fatal: true, why: "a encomenda já tem expedição: o Emanuel tem de anular o processamento antes de cancelar." };
   }
-  const right = expectedAmount(k.kind, k.percent, o);
+  // Limite de segurança: a base negociada nunca passa o valor pago pelos artigos que ficaram.
+  if (base !== null && base > round2(o.itemsPaid - o.refunded) + 0.01) {
+    return { fatal: true, why: `a base negociada (${money(base, o.currency)}) passa o valor pago pelos artigos (${money(round2(o.itemsPaid - o.refunded), o.currency)}).` };
+  }
+  const right = expectedAmount(k.kind, k.percent, o, base);
   if (!near(k.amount, right)) {
     return { fatal: true, why: `o valor gravado é ${money(k.amount, o.currency)} e a conta certa é ${money(right, o.currency)}.` };
   }
