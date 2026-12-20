@@ -16,6 +16,12 @@ const WhatsAppOutboxSchema = new Schema(
     /** Impressão digital do texto (textHash), para reconhecer a mensagem quando a ponte a lê de volta. */
     hash: { type: String, required: true },
     category: { type: String, enum: ["dinheiro", "reembolso", "reclamacao", "operacional"], required: true },
+    /** "" = mensagem normal; "lembrete" = lembrete de tarefas; "tarefa" = confirmação de tarefa criada; "colecao" = contagem para a próxima coleção. */
+    kind: { type: String, enum: ["", "lembrete", "tarefa", "colecao"], default: "" },
+    /** Referência do lembrete (responsável da tarefa), para substituir o de ontem ainda por aprovar. */
+    ref: { type: String, default: "" },
+    /** Participantes mencionados (@) na mensagem. */
+    mentions: [{ type: String }],
     status: {
       type: String,
       enum: ["por_aprovar", "aprovada", "a_enviar", "enviada", "por_confirmar", "falhou", "cancelada"],

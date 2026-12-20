@@ -31,7 +31,7 @@ export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "sto
   const [cases, miaDrafts, coverage, shipments, quotes, cogsChanges, invoices, changeProblems] = await Promise.all([
     CsCase.countDocuments({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } }),
     CsMiaMessage.countDocuments({ workspaceId: wid, deletedAt: null, direction: "pergunta", status: "rascunho" }),
-    CsMiaCoverage.findOne({ workspaceId: wid }).lean<{ coveredUntil: Date | null } | null>(),
+    CsMiaCoverage.findOne({ workspaceId: wid }).lean<{ coveredUntil: Date | null; bridgeReadAt?: Date | null } | null>(),
     CsShipment.find({ workspaceId: wid }).select("status lastEventAt orderedAt importedAt").lean<{ status: ShipmentStatus; lastEventAt: Date | null; orderedAt: Date | null; importedAt: Date }[]>(),
     loadQuotes(user),
     loadCogsChanges(user),
@@ -45,7 +45,12 @@ export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "sto
   add("mia-rascunho", plural(miaDrafts, "pergunta por enviar à Mia", "perguntas por enviar à Mia"), miaDrafts, "mia");
   add("alteracoes", plural(changeProblems, "alteração com problema (Shopify ou PrimeFlow)", "alterações com problema (Shopify ou PrimeFlow)"), changeProblems, "alteracoes");
 
-  const range = miaExportRange(coverage?.coveredUntil ?? null);
+  // Com a ponte do WhatsApp a ler o grupo, a conversa está em dia até à última leitura completa: nada a exportar.
+  const readUntil = [coverage?.coveredUntil, coverage?.bridgeReadAt].reduce<Date | null>(
+    (m, d) => (d && (!m || d > m) ? d : m),
+    null,
+  );
+  const range = miaExportRange(readUntil);
   if (!range) add("mia-export", "Exportar a conversa da Mia", 1, "mia");
   else if (range.staleDays >= 3) add("mia-export", `Exportar a conversa da Mia de ${range.from} a ${range.to}`, 1, "mia");
 

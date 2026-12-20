@@ -73,6 +73,18 @@ export function canAutoApprove(input: {
   return { ok: true, why: "operacional, segue sem sim (política do Emanuel)" };
 }
 
+/**
+ * Lembretes e confirmações de tarefas: só no grupo da equipa, só operacionais, só com a regra ligada pelo Emanuel
+ * e nunca como 1.ª mensagem no grupo (a 1.ª é a apresentação, sempre com o sim dele).
+ */
+export function canAutoSendTeamTask(input: { enabled: boolean; destino: string; category: OutboxCategory; firstInChat: boolean }): { ok: boolean; why: string } {
+  if (input.destino !== "equipa") return { ok: false, why: "tarefas só se lembram no grupo da equipa" };
+  if (!input.enabled) return { ok: false, why: "lembretes de tarefas precisam do sim do Emanuel (regra desligada)" };
+  if (input.firstInChat) return { ok: false, why: "a primeira mensagem no grupo precisa sempre do sim do Emanuel" };
+  if (input.category !== "operacional") return { ok: false, why: `mensagem de ${categoryLabel(input.category)}: precisa do sim do Emanuel` };
+  return { ok: true, why: "lembrete de tarefa no grupo da equipa, segue sem sim (regra do Emanuel)" };
+}
+
 export function categoryLabel(c: OutboxCategory): string {
   return c === "dinheiro" ? "dinheiro" : c === "reembolso" ? "reembolso" : c === "reclamacao" ? "reclamação" : "operacional";
 }

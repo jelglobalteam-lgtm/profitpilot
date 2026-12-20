@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import {
   canAutoApprove,
+  canAutoSendTeamTask,
   cleanOutboxText,
   effectiveCategory,
   lisbonDay,
@@ -56,11 +57,17 @@ export async function requestOutbox(input: {
   miaMessageIds?: string[];
   /** Aprovada já pelo Emanuel na app (o botão "Aprovar e enviar"). */
   approvedByUser?: string | null;
+  /** Lembrete ou confirmação de tarefa no grupo da equipa: segue a regra teamRemindersAuto. */
+  kind?: "" | "lembrete" | "tarefa" | "colecao";
+  ref?: string;
+  mentions?: string[];
 }): Promise<{ ok: true; id: string; status: OutboxStatus; category: OutboxCategory; why: string } | { ok: false; error: string }> {
   await connectToDatabase();
   const clean = cleanOutboxText(input.text);
   if (!clean.ok) return clean;
-  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: input.workspaceId }).lean<(BridgeChats & { sendPolicy?: string }) | null>();
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: input.workspaceId }).lean<
+    (BridgeChats & { sendPolicy?: string; teamRemindersAuto?: boolean }) | null
+  >();
   const destino: OutboxDestino = input.destino === "equipa" ? "equipa" : "mia";
   const textPt = String(input.textPt ?? "").trim().slice(0, 6000);
   if (destino === "mia" && !textPt) return { ok: false, error: "Falta a tradução em português (text_pt): o Emanuel aprova a ler em português." };
@@ -88,6 +95,11 @@ export async function requestOutbox(input: {
     status = "aprovada";
     why = "aprovada pelo Emanuel na app";
     Object.assign(set, { approvedBy: new mongoose.Types.ObjectId(input.approvedByUser), approvedHow: "emanuel", approvedAt: now });
+  } else if (input.kind) {
+    // Tarefas no grupo da equipa: só seguem sozinhas com a regra ligada pelo Emanuel e depois da 1.ª mensagem (apresentação).
+    const sentBefore = await WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, status: "enviada" });
+    const auto = canAutoSendTeamTask({ enabled: Boolean(b.teamRemindersAuto), destino, category, firstInChat: sentBefore === 0 });
+    why = auto.why;
   } else {
     const day = lisbonDay(now);
     const [autoApprovedToday, sentBefore] = await Promise.all([
@@ -112,6 +124,9 @@ export async function requestOutbox(input: {
     requestedBy: input.requestedBy.slice(0, 60),
     reason: (input.reason ?? "").slice(0, 500),
     miaMessageIds: miaIds,
+    kind: input.kind ?? "",
+    ref: (input.ref ?? "").slice(0, 100),
+    mentions: (input.mentions ?? []).filter(Boolean).slice(0, 10),
     ...set,
   });
   return { ok: true, id: String(doc._id), status, category, why };
@@ -138,8 +153,9 @@ export async function decideOutbox(workspaceId: Wid, id: string, userId: string,
 export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, runId: string, now: Date) {
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
   const open = await WhatsAppOutbox.find({ workspaceId: wid, status: { $in: ["aprovada", "a_enviar"] } })
-    .select("status chatJid text approvedAt claimedAt")
+    .select("status chatJid text approvedAt claimedAt mentions")
     .lean();
+  const mentionsById = new Map(open.map((o) => [String(o._id), (o.mentions ?? []) as string[]]));
   const rows: OutboxRow[] = open.map((o) => ({
     id: String(o._id),
     status: o.status as OutboxStatus,
@@ -156,11 +172,11 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
     );
   }
   const picked = pickForRun(rows, allowedSendChats(b));
-  const out: { id: string; chatJid: string; texto: string }[] = [];
+  const out: { id: string; chatJid: string; texto: string; mencoes: string[] }[] = [];
   for (const p of picked) {
     // Só leva o que ainda está "aprovada" (outra execução não a pode levar duas vezes).
     const r = await WhatsAppOutbox.updateOne({ _id: p.id, status: "aprovada" }, { $set: { status: "a_enviar", claimedAt: now, claimedRun: runId } });
-    if (r.modifiedCount) out.push({ id: p.id, chatJid: p.chatJid, texto: p.text });
+    if (r.modifiedCount) out.push({ id: p.id, chatJid: p.chatJid, texto: p.text, mencoes: mentionsById.get(p.id) ?? [] });
   }
   return out;
 }

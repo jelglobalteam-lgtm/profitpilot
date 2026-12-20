@@ -33,6 +33,13 @@ const WhatsAppBridgeSchema = new Schema(
      * sensiveis_com_sim = só dinheiro, reembolsos, reclamações e a 1.ª mensagem num grupo.
      */
     sendPolicy: { type: String, enum: ["tudo_com_sim", "sensiveis_com_sim"], default: "tudo_com_sim" },
+    /**
+     * Lembretes e confirmações de tarefas no grupo da equipa seguem sem o sim do Emanuel (só ele liga).
+     * Desligado: ficam na fila por aprovar, como as outras mensagens.
+     */
+    teamRemindersAuto: { type: Boolean, default: false },
+    /** Responsável da tarefa ("user:<id>" ou "person:<id>") -> participante do grupo da equipa (jid), para a @menção. */
+    taskMentions: [{ key: { type: String, required: true }, jid: { type: String, required: true }, _id: false }],
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true, collection: "whatsapp_bridge" },

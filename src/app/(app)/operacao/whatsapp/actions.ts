@@ -116,3 +116,21 @@ export async function setSendPolicyAction(policy: string): Promise<Result> {
   revalidatePath("/operacao/atendimento");
   return { ok: true };
 }
+
+/**
+ * Lembretes de tarefas e contagem das coleções no grupo da equipa (só o proprietário).
+ * Desligado = cada lembrete espera pelo sim, como as outras mensagens.
+ */
+export async function setTeamRemindersAutoAction(on: boolean): Promise<Result> {
+  const user = await getCurrentUser();
+  if (!user?.workspaceId) redirect("/login");
+  if (user.role !== "owner") return { error: "Só o proprietário muda esta regra." };
+  await connectToDatabase();
+  const r = await WhatsAppBridge.updateOne(
+    { key: "default", workspaceId: new mongoose.Types.ObjectId(user.workspaceId) },
+    { $set: { teamRemindersAuto: Boolean(on), updatedBy: new mongoose.Types.ObjectId(user.id) } },
+  );
+  if (r.matchedCount === 0) return { error: "Ligue primeiro o número do WhatsApp." };
+  revalidatePath("/operacao/whatsapp");
+  return { ok: true };
+}
