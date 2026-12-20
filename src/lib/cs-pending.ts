@@ -4,18 +4,14 @@ import type { CurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { CsCase } from "@/models/CsCase";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
-import { CsMiaCoverage } from "@/models/CsMiaCoverage";
-import { CsShipment } from "@/models/CsShipment";
-import { CsChange } from "@/models/CsChange";
+import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { loadQuotes } from "@/lib/cs-quote-data";
-import { loadCogsChanges } from "@/lib/cs-cogs-data";
 import { loadInvoices } from "@/lib/cs-invoice-data";
-import { shipmentAlert, type ShipmentStatus } from "@/lib/parcelpanel-csv";
+import { pendingDecisions, type PendingItem } from "@/lib/cs-pending-items";
 
-export type PendingItem = { key: string; label: string; count: number; tab: string };
+export type { PendingItem };
 
 const DAY = 86_400_000;
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** Intervalo a exportar do WhatsApp: do dia da última mensagem lida até hoje (o dia repetido é ignorado na leitura). */
 export function miaExportRange(coveredUntil: Date | null, now = new Date()) {
@@ -24,48 +20,26 @@ export function miaExportRange(coveredUntil: Date | null, now = new Date()) {
   return { from: f(coveredUntil), to: f(now), staleDays: Math.floor((now.getTime() - coveredUntil.getTime()) / DAY) };
 }
 
-/** Tudo o que está do lado do Emanuel, para o aviso visível em todas as páginas. */
+/**
+ * Só o que precisa de uma decisão do Emanuel (quadro "Para decidir", em todas as páginas).
+ * O resto (cotações por pedir, preços a esclarecer, faturas por importar, envios, alterações) é das rotinas
+ * e continua nos separadores do Atendimento.
+ */
 export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "storeAccess">): Promise<PendingItem[]> {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
-  const [cases, miaDrafts, coverage, shipments, quotes, cogsChanges, invoices, changeProblems] = await Promise.all([
+  const [cases, miaDrafts, outbox, quotes, invoices] = await Promise.all([
     CsCase.countDocuments({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } }),
-    CsMiaMessage.countDocuments({ workspaceId: wid, deletedAt: null, direction: "pergunta", status: "rascunho" }),
-    CsMiaCoverage.findOne({ workspaceId: wid }).lean<{ coveredUntil: Date | null } | null>(),
-    CsShipment.find({ workspaceId: wid }).select("status lastEventAt orderedAt importedAt").lean<{ status: ShipmentStatus; lastEventAt: Date | null; orderedAt: Date | null; importedAt: Date }[]>(),
+    CsMiaMessage.find({ workspaceId: wid, deletedAt: null, direction: "pergunta", status: "rascunho" }).select("_id").lean<{ _id: mongoose.Types.ObjectId }[]>(),
+    WhatsAppOutbox.find({ workspaceId: wid, status: { $nin: ["enviada", "cancelada"] } }).select("status miaMessageIds").lean<{ status: string; miaMessageIds?: mongoose.Types.ObjectId[] }[]>(),
     loadQuotes(user),
-    loadCogsChanges(user),
     loadInvoices(user.workspaceId),
-    CsChange.countDocuments({ workspaceId: wid, deletedAt: null, status: "problema" }),
   ]);
-  const items: PendingItem[] = [];
-  const add = (key: string, label: string, count: number, tab: string) => count > 0 && items.push({ key, label, count, tab });
-
-  add("casos", plural(cases, "caso para decidir", "casos para decidir"), cases, "casos");
-  add("mia-rascunho", plural(miaDrafts, "pergunta por enviar à Mia", "perguntas por enviar à Mia"), miaDrafts, "mia");
-  add("alteracoes", plural(changeProblems, "alteração com problema (Shopify ou PrimeFlow)", "alterações com problema (Shopify ou PrimeFlow)"), changeProblems, "alteracoes");
-
-  const range = miaExportRange(coverage?.coveredUntil ?? null);
-  if (!range) add("mia-export", "Exportar a conversa da Mia", 1, "mia");
-  else if (range.staleDays >= 3) add("mia-export", `Exportar a conversa da Mia de ${range.from} a ${range.to}`, 1, "mia");
-
-  const toRequest = quotes.filter((q) => q.status === "por_pedir").length;
-  const toDecide = quotes.filter((q) => q.status === "a_negociar").length;
-  const toConfirm = quotes.filter((q) => q.status === "por_confirmar").length;
-  const changed = quotes.filter((q) => q.changedWithoutRequest).length;
-  add("cotacoes", plural(toRequest, "produto para pedir cotação", "produtos para pedir cotação"), toRequest, "precos");
-  add("contrapropostas", plural(toDecide, "contraproposta a decidir", "contrapropostas a decidir"), toDecide, "precos");
-  add("confirmar", plural(toConfirm, "preço novo a confirmar na fatura", "preços novos a confirmar na fatura"), toConfirm, "precos");
-  const increases = cogsChanges.filter((c) => c.alert).length;
-  add("aumentos", plural(increases, "aumento de preço por esclarecer com a Mia", "aumentos de preço por esclarecer com a Mia"), increases, "precos");
-  add("alterados", plural(changed, "preço alterado sem pedido registado", "preços alterados sem pedido registado"), changed, "precos");
-
-  const lastImport = shipments.reduce((m, s) => Math.max(m, new Date(s.importedAt).getTime()), 0);
-  const shipAlerts = shipments.filter((s) => shipmentAlert({ status: s.status, lastEventAt: s.lastEventAt, orderedAt: s.orderedAt })).length;
-  add("envios", plural(shipAlerts, "envio com alerta", "envios com alerta"), shipAlerts, "envios");
-  if (lastImport && Date.now() - lastImport > 2 * DAY) add("envios-import", "Importar o CSV do Parcel Panel", 1, "envios");
-
-  const nIssues = invoices.issues.length;
-  add("faturas", plural(nIssues, "aviso em faturas", "avisos em faturas"), nIssues, "faturas");
-  return items;
+  return pendingDecisions({
+    cases,
+    miaDraftIds: miaDrafts.map((d) => String(d._id)),
+    outbox: outbox.map((o) => ({ status: o.status, miaMessageIds: (o.miaMessageIds ?? []).map(String) })),
+    counterOffers: quotes.filter((q) => q.status === "a_negociar").length,
+    invoiceMessages: invoices.issues.map((i) => i.message),
+  });
 }

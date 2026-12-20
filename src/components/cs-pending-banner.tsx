@@ -3,11 +3,10 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { BellRing } from "lucide-react";
+import { BellRing, ChevronRight } from "lucide-react";
+import type { PendingItem as Item } from "@/lib/cs-pending-items";
 
-type Item = { key: string; label: string; count: number; tab: string };
-
-/** Aviso em todas as páginas com o que está pendente do lado do Emanuel (atendimento, cotações, faturas, envios). */
+/** Quadro em todas as páginas com o que precisa de uma decisão do Emanuel. O trabalho das rotinas não aparece aqui. */
 export function CsPendingBanner() {
   const [items, setItems] = useState<Item[]>([]);
   const pathname = usePathname();
@@ -32,23 +31,35 @@ export function CsPendingBanner() {
     };
   }, [pathname]);
 
+  return <PendingBoard items={items} />;
+}
+
+/** Parte visual do quadro (sem pedidos à API). */
+export function PendingBoard({ items }: { items: Item[] }) {
   if (items.length === 0) return null;
   return (
-    <div className="border-b border-warning/30 bg-warning/10 px-4 py-2.5 md:px-6">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-1.5">
-        <p className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <BellRing className="h-4 w-4 shrink-0 text-warning" />
-          Tem coisas por fazer
+    <div className="border-b border-border bg-surface px-4 py-2.5 md:px-6">
+      <div className="mx-auto flex max-w-7xl flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+        <p className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
+          <BellRing className="h-4 w-4 shrink-0 text-muted-foreground" />
+          Para decidir
         </p>
-        {items.map((i) => (
-          <Link
-            key={i.key}
-            href={`/operacao/atendimento?tab=${i.tab}`}
-            className="rounded-md border border-warning/40 bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
-          >
-            {i.label}
-          </Link>
-        ))}
+        <ul className="flex flex-wrap gap-2">
+          {items.map((i) => (
+            <li key={i.key}>
+              <Link
+                href={`/operacao/atendimento?tab=${i.tab}`}
+                title={`${i.count} ${i.label}: ${i.hint}`}
+                className="group inline-flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground hover:bg-muted"
+              >
+                <span className="font-semibold tabular-nums text-accent">{i.count}</span>
+                <span>{i.label}</span>
+                <span className="hidden text-xs text-muted-foreground lg:inline">{i.hint}</span>
+                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-foreground" />
+              </Link>
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   );
