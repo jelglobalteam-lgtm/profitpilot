@@ -58,3 +58,13 @@ test("cada saída serve um só pagamento; fora do período do extrato não se av
   assert.equal(issues.length, 1);
   assert.match(issues[0].message, /recarga de 100 USD/);
 });
+
+test("extrato com data e hora, moeda estrangeira à parte e estado: falhados e recusados não contam", () => {
+  const csv = `Id,Date (UTC),Description,Amount,Foreign Amount,Foreign Currency,Type,Status
+"x1",2099-12-20 08:48:07PM,"ACH Withdrawal to Payee",-12.5,,,"withdraw",settled
+"x2",2099-12-20 05:26:03PM,"Card",-50,50,"USD","card_decline",declined
+"x3",2099-11-13 01:38:21PM,"ACH Withdrawal to Payee",-575,,,"withdraw",failed`;
+  const l = parseBankStatement(csv);
+  assert.ok(l);
+  assert.deepEqual(l, [{ date: "2099-12-20", amount: -12.5, currency: "USD", description: "ACH Withdrawal to Payee" }]);
+});

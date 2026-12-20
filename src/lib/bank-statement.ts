@@ -52,7 +52,11 @@ const HEAD = {
   credit: /^(credit|crédito|credito|deposit|money in|entrada)/i,
   description: /(description|descri|merchant|counterparty|payee|memo|beneficiár|beneficiar|details|reference|referência|name|nome)/i,
   currency: /^(currency|moeda|divisa)$/i,
+  status: /^(status|estado)$/i,
 };
+
+/** Movimentos que não chegaram a sair do banco. */
+const NOT_SETTLED = /^(failed|declined|canceled|cancelled|reversed|rejected|falhad|recusad|cancelad|anulad)/i;
 
 /** Datas em AAAA-MM-DD, DD/MM/AAAA ou MM/DD/AAAA (a ordem decide-se pelo conjunto das datas). */
 function dateParser(samples: string[], portuguese: boolean): (s: string) => string | null {
@@ -92,6 +96,7 @@ export function parseBankStatement(text: string, defaultCurrency = "USD"): BankL
     if (iDate < 0 || (iAmount < 0 && iDebit < 0)) continue;
     const iDesc = head.findIndex((c, i) => i !== iDate && i !== iAmount && HEAD.description.test(c));
     const iCur = find(HEAD.currency);
+    const iStatus = find(HEAD.status);
     const body = rows.slice(h + 1).map((l) => splitCsvLine(l, sep));
     const portuguese = head.some((c) => /^(data|valor|montante|descri|moeda)/i.test(c));
     const toDate = dateParser(body.map((r) => r[iDate] ?? ""), portuguese);
@@ -99,6 +104,7 @@ export function parseBankStatement(text: string, defaultCurrency = "USD"): BankL
     for (const r of body) {
       const date = toDate(r[iDate] ?? "");
       if (!date) continue;
+      if (iStatus >= 0 && NOT_SETTLED.test(r[iStatus] ?? "")) continue;
       let amount: number | null = null;
       if (iAmount >= 0) amount = parseMoney(r[iAmount] ?? "");
       else {
