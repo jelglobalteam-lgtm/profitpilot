@@ -5,8 +5,9 @@ import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { documentTexts } from "@/lib/whatsapp-bridge";
+import { listOutbox, requestOutbox } from "@/lib/whatsapp-outbox";
 
-/** Ferramenta MCP só de leitura sobre as mensagens que a ponte WhatsApp guardou. */
+/** Ferramentas MCP sobre a ponte WhatsApp: ler mensagens, pedir uma mensagem para o grupo da Mia e ver a fila de envio. */
 export const WHATSAPP_TOOLS = [
   {
     name: "whatsapp_messages",
@@ -22,12 +23,40 @@ export const WHATSAPP_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "whatsapp_send_request",
+    description:
+      "Pede uma mensagem para o grupo da Mia (agente do fornecedor) no WhatsApp. NÃO aprova: fica 'por_aprovar' até o Emanuel aprovar na app " +
+      "(Atendimento > Mia). Só se o Emanuel tiver ligado a política 'só o sensível precisa do meu sim', uma mensagem operacional segue sozinha " +
+      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem no grupo precisam sempre do sim. A categoria é calculada pelo texto; " +
+      "'category' só pode torná-la mais sensível. A ponte envia as aprovadas na leitura seguinte (até 15 min). " +
+      "'text': a mensagem em inglês, como a Mia a vai ler. 'reason': porquê, em português, para o Emanuel. " +
+      "'mia_message_ids': ids de cs_mia_messages que a mensagem leva (passam a 'enviada' só quando a ponte confirmar o envio).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string" },
+        reason: { type: "string" },
+        category: { type: "string", enum: ["dinheiro", "reembolso", "reclamacao", "operacional"] },
+        mia_message_ids: { type: "array", items: { type: "string" } },
+        requested_by: { type: "string" },
+      },
+      required: ["text", "reason"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "whatsapp_outbox",
+    description: "Fila de mensagens a enviar pela ponte WhatsApp (últimas 30): estado (por_aprovar, aprovada, a_enviar, enviada, por_confirmar, falhou, cancelada), categoria, quem pediu e porquê. Só leitura.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
 ];
 
 type Json = Record<string, unknown>;
 const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], isError });
 
 export async function callWhatsAppTool(name: string, args: Json) {
+  if (name === "whatsapp_send_request" || name === "whatsapp_outbox") return callOutboxTool(name, args);
   if (name !== "whatsapp_messages") return text(`Ferramenta desconhecida: ${name}`, true);
   await connectToDatabase();
   const now = new Date();
@@ -70,4 +99,24 @@ export async function callWhatsAppTool(name: string, args: Json) {
     })),
   };
   return text(JSON.stringify(out, null, 2));
+}
+
+async function callOutboxTool(name: string, args: Json) {
+  await connectToDatabase();
+  const bridge = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId").lean();
+  if (!bridge) return text("A ponte WhatsApp ainda não foi ligada na app (Operação, WhatsApp).", true);
+  const wid = bridge.workspaceId;
+  if (name === "whatsapp_outbox") return text(JSON.stringify(await listOutbox(wid), null, 2));
+  const reason = String(args.reason ?? "").trim();
+  if (!reason) return text("Falta 'reason' (porquê, para o Emanuel).", true);
+  const r = await requestOutbox({
+    workspaceId: wid,
+    text: String(args.text ?? ""),
+    reason,
+    category: args.category ? String(args.category) : null,
+    miaMessageIds: Array.isArray(args.mia_message_ids) ? args.mia_message_ids.map(String) : [],
+    requestedBy: String(args.requested_by ?? "chefe") || "chefe",
+  });
+  if (!r.ok) return text(r.error, true);
+  return text(JSON.stringify({ id: r.id, estado: r.status, categoria: r.category, porque: r.why }, null, 2));
 }

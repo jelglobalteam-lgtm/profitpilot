@@ -1,5 +1,5 @@
 /**
- * Ponte WhatsApp -> ProfitPilot (só leitura).
+ * Ponte WhatsApp <-> ProfitPilot (lê tudo; envia só mensagens aprovadas na app).
  *
  * Corre no GitHub Actions de 15 em 15 minutos. Em cada execução:
  *   1. pede à app o estado da ligação (a app só responde a este repositório, ramo main,
@@ -8,7 +8,9 @@
  *   3. recolhe as mensagens que chegaram desde a última vez e entrega-as à app;
  *   4. devolve à app o estado da sessão (a app guarda-o cifrado) e desliga-se.
  *
- * Não envia mensagens. Não escreve conteúdo das mensagens nos registos (o repositório é público).
+ * Envio: a app entrega no passo 1 as mensagens já aprovadas (fila whatsapp_outbox, só o grupo da Mia,
+ * no máximo 3 por execução); a ponte envia-as depois de ligar e avisa a app de cada uma. Nunca reenvia
+ * sozinha uma mensagem de que não teve confirmação. Não escreve conteúdo das mensagens nos registos (o repositório é público).
  */
 import { gzipSync, gunzipSync } from "node:zlib";
 import pino from "pino";
@@ -173,6 +175,28 @@ async function main() {
       /* referência inválida: fica sem ler */
     }
   }
+  // Mensagens aprovadas na app para enviar (só o grupo da Mia). Enviadas uma vez, depois de ligar.
+  const porEnviar = Array.isArray(inicio.enviar) ? inicio.enviar.slice(0, 3) : [];
+  let enviadas = 0;
+  let envioFeito = false;
+  let envio = null;
+  /** Envia as mensagens aprovadas, uma de cada vez, com pausa entre elas, e avisa a app de cada uma. */
+  const enviarAprovadas = async () => {
+    if (envioFeito || !porEnviar.length) return;
+    envioFeito = true;
+    for (const [i, e] of porEnviar.entries()) {
+      if (i > 0) await espera(4000 + Math.floor(Math.random() * 4000));
+      e.tentada = true;
+      try {
+        const r = await sock.sendMessage(e.chatJid, { text: String(e.texto) });
+        enviadas++;
+        await app("enviado", { id: e.id, waMsgId: r?.key?.id ?? "" }).catch(() => log("Envio feito mas a app não confirmou: fica por confirmar."));
+      } catch (err) {
+        await app("enviado", { id: e.id, erro: String(err?.message ?? err).slice(0, 300) }).catch(() => null);
+      }
+      ultimaAtividade = Date.now();
+    }
+  };
   let documentosEntregues = 0;
   let imagensLidas = 0;
   let imagensPorLer = 0;
@@ -324,6 +348,10 @@ async function main() {
         } catch {
           /* nomes dos grupos ficam para a próxima */
         }
+        if (!modoLigar && sessao.state.creds.registered) {
+          envio = enviarAprovadas().catch((e) => log("Envio interrompido:", e?.message ?? e));
+          await envio;
+        }
       }
       if (u.connection === "close") {
         aberto = false;
@@ -351,6 +379,9 @@ async function main() {
   }
 
   if (aberto && documentos.size) await entregarDocumentos();
+  if (envio) await envio;
+  // Mensagens que nem se tentou enviar (sem ligação): voltam para a execução seguinte.
+  for (const e of porEnviar.filter((x) => !x.tentada)) await app("enviado", { id: e.id, voltar: true }).catch(() => null);
   terminando = true;
   try {
     sock?.end(undefined);
@@ -369,7 +400,7 @@ async function main() {
   await app("fim", { resultado });
   log(
     `Fim: ${resultado}. Mensagens entregues: ${total}. Documentos: ${documentosEntregues}.` +
-      ` Imagens lidas por OCR: ${imagensLidas}.` +
+      ` Imagens lidas por OCR: ${imagensLidas}. Mensagens enviadas: ${enviadas}.` +
       (imagensPorLer ? ` Imagens por ler (limite de tempo ou OCR indisponível): ${imagensPorLer}.` : ""),
   );
 }

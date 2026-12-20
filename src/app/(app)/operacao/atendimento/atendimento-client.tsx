@@ -59,6 +59,7 @@ import { ChangesTab, CaseChanges } from "./changes-tab";
 import type { ChangeView } from "@/lib/cs-change-data";
 import { HelpFunnels } from "./help-funnels";
 import type { ReviewItemView } from "@/lib/cs-review-data";
+import { MiaWhatsAppApprove, MiaWhatsAppQueue, type MiaWhatsAppSend } from "./mia-whatsapp-send";
 import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useConfirmMiaSend, useMiaCoverage, type MiaCoverageView } from "./mia-send-guard";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
@@ -185,7 +186,7 @@ function useRun() {
   return { run, pending, error };
 }
 
-export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage }: { data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
+export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage, miaWhatsApp }: { miaWhatsApp: MiaWhatsAppSend; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
   const [tab, setTab] = useState(
     ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
   );
@@ -237,7 +238,7 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
       />
       {tab === "casos" && <CasesTab cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
-      {tab === "mia" && <MiaTab messages={data.mia} canEdit={canEdit} />}
+      {tab === "mia" && <MiaTab messages={data.mia} canEdit={canEdit} whatsapp={miaWhatsApp} />}
       {tab === "produtos" && <ProductsTab cases={data.cases} />}
       {tab === "precos" && <PricesTab products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
@@ -1585,7 +1586,7 @@ function TemplateRow({ t, canEdit }: { t: CsTemplateView; canEdit: boolean }) {
 
 /* ----------------------------------- Mia ----------------------------------- */
 
-function MiaTab({ messages, canEdit }: { messages: CsMiaMessageView[]; canEdit: boolean }) {
+function MiaTab({ messages, canEdit, whatsapp }: { messages: CsMiaMessageView[]; canEdit: boolean; whatsapp: MiaWhatsAppSend }) {
   const { run, pending, error } = useRun();
   const [copied, setCopied] = useState(false);
   const confirmSend = useConfirmMiaSend();
@@ -1623,6 +1624,7 @@ function MiaTab({ messages, canEdit }: { messages: CsMiaMessageView[]; canEdit: 
                 {copied ? "Copiado e marcado como enviado" : "Copiar e marcar como enviado"}
               </button>
             )}
+            <MiaWhatsAppApprove send={whatsapp} ids={toSend.map((m) => m.id)} text={text} />
           </div>
         )}
         {held.length > 0 && (
@@ -1635,6 +1637,7 @@ function MiaTab({ messages, canEdit }: { messages: CsMiaMessageView[]; canEdit: 
             ))}
           </div>
         )}
+        <MiaWhatsAppQueue send={whatsapp} />
         {waiting.length > 0 && (
           <div className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
             <p className="font-medium">À espera da resposta da Mia</p>

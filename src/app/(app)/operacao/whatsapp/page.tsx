@@ -86,6 +86,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
         coveredUntil: cov?.coveredUntil ? cov.coveredUntil.toISOString() : null,
         bridgeReadAt: cov?.bridgeReadAt ? cov.bridgeReadAt.toISOString() : null,
       }}
+      send={{ policy: bridge?.sendPolicy ?? "tudo_com_sim", isOwner: user.role === "owner" }}
     />
   );
 }
