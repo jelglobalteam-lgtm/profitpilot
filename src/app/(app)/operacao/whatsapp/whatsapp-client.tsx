@@ -201,8 +201,10 @@ export function WhatsAppClient(props: {
                 </p>
               )}
               {m.text && <p className="mt-1 whitespace-pre-wrap break-words text-sm">{m.text}</p>}
-              {m.kind === "documento" && (
-                <p className="mt-1 text-xs text-muted-foreground">Documento: {DOC_STATUS[m.docStatus] ?? m.docStatus}</p>
+              {(m.kind === "documento" || m.kind === "imagem") && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {m.kind === "imagem" ? "Texto da imagem" : "Documento"}: {DOC_STATUS[m.docStatus] ?? m.docStatus}
+                </p>
               )}
               {m.docParts.map((d, i) => (
                 <details key={`${m.id}-${i}`} className="mt-1">

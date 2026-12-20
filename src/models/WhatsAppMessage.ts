@@ -21,6 +21,11 @@ const WhatsAppMessageSchema = new Schema(
     docParts: { type: Number, default: 0 },
     /** Vezes que se pediu ao telemóvel para reenviar o documento (máx. 3). */
     docTries: { type: Number, default: 0 },
+    /**
+     * Referência cifrada ao ficheiro no WhatsApp (chave e caminho do anexo, sem o conteúdo),
+     * para a ponte o voltar a descarregar sem o reenviar. Não sai nas consultas normais.
+     */
+    mediaRef: { type: String, default: "", select: false },
     receivedAt: { type: Date, default: () => new Date() },
   },
   { timestamps: false, collection: "whatsapp_messages" },

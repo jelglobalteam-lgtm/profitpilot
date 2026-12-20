@@ -50,6 +50,16 @@ describe("ponte WhatsApp: regras", () => {
     assert.equal(bridgeRequest.safeParse({ acao: "codigo", codigo: "ABCD1234" }).success, true);
     assert.equal(bridgeRequest.safeParse({ acao: "codigo", codigo: "<script>" }).success, false);
     assert.equal(bridgeRequest.safeParse({ acao: "fim", resultado: "apagar" }).success, false);
+    const msg = {
+      chatJid: "1@g.us", msgId: "A", isGroup: true, fromMe: false, senderJid: "", senderName: "",
+      at: new Date().toISOString(), kind: "imagem", text: "", fileName: "", mimetype: "image/jpeg",
+    };
+    // imagem com referência ao anexo, texto lido por OCR numa parte de um zip grande
+    assert.equal(
+      bridgeRequest.safeParse({ acao: "documento", mensagem: { ...msg, media: "H4sI" }, parte: "x.jpg.ocr.txt", indice: 900, total: 1000, base64: "ICAK" }).success,
+      true,
+    );
+    assert.equal(bridgeRequest.safeParse({ acao: "guardar", mensagens: [{ ...msg, media: "x".repeat(60001) }], grupos: [] }).success, false);
     assert.equal(bridgeRequest.safeParse({ acao: "enviar" }).success, false);
   });
 });
