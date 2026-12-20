@@ -120,11 +120,25 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     const summary = parts.some((p) => p.status === "lido") ? "lido" : parts.some((p) => p.status === "erro") ? "erro" : "sem_texto";
     await WhatsAppMessage.updateOne(
       { workspaceId: wid, chatJid: m.chatJid, msgId: m.msgId },
-      { $set: { ...messageFields(m), docStatus: summary, docParts: parts.length }, $setOnInsert: { receivedAt: now } },
+      {
+        $set: { ...messageFields(m), docStatus: summary, docParts: parts.length, docTotal: req.total },
+        $setOnInsert: { receivedAt: now },
+      },
       { upsert: true },
     );
     await WhatsAppBridge.updateOne({ _id: b._id }, { $set: { lastRunAt: now } });
     return { ok: true, estado: status };
+  }
+
+  if (req.acao === "total") {
+    const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
+    const m = req.mensagem;
+    const parts = await WhatsAppDocument.countDocuments({ workspaceId: wid, chatJid: m.chatJid, msgId: m.msgId });
+    await WhatsAppMessage.updateOne(
+      { workspaceId: wid, chatJid: m.chatJid, msgId: m.msgId },
+      { $set: { docParts: parts, docTotal: req.total } },
+    );
+    return { ok: true };
   }
 
   // fim
@@ -196,15 +210,22 @@ async function documentsToRecover(workspaceId: unknown, now: Date) {
   const wid = new mongoose.Types.ObjectId(String(workspaceId));
   const rows = await WhatsAppMessage.find({
     workspaceId: wid,
-    // Mensagens gravadas antes do PR 22 não têm docStatus nem docTries.
-    docStatus: { $in: ["", null] },
     docTries: { $not: { $gte: 3 } },
     at: { $gte: new Date(now.getTime() - 14 * 86_400_000) },
     $or: [
-      // Com referência ao anexo: a ponte volta a descarregá-lo sozinha (documentos e imagens).
-      { mediaRef: { $nin: ["", null] } },
+      // Com referência ao anexo, a ponte volta a descarregá-lo sozinha: por ler, incompleto
+      // (ex.: imagens que ficaram por ler) ou lido antes de se saber o total de partes.
+      {
+        mediaRef: { $nin: ["", null] },
+        $or: [
+          { docStatus: { $in: ["", null] } },
+          { $expr: { $lt: ["$docParts", "$docTotal"] } },
+          { docTotal: { $exists: false } },
+        ],
+      },
       // Sem referência (mensagens antigas): só resta pedir ao telemóvel que o reenvie.
-      { kind: "documento", fileName: { $regex: /\.(pdf|zip|txt|csv|xlsx|xls)$/i } },
+      // (Mensagens gravadas antes do PR 22 não têm docStatus.)
+      { kind: "documento", docStatus: { $in: ["", null] }, fileName: { $regex: /\.(pdf|zip|txt|csv|xlsx|xls)$/i } },
     ],
   })
     .sort({ at: -1 })
@@ -213,6 +234,19 @@ async function documentsToRecover(workspaceId: unknown, now: Date) {
     .lean();
   if (!rows.length) return [];
   await WhatsAppMessage.updateMany({ _id: { $in: rows.map((r) => r._id) } }, { $inc: { docTries: 1 } });
+  // Partes já guardadas, para a ponte não as voltar a ler.
+  const done = await WhatsAppDocument.find({
+    workspaceId: wid,
+    $or: rows.map((r) => ({ chatJid: r.chatJid, msgId: r.msgId })),
+    status: { $in: ["lido", "sem_texto"] },
+  })
+    .select("chatJid msgId part")
+    .lean();
+  const doneBy = new Map<string, string[]>();
+  for (const d of done) {
+    const k = `${d.chatJid}|${d.msgId}`;
+    doneBy.set(k, [...(doneBy.get(k) ?? []), d.part ?? ""]);
+  }
   return rows.map((r) => {
     let media: string | undefined;
     try {
@@ -225,7 +259,7 @@ async function documentsToRecover(workspaceId: unknown, now: Date) {
       id: r.msgId,
       fromMe: Boolean(r.fromMe),
       ...(r.chatJid.endsWith("@g.us") && !r.fromMe && r.senderJid ? { participant: r.senderJid } : {}),
-      ...(media ? { media } : {}),
+      ...(media ? { media, feitas: (doneBy.get(`${r.chatJid}|${r.msgId}`) ?? []).slice(0, 2000) } : {}),
     };
   });
 }
