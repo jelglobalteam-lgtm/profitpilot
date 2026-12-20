@@ -8,6 +8,7 @@ import { bridgeStatus, formatPairingCode, pairingCodeVisible } from "@/lib/whats
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
+import { documentTexts } from "@/lib/whatsapp-bridge";
 import { WhatsAppClient, type WaChatView, type WaMessageView } from "./whatsapp-client";
 
 export const metadata: Metadata = { title: "WhatsApp · Operação" };
@@ -31,6 +32,11 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
         .lean()
     : [];
   const names = new Map(chatsRaw.map((c) => [c.jid, c.name]));
+  const docs = await documentTexts(
+    wid,
+    msgsRaw.filter((m) => m.docStatus === "lido").map((m) => ({ chatJid: m.chatJid, msgId: m.msgId })),
+    20_000,
+  );
 
   const chats: WaChatView[] = chatsRaw.map((c) => ({ jid: c.jid, name: c.name || "(sem nome)", isGroup: Boolean(c.isGroup) }));
   const messages: WaMessageView[] = msgsRaw.map((m) => ({
@@ -41,6 +47,8 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
     kind: m.kind,
     text: m.text,
     fileName: m.fileName,
+    docStatus: m.docStatus ?? "",
+    docParts: (docs.get(`${m.chatJid}|${m.msgId}`) ?? []).filter((d) => d.texto).map((d) => ({ name: d.parte, text: d.texto })),
   }));
   const code = pairingCodeVisible(bridge, now);
 

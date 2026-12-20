@@ -16,6 +16,11 @@ const WhatsAppMessageSchema = new Schema(
     text: { type: String, default: "" },
     fileName: { type: String, default: "" },
     mimetype: { type: String, default: "" },
+    /** Documentos: o texto fica em whatsapp_documents (uma linha por ficheiro; num zip, por ficheiro útil). */
+    docStatus: { type: String, enum: ["", "lido", "sem_texto", "erro"], default: "" },
+    docParts: { type: Number, default: 0 },
+    /** Vezes que se pediu ao telemóvel para reenviar o documento (máx. 3). */
+    docTries: { type: Number, default: 0 },
     receivedAt: { type: Date, default: () => new Date() },
   },
   { timestamps: false, collection: "whatsapp_messages" },

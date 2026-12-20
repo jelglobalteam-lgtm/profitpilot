@@ -18,8 +18,10 @@ import makeWASocket, {
   initAuthCreds,
   proto,
   fetchLatestBaileysVersion,
+  downloadMediaMessage,
 } from "baileys";
-import { limpo, linhaDaMensagem } from "./mensagem.mjs";
+import { unzipSync } from "fflate";
+import { DOC_MAX_BYTES, documentoAceite, limpo, linhaDaMensagem, partesDoZip } from "./mensagem.mjs";
 
 const APP_URL = (process.env.APP_URL || "").replace(/\/+$/, "");
 const AUDIENCIA = "profitpilot-whatsapp";
@@ -130,13 +132,46 @@ async function main() {
   let total = 0;
   const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
 
+  const documentos = new Map();
+  const pedirDeNovo = Array.isArray(inicio.recuperar) ? inicio.recuperar.slice(0, 10) : [];
+  let documentosEntregues = 0;
   const juntar = (msgs, desde = 0) => {
     for (const m of msgs ?? []) {
       const l = linhaDaMensagem(m);
       if (!l || Date.parse(l.at) < desde) continue;
       fila.set(`${l.chatJid}|${l.msgId}`, l);
+      if (documentoAceite(l)) documentos.set(`${l.chatJid}|${l.msgId}`, { m, l });
     }
     ultimaAtividade = Date.now();
+  };
+
+  /** Descarrega um documento de cada vez e entrega-o à app (que guarda só o texto, cifrado). */
+  const entregarDocumentos = async () => {
+    for (const [k, { m, l }] of [...documentos]) {
+      documentos.delete(k);
+      try {
+        const buf = await downloadMediaMessage(m, "buffer", {}, { logger: pino({ level: "silent" }), reuploadRequest: sock.updateMediaMessage });
+        if (!buf?.length) continue;
+        const ehZip = buf[0] === 0x50 && buf[1] === 0x4b && /\.zip$/i.test(l.fileName || ".zip");
+        const partes = ehZip
+          ? partesDoZip(unzipSync(new Uint8Array(buf), { filter: (f) => f.originalSize <= DOC_MAX_BYTES }))
+          : buf.length <= DOC_MAX_BYTES
+            ? [{ nome: "", dados: buf }]
+            : [];
+        for (const [i, p] of partes.entries()) {
+          const r = await app("documento", {
+            mensagem: l,
+            parte: p.nome,
+            indice: i,
+            total: partes.length,
+            base64: Buffer.from(p.dados).toString("base64"),
+          });
+          if (!r?.repetido) documentosEntregues++;
+        }
+      } catch (e) {
+        log("Documento não descarregado:", e?.message ?? e);
+      }
+    }
   };
 
   const entregar = async (forcar = false) => {
@@ -182,6 +217,15 @@ async function main() {
         aberto = true;
         ultimaAtividade = Date.now();
         log("Ligado ao WhatsApp.");
+        // Documentos lidos antes de a ponte os saber descarregar: pede ao telemóvel que os reenvie.
+        for (const k of pedirDeNovo.splice(0)) {
+          try {
+            await sock.requestPlaceholderResend(k);
+            ultimaAtividade = Date.now() + 20_000;
+          } catch {
+            /* fica para a próxima leitura */
+          }
+        }
         try {
           const todos = await sock.groupFetchAllParticipating();
           for (const g of Object.values(todos)) grupos.set(g.id, { jid: g.id, nome: g.subject ?? "" });
@@ -206,6 +250,7 @@ async function main() {
     await espera(1000);
     if (Date.now() - ultimaEntrega > 10_000) {
       await entregar().catch((e) => log("Entrega falhou, tento outra vez:", e.message));
+      if (aberto) await entregarDocumentos();
       ultimaEntrega = Date.now();
     }
     const registado = sessao.state.creds.registered;
@@ -213,6 +258,7 @@ async function main() {
     if (aberto && registado && !modoLigar && Date.now() - comeco > 90_000 && Date.now() - ultimaAtividade > SOSSEGO_MS) break;
   }
 
+  if (aberto && documentos.size) await entregarDocumentos();
   terminando = true;
   try {
     sock?.end(undefined);
@@ -229,7 +275,7 @@ async function main() {
   await entregar(registado);
   const resultado = fim === "erro" ? "erro" : registado ? (modoLigar ? "ligado" : "lido") : "por_ligar";
   await app("fim", { resultado });
-  log(`Fim: ${resultado}. Mensagens entregues: ${total}.`);
+  log(`Fim: ${resultado}. Mensagens entregues: ${total}. Documentos: ${documentosEntregues}.`);
 }
 
 main()
