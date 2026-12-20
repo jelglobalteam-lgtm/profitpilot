@@ -230,7 +230,7 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
           { id: "produtos", label: "Produtos" },
           { id: "precos", label: "Preços", badge: withBang("precos", pill(quotes.filter((q) => q.status === "por_pedir").length)) },
           { id: "envios", label: "Envios", badge: withBang("envios", pill(shipments.filter((s) => shipmentAlert({ status: s.status, lastEventAt: s.lastEventAt ? new Date(s.lastEventAt) : null, orderedAt: s.orderedAt ? new Date(s.orderedAt) : null })).length)) },
-          { id: "faturas", label: "Faturas", badge: withBang("faturas", pill(invoiceActions(invoices.issues).pay.length + (invoices.miaApproval ? 1 : 0))) },
+          { id: "faturas", label: "Faturas", badge: withBang("faturas", pill(invoiceActions(invoices.issues).pay.filter((i) => /venceu há/.test(i.message)).length)) },
           { id: "prazos", label: "Prazos e alertas", badge: withBang("prazos", pill(alerts.length), alerts.some((a) => a.level === "critico")) },
           { id: "alteracoes", label: "Alterações", badge: withBang("alteracoes", pill(changes.filter((c) => c.status === "problema").length)) },
           { id: "avaliar", label: "Por avaliar", badge: pill(reviewItems.filter((i) => i.status === "por_avaliar").length) },

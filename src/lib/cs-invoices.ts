@@ -318,13 +318,18 @@ export function rechargeBankCheck(
   recharges: RechargeView[],
   bank: { date: string; amount: number; currency: string; description: string }[],
   now: number,
-): { matches: { paymentId: string; found: boolean }[]; uncredited: InvoiceIssue[] } {
+): {
+  matches: { paymentId: string; found: boolean }[];
+  uncredited: InvoiceIssue[];
+  /** Saídas do banco para quem recebe as recargas, com a recarga anunciada que lhes corresponde (ou nenhuma). */
+  payments: { date: string; usd: number; rechargeId: string | null }[];
+} {
   const pays = recharges.map((r) => ({ id: r.id, date: r.date, amount: r.usd, currency: "USD" }));
   const first = matchPayments(pays, bank, 4, 0);
   const count = new Map<string, number>();
   for (const m of first) if (m.bank) count.set(m.bank.description, (count.get(m.bank.description) ?? 0) + 1);
   const payee = [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  if (!payee) return { matches: first.map((m) => ({ paymentId: m.paymentId, found: !!m.bank })), uncredited: [] };
+  if (!payee) return { matches: first.map((m) => ({ paymentId: m.paymentId, found: !!m.bank })), uncredited: [], payments: [] };
   const toPayee = bank.filter((l) => l.description === payee);
   const second = matchPayments(pays, toPayee, 4, 0);
   const used = new Set(second.filter((m) => m.bank).map((m) => m.bank));
@@ -346,5 +351,9 @@ export function rechargeBankCheck(
         ask: `Hi Mia, on ${en} we sent a top-up of ${usd} USD, but it does not appear in your balance yet. Could you please confirm it was credited?`,
       };
     });
-  return { matches: second.map((m) => ({ paymentId: m.paymentId, found: !!m.bank })), uncredited };
+  const byLine = new Map(second.filter((m) => m.bank).map((m) => [m.bank, m.paymentId]));
+  const payments = toPayee
+    .filter((l) => l.amount < 0 && l.currency === "USD")
+    .map((l) => ({ date: l.date.slice(0, 10), usd: Math.abs(l.amount), rechargeId: byLine.get(l) ?? null }));
+  return { matches: second.map((m) => ({ paymentId: m.paymentId, found: !!m.bank })), uncredited, payments };
 }

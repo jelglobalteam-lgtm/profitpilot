@@ -11,8 +11,9 @@ import { CsMiaLedgerNote } from "@/models/CsMiaLedgerNote";
 import { Store } from "@/models/Store";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
+import { miaWeeklyTimeline } from "@/lib/cs-mia-weekly";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
-import { isInvoiceInScope, checkInvoices, bankRechargeIssues, ledgerIssues, miaLedgerBalance, miaBalanceIssues, rechargeBankCheck, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
+import { isInvoiceInScope, checkInvoices, bankRechargeIssues, ledgerIssues, miaLedgerBalance, miaBalanceIssues, rechargeBankCheck, MIA_STORES_NOT_CHECKED, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
 
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
 const key = (d: Date) => d.toISOString().slice(0, 10);
@@ -83,7 +84,7 @@ export async function loadInvoices(workspaceId: string) {
       label: d.label ?? "",
     });
   }
-  const notes = await CsMiaInvoiceNote.find({ workspaceId: wid }).lean<{ number: string; amount: number | null }[]>();
+  const notes = await CsMiaInvoiceNote.find({ workspaceId: wid }).lean<{ number: string; amount: number | null; announcedAt: Date }[]>();
   const announced = notes
     .filter((n) => isInvoiceInScope(n.number))
     .filter((n) => !invoices.some((i) => i.kind === "mia_imposto" && i.number.toUpperCase().startsWith(n.number.toUpperCase())))
@@ -103,7 +104,7 @@ export async function loadInvoices(workspaceId: string) {
     .filter((i) => i.kind === "mia_recarga")
     .map((i) => ({ id: i.id, date: i.issueDate.slice(0, 10), usd: Number(i.number.match(/(\d+(?:\.\d+)?)\s*USD/)?.[1] ?? NaN), eur: i.amount }))
     .filter((r) => Number.isFinite(r.usd));
-  const { matches: rechargeMatches, uncredited } = rechargeBankCheck(recharges, bank, Date.now());
+  const { matches: rechargeMatches, uncredited, payments: bankPayments } = rechargeBankCheck(recharges, bank, Date.now());
   const balance = miaLedgerBalance(ledgerViews);
   // Pedidos à Mia que já estão numa mensagem da fila do WhatsApp: por aprovar (o Emanuel aprova no separador Mia)
   // ou já aprovados/enviados (deixam de aparecer). Mensagens canceladas ou falhadas voltam a ser pedidos por enviar.
@@ -136,10 +137,28 @@ export async function loadInvoices(workspaceId: string) {
   const stores = await Store.find({ workspaceId: wid }).select("name shopDomain").lean<{ name: string; shopDomain?: string }[]>();
   const storeNames: Record<string, string> = {};
   for (const s of stores) if (s.shopDomain) storeNames[s.shopDomain.replace(/\.myshopify\.com$/, "")] = s.name;
+  // Acompanhamento semanal (só leitura): lojas acompanhadas, faturas, recargas enviadas e creditadas, saldo.
+  const rechargeById = new Map(invoices.filter((i) => i.kind === "mia_recarga").map((i) => [i.id, i]));
+  const weeks = miaWeeklyTimeline({
+    invoices: invoices
+      .filter((i) => i.kind === "mia_imposto")
+      .map((i) => ({ number: i.number, issueDate: i.issueDate, storeName: i.storeName ?? "", amount: i.amount, quantity: i.quantity })),
+    announced: notes.filter((n) => isInvoiceInScope(n.number)).map((n) => ({ number: n.number, at: new Date(n.announcedAt).toISOString() })),
+    payments: bankPayments.map((p) => {
+      const r = p.rechargeId ? rechargeById.get(p.rechargeId) : null;
+      return { date: p.date, usd: p.usd, credited: r ? { at: r.issueDate, eur: r.amount } : null };
+    }),
+    ledger: ledgerViews.map((l) => ({ at: l.at, stated: l.stated })),
+    stores: Object.entries(storeNames)
+      .filter(([id]) => !MIA_STORES_NOT_CHECKED.includes(id))
+      .map(([id, name]) => ({ id, name })),
+    weeks: 6,
+    now: Date.now(),
+  });
   const bridge = await WhatsAppBridge.findOne({ workspaceId: wid }).select("invoiceSyncAt").lean<{ invoiceSyncAt?: Date | null }>();
   // Pedido à Mia à espera do sim do Emanuel (a mensagem que os leva), para o botão do topo.
   const waiting = issues.filter((i) => awaiting.has(i.message));
   const miaApproval = waiting.length ? { count: waiting.length, outboxId: awaiting.get(waiting[0].message) as string, items: waiting.map((i) => i.message) } : null;
-  return { invoices, issues, balance, storeNames, syncedAt: iso(bridge?.invoiceSyncAt), miaApproval };
+  return { invoices, issues, balance, storeNames, syncedAt: iso(bridge?.invoiceSyncAt), miaApproval, weeks };
 }
 export type InvoiceData = Awaited<ReturnType<typeof loadInvoices>>;

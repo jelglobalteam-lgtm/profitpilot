@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AttentionBang } from "@/components/attention-bang";
 import { InfoTip } from "@/components/info-tip";
+import { MiaWeekly } from "./mia-weekly";
 import type { InvoiceFinding } from "@/lib/cs-invoice-check";
 import { INVOICE_KIND_LABEL, invoiceActions, type InvoiceKind } from "@/lib/cs-invoices";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
@@ -109,10 +110,6 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
     setF((x) => ({ ...x, [k]: e.target.value }));
   const balance = data.balance;
   const actions = invoiceActions(data.issues);
-  const approval = data.miaApproval;
-  // Pedidos à Mia ainda sem mensagem na fila: a ponte prepara-a na leitura seguinte.
-  const preparing = actions.miaAsks.filter((i) => !approval?.items.includes(i.message));
-  const todo = actions.pay.length + (approval ? 1 : 0);
   const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
   function parseLines(text: string) {
@@ -155,37 +152,10 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
   const input = "w-full rounded-md border border-border bg-background px-2 py-1 text-sm";
   return (
     <div className="space-y-5">
-      <div className={`space-y-3 rounded-lg border p-4 ${todo ? "border-negative/40 bg-surface" : "border-border bg-surface"}`}>
-        <p className="text-base font-semibold">
-          {todo === 0 ? "Está tudo certo. Não há nada para si nas faturas." : `${todo} ${todo === 1 ? "coisa" : "coisas"} para si`}
-          <InfoTip text="Aqui só aparece o que precisa de si: pagar, recarregar ou aprovar uma mensagem a um fornecedor. O resto confere-se sozinho ou é tratado pela rotina e pelo Chefe, e está em «Ver detalhe»." />
-        </p>
-        {actions.pay.map((i, n) => (
-          <p key={`p${n}`} className="text-sm">{i.message}</p>
-        ))}
-        {approval && (
-          <div className="space-y-2 text-sm">
-            <p>
-              Aprovar a mensagem à Mia com {approval.count === 1 ? "1 pedido" : `${approval.count} pedidos`}:
-              <InfoTip text="A app encontrou diferenças a nosso desfavor e juntou-as numa só mensagem, em inglês, com o português ao lado. Depois de a aprovar no separador Mia, sai sozinha pelo WhatsApp na leitura seguinte (até 15 minutos)." />
-            </p>
-            <ul className="list-disc space-y-0.5 pl-5 text-muted-foreground">
-              {approval.items.map((s, n) => <li key={n}>{s}</li>)}
-            </ul>
-            <a href="?tab=mia" className="inline-block rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground">
-              Rever e aprovar
-            </a>
-          </div>
-        )}
-        {preparing.length > 0 && (
-          <p className="text-xs text-muted-foreground">
-            {preparing.length === 1 ? "1 pedido à Mia está" : `${preparing.length} pedidos à Mia estão`} a ser preparados numa mensagem; aparece aqui para aprovar em até 15 minutos.
-          </p>
-        )}
-      </div>
+      <MiaWeekly weeks={data.weeks} syncedAt={data.syncedAt} />
 
       <details className="space-y-5">
-        <summary className="cursor-pointer text-sm font-medium">Ver detalhe (saldo, faturas e o que a rotina está a tratar)</summary>
+        <summary className="cursor-pointer text-sm font-medium">Ver detalhe (faturas uma a uma e conferência)</summary>
       <p className="text-sm text-muted-foreground">
         As faturas da Mia são de imposto aduaneiro da UE, pagas a partir de um saldo pré-pago que o Emanuel recarrega. A
         agência cobra 10% do gasto em Google Ads. As faturas da Mia e da agência e os saldos que chegam ao WhatsApp entram
@@ -219,8 +189,8 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
 
       {actions.others.length > 0 && (
         <ul className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
-          <li className="text-xs text-muted-foreground">A rotina e o Chefe estão a tratar (não precisa de fazer nada):</li>
-          {actions.others.map((i, n) => (
+          <li className="text-xs text-muted-foreground">Conferência (a rotina e o Chefe tratam; os pedidos à Mia seguem pela fila do separador Mia):</li>
+          {[...actions.pay, ...actions.miaAsks, ...actions.others].map((i, n) => (
             <li key={n} className="flex items-start gap-2 text-muted-foreground">
               <span className="flex-1">{i.message}</span>
             </li>
