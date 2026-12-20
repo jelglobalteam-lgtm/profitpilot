@@ -127,3 +127,17 @@ describe("canAutoSendTeamTask", () => {
     assert.equal(canAutoSendTeamTask({ ...base, category: "dinheiro" }).ok, false);
   });
 });
+
+describe("previewParts", () => {
+  it("mostra o nome na menção e separa os links", async () => {
+    const { previewParts } = await import("@/lib/whatsapp-preview");
+    const p = previewParts("@351900000000, veja https://app.test/x?tarefa=1 hoje", { "351900000000": "Ana" });
+    assert.deepEqual(p, [
+      { kind: "mention", text: "@Ana" },
+      { kind: "text", text: ", veja " },
+      { kind: "link", text: "https://app.test/x?tarefa=1" },
+      { kind: "text", text: " hoje" },
+    ]);
+    assert.deepEqual(previewParts("@351911111111", {}), [{ kind: "mention", text: "@351911111111" }]);
+  });
+});

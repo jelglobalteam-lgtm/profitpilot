@@ -65,11 +65,11 @@ export function canAutoApprove(input: {
   /** Primeira mensagem num grupo (apresentação) precisa sempre do sim. */
   firstInChat: boolean;
 }): { ok: boolean; why: string } {
-  if (input.policy !== "sensiveis_com_sim") return { ok: false, why: "cada mensagem precisa do sim do Emanuel" };
-  if (input.firstInChat) return { ok: false, why: "a primeira mensagem num grupo precisa sempre do sim do Emanuel" };
-  if (input.category !== "operacional") return { ok: false, why: `mensagem de ${categoryLabel(input.category)}: precisa do sim do Emanuel` };
+  if (input.policy !== "sensiveis_com_sim") return { ok: false, why: "a regra em vigor pede o sim para todas as mensagens" };
+  if (input.firstInChat) return { ok: false, why: "é a primeira mensagem neste grupo" };
+  if (input.category !== "operacional") return { ok: false, why: `fala de ${categoryLabel(input.category)}` };
   if (input.autoApprovedToday >= AUTO_SEND_DAILY_CAP)
-    return { ok: false, why: `já seguiram ${input.autoApprovedToday} mensagens sem sim hoje (limite ${AUTO_SEND_DAILY_CAP})` };
+    return { ok: false, why: `já seguiram hoje ${input.autoApprovedToday} mensagens sem sim (limite ${AUTO_SEND_DAILY_CAP})` };
   return { ok: true, why: "operacional, segue sem sim (política do Emanuel)" };
 }
 
@@ -78,10 +78,10 @@ export function canAutoApprove(input: {
  * e nunca como 1.ª mensagem no grupo (a 1.ª é a apresentação, sempre com o sim dele).
  */
 export function canAutoSendTeamTask(input: { enabled: boolean; destino: string; category: OutboxCategory; firstInChat: boolean }): { ok: boolean; why: string } {
-  if (input.destino !== "equipa") return { ok: false, why: "tarefas só se lembram no grupo da equipa" };
-  if (!input.enabled) return { ok: false, why: "lembretes de tarefas precisam do sim do Emanuel (regra desligada)" };
-  if (input.firstInChat) return { ok: false, why: "a primeira mensagem no grupo precisa sempre do sim do Emanuel" };
-  if (input.category !== "operacional") return { ok: false, why: `mensagem de ${categoryLabel(input.category)}: precisa do sim do Emanuel` };
+  if (input.destino !== "equipa") return { ok: false, why: "os lembretes só saem sozinhos no grupo da equipa" };
+  if (!input.enabled) return { ok: false, why: "os lembretes automáticos estão desligados" };
+  if (input.firstInChat) return { ok: false, why: "é a primeira mensagem neste grupo" };
+  if (input.category !== "operacional") return { ok: false, why: `fala de ${categoryLabel(input.category)}` };
   return { ok: true, why: "lembrete de tarefa no grupo da equipa, segue sem sim (regra do Emanuel)" };
 }
 

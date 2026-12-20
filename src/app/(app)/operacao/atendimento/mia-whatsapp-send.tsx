@@ -3,6 +3,8 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { OutboxView } from "@/lib/whatsapp-outbox";
+import { HelpTip } from "@/components/help-tip";
+import { previewParts } from "@/lib/whatsapp-preview";
 import { approveMiaBatchWhatsAppAction, decideOutboxAction } from "./whatsapp-send-actions";
 
 export type MiaWhatsAppSend = {
@@ -57,6 +59,31 @@ const STATUS: Record<string, { label: string; tone: string }> = {
   falhou: { label: "Falhou", tone: "text-negative" },
   cancelada: { label: "Cancelada", tone: "text-muted-foreground" },
 };
+const KIND: Record<string, string> = { lembrete: "Lembrete de tarefas", tarefa: "Tarefa criada", colecao: "Contagem da coleção" };
+
+/** Pré-visualização como aparece no WhatsApp: balão verde, menções a azul com o nome, links sublinhados. */
+export function WhatsAppBubble({ text, names }: { text: string; names: Record<string, string> }) {
+  return (
+    <div className="flex justify-end">
+      <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-[#d9fdd3] px-3 py-2 text-[13px] leading-snug text-[#111b21] shadow-sm dark:bg-[#005c4b] dark:text-[#e9edef]">
+        {previewParts(text, names).map((p, i) =>
+          p.kind === "mention" ? (
+            <span key={i} className="font-medium text-[#027eb5] dark:text-[#53bdeb]">
+              {p.text}
+            </span>
+          ) : p.kind === "link" ? (
+            <span key={i} className="break-all text-[#027eb5] underline dark:text-[#53bdeb]">
+              {p.text}
+            </span>
+          ) : (
+            <span key={i}>{p.text}</span>
+          ),
+        )}
+      </div>
+    </div>
+  );
+}
+
 const CATEGORY: Record<string, string> = { dinheiro: "Dinheiro", reembolso: "Reembolso", reclamacao: "Reclamação", operacional: "Operacional" };
 const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", dateStyle: "short", timeStyle: "short" });
 
@@ -108,7 +135,14 @@ export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
     });
   return (
     <div className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
-      <p className="font-medium">Mensagens pelo WhatsApp</p>
+      <p className="font-medium">
+        Mensagens pelo WhatsApp
+        <HelpTip label="Mensagens pelo WhatsApp">
+          Tudo o que a app vai escrever no grupo da Mia ou no grupo da equipa passa por aqui. Lê em português o que vai sair e
+          porque precisa do seu sim; em &laquo;Como sai no WhatsApp&raquo; vê a mensagem tal como o grupo a vai ver. Depois
+          do sim, sai na leitura seguinte (até 15 minutos).
+        </HelpTip>
+      </p>
       <p className="text-xs text-muted-foreground">
         {send.policy === "sensiveis_com_sim"
           ? "Regra atual: só dinheiro, reembolsos, reclamações e a 1.ª mensagem precisam do seu sim (máx. 3 operacionais por dia sem sim)."
@@ -122,14 +156,34 @@ export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
             <p className="text-xs">
               <span className={`font-medium ${st.tone}`}>{st.label}</span>
               <span className="text-muted-foreground">
-                {" "}· {o.destino === "equipa" ? "Grupo Chefe JEL" : "Grupo da Mia"} · {CATEGORY[o.category] ?? o.category} · pedida por {o.requestedBy || "?"} a {when(o.createdAt)}
+                {" "}· {o.destino === "equipa" ? "Grupo da equipa" : "Grupo da Mia"} · {KIND[o.kind] ?? CATEGORY[o.category] ?? o.category} · pedida por {o.requestedBy || "?"} a {when(o.createdAt)}
                 {o.approvedHow === "politica" ? " · seguiu sem sim (regra)" : ""}
                 {o.sentAt ? ` · enviada a ${when(o.sentAt)}` : ""}
               </span>
             </p>
-            {o.reason && <p className="text-xs text-muted-foreground">Porquê: {o.reason}</p>}
-            <p className="whitespace-pre-wrap">{o.textPt || o.text}</p>
-            {o.textPt && o.textPt !== o.text && <OriginalText text={o.text} label={o.destino === "mia" ? "Texto original (inglês, é o que segue para a Mia)" : "Texto que segue"} />}
+            {o.status === "por_aprovar" && o.why && (
+              <p className="rounded-md bg-warning/10 px-2 py-1 text-xs">
+                <span className="font-medium">Precisa do seu sim porque</span> {o.why}.
+              </p>
+            )}
+            {o.reason && <p className="text-xs text-muted-foreground">Para quê: {o.reason}</p>}
+            {o.destino === "equipa" ? (
+              // Mensagens para a equipa já estão em português: mostra-se logo como saem no WhatsApp.
+              <div className="rounded-md bg-[#efeae2] p-2 dark:bg-[#0b141a]">
+                <WhatsAppBubble text={o.text} names={o.mentionNames} />
+              </div>
+            ) : (
+              <>
+                <p className="whitespace-pre-wrap">{o.textPt || o.text}</p>
+                {o.textPt && o.textPt !== o.text && <OriginalText text={o.text} />}
+                <details className="text-xs">
+                  <summary className="cursor-pointer font-medium text-muted-foreground">Como sai no WhatsApp</summary>
+                  <div className="mt-1 rounded-md bg-[#efeae2] p-2 dark:bg-[#0b141a]">
+                    <WhatsAppBubble text={o.text} names={o.mentionNames} />
+                  </div>
+                </details>
+              </>
+            )}
             {o.error && <p className="text-xs text-negative">{o.error}</p>}
             {send.canApprove && ["por_aprovar", "falhou", "por_confirmar", "aprovada"].includes(o.status) && (
               <div className="flex gap-2">

@@ -4,6 +4,7 @@ import { connectToDatabase } from "@/lib/db";
 import {
   canAutoApprove,
   canAutoSendTeamTask,
+  categoryLabel,
   cleanOutboxText,
   effectiveCategory,
   lisbonDay,
@@ -17,6 +18,7 @@ import {
 } from "@/lib/whatsapp-outbox-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
+import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsCase } from "@/models/CsCase";
 
@@ -89,7 +91,7 @@ export async function requestOutbox(input: {
   const now = new Date();
   const miaIds = (input.miaMessageIds ?? []).filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id));
   let status: OutboxStatus = "por_aprovar";
-  let why = "à espera do sim do Emanuel";
+  let why = "à espera do sim";
   const set: Record<string, unknown> = {};
   if (input.approvedByUser) {
     status = "aprovada";
@@ -100,6 +102,10 @@ export async function requestOutbox(input: {
     const sentBefore = await WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, status: "enviada" });
     const auto = canAutoSendTeamTask({ enabled: Boolean(b.teamRemindersAuto), destino, category, firstInChat: sentBefore === 0 });
     why = auto.why;
+    if (auto.ok) {
+      status = "aprovada";
+      Object.assign(set, { approvedHow: "politica", approvedAt: now, autoDay: lisbonDay(now) });
+    }
   } else {
     const day = lisbonDay(now);
     const [autoApprovedToday, sentBefore] = await Promise.all([
@@ -127,6 +133,7 @@ export async function requestOutbox(input: {
     kind: input.kind ?? "",
     ref: (input.ref ?? "").slice(0, 100),
     mentions: (input.mentions ?? []).filter(Boolean).slice(0, 10),
+    why: why.slice(0, 200),
     ...set,
   });
   return { ok: true, id: String(doc._id), status, category, why };
@@ -256,6 +263,12 @@ export type OutboxView = {
   createdAt: string;
   sentAt: string | null;
   error: string;
+  /** "" (Mia ou outra), "lembrete", "tarefa" ou "colecao". */
+  kind: string;
+  /** Porque precisa (ou não) do sim, em linguagem simples. */
+  why: string;
+  /** Nome de cada pessoa mencionada, por número ("351..." -> "Ana"). */
+  mentionNames: Record<string, string>;
 };
 
 /** Últimas mensagens da fila, para a app e para o conector. */
@@ -265,7 +278,20 @@ export async function listOutbox(workspaceId: Wid, limit = 30): Promise<OutboxVi
     WhatsAppOutbox.find({ workspaceId }).sort({ createdAt: -1 }).limit(limit).lean(),
     WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>(),
   ]);
+  const jids = [...new Set(rows.flatMap((r) => (r.mentions ?? []) as string[]))];
+  const names = jids.length
+    ? await WhatsAppMessage.aggregate<{ _id: string; name: string }>([
+        { $match: { workspaceId, senderJid: { $in: jids }, senderName: { $ne: "" } } },
+        { $group: { _id: "$senderJid", name: { $last: "$senderName" } } },
+      ])
+    : [];
+  const nameBy = new Map(names.map((n) => [n._id, n.name]));
   return rows.map((r) => ({
+    kind: r.kind ?? "",
+    why: r.why || defaultWhy(r.category as OutboxCategory, r.status as OutboxStatus),
+    mentionNames: Object.fromEntries(
+      ((r.mentions ?? []) as string[]).filter((j) => nameBy.has(j)).map((j) => [j.split("@")[0], nameBy.get(j) as string]),
+    ),
     id: String(r._id),
     destino: b?.teamChatJid && r.chatJid === b.teamChatJid ? ("equipa" as const) : ("mia" as const),
     textPt: r.textPt ?? "",
@@ -279,4 +305,10 @@ export async function listOutbox(workspaceId: Wid, limit = 30): Promise<OutboxVi
     sentAt: r.sentAt ? r.sentAt.toISOString() : null,
     error: r.error ?? "",
   }));
+}
+
+/** Para mensagens antigas, sem o motivo guardado. */
+function defaultWhy(category: OutboxCategory, status: OutboxStatus): string {
+  if (status !== "por_aprovar") return "";
+  return category === "operacional" ? "" : `fala de ${categoryLabel(category)}`;
 }

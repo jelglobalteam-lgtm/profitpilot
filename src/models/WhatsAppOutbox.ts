@@ -22,6 +22,8 @@ const WhatsAppOutboxSchema = new Schema(
     ref: { type: String, default: "" },
     /** Participantes mencionados (@) na mensagem. */
     mentions: [{ type: String }],
+    /** Porque precisa (ou não) do sim, guardado ao pedir. */
+    why: { type: String, default: "" },
     status: {
       type: String,
       enum: ["por_aprovar", "aprovada", "a_enviar", "enviada", "por_confirmar", "falhou", "cancelada"],
