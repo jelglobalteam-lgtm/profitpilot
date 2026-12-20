@@ -3,6 +3,8 @@
 Liga o número WhatsApp Business da JEL à app como "dispositivo ligado" e guarda na app as
 mensagens dos grupos e conversas. Corre no GitHub Actions (`.github/workflows/whatsapp-ponte.yml`)
 de 15 em 15 minutos. Custo 0 € (repositório público).
+Cada execução lança a seguinte 15 minutos depois de começar; o cron do GitHub fica só
+como reserva (não arrancou a 20/12/2026). Para parar a cadeia: desligar o workflow.
 
 ## Como funciona
 1. A execução pede um token OIDC ao GitHub (audiência `profitpilot-whatsapp`).
