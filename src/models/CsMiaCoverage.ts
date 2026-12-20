@@ -8,6 +8,8 @@ const CsMiaCoverageSchema = new Schema(
     coveredUntil: { type: Date, default: null },
     /** Última mensagem da conversa que a rotina da RivaSylt já leu e interpretou (ponto 2h do ficheiro 22). */
     interpretedUntil: { type: Date, default: null },
+    /** Última vez que a ponte WhatsApp entregou mensagens da conversa com a Mia (vazio = só importação manual). */
+    bridgeReadAt: { type: Date, default: null },
   },
   { timestamps: true, collection: "cs_mia_coverage" },
 );

@@ -22,6 +22,9 @@ const WhatsAppBridgeSchema = new Schema(
     lastResult: { type: String, default: "" },
     lastError: { type: String, default: "" },
     lastMessageAt: { type: Date, default: null },
+    /** Grupo da conversa com a Mia (jid) e o remetente que é a Mia nesse grupo: as mensagens passam sozinhas para cs_mia_chat. */
+    miaChatJid: { type: String, default: "" },
+    miaSenderJid: { type: String, default: "" },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true, collection: "whatsapp_bridge" },

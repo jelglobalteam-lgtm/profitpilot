@@ -10,6 +10,9 @@ import { createHash } from "node:crypto";
 import { DOC_MAX_BYTES, modeAfterRun, startMode, type BridgeMessageInput, type BridgeRequest } from "@/lib/whatsapp-bridge-core";
 import { extractDocText } from "@/lib/whatsapp-docs";
 import { importMiaDocumentText, importMiaMessageText } from "@/lib/mia-whatsapp-sync";
+import { BRIDGE_MIA_SENDER, miaChatFromBridge } from "@/lib/mia-chat-bridge";
+import { ingestMiaChat } from "@/lib/mia-chat-ingest";
+import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 
 /** Lógica de servidor da ponte WhatsApp: o que a execução no GitHub pede e entrega. */
 
@@ -59,6 +62,8 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
         if (m.kind !== "texto" || !m.text) continue;
         await importMiaMessageText(wid, m.text, new Date(m.at)).catch(() => null);
       }
+      // Conversa com a Mia: entra sozinha em cs_mia_chat, como a importação manual. Uma falha aqui não trava a ponte.
+      await ingestMiaFromBridge(wid, b, req.mensagens).catch(() => null);
     }
     if (req.grupos.length) {
       await WhatsAppChat.bulkWrite(
@@ -156,8 +161,26 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
   }
   if (req.resultado === "desligado") set.authState = "";
   await WhatsAppBridge.updateOne({ _id: b._id }, { $set: set });
+  // Leitura completa com o grupo da Mia escolhido: a conversa na app está em dia até agora (a rotina confere esta hora).
+  if (req.resultado === "lido" && b.miaChatJid && b.miaSenderJid) {
+    await CsMiaCoverage.updateOne({ workspaceId: b.workspaceId }, { $set: { bridgeReadAt: now } }, { upsert: true }).catch(() => null);
+  }
   console.info(`[whatsapp-ponte] execução ${runId}: ${req.resultado}`);
   return { ok: true, modo: next };
+}
+
+/** Passa as mensagens de texto do grupo da Mia para a conversa da app (cs_mia_chat, respostas, rascunhos enviados). */
+async function ingestMiaFromBridge(
+  wid: mongoose.Types.ObjectId,
+  b: { miaChatJid?: string | null; miaSenderJid?: string | null },
+  mensagens: BridgeMessageInput[],
+) {
+  const cfg = b.miaChatJid && b.miaSenderJid ? { chatJid: b.miaChatJid, senderJid: b.miaSenderJid } : null;
+  const msgs = miaChatFromBridge(
+    mensagens.filter((m) => m.kind === "texto").map((m) => ({ ...m, at: new Date(m.at), text: m.text ?? "", senderJid: m.senderJid ?? "", senderName: m.senderName ?? "" })),
+    cfg,
+  );
+  if (msgs.length) await ingestMiaChat(wid, msgs, BRIDGE_MIA_SENDER, { source: "ponte" });
 }
 
 function messageFields(m: BridgeMessageInput) {
