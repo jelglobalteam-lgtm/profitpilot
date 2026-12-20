@@ -1,0 +1,16 @@
+{
+  "name": "profitpilot-whatsapp-ponte",
+  "private": true,
+  "type": "module",
+  "description": "Liga o número WhatsApp da JEL à app ProfitPilot. Corre no GitHub Actions de 15 em 15 minutos (só leitura).",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node ponte.mjs"
+  },
+  "dependencies": {
+    "baileys": "7.2.4",
+    "pino": "9.14.0"
+  }
+}

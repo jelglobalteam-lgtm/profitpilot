@@ -11,6 +11,7 @@ import {
   FlaskConical,
   Layers,
   ListTodo,
+  MessageCircle,
   Plus,
   Store,
 } from "lucide-react";
@@ -182,6 +183,7 @@ export function OperacaoClient({
             icon={ListTodo}
             label="Quadro"
           />
+          <QuickLink href="/operacao/whatsapp" icon={MessageCircle} label="WhatsApp" />
         </div>
       </div>
 
