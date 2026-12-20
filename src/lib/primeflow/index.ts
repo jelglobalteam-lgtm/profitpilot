@@ -23,6 +23,7 @@ import {
   type PfAddress,
   PrimeFlowError,
   balanceReport,
+  topupsReport,
   conversationReport,
   fetchParts,
   ordersReport,
@@ -159,6 +160,19 @@ export const PRIMEFLOW_TOOLS = [
     },
   },
   { name: "primeflow_balance", description: "PrimeFlow: saldo da conta. Só leitura.", inputSchema: { type: "object", properties: {} } },
+  {
+    name: "primeflow_topups",
+    description:
+      "PrimeFlow: carregamentos do saldo (o que enviámos e o que a PrimeFlow aprovou), de todos os estados (approved, pending, failed, declined), com data, valor creditado em euros, meio de pagamento, referência e nota. Serve para conferir com as transferências do extrato do banco. Só leitura.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        status: { type: "string", enum: ["approved", "pending", "failed", "declined"] },
+        from_date: DATE,
+        to_date: DATE,
+      },
+    },
+  },
   {
     name: "primeflow_products",
     description:
@@ -340,6 +354,20 @@ export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql)
       }
       case "primeflow_balance":
         return ok(balanceReport(await request(call, "get-client-balance", {}, wait)));
+      case "primeflow_topups": {
+        const body: Json = { sorting: "asc" };
+        if (str(args.status)) body.status = str(args.status);
+        if (str(args.from_date)) body.from_date = str(args.from_date);
+        if (str(args.to_date)) body.to_date = str(args.to_date);
+        const pages: Json[] = [];
+        for (let p = 1; p <= 10; p++) {
+          const d = await request(call, "get-topups", { ...body, page: p }, wait);
+          pages.push(d);
+          const pg = d.pagination && typeof d.pagination === "object" ? (d.pagination as Json) : {};
+          if (!(Number(pg.pageCount) > p)) break;
+        }
+        return ok(topupsReport(pages));
+      }
       case "primeflow_products": {
         const body: Json = { page };
         if (str(args.status)) body.product_status = str(args.status);

@@ -224,6 +224,38 @@ export function balanceReport(d: Json): string {
   return `Saldo da PrimeFlow: ${eur(num(d.balance))}${num(d.negative_balance) ? ` · negativo ${eur(num(d.negative_balance))}` : ""} · total ${eur(num(d.total_balance))}.`;
 }
 
+/**
+ * Carregamentos do saldo (get-topups), todos os estados. Cada linha: data de envio, valor creditado, estado,
+ * meio de pagamento, referência e nota. No fim, o total aprovado e quantos ficaram por aprovar ou falharam.
+ */
+export function topupsReport(pages: Json[]): string {
+  const rows = pages.flatMap((d) => list(d.topups));
+  const balance = pages.length ? num(obj(pages[0].balance_summary).balance) : 0;
+  if (!rows.length) return `Nenhum carregamento nesse período. Saldo disponível: ${eur(balance)}.`;
+  const by = new Map<string, { n: number; total: number }>();
+  for (const t of rows) {
+    const k = str(t.status) || "sem estado";
+    const v = by.get(k) ?? { n: 0, total: 0 };
+    by.set(k, { n: v.n + 1, total: v.total + num(t.amount) });
+  }
+  const head = `${rows.length} carregamento(s): ${[...by].map(([k, v]) => `${k} ${v.n} (${eur(v.total)})`).join(", ")}. Saldo disponível: ${eur(balance)}.`;
+  const lines = rows.map((t) =>
+    [
+      str(t.submitted_at),
+      `${eur(num(t.amount))}${str(t.currency) && str(t.currency) !== "EUR" ? ` ${str(t.currency)}` : ""}`,
+      str(t.status),
+      str(t.status_changed_at) && str(t.status_changed_at) !== str(t.submitted_at) ? `mudou ${str(t.status_changed_at)}` : "",
+      str(t.payment_method),
+      str(t.reference) ? `ref. ${str(t.reference)}` : "",
+      str(t.description) ? `nota: ${str(t.description)}` : "",
+      `[id ${str(t.id)}]`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  );
+  return [head, ...lines].join("\n");
+}
+
 export function productsReport(d: Json): string {
   const rows = list(d.products_data);
   if (!rows.length) return "Nenhum produto nesse estado.";

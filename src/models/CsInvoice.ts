@@ -2,7 +2,15 @@ import mongoose, { Schema } from "mongoose";
 import { INVOICE_KINDS } from "@/lib/cs-invoices";
 
 const LineSchema = new Schema(
-  { label: { type: String, default: "" }, spend: { type: Number, default: 0 }, fee: { type: Number, default: 0 } },
+  {
+    label: { type: String, default: "" },
+    spend: { type: Number, default: 0 },
+    fee: { type: Number, default: 0 },
+    /** Conta Google Ads (só dígitos) e período da linha, quando a fatura da agência os traz. */
+    account: { type: String, default: "" },
+    from: { type: String, default: null },
+    to: { type: String, default: null },
+  },
   { _id: false },
 );
 
@@ -27,6 +35,14 @@ const CsInvoiceSchema = new Schema(
     periodFrom: { type: Date, default: null },
     periodTo: { type: Date, default: null },
     lines: { type: [LineSchema], default: [] },
+    /** Intervalo tal como vem no PDF da Mia (com as letras das partes). */
+    rangeText: { type: String, default: "" },
+    /** Linhas do resumo do PDF da Mia (normalmente "EU Customs Duty"). */
+    label: { type: String, default: "" },
+    /** Créditos descontados na própria fatura (ex.: diferenças de preço de trocas). */
+    credits: { type: [Number], default: [] },
+    /** "whatsapp" quando a app leu o PDF sozinha; vazio quando foi registada à mão. */
+    source: { type: String, default: "" },
     notes: { type: String, default: "" },
     /** Avisos desta fatura que o Emanuel já viu e dispensou (texto do aviso). */
     dismissed: { type: [String], default: [] },
