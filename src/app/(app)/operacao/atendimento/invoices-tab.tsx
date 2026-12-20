@@ -175,7 +175,7 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
             {balance.ourErrors > 0 && (
               <p className="text-muted-foreground">
                 Erros de conta dela contra nós desde 19/09: {money(balance.ourErrors, "EUR")}
-                <InfoTip text="Vezes em que a conta escrita pela Mia deu menos do que a conta certa. É dinheiro nosso: entra na mensagem a aprovar." />
+                <InfoTip text="Vezes em que a conta escrita pela Mia deu menos do que a conta certa. É dinheiro nosso: segue sozinho no pedido à Mia, na fila do separador Mia." />
               </p>
             )}
           </>
