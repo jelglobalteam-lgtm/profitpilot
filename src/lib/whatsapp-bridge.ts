@@ -28,7 +28,7 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     await WhatsAppBridge.updateOne({ _id: b._id }, { $set: { lastRunAt: now } });
     if (mode === "parado") return { modo: "parado" };
     if (mode === "ligar") return { modo: "ligar", telefone: b.phone };
-    // Mensagens aprovadas para enviar nesta execução (só o grupo da Mia). Uma falha aqui não trava a leitura.
+    // Mensagens aprovadas para enviar nesta execução (só os grupos da Mia e da equipa). Uma falha aqui não trava a leitura.
     const enviar = await claimForRun(b, runId, now).catch(() => []);
     return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar };
   }

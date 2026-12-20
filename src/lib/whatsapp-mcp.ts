@@ -26,16 +26,17 @@ export const WHATSAPP_TOOLS = [
   {
     name: "whatsapp_send_request",
     description:
-      "Pede uma mensagem para o grupo da Mia (agente do fornecedor) no WhatsApp. NÃO aprova: fica 'por_aprovar' até o Emanuel aprovar na app " +
+      "Pede uma mensagem para um grupo do WhatsApp: 'destino' = 'mia' (grupo PF x Win Win, agente do fornecedor; por defeito) ou 'equipa' (grupo interno Chefe JEL). NÃO aprova: fica 'por_aprovar' até o Emanuel aprovar na app " +
       "(Atendimento > Mia). Só se o Emanuel tiver ligado a política 'só o sensível precisa do meu sim', uma mensagem operacional segue sozinha " +
-      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem no grupo precisam sempre do sim. A categoria é calculada pelo texto; " +
+      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem em cada grupo precisam sempre do sim. A categoria é calculada pelo texto; " +
       "'category' só pode torná-la mais sensível. A ponte envia as aprovadas na leitura seguinte (até 15 min). " +
-      "'text': a mensagem em inglês, como a Mia a vai ler. 'reason': porquê, em português, para o Emanuel. " +
+      "'text': a mensagem como vai ser lida (inglês para a Mia, português para a equipa). 'reason': porquê, em português, para o Emanuel. " +
       "'mia_message_ids': ids de cs_mia_messages que a mensagem leva (passam a 'enviada' só quando a ponte confirmar o envio).",
     inputSchema: {
       type: "object",
       properties: {
         text: { type: "string" },
+        destino: { type: "string", enum: ["mia", "equipa"] },
         reason: { type: "string" },
         category: { type: "string", enum: ["dinheiro", "reembolso", "reclamacao", "operacional"] },
         mia_message_ids: { type: "array", items: { type: "string" } },
@@ -112,6 +113,7 @@ async function callOutboxTool(name: string, args: Json) {
   const r = await requestOutbox({
     workspaceId: wid,
     text: String(args.text ?? ""),
+    destino: args.destino === "equipa" ? "equipa" : "mia",
     reason,
     category: args.category ? String(args.category) : null,
     miaMessageIds: Array.isArray(args.mia_message_ids) ? args.mia_message_ids.map(String) : [],

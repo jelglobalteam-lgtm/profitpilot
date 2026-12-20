@@ -23,18 +23,31 @@ import { CsCase } from "@/models/CsCase";
 
 type Wid = mongoose.Types.ObjectId;
 
-/** Grupos para onde a ponte pode enviar. v1: só o grupo da Mia escolhido em Operação > WhatsApp. */
-export function allowedSendChats(b: { miaChatJid?: string | null } | null): string[] {
-  return b?.miaChatJid ? [b.miaChatJid] : [];
+export type OutboxDestino = "mia" | "equipa";
+
+type BridgeChats = { miaChatJid?: string | null; teamChatJid?: string | null };
+
+/**
+ * Grupos para onde a ponte pode enviar, escolhidos em Operação > WhatsApp: o grupo da Mia ("PF x Win Win")
+ * e o grupo interno da equipa ("Chefe JEL", campo teamChatJid do PR 35). Mais nenhum.
+ */
+export function allowedSendChats(b: BridgeChats | null): string[] {
+  return [b?.miaChatJid ?? "", b?.teamChatJid ?? ""].filter(Boolean);
+}
+
+function chatFor(b: BridgeChats | null, destino: OutboxDestino): string {
+  return (destino === "equipa" ? b?.teamChatJid : b?.miaChatJid) ?? "";
 }
 
 /**
- * Pede uma mensagem para o grupo da Mia. Fica "por aprovar", exceto com a política do Emanuel
+ * Pede uma mensagem para o grupo da Mia ou para o grupo da equipa. Fica "por aprovar", exceto com a política do Emanuel
  * "sensiveis_com_sim" para mensagens operacionais (limite diário). Devolve o estado e o porquê.
  */
 export async function requestOutbox(input: {
   workspaceId: Wid;
   text: string;
+  /** Grupo de destino (por defeito o da Mia). */
+  destino?: OutboxDestino;
   requestedBy: string;
   reason?: string;
   category?: string | null;
@@ -45,9 +58,11 @@ export async function requestOutbox(input: {
   await connectToDatabase();
   const clean = cleanOutboxText(input.text);
   if (!clean.ok) return clean;
-  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: input.workspaceId }).lean();
-  const chatJid = allowedSendChats(b)[0];
-  if (!b || !chatJid) return { ok: false, error: "Escolha primeiro o grupo da Mia em Operação > WhatsApp." };
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: input.workspaceId }).lean<(BridgeChats & { sendPolicy?: string }) | null>();
+  const destino: OutboxDestino = input.destino === "equipa" ? "equipa" : "mia";
+  const chatJid = chatFor(b, destino);
+  if (!b || !chatJid)
+    return { ok: false, error: `Escolha primeiro o grupo ${destino === "equipa" ? "da equipa (Chefe JEL)" : "da Mia"} em Operação > WhatsApp.` };
   const category = effectiveCategory(clean.text, input.category);
   const hash = textHash(clean.text);
   const dup = await WhatsAppOutbox.findOne({
@@ -115,7 +130,7 @@ export async function decideOutbox(workspaceId: Wid, id: string, userId: string,
 }
 
 /** Início de uma execução da ponte: marca as levadas sem notícias e entrega as aprovadas a enviar. */
-export async function claimForRun(b: { workspaceId: unknown; miaChatJid?: string | null }, runId: string, now: Date) {
+export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, runId: string, now: Date) {
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
   const open = await WhatsAppOutbox.find({ workspaceId: wid, status: { $in: ["aprovada", "a_enviar"] } })
     .select("status chatJid text approvedAt claimedAt")
@@ -209,6 +224,7 @@ async function markSent(wid: Wid, id: string, waMsgId: string, now: Date) {
 
 export type OutboxView = {
   id: string;
+  destino: OutboxDestino;
   text: string;
   category: OutboxCategory;
   status: OutboxStatus;
@@ -223,9 +239,13 @@ export type OutboxView = {
 /** Últimas mensagens da fila, para a app e para o conector. */
 export async function listOutbox(workspaceId: Wid, limit = 30): Promise<OutboxView[]> {
   await connectToDatabase();
-  const rows = await WhatsAppOutbox.find({ workspaceId }).sort({ createdAt: -1 }).limit(limit).lean();
+  const [rows, b] = await Promise.all([
+    WhatsAppOutbox.find({ workspaceId }).sort({ createdAt: -1 }).limit(limit).lean(),
+    WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>(),
+  ]);
   return rows.map((r) => ({
     id: String(r._id),
+    destino: b?.teamChatJid && r.chatJid === b.teamChatJid ? ("equipa" as const) : ("mia" as const),
     text: r.text,
     category: r.category as OutboxCategory,
     status: r.status as OutboxStatus,
