@@ -31,6 +31,12 @@ import {
 const RUN_MS = 270_000;
 /** Menos do que isto não chega para um produto em 4 lojas. */
 const MIN_STEP_MS = 100_000;
+/**
+ * Lojas para onde se importa quando o pedido não diz quais: só as ativas
+ * (decisão de 20/12/2026: a Essenza Vera, em pausa, fica de fora).
+ * Para incluir lojas em pausa, acrescentar "paused".
+ */
+const DEFAULT_IMPORT_STATUSES = ["active"];
 
 export type RunState = {
   until: string | null;
@@ -221,7 +227,7 @@ export async function startImportFromLinks(input: StartInput): Promise<StartResu
     ? (input.stores ?? [])
         .map((k) => pickStore(sameWs, k))
         .filter((s): s is StoreRow => !!s && String(s._id) !== String(base._id))
-    : null;
+    : sameWs.filter((s) => String(s._id) !== String(base._id) && DEFAULT_IMPORT_STATUSES.includes(s.status ?? ""));
 
   let tag = (input.tag ?? "").toUpperCase().replace(/[^A-Z0-9_-]/g, "");
   if (tag.length < 2) {
@@ -253,13 +259,14 @@ export async function startImportFromLinks(input: StartInput): Promise<StartResu
     storeId: base._id,
     sources: links,
     origin: input.origin ?? null,
-    ...(others ? { importStoreIds: others.map((s) => s._id), importStoresChosen: true } : {}),
+    importStoreIds: others.map((s) => s._id),
+    importStoresChosen: true,
   });
   const fresh = await refreshSources(String(doc._id), workspaceId);
   const title = (sourceCollectionTitle(fresh) || tag).slice(0, 120);
   await CollectionBuild.updateOne({ _id: doc._id }, { $set: { title } });
   linkErrors.push(...fresh.sources.filter((s) => s.error).map((s) => `${s.url}: ${s.error}`));
-  const otherStores = (others ?? sameWs.filter((s) => String(s._id) !== String(base._id))).map((s) => s.name);
+  const otherStores = others.map((s) => s.name);
   return {
     buildId: String(doc._id),
     tag,

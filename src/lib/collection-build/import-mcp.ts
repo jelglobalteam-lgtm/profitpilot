@@ -41,7 +41,7 @@ export const IMPORT_TOOLS = [
     description:
       "Cria a montagem a partir de links (coleções ou produtos de outras lojas) e começa a importação no servidor. " +
       "'whatsapp_msg_id' (de collection_import_requests) ou 'urls'. 'tag' opcional (por defeito a seguinte AC###; usar a da mensagem se houver). " +
-      "'base_store' opcional (por defeito a loja com mais montagens, hoje a RivaSylt). 'stores' opcional: outras lojas (por defeito todas). " +
+      "'base_store' opcional (por defeito a loja com mais montagens, hoje a RivaSylt). 'stores' opcional: outras lojas (por defeito as ativas; as em pausa, como a Essenza Vera, só se forem pedidas). " +
       "Uma mensagem só cria uma montagem (repetir devolve a mesma). Cria produtos ativos nas lojas: requer confirm=true. " +
       FLOW,
     inputSchema: {
@@ -168,7 +168,7 @@ export async function callImportTool(name: string, args: Json) {
       return text(
         `PRÉ-VISUALIZAÇÃO (nada criado): montagem${tag ? ` ${tag}` : ""} com ${urls.length} ${urls.length === 1 ? "link" : "links"} ` +
           `(${urls.join(", ")}), loja base ${String(args.base_store ?? "por defeito")}, lojas ${
-            Array.isArray(args.stores) && args.stores.length ? (args.stores as unknown[]).join(", ") : "todas"
+            Array.isArray(args.stores) && args.stores.length ? (args.stores as unknown[]).join(", ") : "as ativas"
           }. Repita com confirm=true.`,
       );
     }
