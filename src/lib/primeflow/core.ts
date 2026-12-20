@@ -1,7 +1,7 @@
 /**
  * PrimeFlow pela API de clientes (https://primeflowapp.com/client-api), para as rotinas não precisarem do
- * navegador. Tudo é leitura, menos a morada de envio (update-address) e o «morada confirmada»
- * (update-bypass-address-error-order), que só se gravam com confirm=true e nunca em partes já enviadas.
+ * navegador. As escritas (morada de envio, «morada confirmada», pedidos especiais, pedir e aceitar cotações)
+ * só se gravam com confirm=true. Pagamentos, carregamentos, cancelamentos e disputas ficam fora daqui.
  */
 
 type Json = Record<string, unknown>;
@@ -61,6 +61,8 @@ export async function send(call: PfCall, path: string, body: Json, wait: (ms: nu
       continue;
     }
     if (r.status === 404 && !write) return {};
+    // 409 nos pedidos por produto (cotações) = nenhum produto passou; a resposta traz o motivo de cada um.
+    if (r.status === 409 && write && Array.isArray(r.body?.data)) return r.body;
     if (r.status === 403 && write) {
       throw new PrimeFlowError("A chave da PrimeFlow só tem leitura: o Emanuel tem de criar uma chave de edição em PrimeFlow, Definições, API key, e trocá-la no cofre de acessos da app («PrimeFlow API»).");
     }
@@ -94,6 +96,8 @@ const ADDRESS_REQUIRED = ["first_name", "email", "address1", "city", "zip", "cou
 export type Part = {
   /** Id interno da PrimeFlow (o order_id das escritas). */
   id: number;
+  /** Ids de ligação (mapping_ids) desta parte, para pedidos especiais. */
+  mappingIds: number[];
   number: string;
   store: string;
   shopifyNumber: string;
@@ -124,6 +128,7 @@ export function toPart(o: Json): Part {
   const name = str(a.name) || [a.first_name, a.last_name].map(str).filter(Boolean).join(" ");
   return {
     id: Math.floor(num(o.id)),
+    mappingIds: (Array.isArray(o.mapped_order_ids) && o.mapped_order_ids.length ? o.mapped_order_ids : [o.id]).map((v) => Math.floor(num(v))).filter((n) => n > 0),
     number: str(item.app_order_detail_number) || str(o.order_number),
     store: str(store.name) || str(store.shopify_store_name),
     shopifyNumber: str(o.shopify_order_number),
@@ -383,4 +388,104 @@ export function bypassReport(body: Json, parts: Part[]): string {
     if (ids.length) lines.push(`${str(e.message) || str(e.type) || "erro"}: ${ids.map(name).join(", ")}.`);
   }
   return lines.join("\n");
+}
+
+/** Categorias do create-special-request (pedido especial sobre uma encomenda). */
+export const SPECIAL_CATEGORY: Record<string, number> = {
+  prova_envio: 1,
+  prova_entrega: 2,
+  prova_envio_e_entrega: 3,
+  outro: 4,
+  rastreio_local: 5,
+  mudar_tamanho_variante: 6,
+};
+
+/** Corpo do create-special-request para uma encomenda (ou só uma parte). Todas as ligações são da mesma encomenda. */
+export function planSpecialRequest(parts: Part[], category: string, description: string, only = ""): { body: Json | null; chosen: Part[]; error: string } {
+  const fail = (error: string) => ({ body: null, chosen: [] as Part[], error });
+  if (!parts.length) return fail("A encomenda não está na PrimeFlow.");
+  if (!(category in SPECIAL_CATEGORY)) return fail(`Categoria inválida: ${category}. Usar ${Object.keys(SPECIAL_CATEGORY).join(", ")}.`);
+  const text = description.trim();
+  if (text.length < 10) return fail("Escreva a descrição do pedido ao fornecedor (pelo menos 10 caracteres).");
+  const wanted = only.trim().replace(/^#/, "").toUpperCase();
+  const chosen = wanted ? parts.filter((p) => p.number.replace(/^#/, "").toUpperCase() === wanted) : parts;
+  if (!chosen.length) return fail(`Não há a parte ${only} nesta encomenda (há ${parts.map((p) => p.number).join(", ")}).`);
+  const ids = [...new Set(chosen.flatMap((p) => p.mappingIds))];
+  if (!ids.length) return fail("A PrimeFlow não deu os ids de ligação desta encomenda.");
+  return { body: { mapping_ids: ids, special_request_category: SPECIAL_CATEGORY[category], description: text }, chosen, error: "" };
+}
+
+const APPROVAL = ["aberta", "aceite", "parada"];
+
+/** Preços de uma cotação por país: menor e maior preço por unidade entre as variantes. */
+function pricesByCountry(bids: Json[]): string {
+  const by = new Map<string, number[]>();
+  for (const b of bids) {
+    const price = num(b.unit_1_price);
+    if (!price) continue;
+    const c = str(b.country_name) || `país ${str(b.country_id)}`;
+    by.set(c, [...(by.get(c) ?? []), price]);
+  }
+  return [...by]
+    .map(([c, ps]) => {
+      const lo = Math.min(...ps);
+      const hi = Math.max(...ps);
+      return `${c} ${lo === hi ? eur(lo) : `${eur(lo)} a ${eur(hi)}`}`;
+    })
+    .join(", ");
+}
+
+function quotationLine(q: Json, approvedId: string): string {
+  const fee = [num(q.fee_per_order) ? `taxa ${eur(num(q.fee_per_order))}/encomenda` : "", num(q.fee_order_in_percent) ? `taxa ${num(q.fee_order_in_percent)}%` : ""].filter(Boolean).join(", ");
+  const prices = pricesByCountry(list(q.bids));
+  return [
+    `  [cotação ${str(q.quotation_id)}]${str(q.quotation_id) === approvedId || q.is_approved_quotation === true ? " ACEITE" : ""} ${str(q.supplier_name) || str(q.agent_supplier_name)}`,
+    str(q.supplier_level) ? `nível ${str(q.supplier_level)}` : "",
+    num(q.pcs_per_order) > 1 ? `${num(q.pcs_per_order)} peças por encomenda` : "",
+    fee,
+    str(q.dispute_rate) ? `disputas ${str(q.dispute_rate)}` : "",
+    prices ? `preço/unid.: ${prices}` : "sem preços (pedir com bids)",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+export function quoteHistoryReport(d: Json): string {
+  const rows = list(d.quotation_requests);
+  if (!rows.length) return "Sem cotações para esses produtos.";
+  return rows
+    .map((r) => {
+      const approvedId = str(r.approved_quotation_id);
+      const head = `[produto ${str(r.product_id)}] ${str(r.product_name)} · ${str(r.store_name)} · ronda ${str(r.round) || "?"} · ${APPROVAL[num(r.is_approved)] ?? str(r.quotation_status)}${approvedId ? ` · aceite a cotação ${approvedId}` : ""} · ${num(r.quotation_count)} cotação(ões)`;
+      return [head, ...list(r.quotations).map((q) => quotationLine(q, approvedId))].join("\n");
+    })
+    .join("\n\n");
+}
+
+/** Encontra a cotação a aceitar no histórico e descreve a troca (preço atual contra o novo). */
+export function acceptPreview(d: Json, productId: number, quotationId: number): { text: string; error: string } {
+  const r = list(d.quotation_requests).find((x) => num(x.product_id) === productId);
+  if (!r) return { text: "", error: `O produto ${productId} não tem cotações na PrimeFlow.` };
+  const quotes = list(r.quotations);
+  const q = quotes.find((x) => num(x.quotation_id) === quotationId);
+  if (!q) return { text: "", error: `A cotação ${quotationId} não é do produto ${productId} (há ${quotes.map((x) => str(x.quotation_id)).join(", ") || "nenhuma"}).` };
+  const approvedId = str(r.approved_quotation_id);
+  if (approvedId && num(approvedId) === quotationId) return { text: "", error: `A cotação ${quotationId} já é a aceite deste produto.` };
+  const current = quotes.find((x) => str(x.quotation_id) === approvedId);
+  return {
+    text: [
+      `MEXE EM DINHEIRO: aceitar fixa o preço que passamos a pagar por cada encomenda deste produto.`,
+      `[produto ${productId}] ${str(r.product_name)} (${str(r.store_name)})`,
+      `Nova: ${quotationLine(q, "").trim()}`,
+      current ? `Atual: ${quotationLine(current, approvedId).trim()}` : "Atual: nenhuma cotação aceite.",
+    ].join("\n"),
+    error: "",
+  };
+}
+
+/** Resposta por produto do request-quotation e do accept-quotation. */
+export function perProductReport(body: Json, done: string): string {
+  const rows = list(body.data);
+  if (!rows.length) return body.success === false ? `A PrimeFlow recusou: ${str(body.message) || "sem motivo"}.` : done;
+  return rows.map((r) => `produto ${str(r.product_id) || "?"}: ${r.success === true || r.success === 1 ? "feito" : "NÃO feito"}${str(r.message) ? ` (${str(r.message)})` : ""}`).join("\n");
 }

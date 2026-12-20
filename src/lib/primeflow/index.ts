@@ -10,8 +10,13 @@ import {
   PRODUCT_STATUS,
   addressErrorParts,
   addressMismatches,
+  SPECIAL_CATEGORY,
+  acceptPreview,
   addressPlanReport,
   bypassReport,
+  perProductReport,
+  planSpecialRequest,
+  quoteHistoryReport,
   planAddress,
   send,
   type PfAddress,
@@ -29,7 +34,8 @@ import {
 
 /**
  * Ferramentas primeflow_* do conector MCP. A chave vem do cofre de acessos e nunca sai nas respostas.
- * Só primeflow_update_address e primeflow_address_ok escrevem, e só com confirm=true.
+ * Escrevem, e só com confirm=true: primeflow_update_address, primeflow_address_ok, primeflow_special_request_create,
+ * primeflow_quote_request e primeflow_quote_accept (esta mexe em dinheiro: fixa o preço que pagamos).
  */
 
 type Json = Record<string, unknown>;
@@ -37,9 +43,14 @@ const BASE = "https://primeflowapp.com/api/v2/client/";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "");
 
-async function apiKey(): Promise<string> {
+/**
+ * Há duas chaves no cofre: «PrimeFlow API» (leitura) e «PrimeFlow escrita» (edição). As leituras usam a
+ * primeira; só as escritas usam a de edição.
+ */
+async function apiKey(write = false): Promise<string> {
   await connectToDatabase();
-  const row = await WorkspaceAccessCredential.findOne({ title: /prime\s*flow.*api|api.*prime\s*flow/i, deletedAt: null })
+  const title = write ? /prime\s*flow.*(escrita|edi[cç][aã]o|edit|write)/i : /prime\s*flow.*api|api.*prime\s*flow/i;
+  const row = await WorkspaceAccessCredential.findOne({ title, deletedAt: null })
     .sort({ updatedAt: -1 })
     .lean();
   let key = "";
@@ -47,6 +58,9 @@ async function apiKey(): Promise<string> {
     key = row?.passwordEncrypted ? decrypt(row.passwordEncrypted).trim() : "";
   } catch {
     key = "";
+  }
+  if (!key && write) {
+    throw new PrimeFlowError("Falta a chave de edição da PrimeFlow no cofre de acessos da app (título «PrimeFlow escrita», no campo da palavra-passe).");
   }
   if (!key) {
     throw new PrimeFlowError(
@@ -190,6 +204,41 @@ export const PRIMEFLOW_TOOLS = [
     inputSchema: { type: "object", properties: { ...ORDER_ARGS, confirm: { type: "boolean" } }, required: ["store", "order"] },
   },
   {
+    name: "primeflow_special_request_create",
+    description:
+      "PrimeFlow: ABRE um pedido especial ao fornecedor sobre uma encomenda (prova de envio, prova de entrega, as duas, rastreio local, mudar tamanho/variante, outro), " +
+      "para todas as partes ou só 'part'. A descrição vai tal como escrita para o fornecedor (em inglês). Responder ou fechar um pedido não existe na API. Sem confirm=true só mostra o pedido.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...ORDER_ARGS,
+        part: { type: "string", description: "Opcional: só esta parte, ex. 1663-A" },
+        category: { type: "string", enum: Object.keys(SPECIAL_CATEGORY) },
+        description: { type: "string" },
+        confirm: { type: "boolean" },
+      },
+      required: ["store", "order", "category", "description"],
+    },
+  },
+  {
+    name: "primeflow_quote_history",
+    description:
+      "PrimeFlow: cotações de até 50 produtos, com a aceite, cada fornecedor (id da cotação, nível, taxas, disputas) e o preço por unidade por país. Só leitura. Dá o quotation_id para primeflow_quote_accept.",
+    inputSchema: { type: "object", properties: { product_ids: { type: "array", items: { type: "number" } } }, required: ["product_ids"] },
+  },
+  {
+    name: "primeflow_quote_request",
+    description: "PrimeFlow: PEDE cotação de até 20 produtos (o mesmo que «Solicitação de cotação»; o produto passa a Bidding). Não aceita nada nem mexe em dinheiro. Sem confirm=true só mostra os produtos.",
+    inputSchema: { type: "object", properties: { product_ids: { type: "array", items: { type: "number" } }, confirm: { type: "boolean" } }, required: ["product_ids"] },
+  },
+  {
+    name: "primeflow_quote_accept",
+    description:
+      "PrimeFlow: ACEITA a cotação de um fornecedor para um produto. MEXE EM DINHEIRO: fixa o preço que passamos a pagar por cada encomenda desse produto. " +
+      "Um produto de cada vez; a cotação tem de existir em primeflow_quote_history. Sem confirm=true mostra a nova contra a atual. Recusar ofertas não existe na API.",
+    inputSchema: { type: "object", properties: { product_id: { type: "number" }, quotation_id: { type: "number" }, confirm: { type: "boolean" } }, required: ["product_id", "quotation_id"] },
+  },
+  {
     name: "primeflow_special_requests",
     description: "PrimeFlow: solicitações especiais abertas ou fechadas, com a última mensagem. Só leitura.",
     inputSchema: { type: "object", properties: { type: { type: "string", enum: ["open", "closed"] }, page: { type: "number" } } },
@@ -199,6 +248,13 @@ export const PRIMEFLOW_TOOLS = [
 export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql): Promise<McpResult> {
   try {
     const call = liveCall(await apiKey());
+    const writer = async () => liveCall(await apiKey(true));
+    const productIds = (max: number) => {
+      const ids = [...new Set((Array.isArray(args.product_ids) ? args.product_ids : []).map((v) => Math.floor(Number(v))).filter((n) => n > 0))];
+      if (!ids.length) throw new PrimeFlowError("Indique 'product_ids' (vêm de primeflow_products).");
+      if (ids.length > max) throw new PrimeFlowError(`No máximo ${max} produtos de cada vez.`);
+      return ids;
+    };
     const page = Math.max(1, Math.floor(Number(args.page) || 1));
     switch (name) {
       case "primeflow_order": {
@@ -218,7 +274,7 @@ export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql)
         const done: typeof plan.writes = [];
         for (const w of plan.writes) {
           try {
-            await send(call, "update-address", w.body, wait);
+            await send(await writer(), "update-address", w.body, wait);
             done.push(w);
           } catch (e) {
             const report = addressPlanReport({ ...plan, writes: done }, true);
@@ -237,7 +293,34 @@ export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql)
         if (!errs.length) return ok(parts.length ? `Nenhuma parte em erro de morada (${parts.map((p) => `${p.number} ${p.status}`).join(", ")}).` : "A encomenda não está na PrimeFlow.");
         const list = errs.map((p) => `${p.number} · ${p.address}`).join("\n");
         if (args.confirm !== true) return ok(`PRÉ-VISUALIZAÇÃO (nada gravado). Ficam com a morada confirmada:\n${list}\nRepita com confirm=true.`);
-        return ok(bypassReport(await send(call, "update-bypass-address-error-order", { order_id: errs.map((p) => p.id) }, wait), parts));
+        return ok(bypassReport(await send(await writer(), "update-bypass-address-error-order", { order_id: errs.map((p) => p.id) }, wait), parts));
+      }
+      case "primeflow_special_request_create": {
+        const id = await shopifyId(gql, str(args.store), str(args.order));
+        const { parts } = await fetchParts(call, { shopify_order_id: id }, wait);
+        const plan = planSpecialRequest(parts, str(args.category), str(args.description), str(args.part));
+        if (!plan.body) return fail(plan.error);
+        const what = `Pedido especial «${str(args.category)}» para ${plan.chosen.map((p) => `${p.number} (${p.status})`).join(", ")}:\n${str(plan.body.description)}`;
+        if (args.confirm !== true) return ok(`PRÉ-VISUALIZAÇÃO (nada enviado ao fornecedor). ${what}\nRepita com confirm=true.`);
+        const r = await send(await writer(), "create-special-request", plan.body, wait);
+        return ok(`Aberto na PrimeFlow. ${what}${typeof r.data === "string" ? `\n(${r.data})` : ""}`);
+      }
+      case "primeflow_quote_history":
+        return ok(quoteHistoryReport(await request(call, "get-quotation-history", { product_ids: productIds(50), is_required_bid: 1 }, wait)));
+      case "primeflow_quote_request": {
+        const ids = productIds(20);
+        if (args.confirm !== true) return ok(`PRÉ-VISUALIZAÇÃO (nada pedido). Pedir cotação dos produtos ${ids.join(", ")}. Repita com confirm=true.`);
+        return ok(perProductReport(await send(await writer(), "request-quotation", { product_ids: ids }, wait), "Cotação pedida."));
+      }
+      case "primeflow_quote_accept": {
+        const productId = Math.floor(Number(args.product_id));
+        const quotationId = Math.floor(Number(args.quotation_id));
+        if (!productId || !quotationId) return fail("Indique 'product_id' e 'quotation_id' (vêm de primeflow_quote_history).");
+        const preview = acceptPreview(await request(call, "get-quotation-history", { product_ids: [productId], is_required_bid: 1 }, wait), productId, quotationId);
+        if (preview.error) return fail(preview.error);
+        if (args.confirm !== true) return ok(`PRÉ-VISUALIZAÇÃO (nada aceite).\n${preview.text}\nRepita com confirm=true.`);
+        const r = await send(await writer(), "accept-quotation", { quotations: [{ product_id: productId, quotation_id: quotationId }] }, wait);
+        return ok(`${perProductReport(r, "Cotação aceite.")}\n${preview.text}`);
       }
       case "primeflow_orders": {
         const filter: Json = {};

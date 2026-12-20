@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   PrimeFlowError,
+  acceptPreview,
   addressErrorParts,
   addressMismatches,
   addressPlanReport,
@@ -10,7 +11,10 @@ import {
   fetchParts,
   ordersReport,
   partLine,
+  perProductReport,
   planAddress,
+  planSpecialRequest,
+  quoteHistoryReport,
   request,
   send,
   threadsReport,
@@ -163,5 +167,63 @@ describe("morada de envio", () => {
     assert.deepEqual(addressErrorParts(parts).map((p) => p.id), [7]);
     assert.match(bypassReport({ success: true, data: { ids: [7], error: [{ message: "order not found", ids: [9] }] } }, parts), /confirmada na PrimeFlow: 1003-A\.\norder not found: id 9/);
     assert.match(bypassReport({ ids: [], error: { "orders without address errors": { ids: [8] } } }, parts), /não confirmou nenhuma[\s\S]*without address errors: 1003-B/);
+  });
+});
+
+describe("pedidos especiais", () => {
+  const parts = [
+    toPart(row({ id: "11", mapped_order_ids: ["11", "12"] }, { app_order_detail_number: "1003-A" })),
+    toPart(row({ id: "13" }, { app_order_detail_number: "1003-B" })),
+  ];
+  it("junta as ligações de todas as partes, ou só da parte pedida", () => {
+    assert.deepEqual(planSpecialRequest(parts, "prova_entrega", "Please send proof of delivery.").body, {
+      mapping_ids: [11, 12, 13], special_request_category: 2, description: "Please send proof of delivery.",
+    });
+    assert.deepEqual(planSpecialRequest(parts, "rastreio_local", "Local tracking please.", "1003-b").body?.mapping_ids, [13]);
+  });
+  it("recusa categoria, descrição curta e parte inexistente", () => {
+    assert.match(planSpecialRequest(parts, "reembolso", "Please refund this.").error, /Categoria inválida/);
+    assert.match(planSpecialRequest(parts, "outro", "hi").error, /descrição/);
+    assert.match(planSpecialRequest(parts, "outro", "Please check this order.", "1003-C").error, /há 1003-A, 1003-B/);
+    assert.match(planSpecialRequest([], "outro", "Please check this order.").error, /não está na PrimeFlow/);
+  });
+});
+
+describe("cotações", () => {
+  const bid = (country: string, price: string) => ({ country_name: country, unit_1_price: price });
+  const history = {
+    quotation_requests: [
+      {
+        product_id: "575", product_name: "Casaco Demo", store_name: "Loja Demo", round: "2", is_approved: 1, approved_quotation_id: "900", quotation_count: 2,
+        quotations: [
+          { quotation_id: "900", supplier_name: "Fornecedor A", supplier_level: "Gold", fee_per_order: "0.50", bids: [bid("Italy", "10.00"), bid("Italy", "12.00")] },
+          { quotation_id: "901", supplier_name: "Fornecedor B", bids: [bid("Italy", "9.00"), bid("Germany", "9.50")] },
+        ],
+      },
+    ],
+  };
+  it("mostra a aceite, os fornecedores e o preço por país", () => {
+    const t = quoteHistoryReport(history);
+    assert.match(t, /\[produto 575\] Casaco Demo · Loja Demo · ronda 2 · aceite · aceite a cotação 900/);
+    assert.match(t, /\[cotação 900\] ACEITE Fornecedor A · nível Gold · taxa 0,50 €\/encomenda · preço\/unid\.: Italy 10,00 € a 12,00 €/);
+    assert.match(t, /\[cotação 901\] Fornecedor B · preço\/unid\.: Italy 9,00 €, Germany 9,50 €/);
+    assert.equal(quoteHistoryReport({}), "Sem cotações para esses produtos.");
+  });
+  it("aceitar diz que mexe em dinheiro e compara com a atual", () => {
+    const p = acceptPreview(history, 575, 901);
+    assert.equal(p.error, "");
+    assert.match(p.text, /^MEXE EM DINHEIRO/);
+    assert.match(p.text, /Nova: \[cotação 901\] Fornecedor B[\s\S]*Atual: \[cotação 900\] ACEITE Fornecedor A/);
+  });
+  it("recusa cotação de outro produto, produto sem cotações e a que já está aceite", () => {
+    assert.match(acceptPreview(history, 575, 777).error, /não é do produto 575 \(há 900, 901\)/);
+    assert.match(acceptPreview(history, 1, 901).error, /não tem cotações/);
+    assert.match(acceptPreview(history, 575, 900).error, /já é a aceite/);
+  });
+  it("lê o resultado por produto, também no 409", async () => {
+    const body = { success: false, status_code: 409, data: [{ product_id: 575, success: false, message: "Product is already in bidding" }] };
+    const r = await send(async () => ({ status: 409, body }), "request-quotation", {}, wait);
+    assert.equal(perProductReport(r, "ok"), "produto 575: NÃO feito (Product is already in bidding)");
+    assert.equal(perProductReport({ success: true, data: [{ product_id: 1, success: true, message: "Quotation accepted successfully" }] }, "ok"), "produto 1: feito (Quotation accepted successfully)");
   });
 });
