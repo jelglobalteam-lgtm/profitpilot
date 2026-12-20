@@ -168,7 +168,7 @@ async function main() {
     try {
       const m = daReferencia(r.media);
       const l = linhaDaMensagem(m);
-      if (l && documentoAceite(l)) documentos.set(`${l.chatJid}|${l.msgId}`, { m, l, recuperado: true });
+      if (l && documentoAceite(l)) documentos.set(`${l.chatJid}|${l.msgId}`, { m, l, feitas: new Set(r.feitas ?? []) });
     } catch {
       /* referência inválida: fica sem ler */
     }
@@ -176,7 +176,7 @@ async function main() {
   let documentosEntregues = 0;
   let imagensLidas = 0;
   let imagensPorLer = 0;
-  let ocrGasto = 0;
+  let ocrInicio = 0;
   const juntar = (msgs, desde = 0) => {
     for (const m of msgs ?? []) {
       const l = linhaDaMensagem(m);
@@ -197,20 +197,19 @@ async function main() {
 
   /** Texto lido por OCR, como parte de texto simples (a app guarda-o cifrado). */
   const ocr = async (f) => {
-    if (ocrGasto > LIMITE_OCR_MS || !(await prepararOcr())) {
+    ocrInicio ||= Date.now();
+    if (Date.now() - ocrInicio > LIMITE_OCR_MS || !(await prepararOcr())) {
       imagensPorLer++;
       return null;
     }
-    const t0 = Date.now();
     try {
       const texto = await f();
       imagensLidas++;
       return texto;
     } catch (e) {
-      log("OCR falhou:", e?.message ?? e);
+      imagensPorLer++;
+      log("OCR falhou:", String(e?.killed ? "demorou demasiado" : e?.stderr || e?.message || e).slice(0, 200));
       return null;
-    } finally {
-      ocrGasto += Date.now() - t0;
     }
   };
   // Texto vazio vai como espaço: a app marca a parte "sem texto".
@@ -233,7 +232,7 @@ async function main() {
 
   /** Descarrega um anexo de cada vez e entrega à app só o texto (a app guarda-o cifrado). */
   const entregarDocumentos = async () => {
-    for (const [k, { m, l }] of [...documentos]) {
+    for (const [k, { m, l, feitas }] of [...documentos]) {
       documentos.delete(k);
       try {
         const buf = await downloadMediaMessage(m, "buffer", {}, { logger: pino({ level: "silent" }), reuploadRequest: sock.updateMediaMessage });
@@ -246,21 +245,21 @@ async function main() {
             : buf.length <= DOC_MAX_BYTES
               ? [{ nome: "", dados: buf, tipo: "texto" }]
               : [];
-        const prontas = new Array(brutas.length);
-        await emParalelo([...brutas.keys()], OCR_EM_PARALELO, async (i) => {
-          prontas[i] = await lerParte(brutas[i]);
+        // Numa nova tentativa, salta as partes que a app já tem.
+        const guardada = (p) => (p.tipo === "imagem" ? parteOcr(p.nome) : p.nome);
+        const porLer = feitas ? brutas.filter((p) => !feitas.has(guardada(p))) : brutas;
+        const total = Math.min(brutas.length, 1000);
+        const mensagem = { ...l, media: undefined };
+        const prontas = new Array(porLer.length);
+        await emParalelo([...porLer.keys()], OCR_EM_PARALELO, async (i) => {
+          prontas[i] = await lerParte(porLer[i]);
         });
         const partes = prontas.flat().filter(Boolean);
         for (const [i, p] of partes.entries()) {
-          const r = await app("documento", {
-            mensagem: { ...l, media: undefined },
-            parte: p.nome,
-            indice: i,
-            total: Math.min(partes.length, 1000),
-            base64: Buffer.from(p.dados).toString("base64"),
-          });
+          const r = await app("documento", { mensagem, parte: p.nome, indice: i, total, base64: Buffer.from(p.dados).toString("base64") });
           if (!r?.repetido) documentosEntregues++;
         }
+        if (!partes.length && total) await app("total", { mensagem, total });
       } catch (e) {
         log("Anexo não lido:", e?.message ?? e);
       }

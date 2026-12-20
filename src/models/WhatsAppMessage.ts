@@ -19,6 +19,8 @@ const WhatsAppMessageSchema = new Schema(
     /** Documentos: o texto fica em whatsapp_documents (uma linha por ficheiro; num zip, por ficheiro útil). */
     docStatus: { type: String, enum: ["", "lido", "sem_texto", "erro"], default: "" },
     docParts: { type: Number, default: 0 },
+    /** Partes úteis que o anexo tem (num zip, cada ficheiro útil). Se docParts < docTotal, a ponte completa-o. */
+    docTotal: { type: Number },
     /** Vezes que se pediu ao telemóvel para reenviar o documento (máx. 3). */
     docTries: { type: Number, default: 0 },
     /**

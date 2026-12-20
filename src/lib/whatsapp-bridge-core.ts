@@ -81,6 +81,12 @@ export const bridgeRequest = z.discriminatedUnion("acao", [
     base64: z.string().min(4).max(Math.ceil((DOC_MAX_BYTES * 4) / 3) + 8),
   }),
   z.object({
+    /** Anexo conferido sem partes novas: a app só regista quantas partes úteis tem. */
+    acao: z.literal("total"),
+    mensagem: message,
+    total: z.number().int().nonnegative().max(1000),
+  }),
+  z.object({
     acao: z.literal("fim"),
     resultado: z.enum(["ligado", "lido", "por_ligar", "desligado", "erro"]),
     erro: z.string().max(300).optional(),
