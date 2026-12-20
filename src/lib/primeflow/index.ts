@@ -5,8 +5,16 @@ import { WorkspaceAccessCredential } from "@/models/WorkspaceAccessCredential";
 import { fail, ok, type McpResult } from "@/lib/mail/imap-tools";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
 import {
+  ADDRESS_FIELDS,
   ORDER_STATUS,
   PRODUCT_STATUS,
+  addressErrorParts,
+  addressMismatches,
+  addressPlanReport,
+  bypassReport,
+  planAddress,
+  send,
+  type PfAddress,
   PrimeFlowError,
   balanceReport,
   conversationReport,
@@ -19,7 +27,10 @@ import {
   type PfCall,
 } from "@/lib/primeflow/core";
 
-/** Ferramentas primeflow_* do conector MCP. A chave vem do cofre de acessos e nunca sai nas respostas. */
+/**
+ * Ferramentas primeflow_* do conector MCP. A chave vem do cofre de acessos e nunca sai nas respostas.
+ * Só primeflow_update_address e primeflow_address_ok escrevem, e só com confirm=true.
+ */
 
 type Json = Record<string, unknown>;
 const BASE = "https://primeflowapp.com/api/v2/client/";
@@ -76,7 +87,34 @@ async function shopifyId(gql: StoreGql, store: string, number: string): Promise<
   return Number(node.legacyResourceId);
 }
 
+/** Morada de envio atual da encomenda no Shopify, já com os nomes de campo da PrimeFlow. */
+async function shopifyAddress(gql: StoreGql, store: string, id: number): Promise<Partial<PfAddress>> {
+  const res = (await gql(
+    SHOP_BY_STORE[store],
+    `query($id: ID!) { order(id: $id) { email shippingAddress { firstName lastName company address1 address2 city province provinceCode zip country phone } } }`,
+    { id: `gid://shopify/Order/${id}` },
+  )) as { data?: { order?: { email?: string | null; shippingAddress?: Record<string, string | null> | null } } };
+  const a = res.data?.order?.shippingAddress;
+  if (!a) throw new PrimeFlowError("O Shopify não devolveu a morada de envio desta encomenda: indicar os campos à mão.");
+  const v = (k: string) => str(a[k] ?? "");
+  return {
+    first_name: v("firstName"),
+    last_name: v("lastName") || "-",
+    company: v("company") || "-",
+    address1: v("address1"),
+    address2: v("address2") || "-",
+    city: v("city"),
+    province: v("province") || "-",
+    province_code: v("provinceCode") || "-",
+    zip: v("zip"),
+    country_name: v("country"),
+    phone: v("phone") || "-",
+    email: str(res.data?.order?.email ?? ""),
+  };
+}
+
 const DATE = { type: "string", description: "AAAA-MM-DD" };
+const ORDER_ARGS = { store: { type: "string", enum: Object.keys(SHOP_BY_STORE) }, order: { type: "string", description: "Número da Shopify, ex. #1433" } };
 export const PRIMEFLOW_TOOLS = [
   {
     name: "primeflow_order",
@@ -126,6 +164,32 @@ export const PRIMEFLOW_TOOLS = [
     inputSchema: { type: "object", properties: { type: { type: "string", enum: ["open", "action-required", "declined", "approved"] }, page: { type: "number" } } },
   },
   {
+    name: "primeflow_update_address",
+    description:
+      "PrimeFlow: GRAVA a morada de envio de uma encomenda (o mesmo que Ver mais, lápis em Informações do cliente, Save). " +
+      "Ou from_shopify=true (copia a morada atual do Shopify, o caminho normal depois de a corrigir lá), ou só os campos que mudam (os outros ficam como estão; '-' limpa um campo opcional). " +
+      "Muda todas as partes ainda não enviadas, ou só 'part' (ex. 1663-A); partes com rastreio, em trânsito, entregues ou canceladas ficam como estão. " +
+      "Sem confirm=true só mostra antes e depois. Depois de gravar, volta a ler e diz se a PrimeFlow ficou com a morada pedida.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...ORDER_ARGS,
+        part: { type: "string", description: "Opcional: só esta parte, ex. 1663-A" },
+        from_shopify: { type: "boolean" },
+        ...Object.fromEntries(ADDRESS_FIELDS.map((k) => [k, { type: "string" }])),
+        confirm: { type: "boolean" },
+      },
+      required: ["store", "order"],
+    },
+  },
+  {
+    name: "primeflow_address_ok",
+    description:
+      "PrimeFlow: marca como confirmada a morada atual das partes em «Address error» de uma encomenda (o «Sim» depois do Save), sem mudar a morada. " +
+      "Usar só quando a morada está certa (ex. o cliente confirmou, ou 'snc' em Itália). Sem confirm=true só mostra as partes.",
+    inputSchema: { type: "object", properties: { ...ORDER_ARGS, confirm: { type: "boolean" } }, required: ["store", "order"] },
+  },
+  {
     name: "primeflow_special_requests",
     description: "PrimeFlow: solicitações especiais abertas ou fechadas, com a última mensagem. Só leitura.",
     inputSchema: { type: "object", properties: { type: { type: "string", enum: ["open", "closed"] }, page: { type: "number" } } },
@@ -141,6 +205,39 @@ export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql)
         const id = await shopifyId(gql, str(args.store), str(args.order));
         const { parts } = await fetchParts(call, { shopify_order_id: id }, wait);
         return ok(parts.length ? parts.map((p) => partLine(p, true)).join("\n") : `A encomenda ${str(args.order)} não está na PrimeFlow.`);
+      }
+      case "primeflow_update_address": {
+        const store = str(args.store);
+        const id = await shopifyId(gql, store, str(args.order));
+        const change: Partial<PfAddress> = args.from_shopify === true ? await shopifyAddress(gql, store, id) : {};
+        if (args.from_shopify !== true) for (const k of ADDRESS_FIELDS) if (str(args[k])) change[k] = str(args[k]);
+        const { parts } = await fetchParts(call, { shopify_order_id: id }, wait);
+        const plan = planAddress(parts, change, str(args.part));
+        if (plan.error) return fail(plan.error);
+        if (args.confirm !== true || !plan.writes.length) return ok(addressPlanReport(plan, false));
+        const done: typeof plan.writes = [];
+        for (const w of plan.writes) {
+          try {
+            await send(call, "update-address", w.body, wait);
+            done.push(w);
+          } catch (e) {
+            const report = addressPlanReport({ ...plan, writes: done }, true);
+            return fail(`${done.length ? `${report}\n` : ""}Parou em ${w.part.number}: ${e instanceof Error ? e.message : "erro"}`);
+          }
+        }
+        const fresh = await fetchParts(call, { shopify_order_id: id }, wait);
+        const off = addressMismatches(plan, fresh.parts);
+        const report = addressPlanReport(plan, true);
+        return off.length ? fail(`${report}\nConferência depois de gravar:\n${off.join("\n")}`) : ok(`${report}\nConferido: a PrimeFlow mostra a morada nova.`);
+      }
+      case "primeflow_address_ok": {
+        const id = await shopifyId(gql, str(args.store), str(args.order));
+        const { parts } = await fetchParts(call, { shopify_order_id: id }, wait);
+        const errs = addressErrorParts(parts);
+        if (!errs.length) return ok(parts.length ? `Nenhuma parte em erro de morada (${parts.map((p) => `${p.number} ${p.status}`).join(", ")}).` : "A encomenda não está na PrimeFlow.");
+        const list = errs.map((p) => `${p.number} · ${p.address}`).join("\n");
+        if (args.confirm !== true) return ok(`PRÉ-VISUALIZAÇÃO (nada gravado). Ficam com a morada confirmada:\n${list}\nRepita com confirm=true.`);
+        return ok(bypassReport(await send(call, "update-bypass-address-error-order", { order_id: errs.map((p) => p.id) }, wait), parts));
       }
       case "primeflow_orders": {
         const filter: Json = {};
@@ -178,6 +275,6 @@ export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql)
         return fail(`Ferramenta desconhecida: ${name}`);
     }
   } catch (e) {
-    return fail(e instanceof PrimeFlowError ? e.message : `Não foi possível ler a PrimeFlow (${e instanceof Error ? e.message : "erro"}).`);
+    return fail(e instanceof PrimeFlowError ? e.message : `Não foi possível falar com a PrimeFlow (${e instanceof Error ? e.message : "erro"}).`);
   }
 }

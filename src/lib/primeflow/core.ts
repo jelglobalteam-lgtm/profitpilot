@@ -1,6 +1,7 @@
 /**
- * Leitura da PrimeFlow pela API de clientes (https://primeflowapp.com/client-api), para as rotinas não
- * precisarem do navegador. Só leitura: nada aqui altera encomendas, cotações ou saldo.
+ * PrimeFlow pela API de clientes (https://primeflowapp.com/client-api), para as rotinas não precisarem do
+ * navegador. Tudo é leitura, menos a morada de envio (update-address) e o «morada confirmada»
+ * (update-bypass-address-error-order), que só se gravam com confirm=true e nunca em partes já enviadas.
  */
 
 type Json = Record<string, unknown>;
@@ -47,6 +48,11 @@ export const PRODUCT_STATUS = [
 
 /** Pedido com uma repetição quando a PrimeFlow está ocupada (429 ou 503: nada foi processado). */
 export async function request(call: PfCall, path: string, body: Json, wait: (ms: number) => Promise<void>): Promise<Json> {
+  return obj((await send(call, path, body, wait, false)).data);
+}
+
+/** Como request, mas devolve a resposta inteira e trata 404 como erro (numa escrita, 404 não é «lista vazia»). */
+export async function send(call: PfCall, path: string, body: Json, wait: (ms: number) => Promise<void>, write = true): Promise<Json> {
   for (let attempt = 0; ; attempt++) {
     const r = await call(path, body);
     if ((r.status === 429 || r.status === 503) && attempt === 0) {
@@ -54,17 +60,40 @@ export async function request(call: PfCall, path: string, body: Json, wait: (ms:
       await wait(Math.min(asked > 0 ? asked : 10, 15) * 1000);
       continue;
     }
-    if (r.status === 404) return {};
+    if (r.status === 404 && !write) return {};
+    if (r.status === 403 && write) {
+      throw new PrimeFlowError("A chave da PrimeFlow só tem leitura: o Emanuel tem de criar uma chave de edição em PrimeFlow, Definições, API key, e trocá-la no cofre de acessos da app («PrimeFlow API»).");
+    }
     if (r.status === 401) throw new PrimeFlowError("A PrimeFlow recusou a chave: o Emanuel tem de a rever em PrimeFlow, Definições, API key, e no cofre de acessos da app.");
     if (r.status === 403) throw new PrimeFlowError("A chave da PrimeFlow não tem permissão para isto.");
     if (r.status !== 200 || !r.body || r.body.success === false) {
       throw new PrimeFlowError(`A PrimeFlow respondeu ${r.status}${r.body?.message ? `: ${str(r.body.message).slice(0, 200)}` : ""}. Tentar na execução seguinte.`);
     }
-    return obj(r.body.data);
+    return r.body;
   }
 }
 
+/** Morada de envio como a PrimeFlow a guarda e como a update-address a recebe. */
+export type PfAddress = {
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  company: string;
+  address1: string;
+  address2: string;
+  city: string;
+  zip: string;
+  province: string;
+  province_code: string;
+  country_name: string;
+};
+export const ADDRESS_FIELDS = ["first_name", "last_name", "email", "phone", "company", "address1", "address2", "city", "zip", "province", "province_code", "country_name"] as const;
+const ADDRESS_REQUIRED = ["first_name", "email", "address1", "city", "zip", "country_name"] as const;
+
 export type Part = {
+  /** Id interno da PrimeFlow (o order_id das escritas). */
+  id: number;
   number: string;
   store: string;
   shopifyNumber: string;
@@ -83,6 +112,7 @@ export type Part = {
   supplier: string;
   note: string;
   address: string;
+  shipping: PfAddress;
 };
 
 /** Cada linha da API é uma parte da encomenda (#1433-A, #1433-B, ...). */
@@ -93,6 +123,7 @@ export function toPart(o: Json): Part {
   const store = obj(o.store);
   const name = str(a.name) || [a.first_name, a.last_name].map(str).filter(Boolean).join(" ");
   return {
+    id: Math.floor(num(o.id)),
     number: str(item.app_order_detail_number) || str(o.order_number),
     store: str(store.name) || str(store.shopify_store_name),
     shopifyNumber: str(o.shopify_order_number),
@@ -111,6 +142,20 @@ export function toPart(o: Json): Part {
     supplier: str(obj(o.admin_supplier).name),
     note: str(item.supplier_note),
     address: [name, a.address1, a.address2, a.zip, a.city, a.province_code || a.province, a.country_code || a.country].map(str).filter(Boolean).join(", "),
+    shipping: {
+      first_name: str(a.first_name) || (str(a.last_name) ? "" : str(a.name)),
+      last_name: str(a.last_name),
+      email: str(a.email) || str(o.email),
+      phone: str(a.phone),
+      company: str(a.company),
+      address1: str(a.address1),
+      address2: str(a.address2),
+      city: str(a.city),
+      zip: str(a.zip),
+      province: str(a.province),
+      province_code: str(a.province_code),
+      country_name: str(a.country),
+    },
   };
 }
 
@@ -224,4 +269,118 @@ export function conversationReport(d: Json): string {
       return `${str(d.product_name)} · ${str(s.supplier_name)} (${num(s.message_count)} mensagens)\n${msgs.join("\n")}`;
     })
     .join("\n\n");
+}
+
+/**
+ * Partes que ainda se podem mudar de morada: sem rastreio e fora de trânsito, entrega, cancelamento ou
+ * reembolso. Numa parte já enviada a morada nova só ficaria no papel e a transportadora não a via.
+ */
+export function addressBlock(p: Part): string {
+  if (p.tracking || p.localTracking) return "já tem rastreio";
+  if (/transit|deliver|cancel|refund|reship|return/i.test(p.status)) return `estado ${p.status}`;
+  return "";
+}
+
+const showAddress = (a: PfAddress) =>
+  [[a.first_name, a.last_name].filter(Boolean).join(" "), a.company, a.address1, a.address2, a.zip, a.city, a.province_code || a.province, a.country_name, a.phone, a.email]
+    .filter(Boolean)
+    .join(", ");
+
+export type AddressPlan = {
+  /** Partes a gravar, com o corpo do pedido de cada uma. */
+  writes: Array<{ part: Part; body: Json; after: PfAddress }>;
+  /** Partes que ficam como estão, com o motivo. */
+  skipped: Array<{ part: Part; reason: string }>;
+  error: string;
+};
+
+/**
+ * Junta a morada nova (só os campos dados) à atual de cada parte e decide o que gravar.
+ * Campos vazios na morada nova não apagam nada: para limpar um campo opcional, enviar "-".
+ */
+export function planAddress(parts: Part[], change: Partial<PfAddress>, only = ""): AddressPlan {
+  const plan: AddressPlan = { writes: [], skipped: [], error: "" };
+  const wanted = only.trim().replace(/^#/, "").toUpperCase();
+  const chosen = wanted ? parts.filter((p) => p.number.replace(/^#/, "").toUpperCase() === wanted) : parts;
+  if (!parts.length) return { ...plan, error: "A encomenda não está na PrimeFlow." };
+  if (!chosen.length) return { ...plan, error: `Não há a parte ${only} nesta encomenda (há ${parts.map((p) => p.number).join(", ")}).` };
+  const given = ADDRESS_FIELDS.filter((k) => str(change[k]));
+  if (!given.length) return { ...plan, error: "Indique pelo menos um campo da morada nova." };
+  for (const part of chosen) {
+    const why = addressBlock(part);
+    if (why) {
+      plan.skipped.push({ part, reason: why });
+      continue;
+    }
+    const after = { ...part.shipping };
+    for (const k of given) after[k] = str(change[k]) === "-" ? "" : str(change[k]);
+    const missing = ADDRESS_REQUIRED.filter((k) => !after[k]);
+    if (missing.length) {
+      plan.skipped.push({ part, reason: `faltam campos obrigatórios: ${missing.join(", ")}` });
+      continue;
+    }
+    if (ADDRESS_FIELDS.every((k) => after[k] === part.shipping[k])) {
+      plan.skipped.push({ part, reason: "a morada já é esta" });
+      continue;
+    }
+    if (!part.id) {
+      plan.skipped.push({ part, reason: "a PrimeFlow não deu o id interno desta parte" });
+      continue;
+    }
+    const body: Json = { order_id: part.id };
+    for (const k of ADDRESS_FIELDS) if (after[k] || !ADDRESS_REQUIRED.includes(k as never)) body[k] = after[k];
+    plan.writes.push({ part, body, after });
+  }
+  return plan;
+}
+
+export function addressPlanReport(plan: AddressPlan, done: boolean): string {
+  if (plan.error) return plan.error;
+  const lines: string[] = [];
+  for (const w of plan.writes) {
+    lines.push(`${w.part.number} (${w.part.status}): ${done ? "GRAVADA" : "a gravar"}`);
+    lines.push(`  antes: ${showAddress(w.part.shipping) || "(vazia)"}`);
+    lines.push(`  depois: ${showAddress(w.after)}`);
+  }
+  for (const s of plan.skipped) lines.push(`${s.part.number} (${s.part.status}): fica como está, ${s.reason}.`);
+  if (!plan.writes.length) lines.unshift("Nada a gravar.");
+  else if (!done) lines.unshift("PRÉ-VISUALIZAÇÃO (nada gravado na PrimeFlow). Repita com confirm=true para gravar.");
+  return lines.join("\n");
+}
+
+/** Confere, depois de gravar, se a PrimeFlow ficou com a morada pedida. Devolve as diferenças por parte. */
+export function addressMismatches(plan: AddressPlan, fresh: Part[]): string[] {
+  const out: string[] = [];
+  for (const w of plan.writes) {
+    const now = fresh.find((p) => p.id === w.part.id);
+    if (!now) {
+      out.push(`${w.part.number}: não voltou a aparecer na leitura`);
+      continue;
+    }
+    const diff = (["first_name", "last_name", "address1", "address2", "city", "zip", "country_name"] as const).filter(
+      (k) => now.shipping[k].toLowerCase() !== w.after[k].toLowerCase(),
+    );
+    if (diff.length) out.push(`${w.part.number}: a PrimeFlow mostra outro valor em ${diff.join(", ")}`);
+  }
+  return out;
+}
+
+/** Partes em erro de morada (as únicas que o «morada confirmada» mexe). */
+export function addressErrorParts(parts: Part[]): Part[] {
+  return parts.filter((p) => /address/i.test(p.status) && p.id);
+}
+
+/** Resposta do update-bypass-address-error-order: ids tratados e os que falharam, com o motivo. */
+export function bypassReport(body: Json, parts: Part[]): string {
+  const d = { ...body, ...obj(body.data) };
+  const name = (id: unknown) => parts.find((p) => p.id === Math.floor(num(id)))?.number || `id ${str(id)}`;
+  const ok = Array.isArray(d.ids) ? (d.ids as unknown[]) : [];
+  const lines = ok.length ? [`Morada confirmada na PrimeFlow: ${ok.map(name).join(", ")}.`] : ["A PrimeFlow não confirmou nenhuma parte."];
+  // A documentação mostra a lista de erros ora como lista, ora como objeto por motivo: aceitar as duas.
+  const errors: Json[] = Array.isArray(d.error) ? list(d.error) : Object.entries(obj(d.error)).map(([k, v]) => ({ message: k, ...obj(v) }));
+  for (const e of errors) {
+    const ids = Array.isArray(e.ids) ? (e.ids as unknown[]) : [];
+    if (ids.length) lines.push(`${str(e.message) || str(e.type) || "erro"}: ${ids.map(name).join(", ")}.`);
+  }
+  return lines.join("\n");
 }
