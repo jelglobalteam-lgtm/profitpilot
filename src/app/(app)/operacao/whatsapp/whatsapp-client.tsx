@@ -4,7 +4,7 @@ import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { BridgeStatus } from "@/lib/whatsapp-bridge-core";
-import { requestWhatsAppPairingAction, setMiaChatAction, stopWhatsAppBridgeAction } from "./actions";
+import { requestWhatsAppPairingAction, setMiaChatAction, setSendPolicyAction, stopWhatsAppBridgeAction } from "./actions";
 
 export type WaChatView = { jid: string; name: string; isGroup: boolean };
 export type WaMiaView = {
@@ -66,6 +66,8 @@ export function WhatsAppClient(props: {
   selectedChat: string;
   messages: WaMessageView[];
   mia: WaMiaView;
+  /** Regra de envio e se quem vê é o proprietário (o único que a muda). */
+  send: { policy: string; isOwner: boolean };
 }) {
   const router = useRouter();
   const [phone, setPhone] = useState(props.phone);
@@ -236,6 +238,35 @@ export function WhatsAppClient(props: {
             <p className="text-xs text-muted-foreground">Só o proprietário ou um administrador escolhe o grupo.</p>
           )}
           {miaNote && <p className="text-xs text-positive">{miaNote}</p>}
+          {props.mia.chatJid && (
+            <div className="space-y-1 border-t border-border pt-2">
+              <p className="text-sm font-medium">Mensagens para a Mia pelo WhatsApp</p>
+              <p className="text-xs text-muted-foreground">
+                Aprovam-se em Atendimento, separador Mia, e saem na leitura seguinte (até 15 min). Dinheiro, reembolsos,
+                reclamações e a 1.ª mensagem no grupo precisam sempre do seu sim.
+              </p>
+              <label className="flex items-center gap-2 text-sm">
+                <span>Precisa do meu sim:</span>
+                <select
+                  value={props.send.policy}
+                  disabled={!props.send.isOwner || pending}
+                  onChange={(e) =>
+                    start(async () => {
+                      const r = await setSendPolicyAction(e.target.value);
+                      setError(r.error ?? null);
+                      router.refresh();
+                    })
+                  }
+                  className="rounded-lg border border-border bg-background px-3 py-2 text-sm disabled:opacity-60"
+                  aria-label="Regra de envio pelo WhatsApp"
+                >
+                  <option value="tudo_com_sim">Todas as mensagens</option>
+                  <option value="sensiveis_com_sim">Só dinheiro, reembolsos e reclamações</option>
+                </select>
+              </label>
+              {!props.send.isOwner && <p className="text-xs text-muted-foreground">Só o proprietário muda esta regra.</p>}
+            </div>
+          )}
         </section>
       )}
 

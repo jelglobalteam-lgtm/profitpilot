@@ -8,6 +8,7 @@ import { connectToDatabase } from "@/lib/db";
 import { roleRank } from "@/lib/rbac";
 import { normalizePhone } from "@/lib/whatsapp-bridge-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { SEND_POLICIES, type SendPolicy } from "@/lib/whatsapp-outbox-core";
 import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
 
 type Result = { ok?: boolean; error?: string };
@@ -94,4 +95,24 @@ export async function setMiaChatAction(input: { chatJid: string; teamChatJid: st
   revalidatePath("/operacao/whatsapp");
   revalidatePath("/operacao/atendimento");
   return { ok: true, added: res?.saved ?? 0 };
+}
+
+/**
+ * Regra de envio pelo WhatsApp (só o proprietário): tudo_com_sim = cada mensagem precisa do sim;
+ * sensiveis_com_sim = só dinheiro, reembolsos, reclamações e a 1.ª mensagem num grupo.
+ */
+export async function setSendPolicyAction(policy: string): Promise<Result> {
+  const user = await getCurrentUser();
+  if (!user?.workspaceId) redirect("/login");
+  if (user.role !== "owner") return { error: "Só o proprietário muda a regra de envio." };
+  if (!SEND_POLICIES.includes(policy as SendPolicy)) return { error: "Regra inválida." };
+  await connectToDatabase();
+  const r = await WhatsAppBridge.updateOne(
+    { key: "default", workspaceId: new mongoose.Types.ObjectId(user.workspaceId) },
+    { $set: { sendPolicy: policy, updatedBy: new mongoose.Types.ObjectId(user.id) } },
+  );
+  if (r.matchedCount === 0) return { error: "Ligue primeiro o número do WhatsApp." };
+  revalidatePath("/operacao/whatsapp");
+  revalidatePath("/operacao/atendimento");
+  return { ok: true };
 }
