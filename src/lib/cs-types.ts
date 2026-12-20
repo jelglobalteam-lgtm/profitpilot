@@ -135,6 +135,8 @@ export type CsCaseView = {
   pfDispute: { status: string; openedAt: string | null; supplierReply: string; inOurInterest: boolean | null } | null;
   addressAdjusted: { done: boolean; at: string | null; orderName: string; address: string; customerNotifiedAt: string | null } | null;
   images: { id: string; name: string }[];
+  /** Anexos que seguem com a resposta (imagem ou PDF guardados na app). */
+  attachments: { id: string; name: string; contentType: string; size: number }[];
   photosLink: { url: string; count: number } | null;
   /** Quando a rotina arrumou o email de um caso marcado "não responder" (null enquanto não o fez). */
   emailFiledAt: string | null;
