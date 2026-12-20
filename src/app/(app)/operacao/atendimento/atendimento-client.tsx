@@ -814,7 +814,17 @@ function EmailThread({ c }: { c: CsCaseView }) {
     <div className="flex flex-col gap-2">
       {emails.map((e, i) => (
         <div key={i} className="flex flex-col">
-          <EmailBubble role={e.role} at={e.at} pt={e.pt} original={e.original} />
+          {e.summaryOnly ? (
+            <div className="mr-auto max-w-[80%] rounded-lg border border-dashed border-border bg-muted/20 p-2.5 text-sm">
+              <p className="text-[11px] font-semibold uppercase tracking-wide opacity-70">
+                Email do cliente{e.at ? ` · ${fmtWhen(e.at)}` : ""}
+              </p>
+              <p className="mt-1 whitespace-pre-wrap">{e.pt}</p>
+              <p className="mt-1 text-[11px] text-muted-foreground">Resumo da rotina: o texto deste email não ficou guardado.</p>
+            </div>
+          ) : (
+            <EmailBubble role={e.role} at={e.at} pt={e.pt} original={e.original} />
+          )}
           {e.fromCase && <p className="mr-auto mt-0.5 text-[11px] text-muted-foreground">Texto guardado só nos dados do caso (a rotina não o pôs na cronologia).</p>}
         </div>
       ))}
