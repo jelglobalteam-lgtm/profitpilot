@@ -18,7 +18,7 @@ import { CsTemplate } from "@/models/CsTemplate";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsEvent } from "@/models/CsEvent";
 import { CS_QUICK_ACTIONS, type CsStoreKey } from "@/lib/cs-types";
-import { compensationError, outOfFunnel } from "@/lib/cs-compensation";
+import { approvalCheck } from "@/lib/cs-compensation";
 import { templateCountField, type TemplateCountField } from "@/lib/cs-template-count";
 
 type Result = { ok?: boolean; error?: string };
@@ -39,6 +39,8 @@ const decideSchema = z.object({
   editedReply: z.string().max(10000).optional(),
   /** O Emanuel confirmou no aviso a compensação proposta no caso. */
   confirmCompensation: z.boolean().optional(),
+  /** Marca "negociada pelo Emanuel": obrigatória para compensações fora do funil ou com base negociada. */
+  negotiatedCompensation: z.boolean().optional(),
 });
 
 /**
@@ -59,17 +61,23 @@ export async function decideCsCaseAction(
   const c = await CsCase.findOne({ _id: p.data.caseId, workspaceId: wid });
   if (!c) return { error: "Caso não encontrado." };
 
-  const { decision, note, editedReply, confirmCompensation } = p.data;
+  const { decision, note, editedReply, confirmCompensation, negotiatedCompensation } = p.data;
   const approving = decision === "aprovado" || decision === "aprovado_com_edicao";
   const comp = c.compensation;
   // Já aprovado e ainda por enviar: aprovar outra vez não muda nada, só confunde. A rotina limpa a decisão quando escreve nova proposta.
   if (approving && c.status === "para_aprovar" && (c.decision === "aprovado" || c.decision === "aprovado_com_edicao")) {
     return { error: "Este caso já está aprovado e a aguardar envio pela rotina. Não é preciso aprovar outra vez." };
   }
+  let check: ReturnType<typeof approvalCheck> | null = null;
   if (approving && comp?.status === "proposta") {
-    if (!confirmCompensation) return { error: "Confirme a compensação proposta antes de aprovar." };
-    const bad = compensationError(comp.kind, comp.percent, c.store as CsStoreKey);
-    if (bad) return { error: bad };
+    check = approvalCheck({
+      comp: { kind: comp.kind, percent: comp.percent, amount: comp.amount, baseAmount: comp.baseAmount ?? null },
+      store: c.store as CsStoreKey,
+      confirmed: confirmCompensation === true,
+      negotiated: negotiatedCompensation === true,
+      role: user.role,
+    });
+    if (check.error !== null) return { error: check.error };
   }
   const set: Record<string, unknown> = {
     decision,
@@ -79,10 +87,22 @@ export async function decideCsCaseAction(
   };
   if (decision === "aprovado_com_edicao" && editedReply) set.proposedReply = editedReply;
   // Só a confirmação na app torna a compensação executável pela rotina; rejeitar ou escalar não a confirma.
-  if (approving && comp?.status === "proposta") {
+  const negotiatedEntry =
+    check && check.error === null && check.negotiated && comp
+      ? `Compensação negociada pelo Emanuel, fora do funil: ${comp.percent}%${
+          comp.baseAmount ? ` de ${comp.baseAmount.toFixed(2)} pagos${comp.baseNote ? ` por ${comp.baseNote}` : " pelos artigos em causa"}` : ""
+        } = ${comp.amount.toFixed(2)}. Marca dada na app.`
+      : null;
+  if (check && check.error === null) {
     set["compensation.status"] = "confirmada";
     set["compensation.confirmedAt"] = new Date();
     set["compensation.confirmedBy"] = new mongoose.Types.ObjectId(user.id);
+    // Grava o nome certo do tipo ("reembolso" passa a reembolso_parcial).
+    set["compensation.kind"] = check.kind;
+    if (check.negotiated) {
+      set["compensation.negotiatedAt"] = new Date();
+      set["compensation.negotiatedBy"] = new mongoose.Types.ObjectId(user.id);
+    }
   }
   if (decision === "escalado") set.status = "escalar";
   else if (decision === "rejeitado") set.status = "para_aprovar";
@@ -92,7 +112,10 @@ export async function decideCsCaseAction(
     set.emailFiledAt = null;
   } else set.status = c.status === "reembolso" ? "reembolso" : "para_aprovar";
   // updateOne evita a validação do documento inteiro (dados antigos) a bloquear a decisão.
-  await CsCase.updateOne({ _id: c._id, workspaceId: wid }, { $set: set });
+  const push = negotiatedEntry
+    ? { $push: { timeline: { at: new Date(), n: ((c.timeline as unknown[] | undefined)?.length ?? 0) + 1, summary: negotiatedEntry } } }
+    : {};
+  await CsCase.updateOne({ _id: c._id, workspaceId: wid }, { $set: set, ...push });
 
   // Contadores do template: só aprovações contam. "Sem edição" só quando a proposta não foi rejeitada
   // pelo Emanuel nem revista pelo Chefe desde o último envio (decisão de 19/12/2026); senão conta como editada.
@@ -114,13 +137,12 @@ export async function decideCsCaseAction(
     }
   }
 
-  // Fica registado quando o Emanuel confirma uma percentagem fora do funil.
-  const offFunnel = approving && comp?.status === "proposta" ? outOfFunnel(comp.kind, comp.percent) : null;
+  // Fica registado quando o Emanuel confirma uma compensação negociada fora do funil.
   await CsEvent.create({
     workspaceId: wid,
     caseId: c._id,
     type: `decisao:${decision}`,
-    note: offFunnel ? `${note}${note ? " " : ""}[Percentagem fora do funil confirmada: ${comp?.percent}%]` : note,
+    note: negotiatedEntry ? `${note}${note ? " " : ""}[${negotiatedEntry}]` : note,
     actorId: new mongoose.Types.ObjectId(user.id),
   });
   revalidatePath("/operacao/atendimento");
@@ -164,6 +186,9 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
     set["compensation.status"] = "proposta";
     set["compensation.confirmedAt"] = null;
     set["compensation.confirmedBy"] = null;
+    // A marca "negociada pelo Emanuel" também se desfaz: volta a ser pedida na próxima aprovação.
+    set["compensation.negotiatedAt"] = null;
+    set["compensation.negotiatedBy"] = null;
   }
   const nextN = ((c.timeline as unknown[] | undefined)?.length ?? 0) + 1;
   const summary =

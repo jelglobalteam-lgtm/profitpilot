@@ -30,6 +30,12 @@ const CompensationSchema = new Schema(
     kind: { type: String, enum: COMPENSATION_KINDS, required: true },
     percent: { type: Number, required: true },
     amount: { type: Number, required: true },
+    /** Base negociada (valor pago pelos artigos em causa); null = todos os artigos que ficaram. */
+    baseAmount: { type: Number, default: null },
+    baseNote: { type: String, default: "" },
+    /** Marca "negociada pelo Emanuel", só dada na app pelo proprietário; obrigatória fora do funil ou com base negociada. */
+    negotiatedAt: { type: Date, default: null },
+    negotiatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     status: { type: String, enum: COMPENSATION_STATUSES, default: "proposta" },
     confirmedAt: { type: Date, default: null },
     confirmedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

@@ -5,7 +5,7 @@ import { CsCase, type CsCaseDoc } from "@/models/CsCase";
 import { CsTemplate, type CsTemplateDoc } from "@/models/CsTemplate";
 import { CsCaseImage } from "@/models/CsCaseImage";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
-import type { CompensationStatus } from "@/lib/cs-compensation";
+import { normalizeCompensationKind, type CompensationStatus } from "@/lib/cs-compensation";
 import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 import { addressNoticeWindow } from "@/lib/cs-address";
 
@@ -138,9 +138,13 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
     decision: (d.decision as CsDecision | null) ?? null,
     compensation: d.compensation
       ? {
-          kind: d.compensation.kind,
+          // Mostra "reembolso" (nome que as rotinas também escrevem) como reembolso_parcial.
+          kind: normalizeCompensationKind(d.compensation.kind) ?? d.compensation.kind,
           percent: d.compensation.percent,
           amount: d.compensation.amount,
+          baseAmount: typeof d.compensation.baseAmount === "number" ? d.compensation.baseAmount : null,
+          baseNote: d.compensation.baseNote ?? "",
+          negotiatedAt: d.compensation.negotiatedAt ? new Date(d.compensation.negotiatedAt).toISOString() : null,
           status: d.compensation.status as CompensationStatus,
           executedAt: d.compensation.executedAt ? new Date(d.compensation.executedAt).toISOString() : null,
           transactionId: d.compensation.transactionId ?? "",

@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { runCompensation, type CompCase, type CompDeps, type CompOrder, type ShopResult } from "@/lib/compensation-run-core";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
+import { compensationKindAliases, normalizeCompensationKind } from "@/lib/cs-compensation";
 
 type Json = Record<string, unknown>;
 type Money = { shopMoney: { amount: string } };
@@ -94,9 +95,12 @@ function deps(gql: StoreGql): CompDeps {
         deletedAt: date(d.deletedAt),
         compensation: k
           ? {
-              kind: k.kind as never,
+              // "reembolso" (nome que as rotinas também escrevem) executa-se como reembolso_parcial.
+              kind: (normalizeCompensationKind(String(k.kind)) ?? k.kind) as never,
               percent: Number(k.percent),
               amount: Number(k.amount),
+              baseAmount: typeof k.baseAmount === "number" ? k.baseAmount : null,
+              negotiatedAt: date(k.negotiatedAt),
               status: String(k.status),
               confirmedAt: date(k.confirmedAt),
               confirmedBy: k.confirmedBy ? String(k.confirmedBy) : null,
@@ -128,7 +132,7 @@ function deps(gql: StoreGql): CompDeps {
     async reserve(c, now) {
       const k = c.compensation!;
       const r = await col().updateOne(
-        { _id: oid(c.id), "compensation.status": "confirmada", "compensation.amount": k.amount, "compensation.kind": k.kind },
+        { _id: oid(c.id), "compensation.status": "confirmada", "compensation.amount": k.amount, "compensation.kind": { $in: compensationKindAliases(k.kind) } },
         { $set: { "compensation.status": "em_execucao", "compensation.startedAt": now }, $inc: { "compensation.attempts": 1 } },
       );
       return r.modifiedCount === 1;

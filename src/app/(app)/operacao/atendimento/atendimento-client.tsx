@@ -1,6 +1,6 @@
 "use client";
 
-import { compensationLabel, confirmationText, outOfFunnel } from "@/lib/cs-compensation";
+import { compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
 import { miaBatchMessage } from "@/lib/cs-quotes";
 import { planMiaBatch, reminderText } from "@/lib/cs-mia-batch";
 import { useRouter } from "next/navigation";
@@ -935,6 +935,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
   const [reply, setReply] = useState(c.proposedReply);
   const [decisionText, setDecisionText] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [negotiated, setNegotiated] = useState(false);
   const [skipping, setSkipping] = useState(false);
   const comp = c.compensation;
   const needsConfirm = comp?.status === "proposta";
@@ -948,8 +949,10 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
         note: decisionText.trim(),
         editedReply: edited ? reply : undefined,
         confirmCompensation,
+        negotiatedCompensation: confirmCompensation && negotiated,
       }),
     );
+  const mustNegotiate = !!comp && needsNegotiation(comp);
   const refundLocked = c.status === "reembolso" || c.classification === "vermelho";
   const canDecide = (c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar") && groupOf(c) !== "aprovado";
   // Reverter: aprovação ainda por enviar, ou "não responder"; nunca com a compensação já em execução ou executada.
@@ -999,8 +1002,21 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       {comp && (
         <div className="rounded-lg border border-border p-3 text-sm">
           <p className="font-medium">
-            {compensationLabel(comp)}: {comp.percent}% ({comp.amount.toLocaleString("pt-PT", { style: "currency", currency: "EUR" })})
+            {compensationLabel(comp)}: {comp.percent}%
+            {comp.baseAmount ? ` de ${comp.baseAmount.toLocaleString("pt-PT", { style: "currency", currency: "EUR" })}${comp.baseNote ? ` (${comp.baseNote})` : ""}` : ""} (
+            {comp.amount.toLocaleString("pt-PT", { style: "currency", currency: "EUR" })})
           </p>
+          {comp.negotiatedAt ? (
+            <p className="mt-1 inline-block rounded-full border border-accent/60 bg-accent/10 px-2 py-0.5 text-xs font-medium">
+              Negociada pelo Emanuel, fora do funil ({fmtDay(comp.negotiatedAt)})
+            </p>
+          ) : (
+            mustNegotiate && (
+              <p className="mt-1 rounded-md bg-warning/10 px-2 py-1 text-xs font-medium text-warning">
+                Fora do funil{comp.baseAmount ? " e só sobre parte dos artigos" : ""}: só avança se a aprovar com a marca «Negociada por mim».
+              </p>
+            )
+          )}
           <p className="text-muted-foreground">
             {comp.status === "proposta" && "Por confirmar: só é executado depois de aprovar e confirmar."}
             {comp.status === "confirmada" && "Confirmado: a rotina executa no Shopify na próxima execução."}
@@ -1139,6 +1155,14 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
             {outOfFunnel(comp.kind, comp.percent) && (
               <p className="rounded-md bg-warning/10 px-2 py-1 text-xs font-medium text-warning">{outOfFunnel(comp.kind, comp.percent)}</p>
             )}
+            {mustNegotiate && (
+              <label className="flex items-start gap-2 rounded-md border border-border p-2 text-sm">
+                <input type="checkbox" checked={negotiated} onChange={(e) => setNegotiated(e.target.checked)} className="mt-0.5" />
+                <span>
+                  <span className="font-medium">Negociada por mim.</span> Sei que está fora do funil e autorizo este valor. Fica registado na cronologia.
+                </span>
+              </label>
+            )}
             <p className="text-xs text-muted-foreground">Depois de confirmar, a rotina executa no Shopify uma única vez.</p>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setConfirming(false)} className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted">
@@ -1146,7 +1170,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
               </button>
               <button
                 type="button"
-                disabled={pending}
+                disabled={pending || (mustNegotiate && !negotiated)}
                 onClick={() => {
                   setConfirming(false);
                   approve(true);
