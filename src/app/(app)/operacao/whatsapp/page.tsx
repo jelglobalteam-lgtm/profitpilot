@@ -89,11 +89,6 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
         teamGroupName: bridge?.teamChatJid ? names.get(bridge.teamChatJid) || "Grupo da equipa" : "",
         bridgeReadAt: cov?.bridgeReadAt ? cov.bridgeReadAt.toISOString() : null,
       }}
-      send={{
-        policy: bridge?.sendPolicy ?? "tudo_com_sim",
-        teamRemindersAuto: Boolean(bridge?.teamRemindersAuto),
-        isOwner: user.role === "owner",
-      }}
     />
   );
 }

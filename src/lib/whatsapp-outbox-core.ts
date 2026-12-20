@@ -73,16 +73,18 @@ export function canAutoApprove(input: {
   return { ok: true, why: "operacional, segue sem sim (política do Emanuel)" };
 }
 
+/** Travão contra repetições: mensagens por dia no grupo da equipa. */
+export const TEAM_DAILY_CAP = 30;
+
 /**
- * Lembretes e confirmações de tarefas: só no grupo da equipa, só operacionais, só com a regra ligada pelo Emanuel
- * e nunca como 1.ª mensagem no grupo (a 1.ª é a apresentação, sempre com o sim dele).
+ * Grupo da equipa ("Chefe JEL"): as mensagens saem sem aprovação (Emanuel, 20/12/2026 23:47).
+ * Só pára no travão diário, para uma rotina com erro não encher o grupo.
  */
-export function canAutoSendTeamTask(input: { enabled: boolean; destino: string; category: OutboxCategory; firstInChat: boolean }): { ok: boolean; why: string } {
-  if (input.destino !== "equipa") return { ok: false, why: "os lembretes só saem sozinhos no grupo da equipa" };
-  if (!input.enabled) return { ok: false, why: "os lembretes automáticos estão desligados" };
-  if (input.firstInChat) return { ok: false, why: "é a primeira mensagem neste grupo" };
-  if (input.category !== "operacional") return { ok: false, why: `fala de ${categoryLabel(input.category)}` };
-  return { ok: true, why: "lembrete de tarefa no grupo da equipa, segue sem sim (regra do Emanuel)" };
+export function canAutoSendTeam(input: { destino: string; sentToday: number }): { ok: boolean; why: string } {
+  if (input.destino !== "equipa") return { ok: false, why: "só o grupo da equipa recebe mensagens sem aprovação" };
+  if (input.sentToday >= TEAM_DAILY_CAP)
+    return { ok: false, why: `já seguiram hoje ${input.sentToday} mensagens para o grupo da equipa (travão de ${TEAM_DAILY_CAP})` };
+  return { ok: true, why: "grupo da equipa: sai sem aprovação" };
 }
 
 export function categoryLabel(c: OutboxCategory): string {

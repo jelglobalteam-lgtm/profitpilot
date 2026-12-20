@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import {
   canAutoApprove,
-  canAutoSendTeamTask,
+  canAutoSendTeam,
   categoryLabel,
   cleanOutboxText,
   effectiveCategory,
@@ -59,7 +59,7 @@ export async function requestOutbox(input: {
   miaMessageIds?: string[];
   /** Aprovada já pelo Emanuel na app (o botão "Aprovar e enviar"). */
   approvedByUser?: string | null;
-  /** Lembrete ou confirmação de tarefa no grupo da equipa: segue a regra teamRemindersAuto. */
+  /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
   kind?: "" | "lembrete" | "tarefa" | "colecao";
   ref?: string;
   mentions?: string[];
@@ -68,7 +68,7 @@ export async function requestOutbox(input: {
   const clean = cleanOutboxText(input.text);
   if (!clean.ok) return clean;
   const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: input.workspaceId }).lean<
-    (BridgeChats & { sendPolicy?: string; teamRemindersAuto?: boolean }) | null
+    (BridgeChats & { sendPolicy?: string }) | null
   >();
   const destino: OutboxDestino = input.destino === "equipa" ? "equipa" : "mia";
   const textPt = String(input.textPt ?? "").trim().slice(0, 6000);
@@ -97,19 +97,20 @@ export async function requestOutbox(input: {
     status = "aprovada";
     why = "aprovada pelo Emanuel na app";
     Object.assign(set, { approvedBy: new mongoose.Types.ObjectId(input.approvedByUser), approvedHow: "emanuel", approvedAt: now });
-  } else if (input.kind) {
-    // Tarefas no grupo da equipa: só seguem sozinhas com a regra ligada pelo Emanuel e depois da 1.ª mensagem (apresentação).
-    const sentBefore = await WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, status: "enviada" });
-    const auto = canAutoSendTeamTask({ enabled: Boolean(b.teamRemindersAuto), destino, category, firstInChat: sentBefore === 0 });
+  } else if (destino === "equipa") {
+    // Grupo da equipa: sem aprovação (Emanuel, 20/12/2026 23:47), com travão diário.
+    const day = lisbonDay(now);
+    const sentToday = await WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, autoDay: day });
+    const auto = canAutoSendTeam({ destino, sentToday });
     why = auto.why;
     if (auto.ok) {
       status = "aprovada";
-      Object.assign(set, { approvedHow: "politica", approvedAt: now, autoDay: lisbonDay(now) });
+      Object.assign(set, { approvedHow: "politica", approvedAt: now, autoDay: day });
     }
   } else {
     const day = lisbonDay(now);
     const [autoApprovedToday, sentBefore] = await Promise.all([
-      WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, approvedHow: "politica", autoDay: day }),
+      WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, approvedHow: "politica", autoDay: day }),
       WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, status: "enviada" }),
     ]);
     const auto = canAutoApprove({ policy: b.sendPolicy, category, autoApprovedToday, firstInChat: sentBefore === 0 });
@@ -272,12 +273,15 @@ export type OutboxView = {
 };
 
 /** Últimas mensagens da fila, para a app e para o conector. */
-export async function listOutbox(workspaceId: Wid, limit = 30): Promise<OutboxView[]> {
+export async function listOutbox(workspaceId: Wid, limit = 30, destino?: OutboxDestino): Promise<OutboxView[]> {
   await connectToDatabase();
-  const [rows, b] = await Promise.all([
-    WhatsAppOutbox.find({ workspaceId }).sort({ createdAt: -1 }).limit(limit).lean(),
-    WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>(),
-  ]);
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>();
+  const only = destino ? chatFor(b, destino) : null;
+  if (destino && !only) return [];
+  const rows = await WhatsAppOutbox.find({ workspaceId, ...(only ? { chatJid: only } : {}) })
+    .sort({ createdAt: -1 })
+    .limit(limit)
+    .lean();
   const jids = [...new Set(rows.flatMap((r) => (r.mentions ?? []) as string[]))];
   const names = jids.length
     ? await WhatsAppMessage.aggregate<{ _id: string; name: string }>([

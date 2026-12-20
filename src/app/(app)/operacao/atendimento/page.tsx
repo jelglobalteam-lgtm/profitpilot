@@ -49,7 +49,7 @@ export default async function AtendimentoPage({
     available: waAvailable,
     canApprove: user.role === "owner",
     policy: bridge?.sendPolicy ?? "tudo_com_sim",
-    outbox: bridge?.miaChatJid ? await listOutbox(wid, 20) : [],
+    outbox: bridge?.miaChatJid ? await listOutbox(wid, 20, "mia") : [],
     chat: (await CsMiaChat.find({ workspaceId: wid }).sort({ at: -1 }).limit(30).lean())
       .reverse()
       .map((m) => ({ id: String(m._id), at: m.at.toISOString(), from: m.from as "mia" | "emanuel", text: m.text ?? "", textPt: m.textPt ?? "" })),

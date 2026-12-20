@@ -6,6 +6,7 @@ import type { OutboxView } from "@/lib/whatsapp-outbox";
 import { HelpTip } from "@/components/help-tip";
 import { previewParts } from "@/lib/whatsapp-preview";
 import { approveMiaBatchWhatsAppAction, decideOutboxAction } from "./whatsapp-send-actions";
+import { setSendPolicyAction } from "../whatsapp/actions";
 
 export type MiaWhatsAppSend = {
   /** Grupo da Mia escolhido em Operação > WhatsApp e ponte ligada. */
@@ -136,18 +137,40 @@ export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
   return (
     <div className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
       <p className="font-medium">
-        Mensagens pelo WhatsApp
-        <HelpTip label="Mensagens pelo WhatsApp">
-          Tudo o que a app vai escrever no grupo da Mia ou no grupo da equipa passa por aqui. Lê em português o que vai sair e
-          porque precisa do seu sim; em &laquo;Como sai no WhatsApp&raquo; vê a mensagem tal como o grupo a vai ver. Depois
-          do sim, sai na leitura seguinte (até 15 minutos).
+        Mensagens para a Mia pelo WhatsApp
+        <HelpTip label="Mensagens para a Mia">
+          Tudo o que a app vai escrever no grupo da Mia passa por aqui e é o único sítio onde se aprova. Lê em português o que
+          vai sair e porque precisa do seu sim; em &laquo;Texto original&raquo; vê a mensagem em inglês tal como o grupo a vai
+          ver. Depois do sim, sai na leitura seguinte (até 15 minutos). As mensagens para o grupo da equipa não precisam
+          de aprovação e aparecem em Operação &gt; WhatsApp.
         </HelpTip>
       </p>
-      <p className="text-xs text-muted-foreground">
-        {send.policy === "sensiveis_com_sim"
-          ? "Regra atual: só dinheiro, reembolsos, reclamações e a 1.ª mensagem precisam do seu sim (máx. 3 operacionais por dia sem sim)."
-          : "Regra atual: cada mensagem precisa do seu sim."}
-      </p>
+      <label className="flex flex-col gap-1 text-xs sm:flex-row sm:items-center sm:gap-2">
+        <span className="text-muted-foreground">
+          Precisa do seu sim:
+          <HelpTip label="Regra de envio para a Mia">
+            &laquo;Todas as mensagens&raquo;: nada sai sem o seu sim. &laquo;Só dinheiro, reembolsos e reclamações&raquo;: as
+            mensagens do dia a dia (por exemplo pedir um rastreio) saem sozinhas, até 3 por dia; o resto e a 1.ª mensagem
+            esperam pelo seu sim.
+          </HelpTip>
+        </span>
+        <select
+          value={send.policy}
+          disabled={!send.canApprove || pending}
+          onChange={(e) =>
+            start(async () => {
+              const r = await setSendPolicyAction(e.target.value);
+              setError(r.error ?? null);
+              router.refresh();
+            })
+          }
+          className="rounded-lg border border-border bg-background px-2 py-1.5 text-sm disabled:opacity-60"
+          aria-label="Regra de envio para a Mia"
+        >
+          <option value="tudo_com_sim">Todas as mensagens</option>
+          <option value="sensiveis_com_sim">Só dinheiro, reembolsos e reclamações</option>
+        </select>
+      </label>
       {send.outbox.length === 0 && <p className="text-muted-foreground">Ainda nada pedido.</p>}
       {send.outbox.map((o) => {
         const st = STATUS[o.status] ?? { label: o.status, tone: "" };
@@ -156,7 +179,7 @@ export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
             <p className="text-xs">
               <span className={`font-medium ${st.tone}`}>{st.label}</span>
               <span className="text-muted-foreground">
-                {" "}· {o.destino === "equipa" ? "Grupo da equipa" : "Grupo da Mia"} · {KIND[o.kind] ?? CATEGORY[o.category] ?? o.category} · pedida por {o.requestedBy || "?"} a {when(o.createdAt)}
+                {o.destino === "equipa" ? " · Grupo da equipa" : ""} · {KIND[o.kind] ?? CATEGORY[o.category] ?? o.category} · pedida por {o.requestedBy || "?"} a {when(o.createdAt)}
                 {o.approvedHow === "politica" ? " · seguiu sem sim (regra)" : ""}
                 {o.sentAt ? ` · enviada a ${when(o.sentAt)}` : ""}
               </span>
@@ -175,9 +198,9 @@ export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
             ) : (
               <>
                 <p className="whitespace-pre-wrap">{o.textPt || o.text}</p>
-                {o.textPt && o.textPt !== o.text && <OriginalText text={o.text} />}
+                {/* Um só bloco para o original: o texto em inglês tal como sai no WhatsApp. */}
                 <details className="text-xs">
-                  <summary className="cursor-pointer font-medium text-muted-foreground">Como sai no WhatsApp</summary>
+                  <summary className="cursor-pointer font-medium text-muted-foreground">Texto original (inglês), como sai no WhatsApp</summary>
                   <div className="mt-1 rounded-md bg-[#efeae2] p-2 dark:bg-[#0b141a]">
                     <WhatsAppBubble text={o.text} names={o.mentionNames} />
                   </div>

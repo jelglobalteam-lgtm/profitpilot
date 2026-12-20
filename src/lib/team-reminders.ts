@@ -250,7 +250,7 @@ export async function createTaskFromWhatsApp(input: {
       mentions: jid ? [jid] : [],
     });
     if (!r.ok) note += `${note ? " " : ""}Confirmação no grupo não pedida: ${r.error}`;
-    else if (r.status === "por_aprovar") note += `${note ? " " : ""}Confirmação no grupo à espera do sim do Emanuel.`;
+    else if (r.status === "por_aprovar") note += `${note ? " " : ""}Confirmação no grupo à espera (travão diário do grupo atingido).`;
   }
   return { ok: true, id, key, link, assignee: who?.name ?? "", note };
 }

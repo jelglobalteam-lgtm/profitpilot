@@ -8,7 +8,7 @@ import {
   reminderKind,
   type ReminderTask,
 } from "@/lib/task-reminders-core";
-import { canAutoSendTeamTask } from "@/lib/whatsapp-outbox-core";
+import { TEAM_DAILY_CAP, canAutoSendTeam } from "@/lib/whatsapp-outbox-core";
 
 // 21/12/2026 10:00 em Lisboa (inverno = UTC).
 const NOW = new Date("2026-12-21T10:00:00Z");
@@ -117,14 +117,11 @@ describe("collectionCountdown", () => {
   });
 });
 
-describe("canAutoSendTeamTask", () => {
-  it("só sai sozinho no grupo da equipa, com a regra ligada, mensagem operacional e não a primeira", () => {
-    const base = { enabled: true, destino: "equipa", category: "operacional" as const, firstInChat: false };
-    assert.equal(canAutoSendTeamTask(base).ok, true);
-    assert.equal(canAutoSendTeamTask({ ...base, enabled: false }).ok, false);
-    assert.equal(canAutoSendTeamTask({ ...base, destino: "mia" }).ok, false);
-    assert.equal(canAutoSendTeamTask({ ...base, firstInChat: true }).ok, false);
-    assert.equal(canAutoSendTeamTask({ ...base, category: "dinheiro" }).ok, false);
+describe("canAutoSendTeam", () => {
+  it("o grupo da equipa recebe sem aprovação, até ao travão diário; a Mia nunca", () => {
+    assert.equal(canAutoSendTeam({ destino: "equipa", sentToday: 0 }).ok, true);
+    assert.equal(canAutoSendTeam({ destino: "equipa", sentToday: TEAM_DAILY_CAP }).ok, false);
+    assert.equal(canAutoSendTeam({ destino: "mia", sentToday: 0 }).ok, false);
   });
 });
 

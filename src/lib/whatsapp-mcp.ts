@@ -29,9 +29,10 @@ export const WHATSAPP_TOOLS = [
   {
     name: "whatsapp_send_request",
     description:
-      "Pede uma mensagem para um grupo do WhatsApp: 'destino' = 'mia' (grupo PF x Win Win, agente do fornecedor; por defeito) ou 'equipa' (grupo interno Chefe JEL). NÃO aprova: fica 'por_aprovar' até o Emanuel aprovar na app " +
-      "(Atendimento > Mia). Só se o Emanuel tiver ligado a política 'só o sensível precisa do meu sim', uma mensagem operacional segue sozinha " +
-      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem em cada grupo precisam sempre do sim. A categoria é calculada pelo texto; " +
+      "Pede uma mensagem para um grupo do WhatsApp: 'destino' = 'mia' (grupo PF x Win Win, agente do fornecedor; por defeito) ou 'equipa' (grupo interno Chefe JEL). " +
+      "EQUIPA: sai SEM aprovação na leitura seguinte (decisão do Emanuel 20/12/2026; travão de 30 por dia), por isso só peça o que é para sair já. " +
+      "MIA: NÃO aprova; fica 'por_aprovar' até o Emanuel aprovar na app (Atendimento > Mia). Só se o Emanuel tiver ligado a política 'só o sensível precisa do meu sim', uma mensagem operacional segue sozinha " +
+      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem precisam sempre do sim. A categoria é calculada pelo texto; " +
       "'category' só pode torná-la mais sensível. A ponte envia as aprovadas na leitura seguinte (até 15 min). " +
       "'text': a mensagem como vai ser lida (inglês para a Mia, português para a equipa). 'text_pt': tradução em português (obrigatória para a Mia), que é o que o Emanuel lê ao aprovar. 'reason': porquê, em português, para o Emanuel. " +
       "'mia_message_ids': ids de cs_mia_messages que a mensagem leva (passam a 'enviada' só quando a ponte confirmar o envio).",
@@ -78,7 +79,7 @@ export const WHATSAPP_TOOLS = [
       "Cria uma tarefa na app (Operação > Tarefas) pedida por alguém num grupo do WhatsApp. Usar só quando a mensagem pede claramente uma tarefa. " +
       "'title' curto; 'assignee' nome da pessoa responsável (como na app ou no grupo); 'due_date' AAAA-MM-DD (opcional; sem data, o responsável é lembrado todos os dias a perguntar se quer pôr data); " +
       "'priority' low/medium/high/urgent; 'store' nome da loja (opcional); 'requested_by_name' quem pediu no grupo. " +
-      "Pede também a confirmação no grupo da equipa (Chefe JEL) com @menção e a ligação; essa mensagem segue a regra de envio de lembretes. " +
+      "Pede também a confirmação no grupo da equipa (Chefe JEL) com @menção e a ligação; essa mensagem sai sem aprovação, como tudo no grupo da equipa. " +
       "Os lembretes (perto da data, em atraso, ou sem data) saem sozinhos uma vez por dia às 09:00 de Lisboa.",
     inputSchema: {
       type: "object",

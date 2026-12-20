@@ -5,12 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { BridgeStatus } from "@/lib/whatsapp-bridge-core";
 import { HelpTip } from "@/components/help-tip";
-import {
-  requestWhatsAppPairingAction,
-  setSendPolicyAction,
-  setTeamRemindersAutoAction,
-  stopWhatsAppBridgeAction,
-} from "./actions";
+import { requestWhatsAppPairingAction, stopWhatsAppBridgeAction } from "./actions";
 
 export type WaChatView = { jid: string; name: string; isGroup: boolean; messages: number };
 export type WaMiaView = {
@@ -83,8 +78,6 @@ export function WhatsAppClient(props: {
   selectedChat: string;
   messages: WaMessageView[];
   mia: WaMiaView;
-  /** Regras de envio e se quem vê é o proprietário (o único que as muda). */
-  send: { policy: string; teamRemindersAuto: boolean; isOwner: boolean };
 }) {
   const router = useRouter();
   const [phone, setPhone] = useState(props.phone);
@@ -112,12 +105,6 @@ export function WhatsAppClient(props: {
       setError(null);
       const r = await stopWhatsAppBridgeAction();
       if (r.error) setError(r.error);
-      router.refresh();
-    });
-  const run = (fn: () => Promise<{ error?: string }>) =>
-    start(async () => {
-      const r = await fn();
-      setError(r.error ?? null);
       router.refresh();
     });
 
@@ -152,16 +139,17 @@ export function WhatsAppClient(props: {
             <dt className="text-muted-foreground">
               Grupo da Mia
               <HelpTip label="Grupo da Mia">
-                O grupo com o fornecedor. Lê-se inteiro e entra sozinho na conversa do Atendimento, separador Mia, já em
-                português. Foi escolhido pelo nome do grupo; não é preciso fazer nada.
+                O grupo com o fornecedor. Lê-se inteiro e entra sozinho no Atendimento, separador Mia, já em português. As
+                mensagens para a Mia aprovam-se lá. Foi escolhido pelo nome do grupo; não é preciso fazer nada.
               </HelpTip>
             </dt>
             <dd>{props.mia.groupName || "escolhe-se sozinho na próxima leitura"}</dd>
             <dt className="text-muted-foreground">
               Grupo da equipa
               <HelpTip label="Grupo da equipa">
-                O grupo interno da JEL. É aqui que a equipa pede tarefas e importações de coleções, e onde saem os lembretes.
-                Quem escreve aqui conta como o nosso lado nas conversas com a Mia.
+                O grupo interno da JEL. É aqui que a equipa pede tarefas e importações de coleções, e onde saem os lembretes
+                e a contagem da nova coleção, sem precisar de aprovação. Quem escreve aqui conta como o nosso lado nas
+                conversas com a Mia.
               </HelpTip>
             </dt>
             <dd>{props.mia.teamGroupName || "escolhe-se sozinho na próxima leitura"}</dd>
@@ -254,64 +242,6 @@ export function WhatsAppClient(props: {
           </details>
         )}
       </section>
-
-      {connected && (
-        <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
-          <h2 className="text-sm font-medium">
-            Mensagens que a app envia
-            <HelpTip label="Mensagens que a app envia">
-              A app só escreve em dois grupos: o da Mia e o da equipa. Cada mensagem fica numa fila em Atendimento, separador
-              Mia, onde vê em português o que vai sair, porque precisa do seu sim, e a pré-visualização como aparece no
-              WhatsApp.
-            </HelpTip>
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Saem na leitura seguinte (até 15 minutos) e só depois do seu sim, que se dá em Atendimento, separador Mia.
-            Dinheiro, reembolsos, reclamações e a 1.ª mensagem num grupo precisam sempre do sim.
-          </p>
-          <label className="flex flex-col gap-1 text-sm sm:flex-row sm:items-center sm:gap-2">
-            <span>
-              Para a Mia, precisa do meu sim:
-              <HelpTip label="Regra de envio para a Mia">
-                &laquo;Todas as mensagens&raquo;: nada sai sem o seu sim. &laquo;Só dinheiro, reembolsos e
-                reclamações&raquo;: as mensagens do dia a dia (por exemplo pedir um rastreio) saem sozinhas, até 3 por dia; o
-                resto espera pelo seu sim.
-              </HelpTip>
-            </span>
-            <select
-              value={props.send.policy}
-              disabled={!props.send.isOwner || pending}
-              onChange={(e) => run(() => setSendPolicyAction(e.target.value))}
-              className="rounded-lg border border-border bg-background px-3 py-2 text-sm disabled:opacity-60"
-              aria-label="Regra de envio para a Mia"
-            >
-              <option value="tudo_com_sim">Todas as mensagens</option>
-              <option value="sensiveis_com_sim">Só dinheiro, reembolsos e reclamações</option>
-            </select>
-          </label>
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={props.send.teamRemindersAuto}
-              disabled={!props.send.isOwner || pending}
-              onChange={(e) => run(() => setTeamRemindersAutoAction(e.target.checked))}
-              className="mt-1 h-4 w-4"
-            />
-            <span>
-              Lembretes de tarefas e contagem da nova coleção saem sozinhos no grupo da equipa
-              <HelpTip label="Lembretes automáticos" align="end">
-                Uma vez por dia, a partir das 9h, a app lembra no grupo da equipa as tarefas em atraso, as que acabam hoje ou
-                amanhã e as que não têm data, mencionando a pessoa com @ e o link. Também avisa quantos dias faltam para a
-                nova coleção de cada loja. A primeira mensagem no grupo precisa sempre do seu sim.
-              </HelpTip>
-              <span className="block text-xs text-muted-foreground">
-                Uma vez por dia, a partir das 9h. Desligado: cada lembrete espera pelo seu sim.
-              </span>
-            </span>
-          </label>
-          {!props.send.isOwner && <p className="text-xs text-muted-foreground">Só o proprietário muda estas regras.</p>}
-        </section>
-      )}
 
       {props.chats.length > 0 && (
         <div className="flex flex-wrap gap-2">
