@@ -607,7 +607,7 @@ type EmailPhoto = { index: number; name: string; converted: boolean; dataUrl: st
 /** Mostra as fotografias do email do cliente já em JPG (a app converte as HEIC do iPhone). */
 function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
   const [state, setState] = useState<{ key: string; photos?: EmailPhoto[]; error?: string } | null>(null);
-  const [open, setOpen] = useState<EmailPhoto | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
   const key = `${caseId}|${url}`;
   useEffect(() => {
     let alive = true;
@@ -626,6 +626,7 @@ function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
   if (state.error) return <p className="mt-1 text-xs opacity-70">{state.error}</p>;
   const photos = state.photos ?? [];
   if (!photos.length) return <p className="mt-1 text-xs opacity-70">O email não tem fotografias anexadas.</p>;
+  const viewable = photos.filter((p) => p.dataUrl);
   return (
     <div className="mt-2 flex flex-wrap gap-2">
       {photos.map((p) =>
@@ -633,7 +634,7 @@ function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
           <button
             key={p.index}
             type="button"
-            onClick={() => setOpen(p)}
+            onClick={() => setOpen(viewable.indexOf(p))}
             title={p.converted ? `${p.name} (convertida para JPG)` : p.name}
             className="rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
@@ -644,46 +645,74 @@ function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
           <span key={p.index} className="text-xs opacity-70">{p.name}: não foi possível converter</span>
         ),
       )}
-      {open?.dataUrl ? <PhotoViewer photo={open} onClose={() => setOpen(null)} /> : null}
+      {open !== null && viewable.length > 0 ? (
+        <PhotoViewer photos={viewable.map((p) => ({ src: p.dataUrl as string, name: p.name }))} start={open} onClose={() => setOpen(null)} />
+      ) : null}
     </div>
   );
 }
 
+type ViewerPhoto = { src: string; name: string };
+
 /**
- * Fotografia em tamanho grande dentro da app. Não abre o data: URL numa página nova
- * (o Safari do iPhone pergunta se quer descarregar e depois não o consegue abrir):
- * mostra a imagem aqui e, para guardar, usa um URL blob com o nome certo.
+ * Fotografia em tamanho grande dentro da app. Não abre a imagem numa página nova
+ * (o Safari do iPhone pergunta se quer descarregar e depois não a consegue abrir):
+ * mostra-a aqui, com "Anterior"/"Seguinte" (setas do teclado ou deslizar no telemóvel)
+ * e, para guardar, usa um URL blob com o nome certo.
  */
-function PhotoViewer({ photo, onClose }: { photo: EmailPhoto; onClose: () => void }) {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const closeRef = useRef(onClose);
+function PhotoViewer({ photos, start, onClose }: { photos: ViewerPhoto[]; start: number; onClose: () => void }) {
+  const [index, setIndex] = useState(() => Math.min(Math.max(start, 0), photos.length - 1));
+  const [blob, setBlob] = useState<{ src: string; url: string } | null>(null);
+  const touchX = useRef<number | null>(null);
+  const total = photos.length;
+  const photo = photos[index];
+  const go = (step: number) => setIndex((i) => (i + step + total) % total);
+  const keys = useRef({ onClose, go });
   useEffect(() => {
-    closeRef.current = onClose;
-  }, [onClose]);
+    keys.current = { onClose, go };
+  });
   useEffect(() => {
-    if (!photo.dataUrl) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") keys.current.onClose();
+      else if (e.key === "ArrowRight") keys.current.go(1);
+      else if (e.key === "ArrowLeft") keys.current.go(-1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => {
+    if (!photo) return;
     let url: string | null = null;
     let alive = true;
-    fetch(photo.dataUrl)
+    fetch(photo.src)
       .then((r) => r.blob())
       .then((b) => {
         url = URL.createObjectURL(b);
-        if (alive) setBlobUrl(url);
+        if (alive) setBlob({ src: photo.src, url });
         else URL.revokeObjectURL(url);
       })
       .catch(() => {});
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
-    window.addEventListener("keydown", onKey);
     return () => {
       alive = false;
-      window.removeEventListener("keydown", onKey);
       if (url) URL.revokeObjectURL(url);
     };
-  }, [photo.dataUrl]);
-  if (!photo.dataUrl) return null;
-  const fileName = jpegFileName(photo.name, `fotografia-${photo.index + 1}`);
+  }, [photo]);
+  if (!photo) return null;
+  const fileName = jpegFileName(photo.name, `fotografia-${index + 1}`);
+  const blobUrl = blob && blob.src === photo.src ? blob.url : null;
+  const navBtn = "rounded-md border border-white/40 px-3 py-1.5 disabled:opacity-40";
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black/90" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex flex-col bg-black/90"
+      onClick={onClose}
+      onTouchStart={(e) => (touchX.current = e.touches[0]?.clientX ?? null)}
+      onTouchEnd={(e) => {
+        const x0 = touchX.current;
+        const x1 = e.changedTouches[0]?.clientX;
+        touchX.current = null;
+        if (total > 1 && x0 != null && x1 != null && Math.abs(x1 - x0) > 50) go(x1 < x0 ? 1 : -1);
+      }}
+    >
       <div
         role="dialog"
         aria-modal="true"
@@ -691,7 +720,10 @@ function PhotoViewer({ photo, onClose }: { photo: EmailPhoto; onClose: () => voi
         className="flex items-center justify-between gap-2 p-3 text-sm text-white"
         onClick={(e) => e.stopPropagation()}
       >
-        <span className="truncate opacity-80">{fileName}</span>
+        <span className="truncate opacity-80">
+          {total > 1 ? `${index + 1} de ${total} · ` : ""}
+          {fileName}
+        </span>
         <div className="flex shrink-0 gap-2">
           {blobUrl ? (
             <a href={blobUrl} download={fileName} className="rounded-md border border-white/40 px-3 py-1.5">
@@ -706,12 +738,23 @@ function PhotoViewer({ photo, onClose }: { photo: EmailPhoto; onClose: () => voi
       <div className="flex min-h-0 flex-1 items-center justify-center p-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={photo.dataUrl}
+          key={photo.src}
+          src={photo.src}
           alt={photo.name}
           className="max-h-full max-w-full object-contain"
           onClick={(e) => e.stopPropagation()}
         />
       </div>
+      {total > 1 ? (
+        <div className="flex items-center justify-center gap-3 p-3 text-sm text-white" onClick={(e) => e.stopPropagation()}>
+          <button type="button" onClick={() => go(-1)} className={navBtn} aria-label="Fotografia anterior">
+            Anterior
+          </button>
+          <button type="button" onClick={() => go(1)} className={navBtn} aria-label="Fotografia seguinte">
+            Seguinte
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -804,18 +847,27 @@ function SectionLabel({ children, at }: { children: React.ReactNode; at?: string
 
 /** Fotografias do cliente (guardadas na app ou lidas do email original). */
 function CustomerPhotos({ c }: { c: CsCaseView }) {
+  const [open, setOpen] = useState<number | null>(null);
   if (c.images.length > 0) {
+    const viewable = c.images.map((im, i) => ({ src: `/api/cs-images/${im.id}`, name: im.name || `fotografia-${i + 1}` }));
     return (
       <div>
         <SectionLabel>Fotografias do cliente ({c.images.length})</SectionLabel>
         <div className="mt-2 flex flex-wrap gap-2">
-          {c.images.map((im) => (
-            <a key={im.id} href={`/api/cs-images/${im.id}`} target="_blank" rel="noreferrer" title={im.name}>
+          {c.images.map((im, i) => (
+            <button
+              key={im.id}
+              type="button"
+              onClick={() => setOpen(i)}
+              title={im.name}
+              className="rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={`/api/cs-images/${im.id}`} alt={im.name || "Fotografia do cliente"} className="h-28 w-auto max-w-[200px] rounded-md border border-border object-cover" />
-            </a>
+            </button>
           ))}
         </div>
+        {open !== null ? <PhotoViewer photos={viewable} start={open} onClose={() => setOpen(null)} /> : null}
       </div>
     );
   }
