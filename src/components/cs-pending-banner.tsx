@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { ArrowRight, BellRing, ChevronDown, Info } from "lucide-react";
-import type { PendingBoardData, PendingItem } from "@/lib/cs-pending-items";
+import { BellRing, ChevronRight, Info } from "lucide-react";
+import type { PendingBoardData } from "@/lib/cs-pending-items";
 import { cn } from "@/lib/utils";
 
 const EMPTY: PendingBoardData = { items: [], notForYou: [] };
@@ -50,41 +50,12 @@ export function CsPendingBanner() {
   return <PendingBoard board={board} key={pathname} />;
 }
 
-function Details({ item, onClose }: { item: PendingItem; onClose: () => void }) {
-  return (
-    <div className="mt-2 rounded-lg border border-border bg-background p-3">
-      <ul className="divide-y divide-border">
-        {item.details.map((d, n) => (
-          <li key={n} className="flex flex-col gap-0.5 py-2 text-sm first:pt-0 last:pb-0 sm:flex-row sm:items-baseline sm:gap-3">
-            <span className="shrink-0 font-medium tabular-nums">{d.ref}</span>
-            <span className="min-w-0 flex-1 text-muted-foreground">{d.text}</span>
-            {d.at && <span className="shrink-0 text-xs text-muted-foreground">{waitingFor(d.at)}</span>}
-          </li>
-        ))}
-      </ul>
-      <div className="mt-3 flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">
-          {item.count > item.details.length ? `Mais ${item.count - item.details.length} no separador.` : ""}
-        </span>
-        <Link
-          href={tabHref(item.tab)}
-          onClick={onClose}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3 text-sm font-medium text-accent-foreground hover:opacity-90"
-        >
-          Abrir e decidir
-          <ArrowRight className="h-4 w-4" />
-        </Link>
-      </div>
-    </div>
-  );
-}
-
 function Explanation({ board, onClose }: { board: PendingBoardData; onClose: () => void }) {
   return (
     <div className="mt-2 rounded-lg border border-border bg-background p-3 text-sm">
       <p>
-        Aqui só aparece o que precisa de uma decisão sua. Toque numa linha para ver os primeiros casos e há quanto tempo
-        esperam.
+        Aqui só aparece o que precisa de uma decisão sua. Toque numa linha para ir direto à lista: escolha um caso e
+        o email abre ao lado (no telemóvel, em ecrã inteiro).
       </p>
       {board.notForYou.length > 0 && (
         <>
@@ -116,7 +87,6 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
 
   if (board.items.length === 0) return null;
   const toggle = (k: string) => setOpen((o) => (o === k ? null : k));
-  const openItem = board.items.find((i) => i.key === open) ?? null;
   return (
     <div className="border-b border-border bg-surface px-4 py-2.5 md:px-6">
       <div className="mx-auto max-w-7xl">
@@ -143,28 +113,22 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
               const wait = waitingFor(i.oldestAt);
               return (
                 <li key={i.key}>
-                  <button
-                    type="button"
-                    onClick={() => toggle(i.key)}
-                    aria-expanded={open === i.key}
+                  <Link
+                    href={tabHref(i.tab)}
                     title={`${i.count} ${i.label}: ${i.hint}`}
-                    className={cn(
-                      "inline-flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground hover:bg-muted",
-                      open === i.key && "bg-muted",
-                    )}
+                    className="group inline-flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground hover:bg-muted"
                   >
                     <span className="font-semibold tabular-nums text-accent">{i.count}</span>
                     <span>{i.label}</span>
                     <span className="hidden text-xs text-muted-foreground lg:inline">{i.hint}</span>
                     {wait && <span className="text-xs text-muted-foreground">· o mais antigo {wait}</span>}
-                    <ChevronDown className={cn("h-3.5 w-3.5 text-muted-foreground transition-transform", open === i.key && "rotate-180")} />
-                  </button>
+                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-foreground" />
+                  </Link>
                 </li>
               );
             })}
           </ul>
         </div>
-        {openItem && <Details item={openItem} onClose={() => setOpen(null)} />}
         {open === "info" && <Explanation board={board} onClose={() => setOpen(null)} />}
       </div>
     </div>
