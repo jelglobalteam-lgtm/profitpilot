@@ -20,6 +20,7 @@ import {
   type ProductSalesData,
 } from "@/lib/cs-product-complaints";
 import { PhotoViewer } from "./photo-viewer";
+import { InfoTip } from "@/components/info-tip";
 
 /** Cor de cada causa na barra: o que aponta para o produto em tons do accent, o resto a cinza. */
 const CAUSE_COLOR: Record<ComplaintCause, string> = {
@@ -83,13 +84,25 @@ export function ProductsTab({ cases, sales }: { cases: CsCaseView[]; sales: Prod
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
-        <SummaryTile label="De risco esta semana" value={String(summary.risk)} tone={summary.risk ? "bad" : "ok"} />
+        <SummaryTile
+          label="De risco esta semana"
+          value={String(summary.risk)}
+          tone={summary.risk ? "bad" : "ok"}
+          tip={`Produtos com ${RISK_WEEK_THRESHOLD} ou mais reclamações nos últimos 7 dias. É o sinal para avisar a cadeia de abastecimento.`}
+        />
         <SummaryTile
           label="Queixa n.º 1"
           value={summary.top ? `${summary.top.share}%` : "—"}
           caption={summary.top ? CAUSE_LABEL[summary.top.cause] : undefined}
+          tip="A queixa que mais se repete em todos os produtos, em percentagem de todas as reclamações. Sai do motivo que a rotina escreve em cada caso."
         />
-        <SummaryTile label="Compensações dadas" value={eur(summary.paid)} caption="já executadas" />
+        <SummaryTile
+          label="Compensações dadas"
+          value={eur(summary.paid)}
+          caption="já executadas"
+          tipAlign="right"
+          tip="Reembolsos parciais, créditos e cancelamentos já feitos no Shopify nestes casos. Não inclui devoluções reembolsadas por inteiro fora da app."
+        />
       </div>
 
       <div className="flex items-center justify-between gap-2">
@@ -132,10 +145,12 @@ export function ProductsTab({ cases, sales }: { cases: CsCaseView[]; sales: Prod
   );
 }
 
-function SummaryTile({ label, value, caption, tone }: { label: string; value: string; caption?: string; tone?: "bad" | "ok" }) {
+function SummaryTile({ label, value, caption, tone, tip, tipAlign }: { label: string; value: string; caption?: string; tone?: "bad" | "ok"; tip: React.ReactNode; tipAlign?: "left" | "right" }) {
   return (
     <div className="min-w-0 rounded-xl border border-border bg-surface p-3 sm:p-4">
-      <p className="text-[12px] font-medium leading-tight text-muted-foreground sm:text-[13px]">{label}</p>
+      <p className="text-[12px] font-medium leading-tight text-muted-foreground sm:text-[13px]">
+        {label} <InfoTip align={tipAlign}>{tip}</InfoTip>
+      </p>
       <p className={cn("mt-1 text-xl font-semibold tabular-nums sm:text-2xl", tone === "bad" && "text-negative")}>{value}</p>
       {caption ? <p className="mt-0.5 line-clamp-2 text-[11px] leading-tight text-muted-foreground sm:text-xs">{caption}</p> : null}
     </div>
@@ -183,6 +198,11 @@ function ProductCard({ row, rank }: { row: ProductComplaintRow; rank: number }) 
             <div>
               <p className={cn("text-3xl font-semibold leading-none tabular-nums", TONE_TEXT[tone])}>
                 {row.rate !== null ? pct(row.rate) : "—"}
+                <InfoTip className="ml-1">
+                  Em cada 100 peças vendidas, quantas voltaram com uma queixa sobre o próprio produto. Enganos do cliente e
+                  problemas de entrega não contam. Até {RATE_WARN}% é normal, de {RATE_WARN}% a {RATE_BAD}% pede atenção e acima de {RATE_BAD}% o produto
+                  precisa de ser corrigido.
+                </InfoTip>
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
                 {row.sold !== null
@@ -192,15 +212,24 @@ function ProductCard({ row, rank }: { row: ProductComplaintRow; rank: number }) 
             </div>
             <dl className="flex gap-5 text-xs">
               <div>
-                <dt className="text-muted-foreground">Total</dt>
+                <dt className="text-muted-foreground">
+                  Total
+                  <InfoTip>Todas as reclamações deste produto desde que há registo, incluindo as que não são culpa da peça.</InfoTip>
+                </dt>
                 <dd className="text-base font-semibold tabular-nums">{row.total}</dd>
               </div>
               <div>
-                <dt className="text-muted-foreground">7 dias</dt>
+                <dt className="text-muted-foreground">
+                  7 dias
+                  <InfoTip>Reclamações abertas nos últimos 7 dias. A partir de {RISK_WEEK_THRESHOLD} o produto fica marcado como de risco.</InfoTip>
+                </dt>
                 <dd className={cn("text-base font-semibold tabular-nums", row.risk && "text-negative")}>{row.week}</dd>
               </div>
               <div>
-                <dt className="text-muted-foreground">Compensado</dt>
+                <dt className="text-muted-foreground">
+                  Compensado
+                  <InfoTip align="right">Dinheiro ou crédito já dado aos clientes nos casos deste produto (compensações executadas).</InfoTip>
+                </dt>
                 <dd className="text-base font-semibold tabular-nums">{eur(row.paid)}</dd>
               </div>
             </dl>
@@ -224,7 +253,12 @@ function ProductCard({ row, rank }: { row: ProductComplaintRow; rank: number }) 
           <div className="mt-3 flex gap-2 rounded-lg bg-muted/60 p-3 text-sm">
             <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden />
             <div className="space-y-1">
-              <p>{action}</p>
+              <p>
+                {action}
+                <InfoTip align="right" className="ml-1">
+                  Sugestão automática a partir da queixa principal. Não envia nada nem muda o produto: quem decide é o Emanuel ou o Chefe.
+                </InfoTip>
+              </p>
               {highRate ? (
                 <p className="font-medium text-negative">Taxa acima de {RATE_BAD}%: rever se compensa anunciar este produto até corrigir.</p>
               ) : null}
