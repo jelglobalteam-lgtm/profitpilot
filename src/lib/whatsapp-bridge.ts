@@ -10,8 +10,8 @@ import { createHash } from "node:crypto";
 import { DOC_MAX_BYTES, modeAfterRun, startMode, type BridgeMessageInput, type BridgeRequest } from "@/lib/whatsapp-bridge-core";
 import { extractDocText } from "@/lib/whatsapp-docs";
 import { importMiaDocumentText, importMiaMessageText } from "@/lib/mia-whatsapp-sync";
-import { BRIDGE_MIA_SENDER, miaChatFromBridge } from "@/lib/mia-chat-bridge";
-import { ingestMiaChat } from "@/lib/mia-chat-ingest";
+import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
+import { DEFAULT_MIA_GROUP_NAME, DEFAULT_TEAM_GROUP_NAME, groupByName } from "@/lib/mia-chat-bridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 
 /** Lógica de servidor da ponte WhatsApp: o que a execução no GitHub pede e entrega. */
@@ -161,26 +161,47 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
   }
   if (req.resultado === "desligado") set.authState = "";
   await WhatsAppBridge.updateOne({ _id: b._id }, { $set: set });
+  // Grupos ainda por configurar: escolhidos pelo nome, gravados e com o que já foi lido passado logo para a app.
+  if (req.resultado === "lido" && (!b.miaChatJid || !b.teamChatJid)) {
+    const cfg = await autoConfigureMiaGroups(b).catch(() => null);
+    if (cfg) {
+      b.miaChatJid = cfg.miaChatJid;
+      b.teamChatJid = cfg.teamChatJid;
+    }
+  }
   // Leitura completa com o grupo da Mia escolhido: a conversa na app está em dia até agora (a rotina confere esta hora).
-  if (req.resultado === "lido" && b.miaChatJid && b.miaSenderJid) {
+  if (req.resultado === "lido" && b.miaChatJid && b.teamChatJid) {
     await CsMiaCoverage.updateOne({ workspaceId: b.workspaceId }, { $set: { bridgeReadAt: now } }, { upsert: true }).catch(() => null);
   }
   console.info(`[whatsapp-ponte] execução ${runId}: ${req.resultado}`);
   return { ok: true, modo: next };
 }
 
-/** Passa as mensagens de texto do grupo da Mia para a conversa da app (cs_mia_chat, respostas, rascunhos enviados). */
+/** Escolhe pelo nome o grupo do agente e o grupo interno da equipa que faltarem, grava-os e passa o que já foi lido. */
+async function autoConfigureMiaGroups(b: { _id: mongoose.Types.ObjectId; workspaceId: unknown; miaChatJid?: string | null; teamChatJid?: string | null }) {
+  const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
+  const chats = (await WhatsAppChat.find({ workspaceId: wid, isGroup: true }).select("jid name").lean()).map((c) => ({
+    jid: String(c.jid),
+    name: String(c.name ?? ""),
+  }));
+  const miaChatJid = b.miaChatJid || groupByName(chats, DEFAULT_MIA_GROUP_NAME);
+  const teamChatJid = b.teamChatJid || groupByName(chats, DEFAULT_TEAM_GROUP_NAME);
+  if (!miaChatJid || !teamChatJid || miaChatJid === teamChatJid) return null;
+  await WhatsAppBridge.updateOne({ _id: b._id }, { $set: { miaChatJid, teamChatJid } });
+  await ingestMiaBridge(wid, { miaChatJid, teamChatJid });
+  return { miaChatJid, teamChatJid };
+}
+
+/** Passa as mensagens de texto do grupo do agente para a conversa da app (cs_mia_chat, respostas, rascunhos enviados). */
 async function ingestMiaFromBridge(
   wid: mongoose.Types.ObjectId,
-  b: { miaChatJid?: string | null; miaSenderJid?: string | null },
+  b: { miaChatJid?: string | null; teamChatJid?: string | null },
   mensagens: BridgeMessageInput[],
 ) {
-  const cfg = b.miaChatJid && b.miaSenderJid ? { chatJid: b.miaChatJid, senderJid: b.miaSenderJid } : null;
-  const msgs = miaChatFromBridge(
-    mensagens.filter((m) => m.kind === "texto").map((m) => ({ ...m, at: new Date(m.at), text: m.text ?? "", senderJid: m.senderJid ?? "", senderName: m.senderName ?? "" })),
-    cfg,
-  );
-  if (msgs.length) await ingestMiaChat(wid, msgs, BRIDGE_MIA_SENDER, { source: "ponte" });
+  const rows = mensagens
+    .filter((m) => m.kind === "texto")
+    .map((m) => ({ chatJid: m.chatJid, at: new Date(m.at), text: m.text ?? "", fromMe: m.fromMe, senderJid: m.senderJid ?? "", senderName: m.senderName ?? "" }));
+  await ingestMiaBridge(wid, b, rows);
 }
 
 function messageFields(m: BridgeMessageInput) {

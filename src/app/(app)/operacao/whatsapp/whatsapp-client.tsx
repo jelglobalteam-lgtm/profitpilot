@@ -9,8 +9,7 @@ import { requestWhatsAppPairingAction, setMiaChatAction, stopWhatsAppBridgeActio
 export type WaChatView = { jid: string; name: string; isGroup: boolean };
 export type WaMiaView = {
   chatJid: string;
-  senderJid: string;
-  sendersByChat: Record<string, { jid: string; name: string }[]>;
+  teamChatJid: string;
   coveredUntil: string | null;
   bridgeReadAt: string | null;
 };
@@ -74,15 +73,14 @@ export function WhatsAppClient(props: {
   const [pending, start] = useTransition();
   const st = STATUS[props.status];
   const [miaChat, setMiaChat] = useState(props.mia.chatJid);
-  const [miaSender, setMiaSender] = useState(props.mia.senderJid);
+  const [teamChat, setTeamChat] = useState(props.mia.teamChatJid);
   const [miaNote, setMiaNote] = useState<string | null>(null);
   const groups = props.chats.filter((c) => c.isGroup);
-  const miaSenders = miaChat ? (props.mia.sendersByChat[miaChat] ?? []) : [];
   const guardarMia = () =>
     start(async () => {
       setError(null);
       setMiaNote(null);
-      const r = await setMiaChatAction({ chatJid: miaChat, senderJid: miaChat ? miaSender : "" });
+      const r = await setMiaChatAction({ chatJid: miaChat, teamChatJid: miaChat ? teamChat : "" });
       if (r.error) setError(r.error);
       else setMiaNote(miaChat ? `Guardado. ${r.added ?? 0} mensagens novas passaram para a conversa do Atendimento.` : "Guardado. A conversa volta a entrar só por importação.");
       router.refresh();
@@ -188,8 +186,8 @@ export function WhatsAppClient(props: {
         <section className="space-y-2 rounded-lg border border-border bg-surface p-4">
           <h2 className="text-sm font-medium">Conversa da Mia</h2>
           <p className="text-xs text-muted-foreground">
-            As mensagens deste grupo entram sozinhas na conversa do Atendimento (respostas da Mia, pedidos enviados), sem
-            exportar à mão.
+            O grupo do agente lê-se inteiro e entra sozinho na conversa do Atendimento, com o nome de quem escreveu, sem
+            exportar à mão. Quem escreve no grupo interno da equipa conta como o nosso lado.
             {props.mia.bridgeReadAt ? ` Última leitura completa: ${fmt(props.mia.bridgeReadAt)}.` : ""}
             {props.mia.coveredUntil ? ` Conversa lida até ${fmt(props.mia.coveredUntil)}.` : ""}
           </p>
@@ -197,12 +195,9 @@ export function WhatsAppClient(props: {
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <select
                 value={miaChat}
-                onChange={(e) => {
-                  setMiaChat(e.target.value);
-                  setMiaSender("");
-                }}
+                onChange={(e) => setMiaChat(e.target.value)}
                 className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                aria-label="Grupo da conversa com a Mia"
+                aria-label="Grupo do agente"
               >
                 <option value="">Nenhum (só importação)</option>
                 {groups.map((g) => (
@@ -213,23 +208,25 @@ export function WhatsAppClient(props: {
               </select>
               {miaChat && (
                 <select
-                  value={miaSender}
-                  onChange={(e) => setMiaSender(e.target.value)}
+                  value={teamChat}
+                  onChange={(e) => setTeamChat(e.target.value)}
                   className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                  aria-label="Quem é a Mia"
+                  aria-label="Grupo interno da equipa"
                 >
-                  <option value="">Quem é a Mia?</option>
-                  {miaSenders.map((p) => (
-                    <option key={p.jid} value={p.jid}>
-                      {p.name}
-                    </option>
-                  ))}
+                  <option value="">Grupo interno da equipa?</option>
+                  {groups
+                    .filter((g) => g.jid !== miaChat)
+                    .map((g) => (
+                      <option key={g.jid} value={g.jid}>
+                        {g.name}
+                      </option>
+                    ))}
                 </select>
               )}
               <button
                 type="button"
                 onClick={guardarMia}
-                disabled={pending || (Boolean(miaChat) && !miaSender)}
+                disabled={pending || (Boolean(miaChat) && !teamChat)}
                 className="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-60"
               >
                 Guardar
@@ -237,9 +234,6 @@ export function WhatsAppClient(props: {
             </div>
           ) : (
             <p className="text-xs text-muted-foreground">Só o proprietário ou um administrador escolhe o grupo.</p>
-          )}
-          {miaChat && miaSenders.length === 0 && (
-            <p className="text-xs text-muted-foreground">Ainda não há mensagens de outros participantes neste grupo.</p>
           )}
           {miaNote && <p className="text-xs text-positive">{miaNote}</p>}
         </section>

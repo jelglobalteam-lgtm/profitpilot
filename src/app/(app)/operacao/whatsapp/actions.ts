@@ -8,9 +8,7 @@ import { connectToDatabase } from "@/lib/db";
 import { roleRank } from "@/lib/rbac";
 import { normalizePhone } from "@/lib/whatsapp-bridge-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
-import { WhatsAppMessage } from "@/models/WhatsAppMessage";
-import { BRIDGE_MIA_SENDER, miaChatFromBridge } from "@/lib/mia-chat-bridge";
-import { ingestMiaChat } from "@/lib/mia-chat-ingest";
+import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
 
 type Result = { ok?: boolean; error?: string };
 
@@ -74,38 +72,26 @@ export async function stopWhatsAppBridgeAction(): Promise<Result> {
 }
 
 /**
- * Escolhe o grupo da conversa com a Mia e qual dos participantes é a Mia. A partir daí as mensagens
- * desse grupo entram sozinhas na conversa da app (Atendimento), sem exportar à mão. As já lidas pela ponte entram logo.
- * Sem grupo (chatJid vazio) volta à importação manual.
+ * Escolhe o grupo do agente (lido inteiro e passado sozinho para a conversa do Atendimento) e o grupo interno
+ * da equipa (quem lá escreve conta como o nosso lado). As mensagens já lidas pela ponte entram logo.
+ * Sem grupo do agente volta à importação manual.
  */
-export async function setMiaChatAction(input: { chatJid: string; senderJid: string }): Promise<Result & { added?: number }> {
+export async function setMiaChatAction(input: { chatJid: string; teamChatJid: string }): Promise<Result & { added?: number }> {
   const { user, error } = await admin();
   if (error) return { error };
   const chatJid = String(input.chatJid ?? "").trim().slice(0, 200);
-  const senderJid = String(input.senderJid ?? "").trim().slice(0, 200);
-  if (chatJid && !senderJid) return { error: "Escolha quem é a Mia nesse grupo." };
+  const teamChatJid = String(input.teamChatJid ?? "").trim().slice(0, 200);
+  if (chatJid && !teamChatJid) return { error: "Escolha também o grupo interno da equipa." };
+  if (chatJid && chatJid === teamChatJid) return { error: "Os dois grupos têm de ser diferentes." };
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const r = await WhatsAppBridge.updateOne(
     { key: "default", workspaceId: wid },
-    { $set: { miaChatJid: chatJid, miaSenderJid: chatJid ? senderJid : "", updatedBy: new mongoose.Types.ObjectId(user.id) } },
+    { $set: { miaChatJid: chatJid, teamChatJid: chatJid ? teamChatJid : "", updatedBy: new mongoose.Types.ObjectId(user.id) } },
   );
   if (r.matchedCount === 0) return { error: "Ligue primeiro o número do WhatsApp." };
-  let added = 0;
-  if (chatJid) {
-    const rows = await WhatsAppMessage.find({ workspaceId: wid, chatJid, kind: "texto" })
-      .select("chatJid at text fromMe senderJid senderName")
-      .sort({ at: 1 })
-      .limit(5000)
-      .lean();
-    const msgs = miaChatFromBridge(
-      rows.map((m) => ({ chatJid: m.chatJid, at: m.at, text: m.text ?? "", fromMe: Boolean(m.fromMe), senderJid: m.senderJid ?? "", senderName: m.senderName ?? "" })),
-      { chatJid, senderJid },
-    );
-    const res = await ingestMiaChat(wid, msgs, BRIDGE_MIA_SENDER, { source: "ponte" });
-    added = res?.saved ?? 0;
-  }
+  const res = chatJid ? await ingestMiaBridge(wid, { miaChatJid: chatJid, teamChatJid }) : null;
   revalidatePath("/operacao/whatsapp");
   revalidatePath("/operacao/atendimento");
-  return { ok: true, added };
+  return { ok: true, added: res?.saved ?? 0 };
 }
