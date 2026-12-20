@@ -3,7 +3,7 @@
  *
  * Regras do ficheiro 22 («SEGURANÇA NO ENVIO» e «ANTES DE CADA ENVIO») passadas a código:
  * só sai o texto guardado no caso, só com a decisão do Emanuel, só para o cliente do caso,
- * no fio do último email dele e nunca duas vezes. Este ficheiro não fala com a base de dados
+ * no fio do último email dele (ou num email novo, se nunca escreveu para a caixa) e nunca duas vezes. Este ficheiro não fala com a base de dados
  * nem com a rede: recebe tudo em `SendDeps`, para se poder testar.
  */
 
@@ -51,7 +51,7 @@ export type SendCase = {
 };
 
 /** Verificações que só quem chama pode fazer; sem elas, o envio fica retido com o motivo. */
-export const SEND_CHECKS = ["shopify", "anexo", "emails", "enviados", "nao_saiu"] as const;
+export const SEND_CHECKS = ["shopify", "anexo", "emails", "enviados", "nao_saiu", "endereco"] as const;
 export type SendCheck = (typeof SEND_CHECKS)[number];
 
 export const AFTER_SEND = {
@@ -250,8 +250,16 @@ export function lastKnownEmail(c: SendCase): number {
 
 /** Motivo para não enviar que só se vê na caixa de email. */
 export function threadBlocker(c: SendCase, t: Thread, checked: ReadonlySet<string>): string | null {
-  if (!t.received.length) return `não há nenhum email de ${c.customerEmail} na caixa: confirmar o endereço do caso.`;
   const decided = time(c.decidedAt);
+  // Sem emails do cliente na caixa (nunca escreveu): sai um email novo; o endereço confere-se em sendCaseReply.
+  if (t.received.length) {
+    const blocked = receivedBlocker(c, t, checked, decided);
+    if (blocked) return blocked;
+  }
+  return sentBlocker(c, t, checked, decided);
+}
+
+function receivedBlocker(c: SendCase, t: Thread, checked: ReadonlySet<string>, decided: number): string | null {
   const newer = t.received.filter((m) => m.date.getTime() > decided).sort((a, b) => a.date.getTime() - b.date.getTime());
   if (newer.length) {
     return `o cliente escreveu depois da aprovação (${fmt(newer[newer.length - 1].date)}): ler esse email e escrever nova proposta.`;
@@ -261,6 +269,10 @@ export function threadBlocker(c: SendCase, t: Thread, checked: ReadonlySet<strin
   if (!checked.has("emails") && !Number.isNaN(known) && latest.date.getTime() > known + 10 * 60_000) {
     return `há um email do cliente de ${fmt(latest.date)} que não está no caso (${latest.folder}, uid ${latest.uid}): lê-lo e, se esta resposta o cobrir, repetir com checked «emails».`;
   }
+  return null;
+}
+
+function sentBlocker(c: SendCase, t: Thread, checked: ReadonlySet<string>, decided: number): string | null {
   const mine = normalizeBody(c.proposedReply);
   const same = t.sent.find((s) => normalizeBody(s.text).startsWith(mine.slice(0, 400)));
   if (same) return `este texto já saiu a ${fmt(same.date)}.`;
@@ -301,8 +313,23 @@ const bareSubject = (s: string) =>
  * cliente, responde-se a esse; se é nosso e o cliente ainda não respondeu (2.ª resposta de cancelamento,
  * seguimento do "vamos verificar", confirmação de morada), responde-se em cima do nosso último email enviado.
  * Um email nosso conta como da conversa quando cita um email do cliente (References) ou tem o mesmo assunto.
+ *
+ * Se o cliente nunca escreveu para a caixa (aviso nosso, email do caso corrigido; 20/12/2026): segue em cima do
+ * nosso último email para ele, se houver; senão devolve null e sai um email novo, sem fio.
  */
-export function replyBase(t: Thread): ReplyBase {
+export function replyBase(t: Thread): ReplyBase | null {
+  if (!t.received.length) {
+    const ours = t.sent.filter((s) => s.messageId).sort((a, b) => b.date.getTime() - a.date.getTime())[0];
+    if (!ours) return null;
+    return {
+      date: ours.date,
+      messageId: ours.messageId,
+      references: ours.references ?? [],
+      subject: ours.subject ?? "",
+      text: ours.text,
+      ours: true,
+    };
+  }
   const latest = latestReceived(t);
   const ids = new Set(t.received.map((m) => m.messageId).filter(Boolean));
   const subject = bareSubject(latest.subject);
@@ -325,6 +352,16 @@ export function replySubject(original: string, storeName: string): string {
   const s = original.replace(/\s+/g, " ").trim();
   if (!s) return `Re: ${storeName}`;
   return /^(re|r|aw|antw|sv|odp|res)\s*(\[\d+\])?\s*:/i.test(s) ? s : `Re: ${s}`;
+}
+
+const ORDER_WORD: Record<string, string> = { IT: "Il suo ordine", DE: "Ihre Bestellung", NL: "Uw bestelling", EN: "Your order" };
+
+/** Assunto de um email novo (o cliente nunca escreveu): «Il suo ordine #1234 | RivaSylt». */
+export function newSubject(c: Pick<SendCase, "language" | "orderNumber" | "store">): string {
+  const storeName = senderOf(c.store)!.name;
+  const lang = (c.language || "").slice(0, 2).toUpperCase();
+  const order = /\d{3,}/.exec(c.orderNumber)?.[0];
+  return order ? `${ORDER_WORD[lang] ?? ORDER_WORD.EN} #${order} | ${storeName}` : storeName;
 }
 
 /** Sempre o mesmo para a mesma aprovação: permite saber, depois de uma falha, se o email chegou a sair. */
@@ -359,21 +396,24 @@ export type Composed = {
   references: string[];
 };
 
-export function compose(c: SendCase, target: ReplyBase): Composed {
+/** `target` null: email novo, sem citação nem fio (o cliente nunca escreveu para a caixa). */
+export function compose(c: SendCase, target: ReplyBase | null): Composed {
   const sender = senderOf(c.store)!;
   const lang = (c.language || "").slice(0, 2).toUpperCase();
   const key = LOCALE[lang] ? lang : "EN";
-  const when = new Intl.DateTimeFormat(LOCALE[key], {
-    timeZone: ZONE[c.store] ?? "Europe/Rome",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(target.date);
-  const head = QUOTE_HEAD[key](when, target.ours ? sender.name : c.customerName.trim() || c.customerEmail);
+  const when = target
+    ? new Intl.DateTimeFormat(LOCALE[key], {
+        timeZone: ZONE[c.store] ?? "Europe/Rome",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(target.date)
+    : "";
+  const head = target ? QUOTE_HEAD[key](when, target.ours ? sender.name : c.customerName.trim() || c.customerEmail) : "";
   const body = c.proposedReply.replace(/\r/g, "").trim();
-  const quoted = target.text.trim().slice(0, 4000);
+  const quoted = (target?.text ?? "").trim().slice(0, 4000);
   const text = quoted ? `${body}\n\n${head}\n${quoted.split("\n").map((l) => `> ${l}`).join("\n")}` : body;
   const paragraphs = body
     .split(/\n{2,}/)
@@ -385,19 +425,20 @@ export function compose(c: SendCase, target: ReplyBase): Composed {
   return {
     from: { name: sender.name, address: sender.mailbox },
     to: c.customerEmail.trim(),
-    subject: replySubject(target.subject, sender.name),
+    subject: target ? replySubject(target.subject || newSubject(c), sender.name) : newSubject(c),
     text,
     html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5">${paragraphs}${quote}</div>`,
     messageId: messageIdFor(c),
-    inReplyTo: target.messageId,
-    references: [...new Set([...target.references, target.messageId].filter(Boolean))].slice(-20),
+    inReplyTo: target?.messageId ?? "",
+    references: target ? [...new Set([...target.references, target.messageId].filter(Boolean))].slice(-20) : [],
   };
 }
 
 /** `certain` = o servidor recusou antes de aceitar o email; se for false, o email pode ter saído. */
 export type SmtpResult = { ok: true } | { ok: false; certain: boolean; error: string };
 
-export type OrderCheck = { openDispute: boolean; note?: string };
+/** `email`: o email da encomenda no Shopify, para conferir o destinatário de um email novo. */
+export type OrderCheck = { openDispute: boolean; note?: string; email?: string | null };
 
 export interface SendDeps {
   loadCase(id: string): Promise<SendCase | null>;
@@ -459,10 +500,26 @@ export async function sendCaseReply(
   if (blockedThread) return held(blockedThread);
 
   let orderNote = "";
+  let orderEmail = "";
   if (c.orderNumber.trim()) {
     const order = await deps.readOrder(c.store, c.orderNumber.trim());
     if (order?.openDispute) return held("a encomenda tem uma disputa aberta no Shopify: decide o Emanuel.");
     if (order?.note) orderNote = order.note;
+    orderEmail = (order?.email ?? "").trim().toLowerCase();
+  }
+
+  // O cliente nunca escreveu para esta caixa: sai um email novo, mas só para um endereço conferido.
+  const firstContact = !thread.received.length;
+  const to = c.customerEmail.trim().toLowerCase();
+  if (firstContact && orderEmail !== to && !checked.has("endereco")) {
+    const where = !c.orderNumber.trim()
+      ? "o caso não tem encomenda"
+      : orderEmail
+        ? `a encomenda no Shopify tem outro email (${orderEmail})`
+        : "não foi possível ler o email da encomenda no Shopify";
+    return held(
+      `${c.customerEmail} nunca escreveu para esta caixa e ${where}: confirmar que o endereço do caso está certo e repetir com checked «endereco».`,
+    );
   }
 
   const target = replyBase(thread);
@@ -475,9 +532,11 @@ export async function sendCaseReply(
       message: [
         `PRÉ-VISUALIZAÇÃO (nada enviado) ${label}`,
         `De: ${mail.from.name} <${mail.from.address}> · Para: ${mail.to} · Assunto: ${mail.subject}`,
-        target.ours
-          ? `Em resposta ao nosso último email, de ${fmt(target.date)} (o cliente ainda não respondeu; ficheiro 09, mesmo fio)`
-          : `Em resposta ao email do cliente de ${fmt(target.date)} (${target.folder}, uid ${target.uid})`,
+        !target
+          ? "Email novo, sem fio: o cliente nunca escreveu para esta caixa"
+          : target.ours
+            ? `Em resposta ao nosso último email, de ${fmt(target.date)} (${firstContact ? "o cliente nunca escreveu para esta caixa" : "o cliente ainda não respondeu; ficheiro 09, mesmo fio"})`
+            : `Em resposta ao email do cliente de ${fmt(target.date)} (${target.folder}, uid ${target.uid})`,
         `Depois do envio: estado «${dest.status}», email para «${dest.folder}»${c.attachments.length ? `, ${c.attachments.length} anexo(s)` : ""}`,
         orderNote,
         "---",
@@ -504,7 +563,7 @@ export async function sendCaseReply(
     );
   }
 
-  const summary = `Resposta aprovada enviada pela ligação de email${c.attachments.length ? ` com ${c.attachments.length} anexo(s)` : ""}, no mesmo fio; email para ${dest.folder}.`;
+  const summary = `Resposta aprovada enviada pela ligação de email${c.attachments.length ? ` com ${c.attachments.length} anexo(s)` : ""}, ${target ? "no mesmo fio" : "num email novo (o cliente nunca tinha escrito)"}${firstContact ? "" : `; email para ${dest.folder}`}.`;
   await deps.finish(c, messageId, after, summary, now);
   const notes = await deps.tidy(c, mail, thread.received, dest.folder);
   if (FOLLOW_UP.test(c.proposedReply)) notes.push("O texto diz que estamos a verificar: gravar followUp.dueAt (ficheiro 22, 3e).");

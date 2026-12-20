@@ -12,6 +12,8 @@ import {
   senderOf,
   storesOfMailbox,
   threadBlocker,
+  newSubject,
+  type Composed,
   type SendCase,
   type SendDeps,
   type SmtpResult,
@@ -72,14 +74,22 @@ type Log = { sends: number; finished: string[]; released: string[]; tidied: numb
 
 function makeDeps(
   c: SendCase | null,
-  opts: { thread?: Thread; smtp?: SmtpResult; inSent?: boolean; dispute?: boolean; reserve?: boolean } = {},
+  opts: {
+    thread?: Thread;
+    smtp?: SmtpResult;
+    inSent?: boolean;
+    dispute?: boolean;
+    reserve?: boolean;
+    orderEmail?: string | null;
+    mails?: Composed[];
+  } = {},
 ): { deps: SendDeps; log: Log } {
   const log: Log = { sends: 0, finished: [], released: [], tidied: 0, state: c?.sendState ?? null };
   const deps: SendDeps = {
     loadCase: async () => (c ? { ...c, sendState: log.state } : null),
     readThread: async () => opts.thread ?? makeThread(),
     sentByMessageId: async () => opts.inSent ?? false,
-    readOrder: async () => ({ openDispute: opts.dispute ?? false }),
+    readOrder: async () => ({ openDispute: opts.dispute ?? false, email: opts.orderEmail ?? null }),
     reserve: async (_c, messageId, now) => {
       if (opts.reserve === false) return false;
       log.state = { stage: "a_enviar", messageId, at: now };
@@ -89,8 +99,9 @@ function makeDeps(
       log.released.push(error);
       log.state = { stage: "falhou", messageId, at: now, error };
     },
-    send: async () => {
+    send: async (mail) => {
       log.sends++;
+      opts.mails?.push(mail);
       return opts.smtp ?? { ok: true };
     },
     finish: async (_c, messageId, after, _s, now) => {
@@ -199,8 +210,12 @@ describe("caseBlocker", () => {
 describe("threadBlocker", () => {
   const c = makeCase();
   const none = new Set<string>();
-  it("retém sem email do cliente na caixa", () => {
-    assert.match(threadBlocker(c, makeThread({ received: [] }), none)!, /nenhum email/);
+  it("sem email do cliente na caixa já não retém (sai email novo), mas continua a ver Enviados", () => {
+    assert.equal(threadBlocker(c, makeThread({ received: [] }), none), null);
+    const same = [{ date: new Date("2026-12-16T09:00:00Z"), messageId: "<s>", text: REPLY }];
+    assert.match(threadBlocker(c, makeThread({ received: [], sent: same }), none)!, /já saiu/);
+    const other = [{ date: new Date("2026-12-18T11:00:00Z"), messageId: "<s>", text: "Altro testo" }];
+    assert.match(threadBlocker(c, makeThread({ received: [], sent: other }), none)!, /outro email/);
   });
   it("retém se o cliente escreveu depois da aprovação, mesmo com confirmações", () => {
     const t = makeThread();
@@ -316,6 +331,90 @@ describe("replyBase (ficheiro 09, responder no mesmo fio)", () => {
     const { deps } = makeDeps(makeCase(), { thread: makeThread({ sent: [ours()] }) });
     const r = await sendCaseReply(deps, { caseId: "x", now: NOW, checked: ["enviados"] });
     assert.match(r.message, /Em resposta ao nosso último email/);
+  });
+});
+
+describe("cliente que nunca escreveu para a caixa (20/12/2026)", () => {
+  const empty = () => makeThread({ received: [] });
+
+  it("assunto do email novo na língua do caso, com a encomenda e a loja", () => {
+    assert.equal(newSubject(makeCase()), "Il suo ordine #1010 | RivaSylt");
+    assert.equal(newSubject(makeCase({ language: "DE", store: "rivasylt-de" })), "Ihre Bestellung #1010 | RivaSylt");
+    assert.equal(newSubject(makeCase({ language: "NL", store: "monique-amsterdam" })), "Uw bestelling #1010 | Monique Amsterdam");
+    assert.equal(newSubject(makeCase({ language: "", store: "marlow-and-co" })), "Your order #1010 | Marlow & Co");
+    assert.equal(newSubject(makeCase({ orderNumber: "" })), "RivaSylt");
+  });
+
+  it("compõe um email novo, sem fio nem citação", async () => {
+    const m = compose(makeCase(), null);
+    assert.equal(m.to, "franco@example.com");
+    assert.equal(m.subject, "Il suo ordine #1010 | RivaSylt");
+    assert.equal(m.inReplyTo, "");
+    assert.deepEqual(m.references, []);
+    assert.equal(m.text, REPLY);
+    assert.ok(!m.html.includes("blockquote"));
+    const p = await simpleParser(await buildRaw(m, [], NOW));
+    assert.equal(p.inReplyTo, undefined);
+    assert.equal(p.references, undefined);
+    assert.equal(p.subject, "Il suo ordine #1010 | RivaSylt");
+  });
+
+  it("sem email nosso anterior, replyBase devolve null; com um, segue em cima dele", () => {
+    assert.equal(replyBase(empty()), null);
+    const sent = [
+      { date: new Date("2026-12-17T09:00:00Z"), messageId: "<n1@rivasylt.it>", text: "Primo", subject: "Il suo ordine #1010 | RivaSylt" },
+      { date: new Date("2026-12-17T10:00:00Z"), messageId: "<n2@rivasylt.it>", text: "Secondo", subject: "Re: Il suo ordine #1010 | RivaSylt", references: ["<n1@rivasylt.it>"] },
+    ];
+    const b = replyBase(makeThread({ received: [], sent }))!;
+    assert.equal(b.ours, true);
+    assert.equal(b.messageId, "<n2@rivasylt.it>");
+    const m = compose(makeCase(), b);
+    assert.equal(m.subject, "Re: Il suo ordine #1010 | RivaSylt");
+    assert.deepEqual(m.references, ["<n1@rivasylt.it>", "<n2@rivasylt.it>"]);
+  });
+
+  it("envia para o email da encomenda no Shopify, sem confirmação extra", async () => {
+    const mails: Composed[] = [];
+    const { deps, log } = makeDeps(makeCase(), { thread: empty(), orderEmail: "Franco@Example.com", mails });
+    const preview = await sendCaseReply(deps, { caseId: "x", now: NOW });
+    assert.match(preview.message, /Email novo, sem fio/);
+    const r = await sendCaseReply(deps, { caseId: "x", confirm: true, now: NOW });
+    assert.equal(r.sent, true);
+    assert.equal(log.sends, 1);
+    assert.equal(mails[0].inReplyTo, "");
+    assert.equal(mails[0].to, "franco@example.com");
+  });
+
+  it("endereço diferente do da encomenda, sem encomenda ou sem leitura do Shopify: retém até checked «endereco»", async () => {
+    for (const [over, orderEmail, why] of [
+      [{}, "outro@example.com", /outro email \(outro@example\.com\)/],
+      [{ orderNumber: "" }, null, /não tem encomenda/],
+      [{}, null, /não foi possível ler/],
+    ] as const) {
+      const { deps, log } = makeDeps(makeCase(over), { thread: empty(), orderEmail });
+      const held = await sendCaseReply(deps, { caseId: "x", confirm: true, now: NOW });
+      assert.match(held.message, /RETIDO .*nunca escreveu para esta caixa/);
+      assert.match(held.message, why);
+      assert.equal(log.sends, 0);
+      const r = await sendCaseReply(deps, { caseId: "x", confirm: true, now: NOW, checked: ["endereco"] });
+      assert.equal(r.sent, true);
+    }
+  });
+
+  it("as outras verificações continuam: sem aprovação, disputa e texto já enviado retêm", async () => {
+    const a = makeDeps(makeCase({ decision: null }), { thread: empty(), orderEmail: "franco@example.com" });
+    assert.match((await sendCaseReply(a.deps, { caseId: "x", confirm: true, now: NOW })).message, /aprovação/);
+    const b = makeDeps(makeCase(), { thread: empty(), orderEmail: "franco@example.com", dispute: true });
+    assert.match((await sendCaseReply(b.deps, { caseId: "x", confirm: true, now: NOW })).message, /disputa/);
+    const sent = [{ date: new Date("2026-12-16T09:00:00Z"), messageId: "<s>", text: REPLY }];
+    const c = makeDeps(makeCase(), { thread: makeThread({ received: [], sent }), orderEmail: "franco@example.com" });
+    assert.match((await sendCaseReply(c.deps, { caseId: "x", confirm: true, now: NOW, checked: ["endereco"] })).message, /já saiu/);
+    assert.equal(a.log.sends + b.log.sends + c.log.sends, 0);
+  });
+
+  it("um cliente que já escreveu não precisa de checked «endereco», mesmo com outro email na encomenda", async () => {
+    const { deps } = makeDeps(makeCase(), { orderEmail: "outro@example.com" });
+    assert.equal((await sendCaseReply(deps, { caseId: "x", confirm: true, now: NOW })).sent, true);
   });
 });
 
