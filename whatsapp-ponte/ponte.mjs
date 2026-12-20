@@ -21,7 +21,17 @@ import makeWASocket, {
   downloadMediaMessage,
 } from "baileys";
 import { unzipSync } from "fflate";
-import { DOC_MAX_BYTES, documentoAceite, limpo, linhaDaMensagem, partesDoZip } from "./mensagem.mjs";
+import {
+  DOC_MAX_BYTES,
+  documentoAceite,
+  eImagem,
+  entradaUtil,
+  limpo,
+  linhaDaMensagem,
+  parteOcr,
+  partesDoZip,
+} from "./mensagem.mjs";
+import { prepararOcr, textoDaImagem, textoDePdfDigitalizado, textoEmbutidoPdf } from "./ocr.mjs";
 
 const APP_URL = (process.env.APP_URL || "").replace(/\/+$/, "");
 const AUDIENCIA = "profitpilot-whatsapp";
@@ -29,6 +39,24 @@ const LIMITE_LER_MS = 4 * 60_000;
 const LIMITE_LIGAR_MS = 9 * 60_000;
 const SOSSEGO_MS = 20_000;
 const HISTORICO_DIAS = 14;
+/** Tempo máximo a ler imagens por OCR numa execução (o resto fica registado como por ler). */
+const LIMITE_OCR_MS = 18 * 60_000;
+const OCR_EM_PARALELO = 4;
+
+/** Referência ao anexo (chave, caminho, tamanho; sem o conteúdo) para voltar a descarregá-lo. */
+const referencia = (m) =>
+  gzipSync(Buffer.from(JSON.stringify({ key: m.key, message: m.message, messageTimestamp: m.messageTimestamp }, BufferJSON.replacer))).toString("base64");
+const daReferencia = (t) => JSON.parse(gunzipSync(Buffer.from(t, "base64")).toString("utf8"), BufferJSON.reviver);
+
+/** Corre tarefas com no máximo n ao mesmo tempo. */
+async function emParalelo(itens, n, fn) {
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, itens.length) }, async () => {
+      while (i < itens.length) await fn(itens[i++]);
+    }),
+  );
+}
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a.map(limpo));
 /** Esconde um valor nos registos do GitHub Actions. */
@@ -133,19 +161,77 @@ async function main() {
   const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
 
   const documentos = new Map();
-  const pedirDeNovo = Array.isArray(inicio.recuperar) ? inicio.recuperar.slice(0, 10) : [];
+  const recuperar = Array.isArray(inicio.recuperar) ? inicio.recuperar.slice(0, 10) : [];
+  // Com referência ao anexo, a ponte volta a descarregá-lo; sem ela, pede ao telemóvel que o reenvie.
+  const pedirDeNovo = recuperar.filter((r) => !r.media);
+  for (const r of recuperar.filter((r) => r.media)) {
+    try {
+      const m = daReferencia(r.media);
+      const l = linhaDaMensagem(m);
+      if (l && documentoAceite(l)) documentos.set(`${l.chatJid}|${l.msgId}`, { m, l, recuperado: true });
+    } catch {
+      /* referência inválida: fica sem ler */
+    }
+  }
   let documentosEntregues = 0;
+  let imagensLidas = 0;
+  let imagensPorLer = 0;
+  let ocrGasto = 0;
   const juntar = (msgs, desde = 0) => {
     for (const m of msgs ?? []) {
       const l = linhaDaMensagem(m);
       if (!l || Date.parse(l.at) < desde) continue;
+      if (documentoAceite(l)) {
+        try {
+          const media = referencia(m);
+          if (media.length <= 60000) l.media = media;
+        } catch {
+          /* sem referência: só se lê agora */
+        }
+        documentos.set(`${l.chatJid}|${l.msgId}`, { m, l });
+      }
       fila.set(`${l.chatJid}|${l.msgId}`, l);
-      if (documentoAceite(l)) documentos.set(`${l.chatJid}|${l.msgId}`, { m, l });
     }
     ultimaAtividade = Date.now();
   };
 
-  /** Descarrega um documento de cada vez e entrega-o à app (que guarda só o texto, cifrado). */
+  /** Texto lido por OCR, como parte de texto simples (a app guarda-o cifrado). */
+  const ocr = async (f) => {
+    if (ocrGasto > LIMITE_OCR_MS || !(await prepararOcr())) {
+      imagensPorLer++;
+      return null;
+    }
+    const t0 = Date.now();
+    try {
+      const texto = await f();
+      imagensLidas++;
+      return texto;
+    } catch (e) {
+      log("OCR falhou:", e?.message ?? e);
+      return null;
+    } finally {
+      ocrGasto += Date.now() - t0;
+    }
+  };
+  // Texto vazio vai como espaço: a app marca a parte "sem texto".
+  const comoTexto = (t) => Buffer.from(t?.trim() ? t : " \n", "utf8");
+
+  /** Partes de texto de um ficheiro: o próprio, e o OCR quando é imagem ou PDF digitalizado. */
+  const lerParte = async (p) => {
+    if (p.tipo === "imagem") {
+      const t = await ocr(() => textoDaImagem(p.dados));
+      return t === null ? [] : [{ nome: parteOcr(p.nome), dados: comoTexto(t) }];
+    }
+    const out = [{ nome: p.nome, dados: p.dados }];
+    const ehPdf = p.dados[0] === 0x25 && p.dados[1] === 0x50 && p.dados[2] === 0x44 && p.dados[3] === 0x46;
+    if (ehPdf && (await prepararOcr()) && (await textoEmbutidoPdf(p.dados)).length < 20) {
+      const t = await ocr(() => textoDePdfDigitalizado(p.dados));
+      if (t?.trim()) out.push({ nome: parteOcr(p.nome || "documento.pdf"), dados: comoTexto(t) });
+    }
+    return out;
+  };
+
+  /** Descarrega um anexo de cada vez e entrega à app só o texto (a app guarda-o cifrado). */
   const entregarDocumentos = async () => {
     for (const [k, { m, l }] of [...documentos]) {
       documentos.delete(k);
@@ -153,23 +239,30 @@ async function main() {
         const buf = await downloadMediaMessage(m, "buffer", {}, { logger: pino({ level: "silent" }), reuploadRequest: sock.updateMediaMessage });
         if (!buf?.length) continue;
         const ehZip = buf[0] === 0x50 && buf[1] === 0x4b && /\.zip$/i.test(l.fileName || ".zip");
-        const partes = ehZip
-          ? partesDoZip(unzipSync(new Uint8Array(buf), { filter: (f) => f.originalSize <= DOC_MAX_BYTES }))
-          : buf.length <= DOC_MAX_BYTES
-            ? [{ nome: "", dados: buf }]
-            : [];
+        const brutas = ehZip
+          ? partesDoZip(unzipSync(new Uint8Array(buf), { filter: (f) => entradaUtil(f.name, f.originalSize) }))
+          : eImagem(l)
+            ? [{ nome: "", dados: buf, tipo: "imagem" }]
+            : buf.length <= DOC_MAX_BYTES
+              ? [{ nome: "", dados: buf, tipo: "texto" }]
+              : [];
+        const prontas = new Array(brutas.length);
+        await emParalelo([...brutas.keys()], OCR_EM_PARALELO, async (i) => {
+          prontas[i] = await lerParte(brutas[i]);
+        });
+        const partes = prontas.flat().filter(Boolean);
         for (const [i, p] of partes.entries()) {
           const r = await app("documento", {
-            mensagem: l,
+            mensagem: { ...l, media: undefined },
             parte: p.nome,
             indice: i,
-            total: partes.length,
+            total: Math.min(partes.length, 1000),
             base64: Buffer.from(p.dados).toString("base64"),
           });
           if (!r?.repetido) documentosEntregues++;
         }
       } catch (e) {
-        log("Documento não descarregado:", e?.message ?? e);
+        log("Anexo não lido:", e?.message ?? e);
       }
     }
   };
@@ -275,7 +368,11 @@ async function main() {
   await entregar(registado);
   const resultado = fim === "erro" ? "erro" : registado ? (modoLigar ? "ligado" : "lido") : "por_ligar";
   await app("fim", { resultado });
-  log(`Fim: ${resultado}. Mensagens entregues: ${total}. Documentos: ${documentosEntregues}.`);
+  log(
+    `Fim: ${resultado}. Mensagens entregues: ${total}. Documentos: ${documentosEntregues}.` +
+      ` Imagens lidas por OCR: ${imagensLidas}.` +
+      (imagensPorLer ? ` Imagens por ler (limite de tempo ou OCR indisponível): ${imagensPorLer}.` : ""),
+  );
 }
 
 main()

@@ -44,7 +44,10 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
         req.mensagens.map((m) => ({
           updateOne: {
             filter: { workspaceId: wid, chatJid: m.chatJid, msgId: m.msgId },
-            update: { $set: messageFields(m), $setOnInsert: { receivedAt: now } },
+            update: {
+              $set: { ...messageFields(m), ...(m.media ? { mediaRef: encrypt(m.media) } : {}) },
+              $setOnInsert: { receivedAt: now },
+            },
             upsert: true,
           },
         })),
@@ -185,23 +188,36 @@ async function documentsToRecover(workspaceId: unknown, now: Date) {
   const wid = new mongoose.Types.ObjectId(String(workspaceId));
   const rows = await WhatsAppMessage.find({
     workspaceId: wid,
-    kind: "documento",
     // Mensagens gravadas antes do PR 22 não têm docStatus nem docTries.
     docStatus: { $in: ["", null] },
     docTries: { $not: { $gte: 3 } },
     at: { $gte: new Date(now.getTime() - 14 * 86_400_000) },
-    fileName: { $regex: /\.(pdf|zip|txt|csv|xlsx|xls)$/i },
+    $or: [
+      // Com referência ao anexo: a ponte volta a descarregá-lo sozinha (documentos e imagens).
+      { mediaRef: { $nin: ["", null] } },
+      // Sem referência (mensagens antigas): só resta pedir ao telemóvel que o reenvie.
+      { kind: "documento", fileName: { $regex: /\.(pdf|zip|txt|csv|xlsx|xls)$/i } },
+    ],
   })
     .sort({ at: -1 })
     .limit(10)
-    .select("chatJid msgId fromMe senderJid")
+    .select("chatJid msgId fromMe senderJid +mediaRef")
     .lean();
   if (!rows.length) return [];
   await WhatsAppMessage.updateMany({ _id: { $in: rows.map((r) => r._id) } }, { $inc: { docTries: 1 } });
-  return rows.map((r) => ({
-    remoteJid: r.chatJid,
-    id: r.msgId,
-    fromMe: Boolean(r.fromMe),
-    ...(r.chatJid.endsWith("@g.us") && !r.fromMe && r.senderJid ? { participant: r.senderJid } : {}),
-  }));
+  return rows.map((r) => {
+    let media: string | undefined;
+    try {
+      media = r.mediaRef ? decrypt(r.mediaRef) : undefined;
+    } catch {
+      media = undefined;
+    }
+    return {
+      remoteJid: r.chatJid,
+      id: r.msgId,
+      fromMe: Boolean(r.fromMe),
+      ...(r.chatJid.endsWith("@g.us") && !r.fromMe && r.senderJid ? { participant: r.senderJid } : {}),
+      ...(media ? { media } : {}),
+    };
+  });
 }

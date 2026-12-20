@@ -48,7 +48,7 @@ export async function callWhatsAppTool(name: string, args: Json) {
     .lean();
   const docs = await documentTexts(
     wid,
-    rows.filter((m) => m.kind === "documento").map((m) => ({ chatJid: m.chatJid, msgId: m.msgId })),
+    rows.filter((m) => m.kind === "documento" || m.kind === "imagem").map((m) => ({ chatJid: m.chatJid, msgId: m.msgId })),
     docChars,
   );
   const out = {
@@ -65,8 +65,8 @@ export async function callWhatsAppTool(name: string, args: Json) {
       tipo: m.kind,
       texto: m.text,
       ficheiro: m.fileName || undefined,
-      documento: m.kind === "documento" ? m.docStatus || "por ler" : undefined,
-      partes: m.kind === "documento" ? docs.get(`${m.chatJid}|${m.msgId}`) : undefined,
+      documento: m.kind === "documento" || m.kind === "imagem" ? m.docStatus || "por ler" : undefined,
+      partes: m.kind === "documento" || m.kind === "imagem" ? docs.get(`${m.chatJid}|${m.msgId}`) : undefined,
     })),
   };
   return text(JSON.stringify(out, null, 2));

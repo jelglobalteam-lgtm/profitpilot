@@ -54,6 +54,8 @@ const message = z.object({
   fileName: z.string().max(300),
   mimetype: z.string().max(100),
   fileLength: z.number().nonnegative().optional(),
+  /** Anexos: referência para voltar a descarregar (gzip + base64), opaca para a app. */
+  media: z.string().max(60000).optional(),
 });
 
 /** Documento até 3 MB (em base64 cabe no limite de 4,5 MB de um pedido na Vercel). */
@@ -75,7 +77,7 @@ export const bridgeRequest = z.discriminatedUnion("acao", [
     /** Ficheiro dentro de um zip (vazio = o próprio documento). */
     parte: z.string().max(300).default(""),
     indice: z.number().int().nonnegative().default(0),
-    total: z.number().int().positive().max(300).default(1),
+    total: z.number().int().positive().max(1000).default(1),
     base64: z.string().min(4).max(Math.ceil((DOC_MAX_BYTES * 4) / 3) + 8),
   }),
   z.object({
