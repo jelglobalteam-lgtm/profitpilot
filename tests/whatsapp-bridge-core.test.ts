@@ -18,6 +18,8 @@ describe("ponte WhatsApp: regras", () => {
     assert.equal(normalizePhone("+351 912 345 678"), "351912345678");
     assert.equal(normalizePhone("00351912345678"), "351912345678");
     assert.equal(normalizePhone("123"), null);
+    assert.equal(normalizePhone("963 791 000"), "351963791000");
+    assert.equal(normalizePhone("12345678"), null);
   });
   it("modo de arranque", () => {
     assert.equal(startMode(null, now), "parado");

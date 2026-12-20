@@ -21,9 +21,11 @@ export const BRIDGE_STALE_MS = 60 * 60_000;
 
 export type BridgeMode = "parado" | "ligar" | "ler";
 
+/** Só dígitos com indicativo. Um número português de 9 dígitos (2…, 3… ou 9…) ganha o 351. */
 export function normalizePhone(raw: string): string | null {
-  const digits = raw.replace(/\D/g, "").replace(/^00/, "");
-  return digits.length >= 8 && digits.length <= 15 ? digits : null;
+  let digits = raw.replace(/\D/g, "").replace(/^00/, "");
+  if (/^[239]\d{8}$/.test(digits)) digits = `351${digits}`;
+  return digits.length >= 10 && digits.length <= 15 ? digits : null;
 }
 
 export function startMode(
