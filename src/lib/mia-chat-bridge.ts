@@ -1,12 +1,17 @@
 /**
- * Conversa da Mia lida pela ponte WhatsApp, em vez de exportada e importada à mão.
- * Funções puras: escolhem as mensagens do grupo da Mia e dão-lhes a mesma forma da exportação (.txt),
+ * Conversa do grupo do agente (Mia) lida pela ponte WhatsApp, em vez de exportada e importada à mão.
+ * Funções puras: escolhem as mensagens do grupo e dão-lhes a mesma forma da exportação (.txt),
  * para seguirem o mesmo caminho da importação manual (cs_mia_chat, respostas ligadas, rascunhos enviados).
+ *
+ * Decisão do Emanuel (20/12/2026): não se escolhe quem é a Mia. O grupo lê-se inteiro, com o nome de quem
+ * escreveu em cada mensagem, e a rotina interpreta o contexto. Só se separa o nosso lado (o número da JEL e
+ * quem escreve no grupo interno da equipa) do lado do fornecedor (todos os outros), porque é isso que diz à
+ * app que um pedido já foi enviado ou já teve resposta.
  */
 import type { WhatsAppMessage } from "@/lib/cs-whatsapp";
 
-/** Nome usado como remetente das mensagens da Mia vindas da ponte (a importação compara por nome). */
-export const BRIDGE_MIA_SENDER = "Mia (ponte)";
+/** Remetente usado para todas as mensagens do lado do fornecedor vindas da ponte (a importação compara por nome). */
+export const BRIDGE_MIA_SENDER = "Fornecedor (ponte)";
 
 export type BridgeChatRow = {
   chatJid: string;
@@ -17,7 +22,8 @@ export type BridgeChatRow = {
   senderName: string;
 };
 
-export type MiaChatConfig = { chatJid: string; senderJid: string };
+/** chatJid: grupo do agente; teamJids: participantes do nosso lado (vistos no grupo interno da equipa). */
+export type MiaChatConfig = { chatJid: string; teamJids: Iterable<string> };
 
 /**
  * Chave que evita duplicados em cs_mia_chat (igual para a importação manual e para a ponte).
@@ -30,28 +36,35 @@ export function miaChatKey(at: Date, from: "mia" | "emanuel", text: string): str
   return `${minute}|${from}|${t.length}|${t.slice(0, 60)}`;
 }
 
-/**
- * Mensagens do grupo da Mia com texto, por ordem, prontas para a importação.
- * A Mia é reconhecida pelo identificador do remetente (o nome pode mudar); tudo o resto conta como nosso lado.
- */
+/** Mensagens de texto do grupo do agente, por ordem, com o nome de quem escreveu, prontas para a importação. */
 export function miaChatFromBridge(rows: BridgeChatRow[], cfg: MiaChatConfig | null): WhatsAppMessage[] {
-  if (!cfg?.chatJid || !cfg.senderJid) return [];
+  if (!cfg?.chatJid) return [];
+  const team = new Set(cfg.teamJids);
   return rows
     .filter((r) => r.chatJid === cfg.chatJid && r.text.trim().length > 0)
-    .map((r) => ({
-      at: r.at,
-      sender: !r.fromMe && r.senderJid === cfg.senderJid ? BRIDGE_MIA_SENDER : r.fromMe ? "JEL" : r.senderName || "Participante",
-      text: r.text,
-    }))
+    .map((r) => {
+      const ours = r.fromMe || team.has(r.senderJid);
+      const who = r.fromMe ? "JEL" : r.senderName.replace(/^[~\s]+/, "").trim() || "Participante";
+      return { at: r.at, sender: ours ? who : BRIDGE_MIA_SENDER, text: `${who}: ${r.text.trim()}` };
+    })
     .sort((a, b) => a.at.getTime() - b.at.getTime());
 }
 
-/** Remetentes distintos de um grupo (sem o próprio número), para escolher qual é a Mia. */
-export function groupSenders(rows: { senderJid: string; senderName: string; fromMe: boolean }[]): { jid: string; name: string }[] {
-  const seen = new Map<string, string>();
-  for (const r of rows) {
-    if (r.fromMe || !r.senderJid) continue;
-    if (!seen.has(r.senderJid) || (!seen.get(r.senderJid) && r.senderName)) seen.set(r.senderJid, r.senderName);
-  }
-  return [...seen.entries()].map(([jid, name]) => ({ jid, name: name || "Participante" })).sort((a, b) => a.name.localeCompare(b.name));
+/** Nomes dos grupos que a ponte escolhe sozinha quando ainda não estão configurados (decisão do Emanuel, 20/12/2026). */
+export const DEFAULT_MIA_GROUP_NAME = "win win";
+export const DEFAULT_TEAM_GROUP_NAME = "chefe jel";
+
+const norm = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+/** O grupo cujo nome contém `wanted` (sem acentos, maiúsculas, hífens ou pontuação). "" se nenhum ou mais de um. */
+export function groupByName(chats: { jid: string; name: string; isGroup?: boolean | null }[], wanted: string): string {
+  const w = norm(wanted);
+  const found = chats.filter((c) => c.jid.endsWith("@g.us") && ` ${norm(c.name)} `.includes(` ${w} `));
+  return found.length === 1 ? found[0].jid : "";
 }

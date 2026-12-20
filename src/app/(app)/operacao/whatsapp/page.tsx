@@ -9,7 +9,6 @@ import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { documentTexts } from "@/lib/whatsapp-bridge";
-import { groupSenders } from "@/lib/mia-chat-bridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { WhatsAppClient, type WaChatView, type WaMessageView } from "./whatsapp-client";
 
@@ -53,19 +52,6 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
     docParts: (docs.get(`${m.chatJid}|${m.msgId}`) ?? []).filter((d) => d.texto).map((d) => ({ name: d.parte, text: d.texto })),
   }));
   const code = pairingCodeVisible(bridge, now);
-  // Participantes de cada grupo (sem o nosso número), para escolher quem é a Mia.
-  const senderRows = bridge
-    ? await WhatsAppMessage.aggregate<{ _id: { chatJid: string; senderJid: string }; senderName: string }>([
-        { $match: { workspaceId: wid, isGroup: true, fromMe: false, senderJid: { $ne: "" } } },
-        { $group: { _id: { chatJid: "$chatJid", senderJid: "$senderJid" }, senderName: { $last: "$senderName" } } },
-      ])
-    : [];
-  const sendersByChat: Record<string, { jid: string; name: string }[]> = {};
-  for (const c of chatsRaw.filter((x) => x.isGroup)) {
-    sendersByChat[c.jid] = groupSenders(
-      senderRows.filter((r) => r._id.chatJid === c.jid).map((r) => ({ senderJid: r._id.senderJid, senderName: r.senderName ?? "", fromMe: false })),
-    );
-  }
   const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("coveredUntil bridgeReadAt").lean();
 
   return (
@@ -81,8 +67,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
       messages={messages}
       mia={{
         chatJid: bridge?.miaChatJid ?? "",
-        senderJid: bridge?.miaSenderJid ?? "",
-        sendersByChat,
+        teamChatJid: bridge?.teamChatJid ?? "",
         coveredUntil: cov?.coveredUntil ? cov.coveredUntil.toISOString() : null,
         bridgeReadAt: cov?.bridgeReadAt ? cov.bridgeReadAt.toISOString() : null,
       }}

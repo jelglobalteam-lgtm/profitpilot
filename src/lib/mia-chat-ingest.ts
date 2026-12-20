@@ -1,8 +1,9 @@
 import "server-only";
 import mongoose from "mongoose";
-import { linkMiaReplies, parseMiaInvoiceNotes, type WhatsAppMessage } from "@/lib/cs-whatsapp";
+import { linkMiaReplies, parseMiaInvoiceNotes, type WhatsAppMessage as ChatMessage } from "@/lib/cs-whatsapp";
 import { isInvoiceInScope } from "@/lib/cs-invoices";
-import { miaChatKey } from "@/lib/mia-chat-bridge";
+import { BRIDGE_MIA_SENDER, miaChatFromBridge, miaChatKey, type BridgeChatRow } from "@/lib/mia-chat-bridge";
+import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { CsCase } from "@/models/CsCase";
 import { CsInvoice } from "@/models/CsInvoice";
 import { CsMiaChat } from "@/models/CsMiaChat";
@@ -20,13 +21,13 @@ export type MiaIngestResult = { imported: number; saved: number; linked: number;
  */
 export async function ingestMiaChat(
   wid: mongoose.Types.ObjectId,
-  messages: WhatsAppMessage[],
+  messages: ChatMessage[],
   miaName: string,
   opts: { source: "importacao" | "ponte" } = { source: "importacao" },
 ): Promise<MiaIngestResult | null> {
   if (messages.length === 0) return null;
   const name = miaName.trim().toLowerCase();
-  const isMia = (m: WhatsAppMessage) => m.sender.toLowerCase() === name;
+  const isMia = (m: ChatMessage) => m.sender.toLowerCase() === name;
   const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).lean<{ coveredUntil: Date | null } | null>();
   const since = cov?.coveredUntil ? cov.coveredUntil.getTime() : 0;
   const fresh = messages.filter((m) => m.at.getTime() > since);
@@ -125,4 +126,31 @@ export async function ingestMiaChat(
     if (n.balance != null) await CsInvoice.updateOne({ _id: found._id }, { $set: { miaBalance: n.balance } });
   }
   return { imported: fromMia.length, saved, linked, markedSent, until: last.toISOString(), missingInvoices: [...new Set(missing)] };
+}
+
+/**
+ * Passa para a conversa da app as mensagens lidas pela ponte no grupo do agente (o grupo inteiro).
+ * O nosso lado são o número da JEL e quem escreve no grupo interno da equipa; todos os outros são o fornecedor.
+ * Sem os dois grupos configurados não faz nada. Se `rows` vier vazio, usa as mensagens já guardadas do grupo do agente.
+ */
+export async function ingestMiaBridge(
+  wid: mongoose.Types.ObjectId,
+  cfg: { miaChatJid?: string | null; teamChatJid?: string | null },
+  rows?: BridgeChatRow[],
+): Promise<MiaIngestResult | null> {
+  if (!cfg.miaChatJid || !cfg.teamChatJid) return null;
+  const teamJids = (await WhatsAppMessage.distinct("senderJid", { workspaceId: wid, chatJid: cfg.teamChatJid, fromMe: false })) as string[];
+  const source =
+    rows ??
+    (
+      await WhatsAppMessage.find({ workspaceId: wid, chatJid: cfg.miaChatJid, kind: "texto" })
+        .select("chatJid at text fromMe senderJid senderName")
+        .sort({ at: 1 })
+        .limit(5000)
+        .lean()
+    ).map((m) => ({ chatJid: m.chatJid, at: m.at, text: m.text ?? "", fromMe: Boolean(m.fromMe), senderJid: m.senderJid ?? "", senderName: m.senderName ?? "" }));
+  // Quem escreve no grupo interno nesta mesma leitura também é da equipa.
+  for (const r of rows ?? []) if (r.chatJid === cfg.teamChatJid && !r.fromMe && r.senderJid) teamJids.push(r.senderJid);
+  const msgs = miaChatFromBridge(source, { chatJid: cfg.miaChatJid, teamJids });
+  return msgs.length ? ingestMiaChat(wid, msgs, BRIDGE_MIA_SENDER, { source: "ponte" }) : null;
 }
