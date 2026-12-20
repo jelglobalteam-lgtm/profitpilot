@@ -15,11 +15,41 @@ const ALLOWED: Record<CompensationKind, number[]> = {
   cancelamento: [100],
 };
 
+/**
+ * Nomes que as rotinas também escrevem para o mesmo tipo. "reembolso" é um reembolso no método original
+ * (parcial ou integral conforme a percentagem): passa a "reembolso_parcial" em vez de bloquear a aprovação.
+ */
+const KIND_ALIASES: Record<string, CompensationKind> = {
+  reembolso: "reembolso_parcial",
+  reembolso_parcial: "reembolso_parcial",
+  credito: "credito",
+  cancelamento: "cancelamento",
+};
+
+/** Tipo reconhecido (com os nomes alternativos), ou null se não for nenhum dos três. */
+export function normalizeCompensationKind(kind: string): CompensationKind | null {
+  return KIND_ALIASES[String(kind ?? "").trim().toLowerCase()] ?? null;
+}
+
+/** Todos os nomes gravados que correspondem ao mesmo tipo (para filtros na base de dados). */
+export function compensationKindAliases(kind: CompensationKind): string[] {
+  return Object.keys(KIND_ALIASES).filter((k) => KIND_ALIASES[k] === kind);
+}
+
 export type CompensationView = {
   kind: CompensationKind;
   percent: number;
   /** Valor em euros calculado pela rotina a partir da encomenda; só serve para mostrar e confirmar. */
   amount: number;
+  /**
+   * Base negociada: valor pago pelos artigos em causa, quando a percentagem não é sobre todos os artigos
+   * da encomenda (ex.: 40% de dois pares). null = base normal (todos os artigos que ficaram).
+   */
+  baseAmount: number | null;
+  /** Que artigos formam a base negociada, em poucas palavras. */
+  baseNote: string;
+  /** Marca "negociada pelo Emanuel": quando a deu na app. null = sem marca. */
+  negotiatedAt: string | null;
   status: CompensationStatus;
   executedAt: string | null;
   transactionId: string;
@@ -31,23 +61,55 @@ export type CompensationView = {
  * se é ele a confirmá-la, segue; outOfFunnel só o avisa no momento de confirmar.
  */
 export function compensationError(kind: string, percent: number, store: CsStoreKey): string | null {
-  if (!(COMPENSATION_KINDS as readonly string[]).includes(kind)) return "Tipo de compensação inválido.";
-  const k = kind as CompensationKind;
+  const k = normalizeCompensationKind(kind);
+  if (!k) {
+    return `Tipo de compensação inválido («${kind}»). A rotina tem de gravar reembolso_parcial, credito ou cancelamento.`;
+  }
   if (!Number.isFinite(percent) || percent <= 0 || percent > 100) return "Percentagem inválida: tem de estar entre 1 e 100%.";
   if (k === "cancelamento" && percent !== 100) return "O cancelamento reembolsa sempre 100%.";
   if (k === "credito" && store === "alma-vicentina") return "A Alma Vicentina não tem crédito de loja.";
   return null;
 }
 
-/** Aviso (não bloqueia) quando a percentagem não é do funil. */
-export function outOfFunnel(kind: CompensationKind, percent: number): string | null {
-  const allowed = ALLOWED[kind];
+/** Aviso quando a percentagem não é do funil. */
+export function outOfFunnel(kind: string, percent: number): string | null {
+  const k = normalizeCompensationKind(kind);
+  const allowed = k ? ALLOWED[k] : null;
   if (!allowed || allowed.includes(percent)) return null;
   return `Fora do funil (${allowed.join(", ")}%). Ao confirmar, autoriza ${percent}%.`;
 }
 
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+type NegotiableComp = { kind: string; percent: number; amount: number; baseAmount?: number | null };
+
+/**
+ * Precisa da marca "negociada pelo Emanuel": percentagem fora do funil ou base só com parte dos artigos.
+ * Sem essa marca não se aprova nem se executa (as rotinas não a podem dar).
+ */
+export function needsNegotiation(c: NegotiableComp): boolean {
+  return outOfFunnel(c.kind, c.percent) !== null || (c.baseAmount ?? null) !== null;
+}
+
+/**
+ * Limites de segurança de uma compensação negociada, verificáveis sem ler a encomenda: base positiva,
+ * valor igual à percentagem da base e nunca acima dela. Que a base não passa do valor pago pelos artigos
+ * confere-se na execução, contra a encomenda no Shopify.
+ */
+export function negotiatedBaseError(c: NegotiableComp): string | null {
+  if (c.baseAmount === null || c.baseAmount === undefined) return null;
+  if (normalizeCompensationKind(c.kind) === "cancelamento") return "O cancelamento reembolsa sempre a encomenda toda; não aceita base negociada.";
+  if (!Number.isFinite(c.baseAmount) || c.baseAmount <= 0) return "Base negociada inválida: tem de ser o valor pago pelos artigos em causa.";
+  if (c.amount > c.baseAmount + 0.01) return "O valor da compensação passa o valor pago pelos artigos em causa.";
+  const right = round2((c.percent / 100) * c.baseAmount);
+  if (Math.abs(right - c.amount) > 0.01 + 1e-9) {
+    return `O valor gravado (${c.amount.toFixed(2)}) não é ${c.percent}% da base negociada (${right.toFixed(2)}).`;
+  }
+  return null;
+}
+
 /** Nome da compensação para mostrar: um reembolso de 100% é integral, não parcial. */
-export function compensationLabel(c: Pick<CompensationView, "kind" | "percent">): string {
+export function compensationLabel(c: { kind: string; percent: number }): string {
   if (c.kind === "cancelamento") return "Cancelamento com reembolso total";
   if (c.kind === "credito") return "Crédito de loja";
   return c.percent >= 100 ? "Reembolso integral" : "Reembolso parcial";
@@ -56,10 +118,45 @@ export function compensationLabel(c: Pick<CompensationView, "kind" | "percent">)
 const eur = (n: number) => n.toLocaleString("pt-PT", { style: "currency", currency: "EUR" });
 
 /** Texto do aviso de confirmação mostrado ao Emanuel antes de aprovar. */
-export function confirmationText(c: Pick<CompensationView, "kind" | "percent" | "amount">, orderNumber: string): string {
+export function confirmationText(
+  c: Pick<CompensationView, "kind" | "percent" | "amount"> & { baseAmount?: number | null; baseNote?: string },
+  orderNumber: string,
+): string {
   if (c.kind === "cancelamento") {
     return `Tem a certeza que quer cancelar a encomenda ${orderNumber} e reembolsar ${eur(c.amount)} (100%) ao cliente?`;
   }
   const what = c.kind === "credito" ? "um crédito de loja" : c.percent >= 100 ? "um reembolso integral" : "um reembolso parcial";
-  return `Tem a certeza que quer emitir ${what} de ${c.percent}% (${eur(c.amount)}) na encomenda ${orderNumber}?`;
+  const base = c.baseAmount ? ` de ${eur(c.baseAmount)} pagos${c.baseNote ? ` por ${c.baseNote}` : " pelos artigos em causa"}` : "";
+  return `Tem a certeza que quer emitir ${what} de ${c.percent}%${base} (${eur(c.amount)}) na encomenda ${orderNumber}?`;
+}
+
+export type ApprovalCheck =
+  | { error: string }
+  | { error: null; kind: CompensationKind; negotiated: boolean };
+
+/**
+ * Regras da confirmação de uma compensação proposta, no momento em que o Emanuel aprova o caso.
+ * Fora do funil ou com base negociada, só passa com a marca "negociada pelo Emanuel", e essa marca
+ * só a dá o proprietário do espaço de trabalho (o Emanuel), nunca uma rotina nem outro membro.
+ */
+export function approvalCheck(input: {
+  comp: NegotiableComp;
+  store: CsStoreKey;
+  confirmed: boolean;
+  negotiated: boolean;
+  role: string;
+}): ApprovalCheck {
+  const { comp, store, confirmed, negotiated, role } = input;
+  if (!confirmed) return { error: "Confirme a compensação proposta antes de aprovar." };
+  const bad = compensationError(comp.kind, comp.percent, store);
+  if (bad) return { error: bad };
+  const kind = normalizeCompensationKind(comp.kind)!;
+  if (!needsNegotiation(comp)) return { error: null, kind, negotiated: false };
+  const baseBad = negotiatedBaseError(comp);
+  if (baseBad) return { error: baseBad };
+  if (!negotiated) {
+    return { error: "Esta compensação está fora do funil: marque «Negociada por mim» na confirmação para a aprovar." };
+  }
+  if (role !== "owner") return { error: "Só o Emanuel (proprietário) pode aprovar uma compensação negociada fora do funil." };
+  return { error: null, kind, negotiated: true };
 }
