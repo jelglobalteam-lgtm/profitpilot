@@ -9,6 +9,7 @@ import {
   ORDER_STATUS,
   PRODUCT_STATUS,
   addressErrorParts,
+  bypassOrderIds,
   addressMismatches,
   SPECIAL_CATEGORY,
   acceptPreview,
@@ -182,7 +183,7 @@ export const PRIMEFLOW_TOOLS = [
     description:
       "PrimeFlow: GRAVA a morada de envio de uma encomenda (o mesmo que Ver mais, lápis em Informações do cliente, Save). " +
       "Ou from_shopify=true (copia a morada atual do Shopify, o caminho normal depois de a corrigir lá), ou só os campos que mudam (os outros ficam como estão; '-' limpa um campo opcional). " +
-      "Muda todas as partes ainda não enviadas, ou só 'part' (ex. 1663-A); partes com rastreio, em trânsito, entregues ou canceladas ficam como estão. " +
+      "Muda todas as partes ainda não enviadas, ou só 'part' (ex. 1663-A; partes com o mesmo id de encomenda na PrimeFlow mudam juntas); telefone vai só com dígitos; partes com rastreio, em trânsito, entregues ou canceladas ficam como estão. " +
       "Sem confirm=true só mostra antes e depois. Depois de gravar, volta a ler e diz se a PrimeFlow ficou com a morada pedida.",
     inputSchema: {
       type: "object",
@@ -278,7 +279,7 @@ export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql)
             done.push(w);
           } catch (e) {
             const report = addressPlanReport({ ...plan, writes: done }, true);
-            return fail(`${done.length ? `${report}\n` : ""}Parou em ${w.part.number}: ${e instanceof Error ? e.message : "erro"}`);
+            return fail(`${done.length ? `${report}\n` : ""}Parou em ${w.parts.map((p) => p.number).join(", ")}: ${e instanceof Error ? e.message : "erro"}`);
           }
         }
         const fresh = await fetchParts(call, { shopify_order_id: id }, wait);
@@ -293,7 +294,7 @@ export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql)
         if (!errs.length) return ok(parts.length ? `Nenhuma parte em erro de morada (${parts.map((p) => `${p.number} ${p.status}`).join(", ")}).` : "A encomenda não está na PrimeFlow.");
         const list = errs.map((p) => `${p.number} · ${p.address}`).join("\n");
         if (args.confirm !== true) return ok(`PRÉ-VISUALIZAÇÃO (nada gravado). Ficam com a morada confirmada:\n${list}\nRepita com confirm=true.`);
-        return ok(bypassReport(await send(await writer(), "update-bypass-address-error-order", { order_id: errs.map((p) => p.id) }, wait), parts));
+        return ok(bypassReport(await send(await writer(), "update-bypass-address-error-order", { order_id: bypassOrderIds(errs) }, wait), parts));
       }
       case "primeflow_special_request_create": {
         const id = await shopifyId(gql, str(args.store), str(args.order));

@@ -7,6 +7,7 @@ import {
   addressMismatches,
   addressPlanReport,
   balanceReport,
+  bypassOrderIds,
   bypassReport,
   fetchParts,
   ordersReport,
@@ -98,11 +99,12 @@ describe("pedidos", () => {
 
 describe("morada de envio", () => {
   const addr = { name: "Ana Rossi", first_name: "Ana", last_name: "Rossi", email: "ana@example.com", address1: "Via Roma 1", zip: "00100", city: "Roma", country: "Italy", country_code: "IT" };
-  const part = (over: Record<string, unknown> = {}, num = "1003-A") => toPart(row({ id: "500", status: "Address error", shipping_address: addr, ...over }, { app_order_detail_number: num }));
+  const part = (over: Record<string, unknown> = {}, num = "1003-A") =>
+    toPart(row({ id: "500", order_group_id: "40", status: "Address error", shipping_address: addr, ...over }, { app_order_detail_number: num }));
 
-  it("lê o id interno e a morada campo a campo", () => {
+  it("lê o id da linha, o id da encomenda e a morada campo a campo", () => {
     const p = part();
-    assert.equal(p.id, 500);
+    assert.deepEqual([p.id, p.orderId], [500, 40]);
     assert.deepEqual([p.shipping.first_name, p.shipping.address1, p.shipping.country_name, p.shipping.email], ["Ana", "Via Roma 1", "Italy", "ana@example.com"]);
   });
 
@@ -110,7 +112,7 @@ describe("morada de envio", () => {
     const plan = planAddress([part()], { address1: "Via Roma 10", address2: "" });
     assert.equal(plan.writes.length, 1);
     assert.deepEqual(plan.writes[0].body, {
-      order_id: 500, first_name: "Ana", last_name: "Rossi", email: "ana@example.com", phone: "", company: "",
+      order_id: 40, first_name: "Ana", last_name: "Rossi", email: "ana@example.com", phone: "", company: "",
       address1: "Via Roma 10", address2: "", city: "Roma", zip: "00100", province: "", province_code: "", country_name: "Italy",
     });
     const text = addressPlanReport(plan, false);
@@ -122,6 +124,24 @@ describe("morada de envio", () => {
   it("'-' limpa um campo opcional", () => {
     const plan = planAddress([part({ shipping_address: { ...addr, address2: "Scala B" } })], { address2: "-" });
     assert.equal(plan.writes[0].body.address2, "");
+  });
+
+  it("manda o id da encomenda (order_group_id), nunca o da linha, e um só pedido por encomenda", () => {
+    const plan = planAddress([part({ id: "1", order_group_id: "40" }, "1003-A"), part({ id: "2", order_group_id: "40" }, "1003-B"), part({ id: "3", order_group_id: "41" }, "1003-C")], { zip: "00199" });
+    assert.deepEqual(plan.writes.map((w) => [w.body.order_id, w.parts.map((p) => p.number)]), [[40, ["1003-A", "1003-B"]], [41, ["1003-C"]]]);
+    assert.match(addressPlanReport(plan, false), /1003-A \(Address error\), 1003-B \(Address error\): a gravar/);
+  });
+
+  it("sem order_group_id não grava", () => {
+    const plan = planAddress([part({ order_group_id: undefined })], { zip: "00199" });
+    assert.equal(plan.writes.length, 0);
+    assert.match(plan.skipped[0].reason, /order_group_id/);
+  });
+
+  it("telefone só com dígitos", () => {
+    assert.equal(planAddress([part()], { phone: "+39 333 123-4567" }).writes[0].body.phone, "393331234567");
+    assert.equal(planAddress([part({ shipping_address: { ...addr, phone: "+39 333 1234567" } })], { zip: "00199" }).writes[0].body.phone, "393331234567");
+    assert.equal(planAddress([part({ shipping_address: { ...addr, phone: "393331234567" } })], { phone: "+39 333 1234567" }).writes.length, 0);
   });
 
   it("nunca muda partes já enviadas nem canceladas", () => {
@@ -163,10 +183,12 @@ describe("morada de envio", () => {
   });
 
   it("morada confirmada: só partes em erro de morada, e lê as duas formas de resposta", () => {
-    const parts = [part({ id: "7" }, "1003-A"), part({ id: "8", status: "Processing" }, "1003-B")];
-    assert.deepEqual(addressErrorParts(parts).map((p) => p.id), [7]);
-    assert.match(bypassReport({ success: true, data: { ids: [7], error: [{ message: "order not found", ids: [9] }] } }, parts), /confirmada na PrimeFlow: 1003-A\.\norder not found: id 9/);
-    assert.match(bypassReport({ ids: [], error: { "orders without address errors": { ids: [8] } } }, parts), /não confirmou nenhuma[\s\S]*without address errors: 1003-B/);
+    const parts = [part({ id: "7", order_group_id: "70" }, "1003-A"), part({ id: "8", order_group_id: "70" }, "1003-B"), part({ id: "9", order_group_id: "71", status: "Processing" }, "1003-C")];
+    const errs = addressErrorParts(parts);
+    assert.deepEqual(errs.map((p) => p.id), [7, 8]);
+    assert.deepEqual(bypassOrderIds(errs), [70]);
+    assert.match(bypassReport({ success: true, data: { ids: [70], error: [{ message: "order not found", ids: [99] }] } }, parts), /confirmada na PrimeFlow: 1003-A e 1003-B\.\norder not found: id 99/);
+    assert.match(bypassReport({ ids: [], error: { "orders without address errors": { ids: [71] } } }, parts), /não confirmou nenhuma[\s\S]*without address errors: 1003-C/);
   });
 });
 
