@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import { isHeic, isPhotoAttachment, photoToJpeg } from "../src/lib/mail/photos.ts";
 import { parsePhotosLink } from "../src/lib/mail/case-photos.ts";
 import { webmailPath } from "../src/lib/mail/imap-tools.ts";
+import { jpegFileName } from "../src/lib/mail/photo-name.ts";
 
 // Imagem sintética (degradê 320×240) gravada em HEIC/HEVC; não é fotografia de cliente.
 const HEIC = readFileSync(path.join(import.meta.dirname, "fixtures", "sample.heic"));
@@ -71,5 +72,18 @@ describe("parsePhotosLink", () => {
     assert.equal(parsePhotosLink("https://mail.hostinger.com/1/mailboxes/INBOX"), null);
     assert.equal(parsePhotosLink("não é url"), null);
     assert.equal(parsePhotosLink(null), null);
+  });
+});
+
+describe("jpegFileName", () => {
+  it("não repete a extensão .jpg", () => {
+    assert.equal(jpegFileName("1000472823.jpg"), "1000472823.jpg");
+    assert.equal(jpegFileName("IMG_0001.JPEG"), "IMG_0001.jpg");
+    assert.equal(jpegFileName("IMG_0001.HEIC"), "IMG_0001.jpg");
+    assert.equal(jpegFileName("foto.jpg.jpg"), "foto.jpg");
+    assert.equal(jpegFileName("captura.png"), "captura.jpg");
+    assert.equal(jpegFileName("sem extensao"), "sem extensao.jpg");
+    assert.equal(jpegFileName(""), "fotografia.jpg");
+    assert.equal(jpegFileName(".jpg", "fotografia-2"), "fotografia-2.jpg");
   });
 });

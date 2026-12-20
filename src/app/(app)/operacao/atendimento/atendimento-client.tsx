@@ -2,6 +2,7 @@
 
 import { compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
 import { miaBatchMessage } from "@/lib/cs-quotes";
+import { jpegFileName } from "@/lib/mail/photo-name";
 import { planMiaBatch, reminderText } from "@/lib/cs-mia-batch";
 import { useRouter } from "next/navigation";
 import {
@@ -606,6 +607,7 @@ type EmailPhoto = { index: number; name: string; converted: boolean; dataUrl: st
 /** Mostra as fotografias do email do cliente já em JPG (a app converte as HEIC do iPhone). */
 function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
   const [state, setState] = useState<{ key: string; photos?: EmailPhoto[]; error?: string } | null>(null);
+  const [open, setOpen] = useState<EmailPhoto | null>(null);
   const key = `${caseId}|${url}`;
   useEffect(() => {
     let alive = true;
@@ -628,14 +630,88 @@ function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
     <div className="mt-2 flex flex-wrap gap-2">
       {photos.map((p) =>
         p.dataUrl ? (
-          <a key={p.index} href={p.dataUrl} download={p.name.replace(/\.(heic|heif|hif)$/i, "") + ".jpg"} title={p.converted ? `${p.name} (convertida para JPG)` : p.name}>
+          <button
+            key={p.index}
+            type="button"
+            onClick={() => setOpen(p)}
+            title={p.converted ? `${p.name} (convertida para JPG)` : p.name}
+            className="rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={p.dataUrl} alt={p.name} className="h-36 w-auto max-w-[240px] rounded-md border border-border object-cover" />
-          </a>
+          </button>
         ) : (
           <span key={p.index} className="text-xs opacity-70">{p.name}: não foi possível converter</span>
         ),
       )}
+      {open?.dataUrl ? <PhotoViewer photo={open} onClose={() => setOpen(null)} /> : null}
+    </div>
+  );
+}
+
+/**
+ * Fotografia em tamanho grande dentro da app. Não abre o data: URL numa página nova
+ * (o Safari do iPhone pergunta se quer descarregar e depois não o consegue abrir):
+ * mostra a imagem aqui e, para guardar, usa um URL blob com o nome certo.
+ */
+function PhotoViewer({ photo, onClose }: { photo: EmailPhoto; onClose: () => void }) {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+  useEffect(() => {
+    if (!photo.dataUrl) return;
+    let url: string | null = null;
+    let alive = true;
+    fetch(photo.dataUrl)
+      .then((r) => r.blob())
+      .then((b) => {
+        url = URL.createObjectURL(b);
+        if (alive) setBlobUrl(url);
+        else URL.revokeObjectURL(url);
+      })
+      .catch(() => {});
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
+    window.addEventListener("keydown", onKey);
+    return () => {
+      alive = false;
+      window.removeEventListener("keydown", onKey);
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [photo.dataUrl]);
+  if (!photo.dataUrl) return null;
+  const fileName = jpegFileName(photo.name, `fotografia-${photo.index + 1}`);
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-black/90" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={photo.name}
+        className="flex items-center justify-between gap-2 p-3 text-sm text-white"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <span className="truncate opacity-80">{fileName}</span>
+        <div className="flex shrink-0 gap-2">
+          {blobUrl ? (
+            <a href={blobUrl} download={fileName} className="rounded-md border border-white/40 px-3 py-1.5">
+              Guardar
+            </a>
+          ) : null}
+          <button type="button" onClick={onClose} className="rounded-md bg-white px-3 py-1.5 font-medium text-black">
+            Fechar
+          </button>
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-1 items-center justify-center p-3">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={photo.dataUrl}
+          alt={photo.name}
+          className="max-h-full max-w-full object-contain"
+          onClick={(e) => e.stopPropagation()}
+        />
+      </div>
     </div>
   );
 }
