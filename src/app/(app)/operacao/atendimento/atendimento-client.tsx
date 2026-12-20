@@ -292,41 +292,44 @@ const GROUP_ICON: Record<CaseGroup, LucideIcon> = {
 };
 
 /** Os filtros arrumados por pergunta: o que é meu, de que tema, quem está a tratar, o que já fechou. Só aspeto: os filtros são os mesmos. */
-const GROUP_SECTIONS: { title: string; keys: CaseGroup[] }[] = [
+const GROUP_SECTIONS: { title: string; short?: string; keys: CaseGroup[] }[] = [
   { title: "Precisa de si", keys: ["pendente", "para_aprovar", "escalar", "reembolso"] },
-  { title: "Por tema", keys: ["moradas", "cancelamentos", "ameaca"] },
-  { title: "Com a rotina ou à espera", keys: ["aprovado", "rejeitado", "rotina", "a_aguardar_cliente", "a_aguardar_fornecedor"] },
+  { title: "Por tema", keys: ["ameaca", "moradas", "cancelamentos"] },
+  { title: "Com a rotina ou à espera", short: "Rotina ou à espera", keys: ["aprovado", "rejeitado", "rotina", "a_aguardar_cliente", "a_aguardar_fornecedor"] },
   { title: "Fechados", keys: ["respondido", "resolvido"] },
 ];
 
 const FOCUS_RING = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
-/** Filtro em forma de comprimido: ícone, nome e contagem à direita; vazio fica esbatido mas continua a funcionar. */
+/** Filtro em forma de comprimido compacto: nome e contagem; vazio fica esbatido mas continua a funcionar. */
 function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count: number; active: boolean; onClick: () => void }) {
   const Icon = GROUP_ICON[group];
   const danger = group === "ameaca" && count > 0;
+  const mine = YOURS.has(group) && count > 0;
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "flex min-h-10 w-full items-center gap-1.5 rounded-xl border py-1.5 pl-3 pr-1.5 text-left text-sm font-medium transition-colors sm:inline-flex sm:h-9 sm:min-h-0 sm:w-auto sm:gap-2 sm:rounded-full sm:py-0",
+        "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border pl-3 pr-1 text-[13px] font-medium transition-colors sm:h-8",
         FOCUS_RING,
         active
-          ? "border-accent bg-accent/10 text-accent"
+          ? "border-accent bg-accent/15 text-accent"
           : danger
             ? "border-negative/50 bg-negative/10 text-negative hover:bg-negative/15"
-            : "border-border bg-surface text-foreground hover:bg-muted",
-        !active && count === 0 && "text-muted-foreground opacity-70",
+            : mine
+              ? "border-warning/50 bg-surface text-foreground hover:bg-muted"
+              : "border-border bg-surface text-foreground hover:bg-muted",
+        !active && count === 0 && "text-muted-foreground opacity-60",
       )}
     >
-      <Icon aria-hidden className="hidden h-4 w-4 shrink-0 sm:block" />
-      <span className="min-w-0 flex-1 leading-tight sm:whitespace-nowrap">{GROUP_LABEL[group]}</span>
+      <Icon aria-hidden className="hidden h-3.5 w-3.5 shrink-0 sm:block" />
+      {GROUP_LABEL[group]}
       <span
         className={cn(
-          "shrink-0 min-w-7 rounded-full px-2 py-0.5 text-center text-xs font-semibold tabular-nums",
-          active ? "bg-accent text-accent-foreground" : danger ? "bg-negative text-white" : "bg-muted text-muted-foreground",
+          "min-w-6 rounded-full px-1.5 py-0.5 text-center text-xs font-semibold leading-none tabular-nums",
+          active ? "bg-accent text-accent-foreground" : danger ? "bg-negative text-white" : mine ? "bg-warning text-white" : "bg-muted text-muted-foreground",
         )}
       >
         {count}
@@ -395,12 +398,10 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
     if (window.matchMedia("(max-width: 1023px)").matches) el.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [selected]);
   const [help, setHelp] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const pick = (g: CaseGroup) => {
     setStatus(g);
     setAgeFilter(null);
     setSelected(null);
-    setFiltersOpen(false);
   };
 
   const counts = useMemo(() => {
@@ -429,49 +430,52 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
   );
   const list = ageFilter === null ? byStatus : byStatus.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
   const current = cases.find((c) => c.id === selected) ?? null;
-  const ActiveIcon = GROUP_ICON[status];
-  // "!" no botão dos filtros quando há decisões à espera fora do filtro aberto.
-  const otherAttention = !YOURS.has(status) && [...YOURS].some((g) => (counts.get(g) ?? 0) > 0);
 
   return (
     <div className="space-y-3">
-      {/* Uma só linha por cima da lista: o objetivo do ecrã é chegar logo aos emails. Os filtros todos abrem só quando se toca. */}
+      {/* Os grupos ficam sempre à vista (o que é de si, o que é da rotina), mas em linhas compactas: a lista de emails aparece logo no primeiro ecrã. */}
+      <div className="space-y-1 rounded-xl border border-border bg-surface/60 p-2 sm:space-y-1.5 sm:p-3">
+        {GROUP_SECTIONS.map((sec) => (
+          <section key={sec.title} aria-label={sec.title} className="flex items-center gap-2">
+            <h2 className="w-[4.5rem] shrink-0 text-[10px] font-semibold uppercase leading-tight tracking-wide text-muted-foreground sm:w-44 sm:text-xs">
+              <span className="sm:hidden">{sec.short ?? sec.title}</span>
+              <span className="hidden sm:inline">{sec.title}</span>
+            </h2>
+            <div className="-my-0.5 flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-0.5 [scrollbar-width:none] sm:flex-wrap sm:overflow-visible">
+              {sec.keys.map((g) => (
+                <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={status === g} onClick={() => pick(g)} />
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setFiltersOpen((o) => !o)}
-          aria-expanded={filtersOpen}
-          aria-controls="cs-filtros"
-          className={cn(
-            "inline-flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border px-3 text-left transition-colors sm:flex-none",
-            FOCUS_RING,
-            filtersOpen ? "border-accent bg-accent/10" : "border-border bg-surface hover:bg-muted",
-          )}
-        >
-          <ActiveIcon aria-hidden className="h-4 w-4 shrink-0 text-accent" />
-          <span className="min-w-0 truncate text-sm font-semibold">
-            {GROUP_LABEL[status]}
-            {store !== "all" ? <span className="font-normal text-muted-foreground"> · {CS_STORE_LABEL[store]}</span> : null}
+        <h2 className="flex min-w-0 flex-1 items-baseline gap-2 text-base font-semibold sm:text-lg">
+          <span className="truncate">{GROUP_LABEL[status]}</span>
+          <span className="hidden shrink-0 text-sm font-normal text-muted-foreground tabular-nums sm:inline">
+            {list.length} {list.length === 1 ? "caso" : "casos"}
           </span>
-          <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold tabular-nums text-accent-foreground">{list.length}</span>
-          {otherAttention && <AttentionBang title="Há casos à espera da sua decisão noutro filtro" />}
-          <span className="ml-auto inline-flex shrink-0 items-center gap-1 pl-1 text-xs font-medium text-muted-foreground">
-            <span className="hidden sm:inline">Filtros</span>
-            <ChevronDown aria-hidden className={cn("h-4 w-4 transition-transform", filtersOpen && "rotate-180")} />
-          </span>
-        </button>
-        {status !== "ameaca" && (counts.get("ameaca") ?? 0) > 0 && (
-          <button
-            type="button"
-            onClick={() => pick("ameaca")}
-            title="Ameaças de chargeback"
-            aria-label={`Ameaças de chargeback: ${counts.get("ameaca")}`}
-            className={cn("inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-negative/50 bg-negative/10 px-3 text-sm font-semibold text-negative hover:bg-negative/15", FOCUS_RING)}
+        </h2>
+        <label className="relative inline-flex shrink-0 items-center">
+          <span className="sr-only">Loja</span>
+          <Store aria-hidden className="pointer-events-none absolute left-2.5 h-4 w-4 text-muted-foreground" />
+          <select
+            value={store}
+            onChange={(e) => {
+              setStore(e.target.value as CsStoreKey | "all");
+              setAgeFilter(null);
+            }}
+            className={cn("h-9 max-w-[10.5rem] appearance-none truncate rounded-full border border-border bg-surface pl-8 pr-7 text-[13px] font-medium sm:max-w-none", FOCUS_RING)}
           >
-            <ShieldAlert aria-hidden className="h-4 w-4" />
-            <span className="tabular-nums">{counts.get("ameaca")}</span>
-          </button>
-        )}
+            <option value="all">Todas as lojas</option>
+            {CS_STORES.map((s) => (
+              <option key={s} value={s}>
+                {CS_STORE_LABEL[s]}
+              </option>
+            ))}
+          </select>
+          <ChevronDown aria-hidden className="pointer-events-none absolute right-2 h-4 w-4 text-muted-foreground" />
+        </label>
         <button
           type="button"
           onClick={() => setHelp((h) => !h)}
@@ -479,7 +483,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           aria-label="Ajuda"
           title="Ajuda"
           className={cn(
-            "inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-sm font-medium transition-colors sm:ml-auto",
+            "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[13px] font-medium transition-colors",
             FOCUS_RING,
             help ? "border-accent bg-accent/10 text-accent" : "border-border bg-surface text-muted-foreground hover:bg-muted hover:text-foreground",
           )}
@@ -488,40 +492,6 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           <span className="hidden sm:inline">Ajuda</span>
         </button>
       </div>
-      {filtersOpen && (
-        <div id="cs-filtros" className="grid gap-3 rounded-xl border border-border bg-surface p-3 sm:p-4">
-          <label className="relative inline-flex items-center sm:w-64">
-            <span className="sr-only">Loja</span>
-            <Store aria-hidden className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground" />
-            <select
-              value={store}
-              onChange={(e) => {
-                setStore(e.target.value as CsStoreKey | "all");
-                setAgeFilter(null);
-              }}
-              className={cn("h-10 w-full appearance-none rounded-xl border border-border bg-background pl-9 pr-9 text-sm font-medium sm:rounded-full", FOCUS_RING)}
-            >
-              <option value="all">Todas as lojas</option>
-              {CS_STORES.map((s) => (
-                <option key={s} value={s}>
-                  {CS_STORE_LABEL[s]}
-                </option>
-              ))}
-            </select>
-            <ChevronDown aria-hidden className="pointer-events-none absolute right-3 h-4 w-4 text-muted-foreground" />
-          </label>
-          {GROUP_SECTIONS.map((sec) => (
-            <section key={sec.title} aria-label={sec.title} className="space-y-1.5 sm:grid sm:grid-cols-[12rem_minmax(0,1fr)] sm:items-center sm:gap-3 sm:space-y-0">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{sec.title}</h2>
-              <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:gap-2">
-                {sec.keys.map((g) => (
-                  <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={status === g} onClick={() => pick(g)} />
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
-      )}
       {help && <HelpFunnels onClose={() => setHelp(false)} />}
       {byStatus.length > 0 && status !== "respondido" && status !== "resolvido" && (
         <AgeSummary
