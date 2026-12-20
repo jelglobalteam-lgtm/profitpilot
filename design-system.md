@@ -205,7 +205,7 @@ theme: {
 A informação estar na página não chega: quem usa a app tem de a encontrar e validar depressa, também no telemóvel e com a vista cansada.
 
 * **Filtros agrupados pela pergunta que respondem**, com título curto por cima (ex.: "Precisa de si", "Por tema", "Com a rotina ou à espera", "Fechados"). Nunca uma fila solta de botões iguais.
-* **O que pede uma ação vem primeiro e maior**: mosaicos com ícone, nome e número grande (`text-2xl`/`text-3xl`).
+* **O conteúdo vem primeiro.** Num ecrã de trabalho (ex.: Casos, onde o objetivo é responder), os filtros cabem numa só linha por cima da lista: o filtro ativo com a contagem abre o painel com todos os filtros. A lista tem de aparecer no primeiro ecrã do telemóvel. Botões grandes e muita informação em cima atrasam o trabalho e levam a toques errados.
 * **Contagens em distintivo** à direita do nome, não entre parênteses. Grupos vazios ficam esbatidos, mas continuam a funcionar.
 * **Alvos de toque com pelo menos 40–44px** de altura no telemóvel; cantos `rounded-xl` em cartões e mosaicos, `rounded-full` em comprimidos.
 * **Foco visível** em tudo o que se carrega (`focus-visible:outline-2 outline-accent`) e `aria-pressed`/`aria-expanded` nos botões que ligam e desligam.
