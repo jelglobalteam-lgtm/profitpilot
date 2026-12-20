@@ -84,11 +84,39 @@ test("threadEmails junta o email do cliente guardado só nos dados do caso, na s
     { n: 2, at: "2026-12-16T16:03:00Z", role: "nos", emailOriginal: "Caro cliente", emailPt: "Caro cliente" },
   ];
   const r = threadEmails(tl, { original: "Vorrei sapere se è spedito", pt: "Queria saber se foi expedido", at: "2026-12-03T14:15:00Z" });
-  assert.deepEqual(r.map((e) => [e.role, e.fromCase]), [["cliente", true], ["nos", false]]);
+  assert.deepEqual(r.map((e) => [e.role, e.fromCase, e.summaryOnly]), [["cliente", true, false], ["nos", false, false]]);
 });
 
 test("threadEmails não duplica um email que já está na cronologia", () => {
   const tl = [{ n: 1, at: "2026-12-03T14:15:00Z", role: "cliente", emailOriginal: "Vorrei sapere se è spedito", emailPt: "" }];
   const r = threadEmails(tl, { original: "Vorrei sapere se è spedito", pt: "Queria saber se foi expedido", at: "2026-12-03T14:15:00Z" });
   assert.equal(r.length, 1);
+});
+
+test("threadEmails mostra os emails do cliente guardados só como resumo e preenche o último com o texto do caso", () => {
+  const tl = [
+    { n: 1, at: "2026-12-19T13:49:00Z", role: "cliente", summary: "Email 1 (13:49): pede cancelamento imediato.", emailOriginal: "", emailPt: "" },
+    { n: 2, at: "2026-12-19T14:07:00Z", role: "", summary: "Rotina 19/12: encomenda paga.", emailOriginal: "", emailPt: "" },
+    { n: 3, at: "2026-12-19T18:36:00Z", role: "nos", summary: "Resposta enviada.", emailOriginal: "Buongiorno", emailPt: "Bom dia" },
+    { n: 4, at: "2026-12-20T13:41:00Z", role: "cliente", summary: "Email 2: insiste no cancelamento.", emailOriginal: "", emailPt: "" },
+  ];
+  const r = threadEmails(tl, { original: "Prendo atto della risposta", pt: "Tomo nota da resposta", at: "2026-12-20T13:41:00Z" });
+  assert.deepEqual(
+    r.map((e) => [e.role, e.summaryOnly, e.fromCase, e.pt]),
+    [
+      ["cliente", true, false, "Email 1 (13:49): pede cancelamento imediato."],
+      ["nos", false, false, "Bom dia"],
+      ["cliente", false, true, "Tomo nota da resposta"],
+    ],
+  );
+});
+
+test("threadEmails reconhece notas antigas sem papel que registam emails do cliente", () => {
+  const tl = [
+    { n: 1, at: null, role: "", summary: "Cliente (04/12 15:15 UTC): aceita a troca.", emailOriginal: "", emailPt: "" },
+    { n: 2, at: null, role: "", summary: "1.º email (03/12): pergunta o estado.", emailOriginal: "", emailPt: "" },
+    { n: 3, at: null, role: "", summary: "Proposta conferida pelo chefe", emailOriginal: "", emailPt: "" },
+  ];
+  const r = threadEmails(tl, { original: "", pt: "", at: null });
+  assert.deepEqual(r.map((e) => [e.role, e.summaryOnly]), [["cliente", true], ["cliente", true]]);
 });
