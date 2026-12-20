@@ -25,6 +25,7 @@ import {
   Search,
   Headset,
   ImagePlus,
+  MessageCircle,
   type LucideIcon,
 } from "lucide-react";
 import type { AppViewMode } from "@/lib/app-view-mode";
@@ -79,6 +80,7 @@ export const operationsNavItems: NavItem[] = [
   { label: "Coleções", href: "/operacao/colecoes", icon: Layers },
   { label: "Montagem", href: "/operacao/montagem", icon: ImagePlus },
   { label: "Atendimento", href: "/operacao/atendimento", icon: Headset },
+  { label: "WhatsApp", href: "/operacao/whatsapp", icon: MessageCircle },
   { label: "Produtos teste", href: "/operacao/produtos", icon: FlaskConical },
   { label: "Pesquisa PR", href: "/pesquisa", icon: Search },
   { label: "Lojas", href: "/lojas", icon: Store },
