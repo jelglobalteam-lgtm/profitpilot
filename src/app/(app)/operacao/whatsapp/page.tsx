@@ -1,0 +1,60 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import mongoose from "mongoose";
+import { getCurrentUser } from "@/lib/auth";
+import { connectToDatabase } from "@/lib/db";
+import { roleRank } from "@/lib/rbac";
+import { bridgeStatus, formatPairingCode, pairingCodeVisible } from "@/lib/whatsapp-bridge-core";
+import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { WhatsAppChat } from "@/models/WhatsAppChat";
+import { WhatsAppMessage } from "@/models/WhatsAppMessage";
+import { WhatsAppClient, type WaChatView, type WaMessageView } from "./whatsapp-client";
+
+export const metadata: Metadata = { title: "WhatsApp · Operação" };
+export const dynamic = "force-dynamic";
+
+export default async function WhatsAppPage({ searchParams }: { searchParams: Promise<{ chat?: string }> }) {
+  const user = await getCurrentUser();
+  if (!user?.workspaceId) redirect("/login");
+  const params = await searchParams;
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(user.workspaceId);
+  const now = new Date();
+
+  const bridge = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).lean();
+  const chatsRaw = bridge ? await WhatsAppChat.find({ workspaceId: wid }).sort({ name: 1 }).limit(300).lean() : [];
+  const chat = params.chat && chatsRaw.some((c) => c.jid === params.chat) ? params.chat : "";
+  const msgsRaw = bridge
+    ? await WhatsAppMessage.find({ workspaceId: wid, ...(chat ? { chatJid: chat } : {}) })
+        .sort({ at: -1 })
+        .limit(150)
+        .lean()
+    : [];
+  const names = new Map(chatsRaw.map((c) => [c.jid, c.name]));
+
+  const chats: WaChatView[] = chatsRaw.map((c) => ({ jid: c.jid, name: c.name || "(sem nome)", isGroup: Boolean(c.isGroup) }));
+  const messages: WaMessageView[] = msgsRaw.map((m) => ({
+    id: String(m._id),
+    chat: names.get(m.chatJid) || (m.isGroup ? "Grupo" : "Conversa"),
+    sender: m.fromMe ? "JEL" : m.senderName || "Participante",
+    at: m.at.toISOString(),
+    kind: m.kind,
+    text: m.text,
+    fileName: m.fileName,
+  }));
+  const code = pairingCodeVisible(bridge, now);
+
+  return (
+    <WhatsAppClient
+      canEdit={roleRank(user.role) >= roleRank("admin")}
+      status={bridgeStatus(bridge, now)}
+      phone={bridge?.phone ?? ""}
+      pairingCode={code ? formatPairingCode(code) : null}
+      lastRunAt={bridge?.lastRunAt ? bridge.lastRunAt.toISOString() : null}
+      lastError={bridge?.lastError ?? ""}
+      chats={chats}
+      selectedChat={chat}
+      messages={messages}
+    />
+  );
+}

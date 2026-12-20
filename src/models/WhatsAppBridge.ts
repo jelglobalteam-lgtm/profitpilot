@@ -1,0 +1,36 @@
+import mongoose, { Schema } from "mongoose";
+
+/**
+ * Estado da ponte WhatsApp (um só número, o da JEL). A sessão do WhatsApp fica
+ * cifrada (AES-256-GCM, ENCRYPTION_KEY) e só a ponte no GitHub Actions a usa.
+ */
+const WhatsAppBridgeSchema = new Schema(
+  {
+    key: { type: String, required: true, default: "default" },
+    workspaceId: { type: Schema.Types.ObjectId, ref: "Workspace", required: true },
+    /** parado = não liga; ligar = à espera do código no telemóvel; ler = ligado, lê de 15 em 15 min. */
+    mode: { type: String, enum: ["parado", "ligar", "ler"], default: "parado" },
+    /** Número do WhatsApp da JEL, só dígitos com indicativo. */
+    phone: { type: String, default: "" },
+    pairingRequestedAt: { type: Date, default: null },
+    pairingCode: { type: String, default: "" },
+    pairingCodeAt: { type: Date, default: null },
+    /** Sessão do WhatsApp cifrada (opaca para a app). */
+    authState: { type: String, default: "" },
+    linkedAt: { type: Date, default: null },
+    lastRunAt: { type: Date, default: null },
+    lastResult: { type: String, default: "" },
+    lastError: { type: String, default: "" },
+    lastMessageAt: { type: Date, default: null },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+  },
+  { timestamps: true, collection: "whatsapp_bridge" },
+);
+
+WhatsAppBridgeSchema.index({ key: 1 }, { unique: true });
+
+export type WhatsAppBridgeDoc = mongoose.InferSchemaType<typeof WhatsAppBridgeSchema> & { _id: mongoose.Types.ObjectId };
+
+export const WhatsAppBridge =
+  (mongoose.models.WhatsAppBridge as mongoose.Model<WhatsAppBridgeDoc>) ||
+  mongoose.model<WhatsAppBridgeDoc>("WhatsAppBridge", WhatsAppBridgeSchema);

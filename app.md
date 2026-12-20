@@ -1225,6 +1225,16 @@ Lucro após taxas =
 
 ---
 
+# Ponte WhatsApp (só leitura)
+
+* **Objetivo:** o Claude e a equipa leem na app as mensagens dos grupos do WhatsApp Business da JEL (parceiros e equipa), sem computador ligado e sem custo.
+* **Como:** `whatsapp-ponte/` corre no GitHub Actions de 15 em 15 minutos como "dispositivo ligado" do número (biblioteca Baileys, via não oficial: há risco de bloqueio do número, aceite pelo Emanuel a 20/12/2026). Ver `whatsapp-ponte/README.md`.
+* **Autenticação sem segredos:** `POST /api/whatsapp/ponte` só aceita tokens OIDC do GitHub deste repositório, do workflow `whatsapp-ponte.yml`, do ramo `main` e dos eventos `schedule`/`workflow_dispatch`.
+* **Dados:** `whatsapp_bridge` (estado e sessão cifrada com `ENCRYPTION_KEY`), `whatsapp_messages`, `whatsapp_chats`. Sem anexos: guarda o tipo e o nome do ficheiro.
+* **Ecrã:** Operação, WhatsApp (`/operacao/whatsapp`): ligar por código de 8 letras, estado, desligar, mensagens por grupo. Ligar e desligar: proprietário ou administrador.
+* **Claude:** ferramenta MCP `whatsapp_messages` (só leitura).
+* **Enviar mensagens:** fora desta versão; quando existir, cada mensagem precisa do sim do Emanuel.
+
 # Estrutura MongoDB
 
 > Notas gerais: usar `index` em `storeId`, `createdAt` e campos de filtro. Guardar sempre `currency` e o valor convertido na moeda base. Usar **soft delete** (`deletedAt`).

@@ -1,0 +1,106 @@
+import { z } from "zod";
+
+/** Regras puras da ponte WhatsApp (sem base de dados), para se poderem testar. */
+
+export const WHATSAPP_OIDC_AUDIENCE = "profitpilot-whatsapp";
+export const WHATSAPP_REPO = {
+  repository: "jelglobalteam-lgtm/profitpilot",
+  repositoryId: "1295199631",
+  repositoryOwnerId: "301723130",
+  workflowPath: ".github/workflows/whatsapp-ponte.yml",
+  ref: "refs/heads/main",
+  events: ["schedule", "workflow_dispatch"],
+} as const;
+
+/** Um pedido de ligação vale 2 horas: depois disso a ponte deixa de tentar. */
+export const PAIRING_WINDOW_MS = 2 * 3_600_000;
+/** O código de 8 letras do WhatsApp dura poucos minutos. */
+export const PAIRING_CODE_TTL_MS = 3 * 60_000;
+/** Sem notícias da ponte há mais de 1 hora = algo está parado. */
+export const BRIDGE_STALE_MS = 60 * 60_000;
+
+export type BridgeMode = "parado" | "ligar" | "ler";
+
+export function normalizePhone(raw: string): string | null {
+  const digits = raw.replace(/\D/g, "").replace(/^00/, "");
+  return digits.length >= 8 && digits.length <= 15 ? digits : null;
+}
+
+export function startMode(
+  b: { mode?: string | null; pairingRequestedAt?: Date | null; authState?: string | null } | null,
+  now: Date,
+): BridgeMode {
+  if (!b) return "parado";
+  if (b.mode === "ligar") {
+    const at = b.pairingRequestedAt?.getTime() ?? 0;
+    return now.getTime() - at <= PAIRING_WINDOW_MS ? "ligar" : "parado";
+  }
+  if (b.mode === "ler") return b.authState ? "ler" : "parado";
+  return "parado";
+}
+
+const message = z.object({
+  chatJid: z.string().min(3).max(200),
+  msgId: z.string().min(1).max(200),
+  isGroup: z.boolean(),
+  fromMe: z.boolean(),
+  senderJid: z.string().max(200),
+  senderName: z.string().max(200),
+  at: z.string().datetime(),
+  kind: z.string().max(30),
+  text: z.string().max(20000),
+  fileName: z.string().max(300),
+  mimetype: z.string().max(100),
+});
+
+export const bridgeRequest = z.discriminatedUnion("acao", [
+  z.object({ acao: z.literal("inicio") }),
+  z.object({ acao: z.literal("codigo"), codigo: z.string().regex(/^[A-Z0-9-]{8,9}$/i) }),
+  z.object({
+    acao: z.literal("guardar"),
+    mensagens: z.array(message).max(500),
+    grupos: z.array(z.object({ jid: z.string().min(3).max(200), nome: z.string().max(300) })).max(1000),
+    /** Sessão do WhatsApp (gzip + base64), opaca para a app. Até ~3 MB. */
+    estado: z.string().max(3_000_000).optional(),
+  }),
+  z.object({
+    acao: z.literal("fim"),
+    resultado: z.enum(["ligado", "lido", "por_ligar", "desligado", "erro"]),
+    erro: z.string().max(300).optional(),
+  }),
+]);
+
+export type BridgeRequest = z.infer<typeof bridgeRequest>;
+export type BridgeMessageInput = z.infer<typeof message>;
+
+/** Estado depois do fim de uma execução. */
+export function modeAfterRun(current: BridgeMode, resultado: string): BridgeMode {
+  if (resultado === "desligado") return "parado";
+  if (resultado === "ligado" || resultado === "lido") return "ler";
+  return current;
+}
+
+export type BridgeStatus = "desligado" | "a_ligar" | "ligado" | "parado_sem_noticias" | "erro";
+
+export function bridgeStatus(
+  b: { mode?: string | null; lastRunAt?: Date | null; lastResult?: string | null; pairingRequestedAt?: Date | null; authState?: string | null } | null,
+  now: Date,
+): BridgeStatus {
+  const mode = startMode(b, now);
+  if (mode === "parado") return "desligado";
+  if (mode === "ligar") return "a_ligar";
+  if (b?.lastResult === "erro") return "erro";
+  const last = b?.lastRunAt?.getTime() ?? 0;
+  return now.getTime() - last > BRIDGE_STALE_MS ? "parado_sem_noticias" : "ligado";
+}
+
+export function pairingCodeVisible(b: { pairingCode?: string | null; pairingCodeAt?: Date | null } | null, now: Date): string | null {
+  if (!b?.pairingCode || !b.pairingCodeAt) return null;
+  return now.getTime() - b.pairingCodeAt.getTime() <= PAIRING_CODE_TTL_MS ? b.pairingCode : null;
+}
+
+/** "ABCD1234" -> "ABCD-1234", como o WhatsApp mostra. */
+export function formatPairingCode(code: string): string {
+  const c = code.replace(/-/g, "").toUpperCase();
+  return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : c;
+}

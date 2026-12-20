@@ -66,6 +66,8 @@ export function middleware(request: NextRequest) {
     pathname.startsWith("/api/cron/") ||
     pathname.startsWith("/api/mcp/") ||
     pathname.startsWith("/api/webhooks/") ||
+    // Ponte WhatsApp no GitHub Actions (token OIDC do GitHub verificado na route).
+    pathname === "/api/whatsapp/ponte" ||
     // Envio de fotografias de clientes pela rotina (chave própria na route; o GET /api/cs-images/<id> exige sessão).
     pathname === "/api/cs-images"
   ) {

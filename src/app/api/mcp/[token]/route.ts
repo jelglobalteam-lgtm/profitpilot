@@ -30,6 +30,7 @@ import { MAIL_TOOLS, callMailTool } from "@/lib/mailbox";
 import { CASE_TOOLS, callCaseTool } from "@/lib/mail/case-send";
 import { executeCaseCompensation } from "@/lib/compensation-run";
 import { PRIMEFLOW_TOOLS, callPrimeFlowTool } from "@/lib/primeflow";
+import { WHATSAPP_TOOLS, callWhatsAppTool } from "@/lib/whatsapp-mcp";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -231,6 +232,7 @@ const TOOLS = [
     },
   },
   ...PRIMEFLOW_TOOLS,
+  ...WHATSAPP_TOOLS,
 ];
 
 function rpcResult(id: RpcReq["id"], result: unknown) {
@@ -308,6 +310,7 @@ const BACKUPS: BackupStore = {
 
 async function callTool(name: string, args: Json) {
   if (name.startsWith("mail_")) return callMailTool(name, args);
+  if (name.startsWith("whatsapp_")) return callWhatsAppTool(name, args);
   const stores = await loadStores();
   if (name.startsWith("case_") || name.startsWith("primeflow_")) {
     const gql = async (shopDomain: string, query: string, variables: Json) => {

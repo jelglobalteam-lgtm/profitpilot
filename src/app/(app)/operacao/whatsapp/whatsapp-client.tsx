@@ -1,0 +1,193 @@
+"use client";
+
+import { useEffect, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import type { BridgeStatus } from "@/lib/whatsapp-bridge-core";
+import { requestWhatsAppPairingAction, stopWhatsAppBridgeAction } from "./actions";
+
+export type WaChatView = { jid: string; name: string; isGroup: boolean };
+export type WaMessageView = { id: string; chat: string; sender: string; at: string; kind: string; text: string; fileName: string };
+
+const STATUS: Record<BridgeStatus, { label: string; tone: string }> = {
+  desligado: { label: "Desligado", tone: "text-muted-foreground" },
+  a_ligar: { label: "À espera da ligação no telemóvel", tone: "text-accent" },
+  ligado: { label: "Ligado: lê de 15 em 15 minutos", tone: "text-positive" },
+  parado_sem_noticias: { label: "Sem notícias da ponte há mais de 1 hora", tone: "text-negative" },
+  erro: { label: "A última leitura falhou", tone: "text-negative" },
+};
+
+const KIND: Record<string, string> = {
+  imagem: "Imagem",
+  video: "Vídeo",
+  audio: "Áudio",
+  documento: "Documento",
+  autocolante: "Autocolante",
+  contacto: "Contacto",
+  localizacao: "Localização",
+  sondagem: "Sondagem",
+  outro: "Mensagem",
+};
+
+const fmt = (iso: string) =>
+  new Date(iso).toLocaleString("pt-PT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+export function WhatsAppClient(props: {
+  canEdit: boolean;
+  status: BridgeStatus;
+  phone: string;
+  pairingCode: string | null;
+  lastRunAt: string | null;
+  lastError: string;
+  chats: WaChatView[];
+  selectedChat: string;
+  messages: WaMessageView[];
+}) {
+  const router = useRouter();
+  const [phone, setPhone] = useState(props.phone);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const st = STATUS[props.status];
+
+  // Enquanto espera pelo código, atualiza a página sozinha.
+  useEffect(() => {
+    if (props.status !== "a_ligar") return;
+    const t = setInterval(() => router.refresh(), 5000);
+    return () => clearInterval(t);
+  }, [props.status, router]);
+
+  const ligar = () =>
+    start(async () => {
+      setError(null);
+      const r = await requestWhatsAppPairingAction(phone);
+      if (r.error) setError(r.error);
+      router.refresh();
+    });
+  const parar = () =>
+    start(async () => {
+      setError(null);
+      const r = await stopWhatsAppBridgeAction();
+      if (r.error) setError(r.error);
+      router.refresh();
+    });
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold tracking-tight">WhatsApp</h1>
+        <Link href="/operacao" className="text-sm text-muted-foreground hover:text-foreground">
+          Voltar a Hoje
+        </Link>
+      </div>
+
+      <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <p className={`text-sm font-medium ${st.tone}`}>{st.label}</p>
+          {props.lastRunAt && <p className="text-xs text-muted-foreground">Última leitura: {fmt(props.lastRunAt)}</p>}
+        </div>
+        {props.status === "erro" && props.lastError && (
+          <p className="text-xs text-muted-foreground">Motivo: {props.lastError}</p>
+        )}
+
+        {props.status === "a_ligar" && (
+          <div className="space-y-2 rounded-md border border-border p-3 text-sm">
+            {props.pairingCode ? (
+              <>
+                <p>Escreva este código no iPhone:</p>
+                <p className="font-mono text-2xl font-semibold tracking-widest">{props.pairingCode}</p>
+              </>
+            ) : (
+              <p>O código aparece aqui dentro de 15 minutos, no máximo. Pode deixar esta página aberta.</p>
+            )}
+            <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
+              <li>No WhatsApp Business: Definições, Dispositivos ligados, Ligar um dispositivo.</li>
+              <li>Toque em &laquo;Ligar com número de telefone&raquo;.</li>
+              <li>Escreva o código. Vale cerca de 3 minutos; se passar, aparece outro.</li>
+            </ol>
+          </div>
+        )}
+
+        {props.canEdit ? (
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <input
+              inputMode="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Número com indicativo, ex. 351912345678"
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm sm:max-w-xs"
+            />
+            <button
+              type="button"
+              onClick={ligar}
+              disabled={pending}
+              className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
+            >
+              {props.status === "desligado" ? "Ligar o número" : "Pedir novo código"}
+            </button>
+            {props.status !== "desligado" && (
+              <button
+                type="button"
+                onClick={parar}
+                disabled={pending}
+                className="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-60"
+              >
+                Desligar
+              </button>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">Só o proprietário ou um administrador liga ou desliga o WhatsApp.</p>
+        )}
+        {error && <p className="text-sm text-negative">{error}</p>}
+        <p className="text-xs text-muted-foreground">
+          Só leitura. A app não envia mensagens. Para cortar o acesso no telemóvel: Dispositivos ligados, toque em
+          &laquo;JEL ProfitPilot&raquo;, Terminar sessão.
+        </p>
+      </section>
+
+      {props.chats.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/operacao/whatsapp"
+            className={`rounded-full border px-3 py-1 text-xs ${props.selectedChat ? "border-border" : "border-accent text-accent"}`}
+          >
+            Todas
+          </Link>
+          {props.chats.map((c) => (
+            <Link
+              key={c.jid}
+              href={`/operacao/whatsapp?chat=${encodeURIComponent(c.jid)}`}
+              className={`rounded-full border px-3 py-1 text-xs ${props.selectedChat === c.jid ? "border-accent text-accent" : "border-border"}`}
+            >
+              {c.name}
+            </Link>
+          ))}
+        </div>
+      )}
+
+      <section className="space-y-2">
+        {props.messages.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Ainda não há mensagens lidas.</p>
+        ) : (
+          props.messages.map((m) => (
+            <article key={m.id} className="rounded-lg border border-border bg-surface p-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-muted-foreground">
+                <span>
+                  <span className="font-medium text-foreground">{m.sender}</span> em {m.chat}
+                </span>
+                <time dateTime={m.at}>{fmt(m.at)}</time>
+              </div>
+              {m.kind !== "texto" && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {KIND[m.kind] ?? "Mensagem"}
+                  {m.fileName ? `: ${m.fileName}` : ""}
+                </p>
+              )}
+              {m.text && <p className="mt-1 whitespace-pre-wrap break-words text-sm">{m.text}</p>}
+            </article>
+          ))
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,40 @@
+# Ponte WhatsApp -> ProfitPilot (só leitura), de 15 em 15 minutos.
+# Sem segredos: a app confirma pelo token OIDC do GitHub que o pedido vem deste
+# repositório, deste ficheiro e do ramo main. Ver whatsapp-ponte/README.md.
+name: WhatsApp ponte
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: whatsapp-ponte
+  cancel-in-progress: false
+
+jobs:
+  ponte:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: whatsapp-ponte
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: whatsapp-ponte/package-lock.json
+      - name: Instalar
+        working-directory: whatsapp-ponte
+        run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Ler mensagens
+        working-directory: whatsapp-ponte
+        env:
+          APP_URL: https://profitpilot-topaz.vercel.app
+        run: node ponte.mjs

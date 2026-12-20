@@ -1,0 +1,24 @@
+# Ponte WhatsApp (só leitura)
+
+Liga o número WhatsApp Business da JEL à app como "dispositivo ligado" e guarda na app as
+mensagens dos grupos e conversas. Corre no GitHub Actions (`.github/workflows/whatsapp-ponte.yml`)
+de 15 em 15 minutos. Custo 0 € (repositório público).
+
+## Como funciona
+1. A execução pede um token OIDC ao GitHub (audiência `profitpilot-whatsapp`).
+2. A app (`POST /api/whatsapp/ponte`) só aceita tokens deste repositório, deste workflow,
+   do ramo `main` e dos eventos `schedule`/`workflow_dispatch`. Não há segredos.
+3. A app devolve a sessão do WhatsApp (guardada cifrada com `ENCRYPTION_KEY`).
+4. A ponte liga-se, recolhe o que chegou, entrega as mensagens e a sessão atualizada, e desliga-se.
+
+## Ligar o número
+Na app: Operação, WhatsApp, "Ligar o número". Na execução seguinte aparece um código de 8 letras.
+No iPhone: Definições, Dispositivos ligados, Ligar um dispositivo, "Ligar com número de telefone".
+
+## Cortar o acesso
+No iPhone: Dispositivos ligados, "JEL ProfitPilot", Terminar sessão. Na app: "Desligar" apaga a sessão.
+
+## Regras
+- Não envia mensagens.
+- Não escreve conteúdo de mensagens nos registos do GitHub (são públicos).
+- `markOnlineOnConnect: false`, para o telemóvel continuar a receber notificações.

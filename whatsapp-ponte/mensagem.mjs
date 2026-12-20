@@ -1,0 +1,100 @@
+/**
+ * Converte uma mensagem do WhatsApp (formato Baileys) numa linha simples para a app.
+ * Função pura: não usa a rede nem a biblioteca do WhatsApp, para se poder testar.
+ */
+
+/** Tipos de mensagem que não são conversa (chaves, reações, avisos do sistema). */
+const IGNORAR = new Set([
+  "protocolMessage",
+  "senderKeyDistributionMessage",
+  "reactionMessage",
+  "pollUpdateMessage",
+  "keepInChatMessage",
+  "encReactionMessage",
+  "messageContextInfo",
+  "pinInChatMessage",
+]);
+
+/** Invólucros que só embrulham a mensagem verdadeira. */
+const INVOLUCROS = [
+  "ephemeralMessage",
+  "viewOnceMessage",
+  "viewOnceMessageV2",
+  "viewOnceMessageV2Extension",
+  "documentWithCaptionMessage",
+  "editedMessage",
+];
+
+function desembrulhar(content) {
+  let m = content;
+  for (let i = 0; i < 5 && m; i++) {
+    const k = INVOLUCROS.find((w) => m[w]?.message);
+    if (!k) break;
+    m = m[k].message;
+  }
+  return m ?? null;
+}
+
+const TIPOS = {
+  conversation: "texto",
+  extendedTextMessage: "texto",
+  imageMessage: "imagem",
+  videoMessage: "video",
+  audioMessage: "audio",
+  documentMessage: "documento",
+  stickerMessage: "autocolante",
+  contactMessage: "contacto",
+  locationMessage: "localizacao",
+  pollCreationMessage: "sondagem",
+  pollCreationMessageV3: "sondagem",
+};
+
+function numero(ts) {
+  if (ts == null) return null;
+  if (typeof ts === "number") return ts;
+  if (typeof ts === "object" && typeof ts.toNumber === "function") return ts.toNumber();
+  const n = Number(String(ts));
+  return Number.isFinite(n) ? n : null;
+}
+
+const corta = (s, max) => (typeof s === "string" ? s.slice(0, max) : "");
+
+/**
+ * @param {any} m mensagem Baileys (WAMessage)
+ * @returns {null | {chatJid:string,msgId:string,isGroup:boolean,fromMe:boolean,senderJid:string,senderName:string,at:string,kind:string,text:string,fileName:string,mimetype:string}}
+ */
+export function linhaDaMensagem(m) {
+  const key = m?.key;
+  const chatJid = key?.remoteJid;
+  if (!chatJid || !key.id) return null;
+  if (chatJid === "status@broadcast" || chatJid.endsWith("@broadcast") || chatJid.endsWith("@newsletter")) return null;
+  const content = desembrulhar(m.message);
+  if (!content) return null;
+  const tipo = Object.keys(content).find((k) => !IGNORAR.has(k) && content[k] != null);
+  if (!tipo) return null;
+  const c = content[tipo];
+  const text =
+    tipo === "conversation"
+      ? c
+      : c?.text ?? c?.caption ?? (tipo === "pollCreationMessage" || tipo === "pollCreationMessageV3" ? c?.name : "") ?? "";
+  const ts = numero(m.messageTimestamp);
+  const isGroup = chatJid.endsWith("@g.us");
+  const senderJid = key.fromMe
+    ? "eu"
+    : isGroup
+      ? key.participantAlt || key.participant || m.participant || ""
+      : key.remoteJidAlt || chatJid;
+  return {
+    chatJid,
+    msgId: String(key.id),
+    isGroup,
+    fromMe: Boolean(key.fromMe),
+    senderJid: corta(senderJid, 200),
+    senderName: corta(m.pushName ?? "", 200),
+    at: new Date(ts ? ts * 1000 : Date.now()).toISOString(),
+    kind: TIPOS[tipo] ?? "outro",
+    text: corta(typeof text === "string" ? text : "", 20000),
+    fileName: corta(c?.fileName ?? "", 300),
+    mimetype: corta(c?.mimetype ?? "", 100),
+  };
+}

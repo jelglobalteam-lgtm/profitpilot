@@ -1,0 +1,53 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  bridgeRequest,
+  bridgeStatus,
+  formatPairingCode,
+  modeAfterRun,
+  normalizePhone,
+  pairingCodeVisible,
+  startMode,
+} from "@/lib/whatsapp-bridge-core";
+
+const now = new Date("2026-12-20T18:00:00Z");
+const ago = (min: number) => new Date(now.getTime() - min * 60_000);
+
+describe("ponte WhatsApp: regras", () => {
+  it("normaliza o número", () => {
+    assert.equal(normalizePhone("+351 912 345 678"), "351912345678");
+    assert.equal(normalizePhone("00351912345678"), "351912345678");
+    assert.equal(normalizePhone("123"), null);
+  });
+  it("modo de arranque", () => {
+    assert.equal(startMode(null, now), "parado");
+    assert.equal(startMode({ mode: "ligar", pairingRequestedAt: ago(30) }, now), "ligar");
+    assert.equal(startMode({ mode: "ligar", pairingRequestedAt: ago(200) }, now), "parado");
+    assert.equal(startMode({ mode: "ler", authState: "x" }, now), "ler");
+    assert.equal(startMode({ mode: "ler", authState: "" }, now), "parado");
+  });
+  it("modo depois de cada resultado", () => {
+    assert.equal(modeAfterRun("ligar", "ligado"), "ler");
+    assert.equal(modeAfterRun("ligar", "por_ligar"), "ligar");
+    assert.equal(modeAfterRun("ler", "desligado"), "parado");
+    assert.equal(modeAfterRun("ler", "erro"), "ler");
+  });
+  it("estado mostrado", () => {
+    assert.equal(bridgeStatus({ mode: "ler", authState: "x", lastRunAt: ago(10), lastResult: "lido" }, now), "ligado");
+    assert.equal(bridgeStatus({ mode: "ler", authState: "x", lastRunAt: ago(90), lastResult: "lido" }, now), "parado_sem_noticias");
+    assert.equal(bridgeStatus({ mode: "ler", authState: "x", lastRunAt: ago(10), lastResult: "erro" }, now), "erro");
+    assert.equal(bridgeStatus({ mode: "ligar", pairingRequestedAt: ago(5) }, now), "a_ligar");
+  });
+  it("código de ligação só enquanto vale", () => {
+    assert.equal(pairingCodeVisible({ pairingCode: "ABCD1234", pairingCodeAt: ago(1) }, now), "ABCD1234");
+    assert.equal(pairingCodeVisible({ pairingCode: "ABCD1234", pairingCodeAt: ago(5) }, now), null);
+    assert.equal(formatPairingCode("abcd1234"), "ABCD-1234");
+  });
+  it("valida os pedidos da ponte", () => {
+    assert.equal(bridgeRequest.safeParse({ acao: "inicio" }).success, true);
+    assert.equal(bridgeRequest.safeParse({ acao: "codigo", codigo: "ABCD1234" }).success, true);
+    assert.equal(bridgeRequest.safeParse({ acao: "codigo", codigo: "<script>" }).success, false);
+    assert.equal(bridgeRequest.safeParse({ acao: "fim", resultado: "apagar" }).success, false);
+    assert.equal(bridgeRequest.safeParse({ acao: "enviar" }).success, false);
+  });
+});
