@@ -4,7 +4,8 @@ import "server-only";
  * Texto de um documento recebido no WhatsApp (PDF, zip, txt, csv, xlsx).
  * A app guarda só o texto (cifrado), nunca o ficheiro: cabe na base gratuita.
  */
-export const DOC_TEXT_MAX = 60_000;
+/** Até 2 milhões de caracteres por ficheiro (uma conversa exportada pode ser longa). */
+export const DOC_TEXT_MAX = 2_000_000;
 
 type Kind = "pdf" | "zip" | "texto" | "folha" | null;
 

@@ -16,11 +16,9 @@ const WhatsAppMessageSchema = new Schema(
     text: { type: String, default: "" },
     fileName: { type: String, default: "" },
     mimetype: { type: String, default: "" },
-    /** Documentos (PDF, zip, txt, csv, xlsx até 3 MB): só o texto, cifrado. O ficheiro não se guarda. */
+    /** Documentos: o texto fica em whatsapp_documents (uma linha por ficheiro; num zip, por ficheiro útil). */
     docStatus: { type: String, enum: ["", "lido", "sem_texto", "erro"], default: "" },
-    docText: { type: String, default: "" },
-    docSha256: { type: String, default: "" },
-    docSize: { type: Number, default: 0 },
+    docParts: { type: Number, default: 0 },
     /** Vezes que se pediu ao telemóvel para reenviar o documento (máx. 3). */
     docTries: { type: Number, default: 0 },
     receivedAt: { type: Date, default: () => new Date() },

@@ -20,7 +20,8 @@ import makeWASocket, {
   fetchLatestBaileysVersion,
   downloadMediaMessage,
 } from "baileys";
-import { documentoAceite, limpo, linhaDaMensagem } from "./mensagem.mjs";
+import { unzipSync } from "fflate";
+import { DOC_MAX_BYTES, documentoAceite, limpo, linhaDaMensagem, partesDoZip } from "./mensagem.mjs";
 
 const APP_URL = (process.env.APP_URL || "").replace(/\/+$/, "");
 const AUDIENCIA = "profitpilot-whatsapp";
@@ -150,9 +151,23 @@ async function main() {
       documentos.delete(k);
       try {
         const buf = await downloadMediaMessage(m, "buffer", {}, { logger: pino({ level: "silent" }), reuploadRequest: sock.updateMediaMessage });
-        if (!buf?.length || buf.length > 3_000_000) continue;
-        const ja = await app("documento", { mensagem: l, base64: Buffer.from(buf).toString("base64") });
-        if (!ja?.repetido) documentosEntregues++;
+        if (!buf?.length) continue;
+        const ehZip = buf[0] === 0x50 && buf[1] === 0x4b && /\.zip$/i.test(l.fileName || ".zip");
+        const partes = ehZip
+          ? partesDoZip(unzipSync(new Uint8Array(buf), { filter: (f) => f.originalSize <= DOC_MAX_BYTES }))
+          : buf.length <= DOC_MAX_BYTES
+            ? [{ nome: "", dados: buf }]
+            : [];
+        for (const [i, p] of partes.entries()) {
+          const r = await app("documento", {
+            mensagem: l,
+            parte: p.nome,
+            indice: i,
+            total: partes.length,
+            base64: Buffer.from(p.dados).toString("base64"),
+          });
+          if (!r?.repetido) documentosEntregues++;
+        }
       } catch (e) {
         log("Documento não descarregado:", e?.message ?? e);
       }

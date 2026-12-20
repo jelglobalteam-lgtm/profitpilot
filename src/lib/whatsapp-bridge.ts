@@ -5,6 +5,7 @@ import { decrypt, encrypt } from "@/lib/crypto";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
+import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { createHash } from "node:crypto";
 import { DOC_MAX_BYTES, modeAfterRun, startMode, type BridgeMessageInput, type BridgeRequest } from "@/lib/whatsapp-bridge-core";
 import { extractDocText } from "@/lib/whatsapp-docs";
@@ -77,23 +78,38 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     if (!bytes.length || bytes.length > DOC_MAX_BYTES) return { ok: true, ignorado: true };
     const sha = createHash("sha256").update(bytes).digest("hex");
     const m = req.mensagem;
-    const filter = { workspaceId: wid, chatJid: m.chatJid, msgId: m.msgId };
-    const existing = await WhatsAppMessage.findOne(filter).select("docSha256").lean();
-    if (existing?.docSha256 === sha) return { ok: true, repetido: true };
+    const key = { workspaceId: wid, chatJid: m.chatJid, msgId: m.msgId, part: req.parte };
+    const existing = await WhatsAppDocument.findOne(key).select("sha256").lean();
+    if (existing?.sha256 === sha) return { ok: true, repetido: true };
     let text = "";
     let status: "lido" | "sem_texto" | "erro" = "lido";
     try {
-      text = await extractDocText(bytes, m.fileName, m.mimetype);
+      text = await extractDocText(bytes, req.parte || m.fileName, req.parte ? "" : m.mimetype);
       if (!text.trim()) status = "sem_texto";
     } catch {
       status = "erro";
     }
-    await WhatsAppMessage.updateOne(
-      filter,
+    await WhatsAppDocument.updateOne(
+      key,
       {
-        $set: { ...messageFields(m), docStatus: status, docText: text.trim() ? encrypt(text) : "", docSha256: sha, docSize: bytes.length },
+        $set: {
+          fileName: m.fileName,
+          status,
+          text: text.trim() ? encrypt(text) : "",
+          textLength: text.length,
+          sha256: sha,
+          size: bytes.length,
+          at: new Date(m.at),
+        },
         $setOnInsert: { receivedAt: now },
       },
+      { upsert: true },
+    );
+    const parts = await WhatsAppDocument.find({ workspaceId: wid, chatJid: m.chatJid, msgId: m.msgId }).select("status").lean();
+    const summary = parts.some((p) => p.status === "lido") ? "lido" : parts.some((p) => p.status === "erro") ? "erro" : "sem_texto";
+    await WhatsAppMessage.updateOne(
+      { workspaceId: wid, chatJid: m.chatJid, msgId: m.msgId },
+      { $set: { ...messageFields(m), docStatus: summary, docParts: parts.length }, $setOnInsert: { receivedAt: now } },
       { upsert: true },
     );
     await WhatsAppBridge.updateOne({ _id: b._id }, { $set: { lastRunAt: now } });
@@ -133,14 +149,32 @@ function messageFields(m: BridgeMessageInput) {
   };
 }
 
-/** Texto de um documento guardado (decifrado). */
-export function docTextOf(row: { docText?: string | null }): string {
-  if (!row.docText) return "";
-  try {
-    return decrypt(row.docText);
-  } catch {
-    return "";
+/** Texto de cada ficheiro de um documento (num zip, cada ficheiro útil), decifrado. */
+export async function documentTexts(
+  workspaceId: mongoose.Types.ObjectId,
+  refs: { chatJid: string; msgId: string }[],
+  maxChars: number,
+): Promise<Map<string, { parte: string; estado: string; caracteres: number; texto: string }[]>> {
+  const out = new Map<string, { parte: string; estado: string; caracteres: number; texto: string }[]>();
+  if (!refs.length) return out;
+  const rows = await WhatsAppDocument.find({ workspaceId, $or: refs.map((r) => ({ chatJid: r.chatJid, msgId: r.msgId })) })
+    .sort({ part: 1 })
+    .lean();
+  for (const r of rows) {
+    let texto = "";
+    if (r.text && maxChars > 0) {
+      try {
+        texto = decrypt(r.text).slice(0, maxChars);
+      } catch {
+        texto = "";
+      }
+    }
+    const k = `${r.chatJid}|${r.msgId}`;
+    const list = out.get(k) ?? [];
+    list.push({ parte: r.part || r.fileName, estado: r.status, caracteres: r.textLength ?? 0, texto });
+    out.set(k, list);
   }
+  return out;
 }
 
 /**

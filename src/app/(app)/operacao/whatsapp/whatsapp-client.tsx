@@ -16,7 +16,7 @@ export type WaMessageView = {
   text: string;
   fileName: string;
   docStatus: string;
-  docText: string;
+  docParts: { name: string; text: string }[];
 };
 
 const DOC_STATUS: Record<string, string> = {
@@ -204,14 +204,14 @@ export function WhatsAppClient(props: {
               {m.kind === "documento" && (
                 <p className="mt-1 text-xs text-muted-foreground">Documento: {DOC_STATUS[m.docStatus] ?? m.docStatus}</p>
               )}
-              {m.docText && (
-                <details className="mt-1">
-                  <summary className="cursor-pointer text-xs text-accent">Ver texto do documento</summary>
+              {m.docParts.map((d, i) => (
+                <details key={`${m.id}-${i}`} className="mt-1">
+                  <summary className="cursor-pointer text-xs text-accent">Ver texto: {d.name || "documento"}</summary>
                   <pre className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border p-2 text-xs">
-                    {m.docText}
+                    {d.text}
                   </pre>
                 </details>
-              )}
+              ))}
             </article>
           ))
         )}

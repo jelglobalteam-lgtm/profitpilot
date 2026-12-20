@@ -102,14 +102,29 @@ export function linhaDaMensagem(m) {
 
 /** Documentos que a ponte descarrega para a app ler o texto (faturas, listas). Fotos e vídeos não. */
 export const DOC_MAX_BYTES = 3_000_000;
+/** Um zip (ex.: conversa exportada com multimédia) pode ser maior: a ponte abre-o e envia só as partes úteis. */
+export const ZIP_MAX_BYTES = 150_000_000;
 const DOC_EXT = /\.(pdf|zip|txt|csv|xlsx|xls)$/i;
+const PARTE_EXT = /\.(pdf|txt|csv|xlsx|xls)$/i;
 const DOC_MIME = /^(application\/(pdf|zip|x-zip-compressed|vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|vnd\.ms-excel)|text\/(plain|csv))/i;
+const eZip = (l) => /\.zip$/i.test(l.fileName) || /zip/i.test(l.mimetype);
 
 /** @param {ReturnType<typeof linhaDaMensagem>} l */
 export function documentoAceite(l) {
-  if (!l || l.kind !== "documento") return false;
-  if (!l.fileLength || l.fileLength > DOC_MAX_BYTES) return false;
-  return DOC_EXT.test(l.fileName) || DOC_MIME.test(l.mimetype);
+  if (!l || l.kind !== "documento" || !l.fileLength) return false;
+  if (!(DOC_EXT.test(l.fileName) || DOC_MIME.test(l.mimetype))) return false;
+  return l.fileLength <= (eZip(l) ? ZIP_MAX_BYTES : DOC_MAX_BYTES);
+}
+
+/**
+ * Partes de um zip que interessam (PDF, txt, csv, folhas), cada uma até 3 MB, no máximo 300.
+ * @param {Record<string, Uint8Array>} entradas resultado de unzipSync
+ */
+export function partesDoZip(entradas) {
+  return Object.entries(entradas)
+    .filter(([nome, dados]) => !nome.endsWith("/") && !nome.startsWith("__MACOSX") && PARTE_EXT.test(nome) && dados.length > 0 && dados.length <= DOC_MAX_BYTES)
+    .slice(0, 300)
+    .map(([nome, dados]) => ({ nome: nome.slice(0, 300), dados }));
 }
 
 /** Tira dos textos de erro números, endereços do WhatsApp e códigos (os registos do GitHub são públicos). */

@@ -72,6 +72,10 @@ export const bridgeRequest = z.discriminatedUnion("acao", [
   z.object({
     acao: z.literal("documento"),
     mensagem: message,
+    /** Ficheiro dentro de um zip (vazio = o próprio documento). */
+    parte: z.string().max(300).default(""),
+    indice: z.number().int().nonnegative().default(0),
+    total: z.number().int().positive().max(300).default(1),
     base64: z.string().min(4).max(Math.ceil((DOC_MAX_BYTES * 4) / 3) + 8),
   }),
   z.object({
