@@ -1,4 +1,5 @@
 import { euCustomsFeePerOrderEurForDay } from "@/lib/eu-category-fees-types";
+import { matchPayments } from "@/lib/bank-statement";
 export const INVOICE_KINDS = ["mia_imposto", "mia_recarga", "agencia_google"] as const;
 /** Identificador da loja RivaSylt IT nas faturas da Mia ("Store Name" no PDF). */
 export const RIVASYLT_IT_STORE_ID = "7ff85d-50";
@@ -306,3 +307,44 @@ export function miaAskMessage(asks: InvoiceIssue[]): { text: string; textPt: str
   };
 }
 const lower = (s: string) => s.replace(/^./, (c) => c.toLowerCase());
+
+/**
+ * Recargas da Mia contra o extrato do banco. Uma recarga só pode ser creditada depois de enviada: procura-se a saída
+ * até 4 dias antes do anúncio (nunca depois). Quem recebe as recargas não fica escrito em lado nenhum: aprende-se do
+ * destinatário mais frequente das saídas que correspondem aos anúncios. Uma saída posterior para esse destinatário,
+ * com mais de um dia e sem anúncio que lhe corresponda, é uma recarga por creditar e vira um pedido à Mia.
+ */
+export function rechargeBankCheck(
+  recharges: RechargeView[],
+  bank: { date: string; amount: number; currency: string; description: string }[],
+  now: number,
+): { matches: { paymentId: string; found: boolean }[]; uncredited: InvoiceIssue[] } {
+  const pays = recharges.map((r) => ({ id: r.id, date: r.date, amount: r.usd, currency: "USD" }));
+  const first = matchPayments(pays, bank, 4, 0);
+  const count = new Map<string, number>();
+  for (const m of first) if (m.bank) count.set(m.bank.description, (count.get(m.bank.description) ?? 0) + 1);
+  const payee = [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!payee) return { matches: first.map((m) => ({ paymentId: m.paymentId, found: !!m.bank })), uncredited: [] };
+  const toPayee = bank.filter((l) => l.description === payee);
+  const second = matchPayments(pays, toPayee, 4, 0);
+  const used = new Set(second.filter((m) => m.bank).map((m) => m.bank));
+  // Só depois da última recarga já creditada: as antigas, de antes de a Mia escrever as recargas assim, não contam.
+  const start = [...used].reduce((m, l) => (l && l.date.slice(0, 10) > m ? l.date.slice(0, 10) : m), "");
+  const limit = new Date(now - 86_400_000).toISOString().slice(0, 10);
+  const uncredited = toPayee
+    .filter((l) => l.amount < 0 && l.currency === "USD" && !used.has(l) && l.date.slice(0, 10) > start && l.date.slice(0, 10) <= limit)
+    .map((l) => {
+      const usd = Math.abs(l.amount);
+      const d = new Date(`${l.date.slice(0, 10)}T12:00:00Z`);
+      const pt = d.toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" });
+      const en = d.toLocaleDateString("en-GB", { timeZone: "Europe/Lisbon" });
+      return {
+        invoiceId: "",
+        level: "alto" as const,
+        message: `Recarga de ${usd} USD enviada a ${pt} que ainda não aparece no saldo da Mia.`,
+        to: "Mia" as const,
+        ask: `Hi Mia, on ${en} we sent a top-up of ${usd} USD, but it does not appear in your balance yet. Could you please confirm it was credited?`,
+      };
+    });
+  return { matches: second.map((m) => ({ paymentId: m.paymentId, found: !!m.bank })), uncredited };
+}

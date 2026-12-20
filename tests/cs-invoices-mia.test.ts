@@ -103,3 +103,26 @@ test("o ecrã só pede ao Emanuel dinheiro e os pedidos à Mia, juntos numa mens
   assert.match(m.textPt, /^Olá Mia, pode verificar estes pontos\?\n1\. erro 1\n2\. erro 2$/);
   assert.equal(miaAskMessage([]), null);
 });
+
+test("recarga enviada e não creditada vira pedido à Mia; destinatário aprendido, não escrito", async () => {
+  const { rechargeBankCheck } = await import("../src/lib/cs-invoices.ts");
+  const payee = "Transfer to P";
+  const bank = [
+    { date: "2099-01-01", amount: -100, currency: "USD", description: payee },
+    { date: "2099-01-05", amount: -200, currency: "USD", description: payee },
+    { date: "2099-01-05", amount: -200, currency: "USD", description: "Card payment" },
+    { date: "2099-01-09", amount: -300, currency: "USD", description: payee },
+    { date: "2099-01-09", amount: -50, currency: "USD", description: "Outra coisa" },
+  ];
+  const rec = [
+    { id: "a", date: "2099-01-02", usd: 100, eur: 90 },
+    { id: "b", date: "2099-01-06", usd: 200, eur: 180 },
+  ];
+  const r = rechargeBankCheck(rec, bank, Date.parse("2099-01-12T00:00:00Z"));
+  assert.deepEqual(r.matches.map((m) => m.found), [true, true]);
+  assert.equal(r.uncredited.length, 1);
+  assert.match(r.uncredited[0].message, /300 USD/);
+  assert.equal(r.uncredited[0].to, "Mia");
+  // Enviada há menos de um dia: ainda é cedo para pedir.
+  assert.equal(rechargeBankCheck(rec, bank, Date.parse("2099-01-09T20:00:00Z")).uncredited.length, 0);
+});

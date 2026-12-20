@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { AdAccount } from "@/models/AdAccount";
 import { CsBankLine } from "@/models/CsBankLine";
-import { matchPayments, type BankLine } from "@/lib/bank-statement";
+import { type BankLine } from "@/lib/bank-statement";
 import { AdCampaignDay } from "@/models/AdCampaignDay";
 import { CsInvoice, type CsInvoiceDoc } from "@/models/CsInvoice";
 import { CsMiaInvoiceNote } from "@/models/CsMiaInvoiceNote";
@@ -12,7 +12,7 @@ import { Store } from "@/models/Store";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
-import { isInvoiceInScope, checkInvoices, bankRechargeIssues, ledgerIssues, miaLedgerBalance, miaBalanceIssues, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
+import { isInvoiceInScope, checkInvoices, bankRechargeIssues, ledgerIssues, miaLedgerBalance, miaBalanceIssues, rechargeBankCheck, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
 
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
 const key = (d: Date) => d.toISOString().slice(0, 10);
@@ -103,12 +103,7 @@ export async function loadInvoices(workspaceId: string) {
     .filter((i) => i.kind === "mia_recarga")
     .map((i) => ({ id: i.id, date: i.issueDate.slice(0, 10), usd: Number(i.number.match(/(\d+(?:\.\d+)?)\s*USD/)?.[1] ?? NaN), eur: i.amount }))
     .filter((r) => Number.isFinite(r.usd));
-  const rechargeMatches = matchPayments(
-    recharges.map((r) => ({ id: r.id, date: r.date, amount: r.usd, currency: "USD" })),
-    bank,
-    4,
-    1,
-  ).map((m) => ({ paymentId: m.paymentId, found: !!m.bank }));
+  const { matches: rechargeMatches, uncredited } = rechargeBankCheck(recharges, bank, Date.now());
   const balance = miaLedgerBalance(ledgerViews);
   // Pedidos à Mia que já estão numa mensagem da fila do WhatsApp: por aprovar (o Emanuel aprova no separador Mia)
   // ou já aprovados/enviados (deixam de aparecer). Mensagens canceladas ou falhadas voltam a ser pedidos por enviar.
@@ -127,11 +122,13 @@ export async function loadInvoices(workspaceId: string) {
   }
   const issues = [
     ...announced,
-    ...miaBalanceIssues(balance),
+    // Saldo negativo com uma recarga enviada e ainda não creditada: é a Mia que tem de a creditar (vai no pedido a ela).
+    ...(uncredited.length ? [] : miaBalanceIssues(balance)),
     ...missingInvoiceAlerts(invoices),
     ...checkInvoices(invoices),
     ...ledgerIssues(ledgerViews),
     ...bankRechargeIssues(recharges, rechargeMatches),
+    ...uncredited,
   ].filter(
     (i) => (!i.invoiceId || !(dismissed.get(i.invoiceId) ?? []).includes(i.message)) && !sent.has(i.message),
   );
