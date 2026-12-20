@@ -126,6 +126,7 @@ async function main() {
   let fim = null; // "desligado" | "erro"
   let sock = null;
   let codigoPedidoEm = 0;
+  let terminando = false;
   let total = 0;
   const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
 
@@ -148,6 +149,7 @@ async function main() {
   };
 
   const ligar = () => {
+    if (terminando) return;
     aberto = false;
     sock = makeWASocket({
       auth: sessao.state,
@@ -189,6 +191,7 @@ async function main() {
       }
       if (u.connection === "close") {
         aberto = false;
+        if (terminando) return;
         const codigo = u.lastDisconnect?.error?.output?.statusCode;
         if (codigo === DisconnectReason.loggedOut) fim = "desligado";
         else if (codigo === DisconnectReason.forbidden || codigo === DisconnectReason.connectionReplaced) fim = "erro";
@@ -210,6 +213,7 @@ async function main() {
     if (aberto && registado && !modoLigar && Date.now() - comeco > 90_000 && Date.now() - ultimaAtividade > SOSSEGO_MS) break;
   }
 
+  terminando = true;
   try {
     sock?.end(undefined);
   } catch {
@@ -228,7 +232,10 @@ async function main() {
   log(`Fim: ${resultado}. Mensagens entregues: ${total}.`);
 }
 
-main().catch(async (e) => {
+main()
+  // A biblioteca deixa temporizadores ativos: sair explicitamente para a execução acabar.
+  .then(() => process.exit(0))
+  .catch(async (e) => {
   console.error("Erro:", limpo(e?.message ?? e));
   try {
     await app("fim", { resultado: "erro", erro: limpo(e?.message ?? e) }, 1);
