@@ -94,8 +94,14 @@ export const ADDRESS_FIELDS = ["first_name", "last_name", "email", "phone", "com
 const ADDRESS_REQUIRED = ["first_name", "email", "address1", "city", "zip", "country_name"] as const;
 
 export type Part = {
-  /** Id interno da PrimeFlow (o order_id das escritas). */
+  /** Id da linha na PrimeFlow (= mapping id dos pedidos especiais e do cancel-order). */
   id: number;
+  /**
+   * Id da encomenda na PrimeFlow (order_group_id), o order_id do update-address e do
+   * update-bypass-address-error-order. Não é o id da linha: com o id da linha a PrimeFlow responde
+   * «Order not found» (20/12/2026, #1663). Várias partes podem ter o mesmo.
+   */
+  orderId: number;
   /** Ids de ligação (mapping_ids) desta parte, para pedidos especiais. */
   mappingIds: number[];
   number: string;
@@ -128,6 +134,7 @@ export function toPart(o: Json): Part {
   const name = str(a.name) || [a.first_name, a.last_name].map(str).filter(Boolean).join(" ");
   return {
     id: Math.floor(num(o.id)),
+    orderId: Math.floor(num(o.order_group_id)),
     mappingIds: (Array.isArray(o.mapped_order_ids) && o.mapped_order_ids.length ? o.mapped_order_ids : [o.id]).map((v) => Math.floor(num(v))).filter((n) => n > 0),
     number: str(item.app_order_detail_number) || str(o.order_number),
     store: str(store.name) || str(store.shopify_store_name),
@@ -291,9 +298,12 @@ const showAddress = (a: PfAddress) =>
     .filter(Boolean)
     .join(", ");
 
+/** Telefone só com dígitos: a PrimeFlow recusa espaços, traços e o «+». */
+export const phoneDigits = (v: string) => v.replace(/\D/g, "");
+
 export type AddressPlan = {
-  /** Partes a gravar, com o corpo do pedido de cada uma. */
-  writes: Array<{ part: Part; body: Json; after: PfAddress }>;
+  /** Um pedido por encomenda da PrimeFlow (orderId), com todas as partes que ele muda. */
+  writes: Array<{ part: Part; parts: Part[]; body: Json; after: PfAddress }>;
   /** Partes que ficam como estão, com o motivo. */
   skipped: Array<{ part: Part; reason: string }>;
   error: string;
@@ -319,22 +329,29 @@ export function planAddress(parts: Part[], change: Partial<PfAddress>, only = ""
     }
     const after = { ...part.shipping };
     for (const k of given) after[k] = str(change[k]) === "-" ? "" : str(change[k]);
+    after.phone = phoneDigits(after.phone);
     const missing = ADDRESS_REQUIRED.filter((k) => !after[k]);
     if (missing.length) {
       plan.skipped.push({ part, reason: `faltam campos obrigatórios: ${missing.join(", ")}` });
       continue;
     }
-    if (ADDRESS_FIELDS.every((k) => after[k] === part.shipping[k])) {
+    if (ADDRESS_FIELDS.every((k) => after[k] === (k === "phone" ? phoneDigits(part.shipping.phone) : part.shipping[k]))) {
       plan.skipped.push({ part, reason: "a morada já é esta" });
       continue;
     }
-    if (!part.id) {
-      plan.skipped.push({ part, reason: "a PrimeFlow não deu o id interno desta parte" });
+    if (!part.orderId) {
+      plan.skipped.push({ part, reason: "a PrimeFlow não deu o id da encomenda (order_group_id) desta parte" });
       continue;
     }
-    const body: Json = { order_id: part.id };
+    // A morada é da encomenda: partes com o mesmo orderId vão num só pedido.
+    const same = plan.writes.find((w) => w.part.orderId === part.orderId);
+    if (same) {
+      same.parts.push(part);
+      continue;
+    }
+    const body: Json = { order_id: part.orderId };
     for (const k of ADDRESS_FIELDS) if (after[k] || !ADDRESS_REQUIRED.includes(k as never)) body[k] = after[k];
-    plan.writes.push({ part, body, after });
+    plan.writes.push({ part, parts: [part], body, after });
   }
   return plan;
 }
@@ -343,7 +360,7 @@ export function addressPlanReport(plan: AddressPlan, done: boolean): string {
   if (plan.error) return plan.error;
   const lines: string[] = [];
   for (const w of plan.writes) {
-    lines.push(`${w.part.number} (${w.part.status}): ${done ? "GRAVADA" : "a gravar"}`);
+    lines.push(`${w.parts.map((p) => `${p.number} (${p.status})`).join(", ")}: ${done ? "GRAVADA" : "a gravar"}`);
     lines.push(`  antes: ${showAddress(w.part.shipping) || "(vazia)"}`);
     lines.push(`  depois: ${showAddress(w.after)}`);
   }
@@ -357,28 +374,36 @@ export function addressPlanReport(plan: AddressPlan, done: boolean): string {
 export function addressMismatches(plan: AddressPlan, fresh: Part[]): string[] {
   const out: string[] = [];
   for (const w of plan.writes) {
-    const now = fresh.find((p) => p.id === w.part.id);
-    if (!now) {
-      out.push(`${w.part.number}: não voltou a aparecer na leitura`);
-      continue;
+    for (const part of w.parts) {
+      const now = fresh.find((p) => p.id === part.id);
+      if (!now) {
+        out.push(`${part.number}: não voltou a aparecer na leitura`);
+        continue;
+      }
+      const diff = (["first_name", "last_name", "address1", "address2", "city", "zip", "country_name"] as const).filter(
+        (k) => now.shipping[k].toLowerCase() !== w.after[k].toLowerCase(),
+      );
+      if (diff.length) out.push(`${part.number}: a PrimeFlow mostra outro valor em ${diff.join(", ")}`);
     }
-    const diff = (["first_name", "last_name", "address1", "address2", "city", "zip", "country_name"] as const).filter(
-      (k) => now.shipping[k].toLowerCase() !== w.after[k].toLowerCase(),
-    );
-    if (diff.length) out.push(`${w.part.number}: a PrimeFlow mostra outro valor em ${diff.join(", ")}`);
   }
   return out;
 }
 
 /** Partes em erro de morada (as únicas que o «morada confirmada» mexe). */
 export function addressErrorParts(parts: Part[]): Part[] {
-  return parts.filter((p) => /address/i.test(p.status) && p.id);
+  return parts.filter((p) => /address/i.test(p.status) && p.orderId);
 }
+
+/** order_id do update-bypass-address-error-order: um por encomenda da PrimeFlow, sem repetidos. */
+export const bypassOrderIds = (parts: Part[]) => [...new Set(parts.map((p) => p.orderId))];
 
 /** Resposta do update-bypass-address-error-order: ids tratados e os que falharam, com o motivo. */
 export function bypassReport(body: Json, parts: Part[]): string {
   const d = { ...body, ...obj(body.data) };
-  const name = (id: unknown) => parts.find((p) => p.id === Math.floor(num(id)))?.number || `id ${str(id)}`;
+  const name = (id: unknown) => {
+    const hit = parts.filter((p) => p.orderId === Math.floor(num(id))).map((p) => p.number);
+    return hit.length ? hit.join(" e ") : `id ${str(id)}`;
+  };
   const ok = Array.isArray(d.ids) ? (d.ids as unknown[]) : [];
   const lines = ok.length ? [`Morada confirmada na PrimeFlow: ${ok.map(name).join(", ")}.`] : ["A PrimeFlow não confirmou nenhuma parte."];
   // A documentação mostra a lista de erros ora como lista, ora como objeto por motivo: aceitar as duas.
