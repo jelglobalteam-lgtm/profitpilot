@@ -197,3 +197,18 @@ theme: {
 5. Ícones Lucide, finos, monocromáticos.
 6. **Sem** gradientes, neon, emojis, ilustrações cartoon.
 7. Mobile-first e responsivo a 100% (telemóvel, tablet, desktop).
+
+---
+
+## 9. Pensado para uma pessoa (20/12/2026)
+
+A informação estar na página não chega: quem usa a app tem de a encontrar e validar depressa, também no telemóvel e com a vista cansada.
+
+* **Filtros agrupados pela pergunta que respondem**, com título curto por cima (ex.: "Precisa de si", "Por tema", "Com a rotina ou à espera", "Fechados"). Nunca uma fila solta de botões iguais.
+* **O conteúdo vem primeiro, sem perder a arrumação.** Num ecrã de trabalho (ex.: Casos, onde o objetivo é responder), os grupos de filtros ficam sempre à vista mas compactos: uma linha por grupo, com o título à esquerda e comprimidos pequenos (no telemóvel a linha desliza para o lado). A lista tem de aparecer no primeiro ecrã do telemóvel. Mosaicos e botões grandes em cima atrasam o trabalho.
+* **Contagens em distintivo** à direita do nome, não entre parênteses. Grupos vazios ficam esbatidos, mas continuam a funcionar.
+* **Alvos de toque com pelo menos 40–44px** de altura no telemóvel; cantos `rounded-xl` em cartões e mosaicos, `rounded-full` em comprimidos.
+* **Foco visível** em tudo o que se carrega (`focus-visible:outline-2 outline-accent`) e `aria-pressed`/`aria-expanded` nos botões que ligam e desligam.
+* **Dizer onde se está**: por cima de uma lista filtrada, um título com o filtro ativo e o número de resultados.
+* **Ícones Lucide em vez de emojis** (⚠, 🔕): o significado não pode depender só da cor.
+* **Cada alteração visível leva antes e depois** (imagens e, de preferência, um vídeo curto no telemóvel).

@@ -4,7 +4,29 @@ import { compensationLabel, confirmationText, needsNegotiation, outOfFunnel } fr
 import { miaBatchMessage } from "@/lib/cs-quotes";
 import { planMiaBatch, reminderText } from "@/lib/cs-mia-batch";
 import { useRouter } from "next/navigation";
-import { TriangleAlert } from "lucide-react";
+import {
+  ArrowUpRight,
+  BellOff,
+  Bot,
+  CheckCheck,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  CircleHelp,
+  Clock,
+  Inbox,
+  MailCheck,
+  MapPin,
+  PenLine,
+  Send,
+  ShieldAlert,
+  Store,
+  Truck,
+  TriangleAlert,
+  Undo2,
+  XCircle,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { PageTabs } from "@/components/page-tabs";
 import { cn } from "@/lib/utils";
@@ -79,9 +101,11 @@ function AgeSummary({
   const rows = [...byDay.entries()].sort((a, b) => b[0] - a[0]);
   const dayLabel = (d: number) => (d === 0 ? "hoje" : d === 1 ? "há 1 dia" : `há ${d} dias`);
   return (
-    <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
-      <span className="font-medium text-foreground">
-        {days.length} {days.length === 1 ? "email em aberto" : "emails em aberto"} · último email do cliente:
+    <div className="-mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-1 text-sm text-muted-foreground [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
+      <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-foreground sm:text-sm">
+        <Clock aria-hidden className="h-4 w-4 text-muted-foreground" />
+        <span className="sm:hidden">Cliente escreveu:</span>
+        <span className="hidden sm:inline">{days.length} {days.length === 1 ? "email em aberto" : "emails em aberto"} · último email do cliente:</span>
       </span>
       {rows.map(([d, n]) => (
         <button
@@ -89,8 +113,9 @@ function AgeSummary({
           type="button"
           onClick={() => onPick(active === d ? null : d)}
           title={active === d ? "Mostrar todos" : `Mostrar só os emails cujo cliente escreveu ${dayLabel(d)}`}
+          aria-pressed={active === d}
           className={cn(
-            "rounded-md",
+            "shrink-0 whitespace-nowrap rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
             active === d && "ring-2 ring-accent",
             active !== null && active !== d && "opacity-40 hover:opacity-100",
           )}
@@ -101,17 +126,20 @@ function AgeSummary({
         </button>
       ))}
       {active !== null && (
-        <button type="button" onClick={() => onPick(null)} className="text-xs text-accent underline">
+        <button type="button" onClick={() => onPick(null)} className="shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium text-accent underline-offset-2 hover:underline">
           Ver todos
         </button>
       )}
-    </p>
+    </div>
   );
 }
 
+const TONE_DOT = { verde: "bg-positive", amarelo: "bg-warning", vermelho: "bg-negative" } as const;
+
 function Pill({ tone, children }: { tone: keyof typeof TONE_CLASS; children: React.ReactNode }) {
   return (
-    <span className={cn("rounded-md px-2 py-0.5 text-xs font-medium", TONE_CLASS[tone])}>
+    <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium", TONE_CLASS[tone])}>
+      <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", TONE_DOT[tone])} />
       {children}
     </span>
   );
@@ -121,8 +149,9 @@ function Pill({ tone, children }: { tone: keyof typeof TONE_CLASS; children: Rea
 function ThreatBadge({ at, text }: { at: string; text: string }) {
   const day = new Date(at).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit" });
   return (
-    <span title={text || "Ameaça de chargeback ou de contestar o pagamento"} className="rounded-md bg-negative px-2 py-0.5 text-xs font-medium text-white">
-      ⚠ Ameaça de chargeback {day}
+    <span title={text || "Ameaça de chargeback ou de contestar o pagamento"} className="inline-flex items-center gap-1 rounded-full bg-negative px-2.5 py-0.5 text-xs font-medium text-white">
+      <ShieldAlert aria-hidden className="h-3.5 w-3.5" />
+      Ameaça de chargeback {day}
     </span>
   );
 }
@@ -132,9 +161,10 @@ function NoReplyBadge() {
   return (
     <span
       title="Não responder a este email: decisão do Emanuel"
-      className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-foreground"
+      className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground"
     >
-      🔕 Não responder
+      <BellOff aria-hidden className="h-3.5 w-3.5" />
+      Não responder
     </span>
   );
 }
@@ -234,13 +264,79 @@ const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "pendente", label: "Pendentes de si" },
   { key: "moradas", label: "Moradas" },
   { key: "cancelamentos", label: "Cancelamentos" },
-  { key: "ameaca", label: "⚠ Ameaças de chargeback" },
+  { key: "ameaca", label: "Ameaças de chargeback" },
   { key: "para_aprovar", label: CS_STATUS_LABEL.para_aprovar },
   { key: "aprovado", label: "Aprovados, a enviar" },
   { key: "rejeitado", label: "Rejeitados, a rever" },
   { key: "rotina", label: "Com a rotina (sem proposta)" },
   ...CS_STATUSES.filter((s) => s !== "para_aprovar").map((s) => ({ key: s as CaseGroup, label: CS_STATUS_LABEL[s] })),
 ];
+
+const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.key, g.label])) as Record<CaseGroup, string>;
+
+const GROUP_ICON: Record<CaseGroup, LucideIcon> = {
+  pendente: Inbox,
+  para_aprovar: CircleCheck,
+  escalar: ArrowUpRight,
+  reembolso: Undo2,
+  moradas: MapPin,
+  cancelamentos: XCircle,
+  ameaca: ShieldAlert,
+  aprovado: Send,
+  rejeitado: PenLine,
+  rotina: Bot,
+  a_aguardar_cliente: Clock,
+  a_aguardar_fornecedor: Truck,
+  respondido: MailCheck,
+  resolvido: CheckCheck,
+};
+
+/** Os filtros arrumados por pergunta: o que é meu, de que tema, quem está a tratar, o que já fechou. Só aspeto: os filtros são os mesmos. */
+const GROUP_SECTIONS: { title: string; short?: string; keys: CaseGroup[] }[] = [
+  { title: "Precisa de si", keys: ["pendente", "para_aprovar", "escalar", "reembolso"] },
+  { title: "Por tema", keys: ["ameaca", "moradas", "cancelamentos"] },
+  { title: "Com a rotina ou à espera", short: "Rotina ou à espera", keys: ["aprovado", "rejeitado", "rotina", "a_aguardar_cliente", "a_aguardar_fornecedor"] },
+  { title: "Fechados", keys: ["respondido", "resolvido"] },
+];
+
+const FOCUS_RING = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+
+/** Filtro em forma de comprimido compacto: nome e contagem; vazio fica esbatido mas continua a funcionar. */
+function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count: number; active: boolean; onClick: () => void }) {
+  const Icon = GROUP_ICON[group];
+  const danger = group === "ameaca" && count > 0;
+  const mine = YOURS.has(group) && count > 0;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border pl-3 pr-1 text-[13px] font-medium transition-colors sm:h-8",
+        FOCUS_RING,
+        active
+          ? "border-accent bg-accent/15 text-accent"
+          : danger
+            ? "border-negative/50 bg-negative/10 text-negative hover:bg-negative/15"
+            : mine
+              ? "border-warning/50 bg-surface text-foreground hover:bg-muted"
+              : "border-border bg-surface text-foreground hover:bg-muted",
+        !active && count === 0 && "text-muted-foreground opacity-60",
+      )}
+    >
+      <Icon aria-hidden className="hidden h-3.5 w-3.5 shrink-0 sm:block" />
+      {GROUP_LABEL[group]}
+      <span
+        className={cn(
+          "min-w-6 rounded-full px-1.5 py-0.5 text-center text-xs font-semibold leading-none tabular-nums",
+          active ? "bg-accent text-accent-foreground" : danger ? "bg-negative text-white" : mine ? "bg-warning text-white" : "bg-muted text-muted-foreground",
+        )}
+      >
+        {count}
+      </span>
+    </button>
+  );
+}
 
 /** Grupos que esperam uma ação do Emanuel. */
 const YOURS = new Set<CaseGroup>(["pendente", "para_aprovar", "escalar", "reembolso"]);
@@ -302,6 +398,11 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
     if (window.matchMedia("(max-width: 1023px)").matches) el.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [selected]);
   const [help, setHelp] = useState(false);
+  const pick = (g: CaseGroup) => {
+    setStatus(g);
+    setAgeFilter(null);
+    setSelected(null);
+  };
 
   const counts = useMemo(() => {
     const m = new Map<CaseGroup, number>();
@@ -332,54 +433,66 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-2">
-        {GROUPS.map(({ key: s, label }) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => {
-              setStatus(s);
-              setAgeFilter(null);
-              setSelected(null);
-            }}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium",
-              status === s
-                ? "border-accent bg-accent/10 text-accent"
-                : "border-border text-muted-foreground hover:bg-muted",
-            )}
-          >
-            {label} <span className="tabular-nums">({counts.get(s) ?? 0})</span>
-            {YOURS.has(s) && (counts.get(s) ?? 0) > 0 && <AttentionBang title="Precisa da sua decisão" />}
-          </button>
+      {/* Os grupos ficam sempre à vista (o que é de si, o que é da rotina), mas em linhas compactas: a lista de emails aparece logo no primeiro ecrã. */}
+      <div className="space-y-1 rounded-xl border border-border bg-surface/60 p-2 sm:space-y-1.5 sm:p-3">
+        {GROUP_SECTIONS.map((sec) => (
+          <section key={sec.title} aria-label={sec.title} className="flex items-center gap-2">
+            <h2 className="w-[4.5rem] shrink-0 text-[10px] font-semibold uppercase leading-tight tracking-wide text-muted-foreground sm:w-44 sm:text-xs">
+              <span className="sm:hidden">{sec.short ?? sec.title}</span>
+              <span className="hidden sm:inline">{sec.title}</span>
+            </h2>
+            <div className="-my-0.5 flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-0.5 [scrollbar-width:none] sm:flex-wrap sm:overflow-visible">
+              {sec.keys.map((g) => (
+                <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={status === g} onClick={() => pick(g)} />
+              ))}
+            </div>
+          </section>
         ))}
+      </div>
+      <div className="flex items-center gap-2">
+        <h2 className="flex min-w-0 flex-1 items-baseline gap-2 text-base font-semibold sm:text-lg">
+          <span className="truncate">{GROUP_LABEL[status]}</span>
+          <span className="hidden shrink-0 text-sm font-normal text-muted-foreground tabular-nums sm:inline">
+            {list.length} {list.length === 1 ? "caso" : "casos"}
+          </span>
+        </h2>
+        <label className="relative inline-flex shrink-0 items-center">
+          <span className="sr-only">Loja</span>
+          <Store aria-hidden className="pointer-events-none absolute left-2.5 h-4 w-4 text-muted-foreground" />
+          <select
+            value={store}
+            onChange={(e) => {
+              setStore(e.target.value as CsStoreKey | "all");
+              setAgeFilter(null);
+            }}
+            className={cn("h-9 max-w-[10.5rem] appearance-none truncate rounded-full border border-border bg-surface pl-8 pr-7 text-[13px] font-medium sm:max-w-none", FOCUS_RING)}
+          >
+            <option value="all">Todas as lojas</option>
+            {CS_STORES.map((s) => (
+              <option key={s} value={s}>
+                {CS_STORE_LABEL[s]}
+              </option>
+            ))}
+          </select>
+          <ChevronDown aria-hidden className="pointer-events-none absolute right-2 h-4 w-4 text-muted-foreground" />
+        </label>
         <button
           type="button"
           onClick={() => setHelp((h) => !h)}
+          aria-expanded={help}
+          aria-label="Ajuda"
+          title="Ajuda"
           className={cn(
-            "ml-auto inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium",
-            help ? "border-accent bg-accent/10 text-accent" : "border-border text-muted-foreground hover:bg-muted",
+            "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[13px] font-medium transition-colors",
+            FOCUS_RING,
+            help ? "border-accent bg-accent/10 text-accent" : "border-border bg-surface text-muted-foreground hover:bg-muted hover:text-foreground",
           )}
         >
-          ? Ajuda
+          <CircleHelp aria-hidden className="h-4 w-4" />
+          <span className="hidden sm:inline">Ajuda</span>
         </button>
       </div>
       {help && <HelpFunnels onClose={() => setHelp(false)} />}
-      <select
-        value={store}
-        onChange={(e) => {
-          setStore(e.target.value as CsStoreKey | "all");
-          setAgeFilter(null);
-        }}
-        className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
-      >
-        <option value="all">Todas as lojas</option>
-        {CS_STORES.map((s) => (
-          <option key={s} value={s}>
-            {CS_STORE_LABEL[s]}
-          </option>
-        ))}
-      </select>
       {byStatus.length > 0 && status !== "respondido" && status !== "resolvido" && (
         <AgeSummary
           days={byStatus.map((c) => daysAgoLisbon(c.lastCustomerAt))}
@@ -391,10 +504,10 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
         />
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="space-y-2">
           {list.length === 0 && (
-            <p className="rounded-lg border border-border bg-surface p-4 text-sm text-muted-foreground">
+            <p className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground">
               Sem casos neste estado.
             </p>
           )}
@@ -403,31 +516,38 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
               key={c.id}
               type="button"
               onClick={() => setSelected(c.id)}
+              aria-current={selected === c.id ? "true" : undefined}
               className={cn(
-                "w-full rounded-lg border bg-surface p-3 text-left",
-                selected === c.id ? "border-accent" : "border-border hover:bg-muted",
+                "group flex w-full items-center gap-3 rounded-xl border bg-surface p-3 text-left transition-colors sm:p-4",
+                FOCUS_RING,
+                selected === c.id ? "border-accent ring-1 ring-accent" : "border-border hover:bg-muted",
               )}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-sm font-medium">
-                  {c.customerName || c.customerEmail || "Sem nome"}
-                </span>
-                <span className="flex shrink-0 items-center gap-1.5">
-                  {c.threat && <ThreatBadge at={c.threat.at} text={c.threat.text} />}
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 flex-1 truncate text-base font-semibold">
+                    {c.customerName || c.customerEmail || "Sem nome"}
+                  </span>
                   <Pill tone={c.classification}>{c.classification}</Pill>
                 </span>
-              </div>
-              <p className="mt-1 truncate text-xs text-muted-foreground">
-                {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
-              </p>
-              <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                <Pill tone={ageTone(c.ageDays)}>{c.ageDays} d em aberto</Pill>
-                {c.decision === "nao_responder" && <NoReplyBadge />}
-                <span className="text-muted-foreground">
-                  {c.lastSentHours === null ? "Sem envios" : `Último envio ${sinceLabel(c.lastSentHours)}`}
+                <span className="mt-1 block truncate text-sm text-muted-foreground">
+                  {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
                 </span>
-                <span className="text-muted-foreground">· {c.customerWrote ? `Cliente escreveu ${fmtDay(c.lastCustomerAt)}` : "Cliente ainda não escreveu"}</span>
-              </p>
+                <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  {c.threat && <ThreatBadge at={c.threat.at} text={c.threat.text} />}
+                  <Pill tone={ageTone(c.ageDays)}>{c.ageDays} d em aberto</Pill>
+                  {c.decision === "nao_responder" && <NoReplyBadge />}
+                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                    <Send aria-hidden className="h-3.5 w-3.5" />
+                    {c.lastSentHours === null ? "Sem envios" : `Último envio ${sinceLabel(c.lastSentHours)}`}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                    <Inbox aria-hidden className="h-3.5 w-3.5" />
+                    {c.customerWrote ? `Cliente escreveu ${fmtDay(c.lastCustomerAt)}` : "Cliente ainda não escreveu"}
+                  </span>
+                </span>
+              </span>
+              <ChevronRight aria-hidden className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
             </button>
           ))}
         </div>
@@ -439,7 +559,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           {current ? (
             <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} />
           ) : (
-            <p className="rounded-lg border border-border bg-surface p-4 text-sm text-muted-foreground">
+            <p className="hidden rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground lg:block">
               Selecione um caso para ver o resumo e a resposta proposta.
             </p>
           )}
