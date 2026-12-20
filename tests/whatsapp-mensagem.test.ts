@@ -35,3 +35,12 @@ describe("ponte WhatsApp: mensagem para linha", () => {
     assert.equal(l.senderJid, "eu");
   });
 });
+
+describe("ponte WhatsApp: registos públicos", () => {
+  it("tira números, endereços e códigos", async () => {
+    // @ts-expect-error módulo JavaScript da ponte (sem tipos)
+    const { limpo } = await import("../whatsapp-ponte/mensagem.mjs");
+    const t = limpo("erro 351912345678@s.whatsapp.net, +351 912 345 678, código ABCD-1234, grupo 1203630@g.us");
+    assert.doesNotMatch(t, /\d{5,}|ABCD|@/);
+  });
+});

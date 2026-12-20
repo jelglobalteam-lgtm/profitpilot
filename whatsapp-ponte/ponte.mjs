@@ -19,7 +19,7 @@ import makeWASocket, {
   proto,
   fetchLatestBaileysVersion,
 } from "baileys";
-import { linhaDaMensagem } from "./mensagem.mjs";
+import { limpo, linhaDaMensagem } from "./mensagem.mjs";
 
 const APP_URL = (process.env.APP_URL || "").replace(/\/+$/, "");
 const AUDIENCIA = "profitpilot-whatsapp";
@@ -28,7 +28,9 @@ const LIMITE_LIGAR_MS = 9 * 60_000;
 const SOSSEGO_MS = 20_000;
 const HISTORICO_DIAS = 14;
 
-const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a.map(limpo));
+/** Esconde um valor nos registos do GitHub Actions. */
+const esconder = (v) => v && process.env.GITHUB_ACTIONS && console.log(`::add-mask::${v}`);
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function tokenGitHub() {
@@ -109,6 +111,7 @@ async function main() {
   }
   const modoLigar = inicio.modo === "ligar";
   const telefone = String(inicio.telefone ?? "").replace(/\D/g, "");
+  esconder(telefone);
   if (modoLigar && telefone.length < 8) throw new Error("Número em falta para ligar.");
 
   const sessao = estadoEmMemoria(modoLigar ? null : inicio.estado);
@@ -166,6 +169,7 @@ async function main() {
         codigoPedidoEm = Date.now();
         try {
           const codigo = await sock.requestPairingCode(telefone);
+          esconder(codigo);
           await app("codigo", { codigo });
           log("Código de ligação entregue à app.");
         } catch (e) {
@@ -225,9 +229,9 @@ async function main() {
 }
 
 main().catch(async (e) => {
-  console.error("Erro:", e?.message ?? e);
+  console.error("Erro:", limpo(e?.message ?? e));
   try {
-    await app("fim", { resultado: "erro", erro: String(e?.message ?? e).slice(0, 300) }, 1);
+    await app("fim", { resultado: "erro", erro: limpo(e?.message ?? e) }, 1);
   } catch {
     /* a app fica a saber pela falta de notícias */
   }

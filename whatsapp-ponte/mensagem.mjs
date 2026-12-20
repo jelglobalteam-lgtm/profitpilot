@@ -98,3 +98,11 @@ export function linhaDaMensagem(m) {
     mimetype: corta(c?.mimetype ?? "", 100),
   };
 }
+
+/** Tira dos textos de erro números, endereços do WhatsApp e códigos (os registos do GitHub são públicos). */
+export const limpo = (t) =>
+  String(t ?? "")
+    .replace(/[0-9A-Za-z._-]*@[a-z.]+/g, "[id]")
+    .replace(/\+?\d[\d\s-]{5,}\d/g, "[n]")
+    .replace(/\b[A-Z0-9]{4}-?[A-Z0-9]{4}\b/g, "[código]")
+    .slice(0, 300);
