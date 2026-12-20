@@ -3,11 +3,12 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AttentionBang } from "@/components/attention-bang";
+import { InfoTip } from "@/components/info-tip";
 import type { InvoiceFinding } from "@/lib/cs-invoice-check";
-import { INVOICE_KIND_LABEL, type InvoiceKind } from "@/lib/cs-invoices";
+import { INVOICE_KIND_LABEL, invoiceActions, type InvoiceKind } from "@/lib/cs-invoices";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { useConfirmMiaSend } from "./mia-send-guard";
-import { addCsInvoiceAction, importInvoicePdfAction, checkMiaInvoiceAction, dismissCsInvoiceIssueAction, setCsInvoicePaidAction } from "./invoice-actions";
+import { addCsInvoiceAction, importInvoicePdfAction, checkMiaInvoiceAction, setCsInvoicePaidAction, markInvoiceAsksSentAction } from "./invoice-actions";
 
 function LineChecker({ canEdit }: { canEdit: boolean }) {
   const [fee, setFee] = useState("5");
@@ -108,6 +109,9 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setF((x) => ({ ...x, [k]: e.target.value }));
   const balance = data.balance;
+  const actions = invoiceActions(data.issues);
+  const todo = actions.pay.length + actions.messages.length;
+  const [copied, setCopied] = useState<string | null>(null);
   const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
   function parseLines(text: string) {
@@ -150,6 +154,49 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
   const input = "w-full rounded-md border border-border bg-background px-2 py-1 text-sm";
   return (
     <div className="space-y-5">
+      <div className={`space-y-3 rounded-lg border p-4 ${todo ? "border-negative/40 bg-surface" : "border-border bg-surface"}`}>
+        <p className="text-base font-semibold">
+          {todo === 0 ? "Está tudo certo. Não há nada para si nas faturas." : `${todo} ${todo === 1 ? "coisa" : "coisas"} para si`}
+          <InfoTip text="Aqui só aparece o que precisa de si: pagar, recarregar ou aprovar uma mensagem a um fornecedor. O resto confere-se sozinho ou é tratado pela rotina e pelo Chefe, e está em «Ver detalhe»." />
+        </p>
+        {actions.pay.map((i, n) => (
+          <p key={`p${n}`} className="text-sm">{i.message}</p>
+        ))}
+        {actions.messages.map((m) => (
+          <div key={m.to} className="space-y-2 text-sm">
+            <p>
+              Aprovar uma mensagem à {m.to} com {m.count === 1 ? "1 pedido" : `${m.count} pedidos`}:
+              <InfoTip text="A app encontrou diferenças a nosso desfavor e juntou tudo numa só mensagem, em inglês. Copie, confira e envie no grupo; depois carregue em «Já enviei» para que deixe de aparecer." />
+            </p>
+            <ul className="list-disc space-y-0.5 pl-5 text-muted-foreground">
+              {m.summary.map((s, n) => <li key={n}>{s}</li>)}
+            </ul>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => confirmSend(() => { void navigator.clipboard.writeText(m.text); setCopied(m.to); })}
+                className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground"
+              >
+                Copiar mensagem à {m.to}
+              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => start(async () => { await markInvoiceAsksSentAction({ messages: m.summary }); router.refresh(); })}
+                  className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
+                >
+                  Já enviei
+                </button>
+              )}
+              {copied === m.to && <span className="self-center text-xs text-muted-foreground">Copiada.</span>}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <details className="space-y-5">
+        <summary className="cursor-pointer text-sm font-medium">Ver detalhe (saldo, faturas e o que a rotina está a tratar)</summary>
       <p className="text-sm text-muted-foreground">
         As faturas da Mia são de imposto aduaneiro da UE, pagas a partir de um saldo pré-pago que o Emanuel recarrega. A
         agência cobra 10% do gasto em Google Ads. As faturas da Mia e da agência e os saldos que chegam ao WhatsApp entram
@@ -162,12 +209,14 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
         {balance ? (
           <>
             <p>
-              Saldo pré-pago de impostos da Mia (todas as lojas), na última conta dela, de {when(balance.at)}:{" "}
+              Saldo pré-pago de impostos da Mia (todas as lojas), na última conta dela, de {when(balance.at)}
+              <InfoTip text="O imposto aduaneiro da UE de cada encomenda é pago pela Mia com dinheiro que recarregamos antes (em USD, ela credita em €). Cada mensagem «All left» dela é o que sobra. A app refaz as contas de cada mensagem." />:{" "}
               <span className={balance.stated < 0 ? "font-semibold text-negative" : "font-semibold"}>{money(balance.stated, "EUR")}</span>
             </p>
             {balance.ourErrors > 0 && (
               <p className="text-muted-foreground">
-                Erros de conta dela contra nós desde 19/09: {money(balance.ourErrors, "EUR")} (a pedir de volta, ver avisos).
+                Erros de conta dela contra nós desde 19/09: {money(balance.ourErrors, "EUR")}
+                <InfoTip text="Vezes em que a conta escrita pela Mia deu menos do que a conta certa. É dinheiro nosso: entra na mensagem a aprovar." />
               </p>
             )}
           </>
@@ -179,30 +228,12 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
         </p>
       </div>
 
-      {data.issues.length > 0 && (
+      {actions.others.length > 0 && (
         <ul className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
-          {data.issues.map((i, n) => (
-            <li key={n} className={`flex items-start gap-2 ${i.level === "alto" ? "text-negative" : ""}`}><AttentionBang title="Aviso a ver" />
+          <li className="text-xs text-muted-foreground">A rotina e o Chefe estão a tratar (não precisa de fazer nada):</li>
+          {actions.others.map((i, n) => (
+            <li key={n} className="flex items-start gap-2 text-muted-foreground">
               <span className="flex-1">{i.message}</span>
-              {i.ask && (
-                <button
-                  type="button"
-                  onClick={() => confirmSend(() => { void navigator.clipboard.writeText(i.ask as string); })}
-                  className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs text-foreground hover:bg-muted"
-                >
-                  Copiar mensagem à {i.to}
-                </button>
-              )}
-              {canEdit && i.ask && i.invoiceId && (
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() => start(async () => { await dismissCsInvoiceIssueAction({ id: i.invoiceId, message: i.message }); router.refresh(); })}
-                  className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs text-foreground hover:bg-muted disabled:opacity-50"
-                >
-                  Já enviei
-                </button>
-              )}
             </li>
           ))}
         </ul>
@@ -214,12 +245,12 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
             <thead className="text-[13px] text-muted-foreground">
               <tr>
                 <th className="p-3">Fatura</th>
-                <th className="p-3">Tipo</th>
+                <th className="p-3">Tipo<InfoTip text="Mia, imposto UE: imposto aduaneiro por encomenda enviada para a UE (5 € desde 01/11). Mia, recarga: dinheiro que enviámos para o saldo. Agência Google: 10% do gasto em anúncios Google." /></th>
                 <th className="p-3">Data</th>
                 <th className="p-3">Vencimento</th>
                 <th className="p-3">Valor</th>
                 <th className="p-3">Detalhe</th>
-                <th className="p-3">Paga</th>
+                <th className="p-3">Paga<InfoTip text="Faturas da agência: marcadas como pagas sozinhas quando o pagamento aparece no extrato do banco. Faturas da Mia: saem do saldo pré-pago, não há nada a pagar por cada uma." /></th>
               </tr>
             </thead>
             <tbody>
@@ -337,6 +368,7 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
         <div className="mt-3">
           <LineChecker canEdit={canEdit} />
         </div>
+      </details>
       </details>
     </div>
   );

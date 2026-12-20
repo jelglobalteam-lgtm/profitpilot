@@ -194,3 +194,20 @@ export async function importInvoicePdfAction(formData: FormData): Promise<{ save
   revalidatePath("/operacao/atendimento");
   return { saved: existing ? `${full} já estava registada.` : `Fatura ${full} registada.` };
 }
+
+/** "Já enviei" da mensagem conjunta ao fornecedor: os pedidos que ela leva deixam de aparecer como coisa por fazer. */
+export async function markInvoiceAsksSentAction(input: { messages: string[] }): Promise<{ ok?: boolean; error?: string }> {
+  const { user, error } = await editorUser();
+  if (error) return { error };
+  const list = Array.isArray(input.messages) ? input.messages.filter((m) => typeof m === "string" && m && m.length <= 1000) : [];
+  if (!list.length || list.length > 50) return { error: "Dados inválidos." };
+  await connectToDatabase();
+  const { CsMiaCoverage } = await import("@/models/CsMiaCoverage");
+  await CsMiaCoverage.updateOne(
+    { workspaceId: new mongoose.Types.ObjectId(user.workspaceId) },
+    { $addToSet: { sentInvoiceAsks: { $each: list } } },
+    { upsert: true },
+  );
+  revalidatePath("/operacao/atendimento");
+  return { ok: true };
+}

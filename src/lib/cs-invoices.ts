@@ -280,3 +280,33 @@ export function bankRechargeIssues(recharges: RechargeView[], matches: { payment
       message: `A Mia anunciou a ${r.date} uma recarga de ${r.usd} USD (${eur(r.eur)}) e o extrato do banco não tem nenhum pagamento desse valor nesses dias. Confirmar se o pagamento existiu ou se a recarga está repetida.`,
     }));
 }
+
+/**
+ * O que o ecrã de faturas pede ao Emanuel, e só isso: dinheiro (fatura da agência vencida, saldo da Mia negativo)
+ * e uma única mensagem a aprovar por fornecedor, com todos os pedidos juntos. O resto (lacunas, faturas por chegar,
+ * descrições diferentes) é trabalho da rotina e do Chefe e fica no detalhe.
+ */
+export type InvoiceActions = {
+  pay: InvoiceIssue[];
+  messages: { to: "Mia" | "agência"; text: string; count: number; invoiceIds: string[]; summary: string[] }[];
+  others: InvoiceIssue[];
+};
+export function invoiceActions(issues: InvoiceIssue[]): InvoiceActions {
+  const isPay = (i: InvoiceIssue) => /^O saldo pré-pago de impostos da Mia está negativo|venceu há \d+ dia/.test(i.message);
+  const pay = issues.filter(isPay);
+  const asks = issues.filter((i) => !isPay(i) && i.to && i.ask);
+  const others = issues.filter((i) => !isPay(i) && !(i.to && i.ask));
+  const messages: InvoiceActions["messages"] = [];
+  for (const to of ["Mia", "agência"] as const) {
+    const list = asks.filter((i) => i.to === to);
+    if (!list.length) continue;
+    const body = (s: string) => s.replace(/^Hi( Mia)?,\s*/i, "").replace(/^./, (c) => c.toUpperCase());
+    const hello = to === "Mia" ? "Hi Mia" : "Hi";
+    const text =
+      list.length === 1
+        ? (list[0].ask as string)
+        : `${hello}, could you please check the following points?\n${list.map((i, n) => `${n + 1}. ${body(i.ask as string)}`).join("\n")}`;
+    messages.push({ to, text, count: list.length, invoiceIds: list.map((i) => i.invoiceId).filter(Boolean), summary: list.map((i) => i.message) });
+  }
+  return { pay, messages, others };
+}

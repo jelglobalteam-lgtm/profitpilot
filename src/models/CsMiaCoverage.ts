@@ -10,6 +10,8 @@ const CsMiaCoverageSchema = new Schema(
     interpretedUntil: { type: Date, default: null },
     /** Última vez que a ponte WhatsApp entregou mensagens da conversa com a Mia (vazio = só importação manual). */
     bridgeReadAt: { type: Date, default: null },
+    /** Avisos de faturas cujo pedido ao fornecedor o Emanuel já enviou ("Já enviei"), pelo texto do aviso. */
+    sentInvoiceAsks: { type: [String], default: [] },
   },
   { timestamps: true, collection: "cs_mia_coverage" },
 );

@@ -10,6 +10,7 @@ import { CsMiaInvoiceNote } from "@/models/CsMiaInvoiceNote";
 import { CsMiaLedgerNote } from "@/models/CsMiaLedgerNote";
 import { Store } from "@/models/Store";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { isInvoiceInScope, checkInvoices, bankRechargeIssues, ledgerIssues, miaLedgerBalance, miaBalanceIssues, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
 
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
@@ -108,6 +109,9 @@ export async function loadInvoices(workspaceId: string) {
     1,
   ).map((m) => ({ paymentId: m.paymentId, found: !!m.bank }));
   const balance = miaLedgerBalance(ledgerViews);
+  // Pedidos ao fornecedor que o Emanuel já enviou (mensagem conjunta, "Já enviei").
+  const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("sentInvoiceAsks").lean<{ sentInvoiceAsks?: string[] }>();
+  const sent = new Set(cov?.sentInvoiceAsks ?? []);
   const issues = [
     ...announced,
     ...miaBalanceIssues(balance),
@@ -116,7 +120,7 @@ export async function loadInvoices(workspaceId: string) {
     ...ledgerIssues(ledgerViews),
     ...bankRechargeIssues(recharges, rechargeMatches),
   ].filter(
-    (i) => !i.invoiceId || !(dismissed.get(i.invoiceId) ?? []).includes(i.message),
+    (i) => (!i.invoiceId || !(dismissed.get(i.invoiceId) ?? []).includes(i.message)) && !sent.has(i.message),
   );
   // Nome de cada loja (as faturas da Mia trazem só o identificador da loja Shopify).
   const stores = await Store.find({ workspaceId: wid }).select("name shopDomain").lean<{ name: string; shopDomain?: string }[]>();

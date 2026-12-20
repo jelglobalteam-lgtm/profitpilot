@@ -85,3 +85,18 @@ test("lacunas não contam em lojas com tarifa zero (fora da UE)", () => {
   const b = inv({ id: "b", number: "F2", storeName: "uk", amount: 0, issueDate: "2099-01-11T00:00:00Z", orderFrom: 5, orderTo: 6 });
   assert.equal(checkInvoices([a, b]).filter((i) => i.message.startsWith("Faltam faturas")).length, 0);
 });
+
+test("o ecrã só pede ao Emanuel dinheiro e uma mensagem por fornecedor, com tudo junto", async () => {
+  const { invoiceActions } = await import("../src/lib/cs-invoices.ts");
+  const a = invoiceActions([
+    { invoiceId: "", level: "alto", message: "O saldo pré-pago de impostos da Mia está negativo (-5.00 €)." },
+    { invoiceId: "", level: "alto", message: "erro 1", to: "Mia", ask: "Hi Mia, in the balance A the result should be 2." },
+    { invoiceId: "x", level: "alto", message: "erro 2", to: "Mia", ask: "Hi Mia, invoice B charges twice." },
+    { invoiceId: "", level: "alto", message: "Faltam faturas da Mia das encomendas #3." },
+  ]);
+  assert.equal(a.pay.length, 1);
+  assert.equal(a.others.length, 1);
+  assert.equal(a.messages.length, 1);
+  assert.equal(a.messages[0].count, 2);
+  assert.match(a.messages[0].text, /^Hi Mia, could you please check the following points\?\n1\. In the balance A.*\n2\. Invoice B/);
+});
