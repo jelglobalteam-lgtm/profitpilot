@@ -8,6 +8,7 @@ import { bridgeStatus, formatPairingCode, pairingCodeVisible } from "@/lib/whats
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
+import { docTextOf } from "@/lib/whatsapp-bridge";
 import { WhatsAppClient, type WaChatView, type WaMessageView } from "./whatsapp-client";
 
 export const metadata: Metadata = { title: "WhatsApp · Operação" };
@@ -41,6 +42,8 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
     kind: m.kind,
     text: m.text,
     fileName: m.fileName,
+    docStatus: m.docStatus ?? "",
+    docText: m.docStatus === "lido" ? docTextOf(m).slice(0, 20_000) : "",
   }));
   const code = pairingCodeVisible(bridge, now);
 

@@ -7,7 +7,24 @@ import type { BridgeStatus } from "@/lib/whatsapp-bridge-core";
 import { requestWhatsAppPairingAction, stopWhatsAppBridgeAction } from "./actions";
 
 export type WaChatView = { jid: string; name: string; isGroup: boolean };
-export type WaMessageView = { id: string; chat: string; sender: string; at: string; kind: string; text: string; fileName: string };
+export type WaMessageView = {
+  id: string;
+  chat: string;
+  sender: string;
+  at: string;
+  kind: string;
+  text: string;
+  fileName: string;
+  docStatus: string;
+  docText: string;
+};
+
+const DOC_STATUS: Record<string, string> = {
+  "": "por ler",
+  lido: "texto lido",
+  sem_texto: "sem texto legível",
+  erro: "não foi possível ler",
+};
 
 const STATUS: Record<BridgeStatus, { label: string; tone: string }> = {
   desligado: { label: "Desligado", tone: "text-muted-foreground" },
@@ -184,6 +201,17 @@ export function WhatsAppClient(props: {
                 </p>
               )}
               {m.text && <p className="mt-1 whitespace-pre-wrap break-words text-sm">{m.text}</p>}
+              {m.kind === "documento" && (
+                <p className="mt-1 text-xs text-muted-foreground">Documento: {DOC_STATUS[m.docStatus] ?? m.docStatus}</p>
+              )}
+              {m.docText && (
+                <details className="mt-1">
+                  <summary className="cursor-pointer text-xs text-accent">Ver texto do documento</summary>
+                  <pre className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border p-2 text-xs">
+                    {m.docText}
+                  </pre>
+                </details>
+              )}
             </article>
           ))
         )}

@@ -96,7 +96,20 @@ export function linhaDaMensagem(m) {
     text: corta(typeof text === "string" ? text : "", 20000),
     fileName: corta(c?.fileName ?? "", 300),
     mimetype: corta(c?.mimetype ?? "", 100),
+    fileLength: tipo === "documentMessage" ? numero(c?.fileLength) ?? 0 : 0,
   };
+}
+
+/** Documentos que a ponte descarrega para a app ler o texto (faturas, listas). Fotos e vídeos não. */
+export const DOC_MAX_BYTES = 3_000_000;
+const DOC_EXT = /\.(pdf|zip|txt|csv|xlsx|xls)$/i;
+const DOC_MIME = /^(application\/(pdf|zip|x-zip-compressed|vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|vnd\.ms-excel)|text\/(plain|csv))/i;
+
+/** @param {ReturnType<typeof linhaDaMensagem>} l */
+export function documentoAceite(l) {
+  if (!l || l.kind !== "documento") return false;
+  if (!l.fileLength || l.fileLength > DOC_MAX_BYTES) return false;
+  return DOC_EXT.test(l.fileName) || DOC_MIME.test(l.mimetype);
 }
 
 /** Tira dos textos de erro números, endereços do WhatsApp e códigos (os registos do GitHub são públicos). */

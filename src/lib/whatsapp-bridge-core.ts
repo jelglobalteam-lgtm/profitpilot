@@ -53,7 +53,11 @@ const message = z.object({
   text: z.string().max(20000),
   fileName: z.string().max(300),
   mimetype: z.string().max(100),
+  fileLength: z.number().nonnegative().optional(),
 });
+
+/** Documento até 3 MB (em base64 cabe no limite de 4,5 MB de um pedido na Vercel). */
+export const DOC_MAX_BYTES = 3_000_000;
 
 export const bridgeRequest = z.discriminatedUnion("acao", [
   z.object({ acao: z.literal("inicio") }),
@@ -64,6 +68,11 @@ export const bridgeRequest = z.discriminatedUnion("acao", [
     grupos: z.array(z.object({ jid: z.string().min(3).max(200), nome: z.string().max(300) })).max(1000),
     /** Sessão do WhatsApp (gzip + base64), opaca para a app. Até ~3 MB. */
     estado: z.string().max(3_000_000).optional(),
+  }),
+  z.object({
+    acao: z.literal("documento"),
+    mensagem: message,
+    base64: z.string().min(4).max(Math.ceil((DOC_MAX_BYTES * 4) / 3) + 8),
   }),
   z.object({
     acao: z.literal("fim"),
