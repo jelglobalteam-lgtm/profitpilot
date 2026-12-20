@@ -2,7 +2,6 @@
 
 import { compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
 import { miaBatchMessage, miaBatchMessagePt } from "@/lib/cs-quotes";
-import { jpegFileName } from "@/lib/mail/photo-name";
 import { planMiaBatch, reminderText } from "@/lib/cs-mia-batch";
 import { useRouter } from "next/navigation";
 import {
@@ -58,6 +57,9 @@ import { ReviewTab } from "./review-tab";
 import { ChangesTab, CaseChanges } from "./changes-tab";
 import type { ChangeView } from "@/lib/cs-change-data";
 import { HelpFunnels } from "./help-funnels";
+import { PhotoViewer } from "./photo-viewer";
+import { ProductsTab } from "./products-tab";
+import type { ProductSalesData } from "@/lib/cs-product-complaints";
 import type { ReviewItemView } from "@/lib/cs-review-data";
 import { MiaChatView, MiaWhatsAppApprove, MiaWhatsAppQueue, OriginalText, type MiaWhatsAppSend } from "./mia-whatsapp-send";
 import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useConfirmMiaSend, useMiaCoverage, type MiaCoverageView } from "./mia-send-guard";
@@ -186,7 +188,7 @@ function useRun() {
   return { run, pending, error };
 }
 
-export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage, miaWhatsApp }: { miaWhatsApp: MiaWhatsAppSend; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
+export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage, miaWhatsApp }: { productSales: ProductSalesData; miaWhatsApp: MiaWhatsAppSend; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
   const [tab, setTab] = useState(
     ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
   );
@@ -239,7 +241,7 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
       {tab === "casos" && <CasesTab cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
       {tab === "mia" && <MiaTab messages={data.mia} canEdit={canEdit} whatsapp={miaWhatsApp} />}
-      {tab === "produtos" && <ProductsTab cases={data.cases} />}
+      {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
       {tab === "precos" && <PricesTab products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
       {tab === "faturas" && <InvoicesTab data={invoices} canEdit={canEdit} />}
@@ -653,112 +655,6 @@ function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
   );
 }
 
-type ViewerPhoto = { src: string; name: string };
-
-/**
- * Fotografia em tamanho grande dentro da app. Não abre a imagem numa página nova
- * (o Safari do iPhone pergunta se quer descarregar e depois não a consegue abrir):
- * mostra-a aqui, com "Anterior"/"Seguinte" (setas do teclado ou deslizar no telemóvel)
- * e, para guardar, usa um URL blob com o nome certo.
- */
-function PhotoViewer({ photos, start, onClose }: { photos: ViewerPhoto[]; start: number; onClose: () => void }) {
-  const [index, setIndex] = useState(() => Math.min(Math.max(start, 0), photos.length - 1));
-  const [blob, setBlob] = useState<{ src: string; url: string } | null>(null);
-  const touchX = useRef<number | null>(null);
-  const total = photos.length;
-  const photo = photos[index];
-  const go = (step: number) => setIndex((i) => (i + step + total) % total);
-  const keys = useRef({ onClose, go });
-  useEffect(() => {
-    keys.current = { onClose, go };
-  });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") keys.current.onClose();
-      else if (e.key === "ArrowRight") keys.current.go(1);
-      else if (e.key === "ArrowLeft") keys.current.go(-1);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-  useEffect(() => {
-    if (!photo) return;
-    let url: string | null = null;
-    let alive = true;
-    fetch(photo.src)
-      .then((r) => r.blob())
-      .then((b) => {
-        url = URL.createObjectURL(b);
-        if (alive) setBlob({ src: photo.src, url });
-        else URL.revokeObjectURL(url);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [photo]);
-  if (!photo) return null;
-  const fileName = jpegFileName(photo.name, `fotografia-${index + 1}`);
-  const blobUrl = blob && blob.src === photo.src ? blob.url : null;
-  const navBtn = "rounded-md border border-white/40 px-3 py-1.5 disabled:opacity-40";
-  return (
-    <div
-      className="fixed inset-0 z-50 flex flex-col bg-black/90"
-      onClick={onClose}
-      onTouchStart={(e) => (touchX.current = e.touches[0]?.clientX ?? null)}
-      onTouchEnd={(e) => {
-        const x0 = touchX.current;
-        const x1 = e.changedTouches[0]?.clientX;
-        touchX.current = null;
-        if (total > 1 && x0 != null && x1 != null && Math.abs(x1 - x0) > 50) go(x1 < x0 ? 1 : -1);
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={photo.name}
-        className="flex items-center justify-between gap-2 p-3 text-sm text-white"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <span className="truncate opacity-80">
-          {total > 1 ? `${index + 1} de ${total} · ` : ""}
-          {fileName}
-        </span>
-        <div className="flex shrink-0 gap-2">
-          {blobUrl ? (
-            <a href={blobUrl} download={fileName} className="rounded-md border border-white/40 px-3 py-1.5">
-              Guardar
-            </a>
-          ) : null}
-          <button type="button" onClick={onClose} className="rounded-md bg-white px-3 py-1.5 font-medium text-black">
-            Fechar
-          </button>
-        </div>
-      </div>
-      <div className="flex min-h-0 flex-1 items-center justify-center p-3">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          key={photo.src}
-          src={photo.src}
-          alt={photo.name}
-          className="max-h-full max-w-full object-contain"
-          onClick={(e) => e.stopPropagation()}
-        />
-      </div>
-      {total > 1 ? (
-        <div className="flex items-center justify-center gap-3 p-3 text-sm text-white" onClick={(e) => e.stopPropagation()}>
-          <button type="button" onClick={() => go(-1)} className={navBtn} aria-label="Fotografia anterior">
-            Anterior
-          </button>
-          <button type="button" onClick={() => go(1)} className={navBtn} aria-label="Fotografia seguinte">
-            Seguinte
-          </button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 /** Texto com valores (€, %, n.º de encomenda) a negrito, para se lerem à primeira. */
 function Highlighted({ text }: { text: string }) {
@@ -1869,112 +1765,3 @@ function DeadlinesTab({ alerts }: { alerts: ReturnType<typeof computeCsAlerts> }
   );
 }
 
-
-/* -------------------------------- Produtos -------------------------------- */
-
-const COMPLAINT_TYPES = new Set(["qualidade", "troca_tamanho", "devolucao", "reembolso", "disputa"]);
-
-const GENERIC_SUEDE = "Casaco de camurça (modelo não identificado)";
-
-/** Nome do produto sem variante, quantidade, nº de encomenda nem segundo artigo. */
-function productName(items: string): string {
-  const first = items.split(",")[0];
-  const name = first
-    .replace(/\([^)]*\)/g, " ") // variantes e notas entre parênteses
-    .split(/;|\.\s/)[0] // notas e segundos artigos separados por ; ou ponto
-    .split(/\s\+\s/)[0] // "A + B": fica só o primeiro artigo
-    .replace(/^\s*\d+\s*x\s+/i, "") // "2x "
-    .replace(/^\s*#\d+\s+/, "") // "#1066 "
-    .replace(/\s+x\d+$/i, "") // " x2" no fim
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!name || /^sem (encomenda|produto)/i.test(name)) return "Sem produto";
-  // Descrições vagas do casaco de camurça (sem nome de modelo) ficam numa só linha.
-  if (/^giacca (in|di) (camoscio|pelle scamosciata)( marrone)?$/i.test(name)) return GENERIC_SUEDE;
-  return name;
-}
-
-/** Chave para juntar o mesmo produto escrito de formas ligeiramente diferentes. */
-function productKey(name: string): string {
-  return name
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
-function ProductsTab({ cases }: { cases: CsCaseView[] }) {
-  const rows = useMemo(() => {
-    const complaints = cases.filter((c) => COMPLAINT_TYPES.has(c.issueType));
-    // Nomes limpos e respetivas chaves; um nome com pelo menos 3 palavras absorve os que
-    // começam por ele (ex.: "... Scamosciata Brown L" fica junto de "... Scamosciata").
-    const keys = [
-      ...new Set(
-        complaints.map((c) => productName(c.items)).filter((n) => n !== GENERIC_SUEDE).map(productKey),
-      ),
-    ].sort((a, b) => a.length - b.length);
-    const canonical = (key: string) =>
-      keys.find((k) => k.split(" ").length >= 3 && (key === k || key.startsWith(k + " "))) ?? key;
-    const map = new Map<string, { name: string; total: number; week: number; reasons: Map<string, number> }>();
-    for (const c of complaints) {
-      const name = productName(c.items);
-      const key = canonical(productKey(name));
-      const row = map.get(key) ?? { name, total: 0, week: 0, reasons: new Map() };
-      if (name.length < row.name.length) row.name = name;
-      row.total += 1;
-      if (c.ageDays <= 7) row.week += 1;
-      const reason = c.complaintReason.trim() || CS_ISSUE_LABEL[c.issueType];
-      row.reasons.set(reason, (row.reasons.get(reason) ?? 0) + 1);
-      map.set(key, row);
-    }
-    return [...map.values()]
-      .map((r) => ({
-        name: r.name,
-        total: r.total,
-        week: r.week,
-        reasons: [...r.reasons.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t),
-      }))
-      .sort((a, b) => b.total - a.total || b.week - a.week);
-  }, [cases]);
-
-  return (
-    <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">
-        Produtos com mais reclamações (qualidade, tamanho, devolução, reembolso e disputa). 3 ou mais numa semana
-        marcam o produto como de risco, para avisar a cadeia de abastecimento.
-      </p>
-      {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Ainda não há reclamações registadas.</p>
-      ) : (
-        <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-          <table className="w-full text-sm">
-            <thead className="text-left text-[13px] text-muted-foreground">
-              <tr>
-                <th className="p-3">#</th>
-                <th className="p-3">Produto</th>
-                <th className="p-3">Reclamações</th>
-                <th className="p-3">Últimos 7 dias</th>
-                <th className="p-3">Porque reclamam</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={r.name} className="border-t border-border align-top">
-                  <td className="p-3">{i + 1}</td>
-                  <td className="p-3 font-medium">
-                    {r.name}
-                    {r.week >= 3 && <span className="ml-2 text-xs text-negative">Produto de risco</span>}
-                  </td>
-                  <td className="p-3">{r.total}</td>
-                  <td className="p-3">{r.week}</td>
-                  <td className="p-3">{r.reasons.slice(0, 3).join("; ")}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
