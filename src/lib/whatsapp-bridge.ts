@@ -186,8 +186,9 @@ async function documentsToRecover(workspaceId: unknown, now: Date) {
   const rows = await WhatsAppMessage.find({
     workspaceId: wid,
     kind: "documento",
-    docStatus: "",
-    docTries: { $lt: 3 },
+    // Mensagens gravadas antes do PR 22 não têm docStatus nem docTries.
+    docStatus: { $in: ["", null] },
+    docTries: { $not: { $gte: 3 } },
     at: { $gte: new Date(now.getTime() - 14 * 86_400_000) },
     fileName: { $regex: /\.(pdf|zip|txt|csv|xlsx|xls)$/i },
   })
