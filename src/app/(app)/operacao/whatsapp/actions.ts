@@ -23,7 +23,7 @@ export async function requestWhatsAppPairingAction(phoneRaw: string): Promise<Re
   const { user, error } = await admin();
   if (error) return { error };
   const phone = normalizePhone(String(phoneRaw ?? ""));
-  if (!phone) return { error: "Número inválido: escreva o indicativo e o número, por exemplo 351912345678." };
+  if (!phone) return { error: "Número inválido: escreva o número português (9 algarismos) ou o indicativo e o número, por exemplo 351912345678." };
   await connectToDatabase();
   const existing = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId").lean();
   if (existing && String(existing.workspaceId) !== String(user.workspaceId)) {

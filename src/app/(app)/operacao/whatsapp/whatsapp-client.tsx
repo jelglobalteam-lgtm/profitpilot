@@ -100,8 +100,8 @@ export function WhatsAppClient(props: {
               <p>O código aparece aqui dentro de 15 minutos, no máximo. Pode deixar esta página aberta.</p>
             )}
             <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
-              <li>No WhatsApp Business: Definições, Dispositivos ligados, Ligar um dispositivo.</li>
-              <li>Toque em &laquo;Ligar com número de telefone&raquo;.</li>
+              <li>No WhatsApp Business: Definições, Dispositivos associados, Associar um dispositivo.</li>
+              <li>Em baixo, toque em &laquo;Associar com número de telefone&raquo; (em vez de ler o código QR).</li>
               <li>Escreva o código. Vale cerca de 3 minutos; se passar, aparece outro.</li>
             </ol>
           </div>
@@ -113,7 +113,7 @@ export function WhatsAppClient(props: {
               inputMode="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="Número com indicativo, ex. 351912345678"
+              placeholder="Número do WhatsApp da JEL, ex. 912345678"
               className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm sm:max-w-xs"
             />
             <button
@@ -140,7 +140,7 @@ export function WhatsAppClient(props: {
         )}
         {error && <p className="text-sm text-negative">{error}</p>}
         <p className="text-xs text-muted-foreground">
-          Só leitura. A app não envia mensagens. Para cortar o acesso no telemóvel: Dispositivos ligados, toque em
+          Só leitura. A app não envia mensagens. Para cortar o acesso no telemóvel: Dispositivos associados, toque em
           &laquo;JEL ProfitPilot&raquo;, Terminar sessão.
         </p>
       </section>

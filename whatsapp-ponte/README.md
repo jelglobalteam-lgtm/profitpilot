@@ -13,10 +13,10 @@ de 15 em 15 minutos. Custo 0 € (repositório público).
 
 ## Ligar o número
 Na app: Operação, WhatsApp, "Ligar o número". Na execução seguinte aparece um código de 8 letras.
-No iPhone: Definições, Dispositivos ligados, Ligar um dispositivo, "Ligar com número de telefone".
+No iPhone: Definições, Dispositivos associados, Associar um dispositivo, "Associar com número de telefone".
 
 ## Cortar o acesso
-No iPhone: Dispositivos ligados, "JEL ProfitPilot", Terminar sessão. Na app: "Desligar" apaga a sessão.
+No iPhone: Dispositivos associados, "JEL ProfitPilot", Terminar sessão. Na app: "Desligar" apaga a sessão.
 
 ## Regras
 - Não envia mensagens.
