@@ -7,9 +7,10 @@ import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { loadQuotes } from "@/lib/cs-quote-data";
 import { loadInvoices } from "@/lib/cs-invoice-data";
-import { pendingDecisions, type PendingItem } from "@/lib/cs-pending-items";
+import { loadCogsChanges } from "@/lib/cs-cogs-data";
+import { pendingDecisions, type PendingBoardData, type PendingItem } from "@/lib/cs-pending-items";
 
-export type { PendingItem };
+export type { PendingBoardData, PendingItem };
 
 const DAY = 86_400_000;
 
@@ -20,26 +21,43 @@ export function miaExportRange(coveredUntil: Date | null, now = new Date()) {
   return { from: f(coveredUntil), to: f(now), staleDays: Math.floor((now.getTime() - coveredUntil.getTime()) / DAY) };
 }
 
+const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
+
 /**
- * Só o que precisa de uma decisão do Emanuel (quadro "Para decidir", em todas as páginas).
- * O resto (cotações por pedir, preços a esclarecer, faturas por importar, envios, alterações) é das rotinas
- * e continua nos separadores do Atendimento.
+ * Só o que precisa de uma decisão do Emanuel (quadro "Para decidir", em todas as páginas), com os primeiros
+ * casos de cada linha. O resto (cotações, preços a esclarecer, faturas por importar) só aparece na explicação.
  */
-export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "storeAccess">): Promise<PendingItem[]> {
+export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "storeAccess">): Promise<PendingBoardData> {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
-  const [cases, miaDrafts, outbox, quotes, invoices] = await Promise.all([
-    CsCase.countDocuments({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } }),
-    CsMiaMessage.find({ workspaceId: wid, deletedAt: null, direction: "pergunta", status: "rascunho" }).select("_id").lean<{ _id: mongoose.Types.ObjectId }[]>(),
-    WhatsAppOutbox.find({ workspaceId: wid, status: { $nin: ["enviada", "cancelada"] } }).select("status miaMessageIds").lean<{ status: string; miaMessageIds?: mongoose.Types.ObjectId[] }[]>(),
+  const [cases, miaDrafts, outbox, quotes, cogs, invoices] = await Promise.all([
+    CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } })
+      .select("orderNumber decisionQuestion updatedAt")
+      .lean<{ orderNumber?: string; decisionQuestion?: string; updatedAt?: Date }[]>(),
+    CsMiaMessage.find({ workspaceId: wid, deletedAt: null, direction: "pergunta", status: "rascunho" })
+      .select("_id orderNumber textPt textEn createdAt")
+      .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; textPt?: string; textEn?: string; createdAt?: Date }[]>(),
+    WhatsAppOutbox.find({ workspaceId: wid, status: { $nin: ["enviada", "cancelada"] } })
+      .select("status miaMessageIds reason textPt text createdAt")
+      .lean<{ status: string; miaMessageIds?: mongoose.Types.ObjectId[]; reason?: string; textPt?: string; text?: string; createdAt?: Date }[]>(),
     loadQuotes(user),
+    loadCogsChanges(user),
     loadInvoices(user.workspaceId),
   ]);
   return pendingDecisions({
-    cases,
-    miaDraftIds: miaDrafts.map((d) => String(d._id)),
-    outbox: outbox.map((o) => ({ status: o.status, miaMessageIds: (o.miaMessageIds ?? []).map(String) })),
-    counterOffers: quotes.filter((q) => q.status === "a_negociar").length,
+    cases: cases.map((c) => ({ ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
+    miaDrafts: miaDrafts.map((d) => ({ id: String(d._id), ref: d.orderNumber ?? "", text: d.textPt || d.textEn || "", at: iso(d.createdAt) })),
+    outbox: outbox.map((o) => ({
+      status: o.status,
+      miaMessageIds: (o.miaMessageIds ?? []).map(String),
+      reason: o.reason ?? "",
+      text: o.textPt || o.text || "",
+      at: iso(o.createdAt),
+    })),
+    counterOffers: quotes.filter((q) => q.status === "a_negociar").map((q) => ({ title: q.title, at: q.rounds.at(-1)?.repliedAt ?? null })),
     invoiceMessages: invoices.issues.map((i) => i.message),
+    quotesToRequest: quotes.filter((q) => q.status === "por_pedir").length,
+    priceIncreases: cogs.filter((c) => c.alert).length,
+    pricesToConfirm: quotes.filter((q) => q.status === "por_confirmar").length,
   });
 }
