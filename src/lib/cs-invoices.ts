@@ -21,7 +21,20 @@ export const INVOICE_KIND_LABEL: Record<InvoiceKind, string> = {
   agencia_google: "Agência Google (10%)",
 };
 
-export type AgencyLine = { label: string; spend: number; fee: number };
+export type AgencyLine = {
+  label: string;
+  spend: number;
+  fee: number;
+  /** Conta Google Ads (só dígitos) e período da linha (AAAA-MM-DD), quando a fatura os traz. */
+  account?: string;
+  from?: string | null;
+  to?: string | null;
+  /** Gasto dessa conta nesse período, lido da app (sync da API Google Ads). */
+  appSpend?: number | null;
+};
+
+/** Faturas da agência lidas sozinhas do WhatsApp a partir desta data (AAAA-MM-DD). As anteriores conferiram-se à mão a 20/12/2026. */
+export const AGENCY_WHATSAPP_FROM = "2026-11-01";
 
 export type InvoiceView = {
   id: string;
@@ -125,6 +138,15 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now()): Invoic
         if (l.fee > round2(l.spend * 0.1) + 0.011) {
           ask(inv.id, "alto", `${inv.number}, ${l.label}: 10% de ${eur(l.spend, inv.currency)} são ${eur(round2(l.spend * 0.1), inv.currency)} e a fatura cobra ${eur(l.fee, inv.currency)}.`, "agência",
             `Hi, on invoice ${inv.number} the line "${l.label}" charges ${l.fee.toFixed(2)} ${inv.currency}, but 10% of ${l.spend.toFixed(2)} ${inv.currency} is ${round2(l.spend * 0.1).toFixed(2)} ${inv.currency}. Could you please review it?`);
+        }
+      }
+      // Gasto de cada linha contra o gasto da mesma conta, no mesmo período, na app. Diferenças de cêntimos são normais (acertos do Google).
+      for (const l of inv.lines) {
+        if (l.appSpend == null || l.spend <= 0) continue;
+        const over = round2(l.spend - l.appSpend);
+        if (over > 1 && over / l.spend > 0.01) {
+          ask(inv.id, "medio", `${inv.number}, ${l.label}: a agência fatura sobre ${eur(l.spend, inv.currency)} e a app tem ${eur(l.appSpend, inv.currency)} de gasto nessa conta e período.`, "agência",
+            `Hi, on invoice ${inv.number} the line "${l.label}" bills 10% on ${l.spend.toFixed(2)} ${inv.currency}, but the Google Ads account shows ${l.appSpend.toFixed(2)} ${inv.currency} for the same period. Could you please confirm the figures?`);
         }
       }
       const feeSum = round2(inv.lines.reduce((s, l) => s + l.fee, 0));

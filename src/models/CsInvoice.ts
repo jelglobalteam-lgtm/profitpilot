@@ -2,7 +2,15 @@ import mongoose, { Schema } from "mongoose";
 import { INVOICE_KINDS } from "@/lib/cs-invoices";
 
 const LineSchema = new Schema(
-  { label: { type: String, default: "" }, spend: { type: Number, default: 0 }, fee: { type: Number, default: 0 } },
+  {
+    label: { type: String, default: "" },
+    spend: { type: Number, default: 0 },
+    fee: { type: Number, default: 0 },
+    /** Conta Google Ads (só dígitos) e período da linha, quando a fatura da agência os traz. */
+    account: { type: String, default: "" },
+    from: { type: String, default: null },
+    to: { type: String, default: null },
+  },
   { _id: false },
 );
 

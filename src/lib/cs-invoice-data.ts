@@ -1,6 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
+import { AdAccount } from "@/models/AdAccount";
 import { AdCampaignDay } from "@/models/AdCampaignDay";
 import { CsInvoice, type CsInvoiceDoc } from "@/models/CsInvoice";
 import { CsMiaInvoiceNote } from "@/models/CsMiaInvoiceNote";
@@ -16,6 +17,24 @@ export async function loadInvoices(workspaceId: string) {
   const docs = await CsInvoice.find({ workspaceId: wid, deletedAt: null }).sort({ issueDate: -1 }).lean<CsInvoiceDoc[]>();
   const invoices: InvoiceView[] = [];
   const dismissed = new Map(docs.map((d) => [String(d._id), d.dismissed ?? []]));
+  // Contas Google Ads da app por número externo (só dígitos), para conferir cada linha da fatura da agência.
+  const googleAccounts = new Map<string, mongoose.Types.ObjectId[]>();
+  if (docs.some((d) => d.kind === "agencia_google" && (d.lines ?? []).some((l) => l.account))) {
+    const accs = await AdAccount.find({ workspaceId: wid, platform: "google" }).select("_id externalAccountId").lean<{ _id: mongoose.Types.ObjectId; externalAccountId: string }[]>();
+    for (const a of accs) {
+      const k = a.externalAccountId.replace(/\D/g, "");
+      googleAccounts.set(k, [...(googleAccounts.get(k) ?? []), a._id]);
+    }
+  }
+  const lineSpend = async (account: string, from: string, to: string): Promise<number | null> => {
+    const ids = googleAccounts.get(account);
+    if (!ids?.length) return null;
+    const r = await AdCampaignDay.aggregate<{ s: number; n: number }>([
+      { $match: { workspaceId: wid, platform: "google", adAccountId: { $in: ids }, dateKey: { $gte: from, $lte: to } } },
+      { $group: { _id: null, s: { $sum: "$spend" }, n: { $sum: 1 } } },
+    ]);
+    return r[0]?.n ? Math.round(r[0].s * 100) / 100 : null;
+  };
   for (const d of docs) {
     let appSpend: number | null = null;
     if (d.kind === "agencia_google" && d.periodFrom && d.periodTo) {
@@ -40,7 +59,17 @@ export async function loadInvoices(workspaceId: string) {
       miaBalance: d.miaBalance ?? null,
       periodFrom: iso(d.periodFrom),
       periodTo: iso(d.periodTo),
-      lines: (d.lines ?? []).map((l) => ({ label: l.label ?? "", spend: l.spend ?? 0, fee: l.fee ?? 0 })),
+      lines: await Promise.all(
+        (d.lines ?? []).map(async (l) => ({
+          label: l.label ?? "",
+          spend: l.spend ?? 0,
+          fee: l.fee ?? 0,
+          account: l.account ?? "",
+          from: l.from ?? null,
+          to: l.to ?? null,
+          appSpend: d.kind === "agencia_google" && l.account && l.from && l.to ? await lineSpend(l.account, l.from, l.to) : null,
+        })),
+      ),
       notes: d.notes ?? "",
       appSpend,
       storeName: d.storeName ?? "",
