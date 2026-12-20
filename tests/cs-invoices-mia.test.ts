@@ -55,3 +55,33 @@ test("conta de saldo da Mia abaixo do certo gera aviso com mensagem em inglês; 
   assert.match(out[0].message, /1,60 €|1.60 €/);
   assert.match(out[0].ask ?? "", /correct the balance by 1\.60 EUR/);
 });
+
+test("saldo pré-pago vem da última conta da Mia, com os erros contra nós somados", async () => {
+  const { miaLedgerBalance, miaBalanceIssues } = await import("../src/lib/cs-invoices.ts");
+  const b = miaLedgerBalance([
+    { at: "2099-01-12T10:00:00Z", expr: "10-5-20", stated: -15, computed: -15 },
+    { at: "2099-01-10T10:00:00Z", expr: "50-3-3-6", stated: 36.4, computed: 38 },
+    { at: "2099-01-11T10:00:00Z", expr: "10-5", stated: 5.5, computed: 5 },
+  ]);
+  assert.equal(b?.stated, -15);
+  assert.equal(b?.ourErrors, 1.6);
+  assert.match(miaBalanceIssues(b)[0].message, /^O saldo pré-pago de impostos da Mia está negativo/);
+  assert.equal(miaBalanceIssues({ ...b!, stated: 3 }).length, 0);
+  assert.equal(miaLedgerBalance([]), null);
+});
+
+test("faturas de lojas fora da conferência entram mas não geram avisos; soma de faturas não gera aviso de saldo", async () => {
+  const { MIA_STORES_NOT_CHECKED } = await import("../src/lib/cs-invoices.ts");
+  const out = MIA_STORES_NOT_CHECKED[0];
+  const a = inv({ id: "a", number: "F1", storeName: out, orderFrom: 1, orderTo: 1, quantity: 1, amount: 3, rangeText: "#1-A - #1-A" });
+  const b = inv({ id: "b", number: "F2", storeName: out, issueDate: "2099-01-11T00:00:00Z", orderFrom: 1, orderTo: 1, quantity: 1, amount: 3, rangeText: "#1-A - #1-A" });
+  assert.equal(checkInvoices([a, b]).length, 0);
+  const big = inv({ id: "c", number: "F3", amount: 500, quantity: 100, miaBalance: 999 });
+  assert.equal(checkInvoices([big]).filter((i) => /saldo/.test(i.message)).length, 0);
+});
+
+test("lacunas não contam em lojas com tarifa zero (fora da UE)", () => {
+  const a = inv({ id: "a", number: "F1", storeName: "uk", amount: 0, orderFrom: 1, orderTo: 2 });
+  const b = inv({ id: "b", number: "F2", storeName: "uk", amount: 0, issueDate: "2099-01-11T00:00:00Z", orderFrom: 5, orderTo: 6 });
+  assert.equal(checkInvoices([a, b]).filter((i) => i.message.startsWith("Faltam faturas")).length, 0);
+});

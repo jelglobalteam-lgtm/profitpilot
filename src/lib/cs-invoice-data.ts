@@ -8,7 +8,9 @@ import { AdCampaignDay } from "@/models/AdCampaignDay";
 import { CsInvoice, type CsInvoiceDoc } from "@/models/CsInvoice";
 import { CsMiaInvoiceNote } from "@/models/CsMiaInvoiceNote";
 import { CsMiaLedgerNote } from "@/models/CsMiaLedgerNote";
-import { isInvoiceInScope, checkInvoices, bankRechargeIssues, ledgerIssues, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
+import { Store } from "@/models/Store";
+import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { isInvoiceInScope, checkInvoices, bankRechargeIssues, ledgerIssues, miaLedgerBalance, miaBalanceIssues, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
 
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
 const key = (d: Date) => d.toISOString().slice(0, 10);
@@ -86,7 +88,8 @@ export async function loadInvoices(workspaceId: string) {
     .map((n): InvoiceIssue => ({
       invoiceId: "",
       level: "alto",
-      message: `A Mia enviou na conversa a fatura ${n.number}${n.amount != null ? ` (${n.amount} €)` : ""} e ainda não foi importada. Importe o PDF.`,
+      // As faturas entram sozinhas pela ponte; se uma anunciada não entrou, o PDF não chegou ao WhatsApp da JEL.
+      message: `A Mia anunciou na conversa a fatura ${n.number}${n.amount != null ? ` (${n.amount} €)` : ""} e o PDF ainda não chegou ao WhatsApp da JEL. Pedir à Mia que o envie no grupo.`,
     }));
   const ledger = await CsMiaLedgerNote.find({ workspaceId: wid, stated: { $ne: null }, computed: { $ne: null } })
     .sort({ at: 1 })
@@ -104,8 +107,10 @@ export async function loadInvoices(workspaceId: string) {
     4,
     1,
   ).map((m) => ({ paymentId: m.paymentId, found: !!m.bank }));
+  const balance = miaLedgerBalance(ledgerViews);
   const issues = [
     ...announced,
+    ...miaBalanceIssues(balance),
     ...missingInvoiceAlerts(invoices),
     ...checkInvoices(invoices),
     ...ledgerIssues(ledgerViews),
@@ -113,6 +118,11 @@ export async function loadInvoices(workspaceId: string) {
   ].filter(
     (i) => !i.invoiceId || !(dismissed.get(i.invoiceId) ?? []).includes(i.message),
   );
-  return { invoices, issues };
+  // Nome de cada loja (as faturas da Mia trazem só o identificador da loja Shopify).
+  const stores = await Store.find({ workspaceId: wid }).select("name shopDomain").lean<{ name: string; shopDomain?: string }[]>();
+  const storeNames: Record<string, string> = {};
+  for (const s of stores) if (s.shopDomain) storeNames[s.shopDomain.replace(/\.myshopify\.com$/, "")] = s.name;
+  const bridge = await WhatsAppBridge.findOne({ workspaceId: wid }).select("invoiceSyncAt").lean<{ invoiceSyncAt?: Date | null }>();
+  return { invoices, issues, balance, storeNames, syncedAt: iso(bridge?.invoiceSyncAt) };
 }
 export type InvoiceData = Awaited<ReturnType<typeof loadInvoices>>;

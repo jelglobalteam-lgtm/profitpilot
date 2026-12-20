@@ -9,7 +9,7 @@ import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { createHash } from "node:crypto";
 import { DOC_MAX_BYTES, modeAfterRun, startMode, type BridgeMessageInput, type BridgeRequest } from "@/lib/whatsapp-bridge-core";
 import { extractDocText } from "@/lib/whatsapp-docs";
-import { importMiaDocumentText, importMiaMessageText } from "@/lib/mia-whatsapp-sync";
+import { catchUpMiaFromWhatsApp, importMiaDocumentText, importMiaMessageText } from "@/lib/mia-whatsapp-sync";
 import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
 import { DEFAULT_MIA_GROUP_NAME, DEFAULT_TEAM_GROUP_NAME, groupByName } from "@/lib/mia-chat-bridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
@@ -171,6 +171,8 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
   }
   if (req.resultado === "desligado") set.authState = "";
   await WhatsAppBridge.updateOne({ _id: b._id }, { $set: set });
+  // Faturas, saldos e extratos guardados que ainda não passaram para a conferência. Uma falha aqui não trava a ponte.
+  if (req.resultado === "lido") await catchUpMiaFromWhatsApp(b._id, String(b.workspaceId)).catch(() => null);
   // Grupos ainda por configurar: escolhidos pelo nome, gravados e com o que já foi lido passado logo para a app.
   if (req.resultado === "lido" && (!b.miaChatJid || !b.teamChatJid)) {
     const cfg = await autoConfigureMiaGroups(b).catch(() => null);

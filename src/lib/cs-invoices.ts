@@ -4,6 +4,13 @@ export const INVOICE_KINDS = ["mia_imposto", "mia_recarga", "agencia_google"] as
 export const RIVASYLT_IT_STORE_ID = "7ff85d-50";
 /** As faturas da Mia desta loja contam a partir de 19/09/2026; as anteriores não se aplicam. */
 export const MIA_INVOICES_FROM = "20260919";
+/**
+ * Lojas cujas faturas da Mia não se conferem (decisão do Emanuel, 20/12/2026: só as lojas ativas ou recentes,
+ * sem retroativos). As faturas entram na mesma, porque o saldo pré-pago é um só para todas as lojas.
+ */
+export const MIA_STORES_NOT_CHECKED = ["vb41je-1c", "cvdjph-i1", "j1tn5d-q0"];
+const isChecked = (i: { storeName?: string }) => !MIA_STORES_NOT_CHECKED.includes(i.storeName ?? "");
+
 /** Número de fatura (WWLLYaaaammdd...) dentro do período que conta. */
 export function isInvoiceInScope(number: string): boolean {
   const m = /^WWLLY(\d{8})/i.exec(number);
@@ -88,8 +95,7 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now()): Invoic
   const out: InvoiceIssue[] = [];
   const sorted = [...invoices].sort((a, b) => a.issueDate.localeCompare(b.issueDate));
   const seen = new Map<string, InvoiceView>();
-  const mia = sorted.filter((i) => i.kind === "mia_imposto");
-  let running = 0;
+  const mia = sorted.filter((i) => i.kind === "mia_imposto" && isChecked(i));
   // Só se avisa de diferenças contra o Emanuel. Quando há mensagem para o fornecedor, o aviso só sai depois de a enviar.
   const ask = (invoiceId: string, level: "alto" | "medio", message: string, to: "Mia" | "agência", text: string) =>
     out.push({ invoiceId, level, message, to, ask: text });
@@ -98,10 +104,9 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now()): Invoic
     if (seen.has(dupKey)) out.push({ invoiceId: inv.id, level: "alto", message: `A fatura ${inv.number} está registada duas vezes.` });
     seen.set(dupKey, inv);
 
-    if (isOpeningBalance(inv)) running = inv.amount;
-    else if (inv.kind === "mia_recarga") running += inv.amount;
-    if (inv.kind === "mia_imposto") {
-      running -= inv.amount;
+    // O saldo da Mia confere-se pelas mensagens de saldo dela (ledgerIssues e miaLedgerBalance), não somando faturas:
+    // as faturas de todas as lojas saem do mesmo saldo e as recargas só se conhecem pelo que ela escreve.
+    if (inv.kind === "mia_imposto" && isChecked(inv)) {
       if (inv.quantity && inv.quantity > 0) {
         const rate = round2(inv.amount / inv.quantity);
         const expected = euCustomsFeePerOrderEurForDay(inv.issueDate.slice(0, 10));
@@ -127,10 +132,6 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now()): Invoic
       }
       if (inv.label && inv.label !== MIA_TAX_LABEL) {
         out.push({ invoiceId: inv.id, level: "medio", message: `${inv.number}: a fatura não é só imposto (${inv.label}). Confirmar cada linha antes de pagar.` });
-      }
-      if (inv.miaBalance != null && round2(inv.miaBalance) < round2(running) - 0.05) {
-        ask(inv.id, "alto", `${inv.number}: a Mia indica saldo de ${eur(inv.miaBalance)} e as nossas contas dão ${eur(round2(running))}.`, "Mia",
-          `Hi Mia, after invoice ${inv.number} you show a balance of ${inv.miaBalance.toFixed(2)} EUR, but our records show ${round2(running).toFixed(2)} EUR. Could you please send the balance statement so we can reconcile?`);
       }
     }
     if (inv.kind === "agencia_google") {
@@ -176,6 +177,8 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now()): Invoic
   const byStore = new Map<string, InvoiceView[]>();
   for (const i of mia) {
     if (i.orderFrom == null || i.orderTo == null) continue;
+    // Lojas fora da UE (tarifa 0): há encomendas sem imposto, logo sem fatura. Uma lacuna aí não diz nada.
+    if (mia.every((o) => (o.storeName ?? "") !== (i.storeName ?? "") || o.amount === 0)) continue;
     const k = i.storeName ?? "";
     byStore.set(k, [...(byStore.get(k) ?? []), i]);
   }
@@ -189,14 +192,32 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now()): Invoic
         out.push({
           invoiceId: inv.id,
           level: "alto",
-          message: `Faltam faturas da Mia das encomendas #${from}${to > from ? ` a #${to}` : ""}${store ? ` (loja ${store})` : ""}, entre ${reach.number} e ${inv.number}. Importe as faturas em falta.`,
+          message: `Faltam faturas da Mia das encomendas #${from}${to > from ? ` a #${to}` : ""}${store ? ` (loja ${store})` : ""}, entre ${reach.number} e ${inv.number}. Confirmar com a Mia se houve imposto nessas encomendas.`,
         });
       }
       if (!reach || (inv.orderTo as number) > (reach.orderTo as number)) reach = inv;
     }
   }
-  if (running < 0 && mia.length) out.push({ invoiceId: mia[mia.length - 1].id, level: "alto", message: `O saldo pré-pago de impostos da Mia está negativo (${eur(round2(running))}). Falta uma recarga.` });
   return out;
+}
+
+/**
+ * Saldo pré-pago de impostos a partir da última mensagem de saldo da Mia ("All left ..."), que já desconta as faturas
+ * de todas as lojas. `ourErrors`: soma do que as contas dela deram a menos do que a conta certa (dinheiro nosso).
+ */
+export type MiaLedgerBalance = { at: string; stated: number; computed: number; ourErrors: number };
+export function miaLedgerBalance(notes: MiaLedgerNoteView[]): MiaLedgerBalance | null {
+  if (!notes.length) return null;
+  const last = [...notes].sort((a, b) => a.at.localeCompare(b.at))[notes.length - 1];
+  const ourErrors = round2(notes.reduce((s, n) => s + Math.max(0, round2(n.computed - n.stated)), 0));
+  return { at: last.at, stated: last.stated, computed: last.computed, ourErrors };
+}
+
+/** Aviso de saldo negativo: só a partir do que a Mia escreveu por último. */
+export function miaBalanceIssues(b: MiaLedgerBalance | null): InvoiceIssue[] {
+  if (!b || b.stated >= 0) return [];
+  const d = new Date(b.at).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" });
+  return [{ invoiceId: "", level: "alto", message: `O saldo pré-pago de impostos da Mia está negativo (${eur(b.stated)} na última conta dela, de ${d}). Falta uma recarga, ou uma recarga já feita ainda não foi creditada.` }];
 }
 
 /** Mensagem de saldo da Mia ("All left ...") guardada pela app, com a conta refeita por nós. */
@@ -232,10 +253,10 @@ export function missingInvoiceAlerts(invoices: InvoiceView[], now = Date.now()):
     const last = dates.length ? Math.max(...dates) : null;
     const age = last == null ? null : Math.floor((now - last) / 86_400_000);
     if (age == null) out.push({ invoiceId: "", level: "alto", message: `Ainda não importou nenhuma ${label}.` });
-    else if (age >= days) out.push({ invoiceId: "", level: "alto", message: `Falta importar ${label}: a última registada é de há ${age} dias (importe de ${days} em ${days} dias).` });
+    else if (age >= days) out.push({ invoiceId: "", level: "alto", message: `Não chega nenhuma ${label} há ${age} dias. Ver se a ponte do WhatsApp está a ler e se o fornecedor a enviou.` });
   };
   // As faturas da Mia entram sozinhas pela ponte do WhatsApp; se não chega nenhuma, a ponte ou a Mia pararam.
-  check("mia_imposto", MIA_IMPORT_DAYS, "fatura de imposto da Mia (pela ponte do WhatsApp ou à mão)");
+  check("mia_imposto", MIA_IMPORT_DAYS, "fatura de imposto da Mia");
   check("agencia_google", GOOGLE_IMPORT_DAYS, "fatura da agência Google");
   return out;
 }
