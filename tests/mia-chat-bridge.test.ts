@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { BRIDGE_MIA_SENDER, miaChatFromBridge, miaChatKey } from "@/lib/mia-chat-bridge";
+import { BRIDGE_MIA_SENDER, groupByName, miaChatFromBridge, miaChatKey } from "@/lib/mia-chat-bridge";
 
 const row = (over: Partial<Parameters<typeof miaChatFromBridge>[0][number]>) => ({
   chatJid: "g1@g.us",
@@ -48,5 +48,23 @@ describe("miaChatKey", () => {
     const exportada = new Date("2026-12-21T09:00:00Z");
     assert.equal(miaChatKey(new Date("2026-12-21T09:00:37Z"), "mia", "ok"), miaChatKey(exportada, "mia", "ok"));
     assert.notEqual(miaChatKey(new Date("2026-12-21T09:01:00Z"), "mia", "ok"), miaChatKey(exportada, "mia", "ok"));
+  });
+});
+
+describe("groupByName", () => {
+  const chats = [
+    { jid: "a@g.us", name: "Fulano: AB x Win-Win" },
+    { jid: "b@g.us", name: "Chefe JEL" },
+    { jid: "c@g.us", name: "Outro grupo" },
+    { jid: "d@s.whatsapp.net", name: "Win Win" },
+  ];
+  it("encontra o grupo pelo nome, sem ligar a hífens, maiúsculas ou conversas individuais", () => {
+    assert.equal(groupByName(chats, "win win"), "a@g.us");
+    assert.equal(groupByName(chats, "chefe jel"), "b@g.us");
+  });
+  it("vazio se não houver ou se houver mais de um", () => {
+    assert.equal(groupByName(chats, "inexistente"), "");
+    assert.equal(groupByName([...chats, { jid: "e@g.us", name: "Win win 2" }], "win win"), "");
+    assert.equal(groupByName([{ jid: "f@g.us", name: "Winwin" }], "win win"), "");
   });
 });

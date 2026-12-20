@@ -49,3 +49,22 @@ export function miaChatFromBridge(rows: BridgeChatRow[], cfg: MiaChatConfig | nu
     })
     .sort((a, b) => a.at.getTime() - b.at.getTime());
 }
+
+/** Nomes dos grupos que a ponte escolhe sozinha quando ainda não estão configurados (decisão do Emanuel, 20/12/2026). */
+export const DEFAULT_MIA_GROUP_NAME = "win win";
+export const DEFAULT_TEAM_GROUP_NAME = "chefe jel";
+
+const norm = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+/** O grupo cujo nome contém `wanted` (sem acentos, maiúsculas, hífens ou pontuação). "" se nenhum ou mais de um. */
+export function groupByName(chats: { jid: string; name: string; isGroup?: boolean | null }[], wanted: string): string {
+  const w = norm(wanted);
+  const found = chats.filter((c) => c.jid.endsWith("@g.us") && ` ${norm(c.name)} `.includes(` ${w} `));
+  return found.length === 1 ? found[0].jid : "";
+}
