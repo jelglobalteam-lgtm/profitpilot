@@ -129,6 +129,21 @@ const CollectionBuildSchema = new Schema(
     importTemplates: { type: Schema.Types.Mixed, default: null },
     /** Link público da coleção criada em cada loja (ID da loja → URL). */
     importCollectionUrls: { type: Schema.Types.Mixed, default: null },
+    /**
+     * De onde veio o pedido: { kind: "whatsapp", chatJid, msgId, at, sender, text }
+     * (link enviado no grupo «Chefe JEL»). null = criada na app.
+     */
+    origin: { type: Schema.Types.Mixed, default: null },
+    /** Resumo do que a importação vai fazer, mostrado antes de começar (ver import-checks ImportPlan). */
+    importPlan: { type: Schema.Types.Mixed, default: null },
+    /** Quando o resumo foi confirmado. Com resumo e sem confirmação, a importação não arranca. */
+    importConfirmedAt: { type: Date, default: null },
+    /** Importação a correr sem o navegador: { until, startedAt, message, phase, more }. */
+    importRun: { type: Schema.Types.Mixed, default: null },
+    /** Relatório das alterações feitas e da verificação contra as regras (ver import-report). */
+    importReport: { type: Schema.Types.Mixed, default: null },
+    /** Validação do Emanuel: { status: "ok" | "changes", note, at, by }. null = por validar. */
+    importReview: { type: Schema.Types.Mixed, default: null },
     /** Marcada à mão como publicada (anúncios no ar). */
     publishedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

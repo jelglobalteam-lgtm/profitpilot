@@ -10,6 +10,7 @@ import {
   Bot,
   CheckCheck,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleCheck,
   CircleHelp,
@@ -42,7 +43,6 @@ import {
   sinceLabel,
   type CsCaseView,
   type CsMiaMessageView,
-  type CsStatus,
   type CsStoreKey,
   type CsTemplateView,
 } from "@/lib/cs-types";
@@ -66,6 +66,7 @@ import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useConfirmMiaSend, us
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { CS_PHASES, CS_RULES, computeCsAlerts, type CsAlertLevel } from "@/lib/cs-rules";
+import { groupOf, isAddress, isCancellation, isPending, isThreat, type CaseGroup } from "@/lib/cs-case-groups";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
   importMiaChatAction,
@@ -262,7 +263,6 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
 
 /* ---------------------------------- Casos --------------------------------- */
 
-type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "pendente" | "moradas" | "cancelamentos" | "ameaca";
 
 const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "pendente", label: "Pendentes de si" },
@@ -345,49 +345,6 @@ function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count:
 /** Grupos que esperam uma ação do Emanuel. */
 const YOURS = new Set<CaseGroup>(["pendente", "para_aprovar", "escalar", "reembolso"]);
 
-/** Um caso com decisão do Emanuel mas ainda por tratar deixa de contar como "para aprovar". */
-function groupOf(c: CsCaseView): CaseGroup {
-  const decidable = c.status === "para_aprovar" || c.status === "reembolso";
-  if (decidable && (c.decision === "aprovado" || c.decision === "aprovado_com_edicao")) {
-    return "aprovado";
-  }
-  if (decidable && c.decision === "rejeitado") return "rejeitado";
-  if ((decidable || c.status === "escalar") && !c.decision && isPlaceholder(c)) return "rotina";
-  return c.status;
-}
-
-/**
- * Caso sem proposta: a rotina deixou o texto de aviso no lugar da resposta. O trabalho é da rotina, não do Emanuel
- * (decisão de 15/12/2026: nunca fica pendente dele um tema que está pendente da rotina).
- */
-function isPlaceholder(c: CsCaseView): boolean {
-  return /^\s*\[Sem resposta proposta/i.test(c.proposedReply);
-}
-
-/** Pedidos de confirmação ou alteração de morada ainda em aberto (a corrigir antes do envio). */
-function isAddress(c: CsCaseView): boolean {
-  return c.issueType === "alteracao_morada" && c.status !== "resolvido" && c.status !== "respondido";
-}
-
-/** Pedidos de cancelamento em aberto e ainda sem decisão do Emanuel (1.ª e 2.ª resposta do 3b). */
-function isCancellation(c: CsCaseView): boolean {
-  return c.issueType === "cancelamento" && c.status !== "resolvido" && c.status !== "respondido" && !c.decision;
-}
-
-/** Casos em aberto em que o cliente ameaçou chargeback ou contestar o pagamento. */
-function isThreat(c: CsCaseView): boolean {
-  return !!c.threat && c.status !== "resolvido";
-}
-
-/** Casos que esperam uma ação do Emanuel: para aprovar, escalados, reembolsos e moradas por ajustar na PrimeFlow. */
-function isPending(c: CsCaseView): boolean {
-  const g = groupOf(c);
-  // Rejeitados (a rotina reescreve), aprovados (a rotina envia) e casos sem proposta estão com a rotina.
-  if (g === "aprovado" || g === "rejeitado" || g === "rotina") return false;
-  // Moradas: só com proposta para aprovar ou escaladas (já incluídas acima); à espera do cliente são das rotinas (19/12/2026).
-  return g === "para_aprovar" || g === "escalar" || g === "reembolso";
-}
-
 function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const [status, setStatus] = useState<CaseGroup>("pendente");
   const [store, setStore] = useState<CsStoreKey | "all">("all");
@@ -399,7 +356,8 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
     const el = detailRef.current;
     if (!selected || !el) return;
     el.scrollTop = 0;
-    if (window.matchMedia("(max-width: 1023px)").matches) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    // Telemóvel: o caso abre em ecrã inteiro (a lista esconde-se), a começar no topo.
+    if (window.matchMedia("(max-width: 1023px)").matches) window.scrollTo({ top: 0 });
   }, [selected]);
   const [help, setHelp] = useState(false);
   const pick = (g: CaseGroup) => {
@@ -435,8 +393,11 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
   const list = ageFilter === null ? byStatus : byStatus.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
   const current = cases.find((c) => c.id === selected) ?? null;
 
+  // No telemóvel, com um caso aberto, só se vê o caso (com "Voltar à lista"); no computador, lista à esquerda e caso à direita.
+  const hideOnPhone = current ? "hidden lg:block" : "";
   return (
     <div className="space-y-3">
+      <div className={cn("space-y-3", hideOnPhone)}>
       {/* Os grupos ficam sempre à vista (o que é de si, o que é da rotina), mas em linhas compactas: a lista de emails aparece logo no primeiro ecrã. */}
       <div className="space-y-1 rounded-xl border border-border bg-surface/60 p-2 sm:space-y-1.5 sm:p-3">
         {GROUP_SECTIONS.map((sec) => (
@@ -507,9 +468,10 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           }}
         />
       )}
+      </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div className="space-y-2">
+        <div className={cn("space-y-2", hideOnPhone)}>
           {list.length === 0 && (
             <p className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground">
               Sem casos neste estado.
@@ -560,6 +522,16 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           ref={detailRef}
           className="scroll-mt-20 lg:sticky lg:top-16 lg:self-start lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto lg:overscroll-contain"
         >
+          {current && (
+            <button
+              type="button"
+              onClick={() => setSelected(null)}
+              className={cn("mb-3 inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted lg:hidden", FOCUS_RING)}
+            >
+              <ChevronLeft aria-hidden className="h-4 w-4" />
+              Voltar à lista
+            </button>
+          )}
           {current ? (
             <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} />
           ) : (
@@ -788,7 +760,7 @@ function CustomerPhotos({ c }: { c: CsCaseView }) {
 function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string; setReply: (v: string) => void; canEdit: boolean }) {
   const open = c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar";
   const edited = reply !== c.proposedReply;
-  const hasClient = !!(c.lastCustomerEmailPt || c.lastCustomerEmailOriginal);
+  const hasClient = !!(c.lastCustomerEmailNewerSummary || c.lastCustomerEmailPt || c.lastCustomerEmailOriginal);
   const hasReply = !!(c.proposedReplyPt || c.proposedReply);
   const hasPhotos = c.images.length > 0 || !!c.photosLink;
   if (!hasClient && !hasReply && !hasPhotos) return null;
@@ -797,7 +769,12 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
     <div className="flex flex-col gap-3">
       <div className="mr-auto w-full max-w-[85%] space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
         <SectionLabel at={lastIn?.at ?? c.lastCustomerAt}>Último email do cliente</SectionLabel>
-        {hasClient ? (
+        {c.lastCustomerEmailNewerSummary ? (
+          <>
+            <p className="whitespace-pre-wrap">{c.lastCustomerEmailNewerSummary}</p>
+            <p className="text-xs text-warning">Resumo da rotina: o texto deste email não foi guardado. Leia o email original antes de decidir.</p>
+          </>
+        ) : hasClient ? (
           <>
             <p className="whitespace-pre-wrap">{c.lastCustomerEmailPt || c.lastCustomerEmailOriginal}</p>
             {!c.lastCustomerEmailPt && c.language.toUpperCase() !== "PT" && (
@@ -807,7 +784,7 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
         ) : (
           <p className="text-muted-foreground">Sem texto do email.</p>
         )}
-        {c.lastCustomerEmailPt && c.lastCustomerEmailOriginal && c.lastCustomerEmailOriginal !== c.lastCustomerEmailPt && (
+        {!c.lastCustomerEmailNewerSummary && c.lastCustomerEmailPt && c.lastCustomerEmailOriginal && c.lastCustomerEmailOriginal !== c.lastCustomerEmailPt && (
           <details className="text-xs text-muted-foreground">
             <summary className="cursor-pointer">Texto original ({c.language})</summary>
             <p className="mt-1 whitespace-pre-wrap">{c.lastCustomerEmailOriginal}</p>
@@ -844,8 +821,90 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
             )}
           </details>
         )}
+        <ReplyAttachments c={c} canEdit={canEdit && open} />
         {c.templateLabel && <p className="text-xs text-muted-foreground">Modelo: {c.templateLabel}</p>}
       </div>
+    </div>
+  );
+}
+
+function fmtSize(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** Anexos que seguem com a resposta: vê-se o que sai antes de aprovar e junta-se ou retira-se enquanto está por aprovar. */
+function ReplyAttachments({ c, canEdit }: { c: CsCaseView; canEdit: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  if (!canEdit && c.attachments.length === 0) return null;
+
+  async function call(init: RequestInit, query = "") {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fetch(`/api/cs-cases/${c.id}/attachments${query}`, init);
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      if (!r.ok) setError(j.error || "Não foi possível guardar.");
+      else router.refresh();
+    } catch {
+      setError("Sem ligação ao servidor.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function add(files: FileList | null) {
+    for (const f of Array.from(files ?? [])) {
+      const form = new FormData();
+      form.append("file", f);
+      await call({ method: "POST", body: form });
+    }
+    if (input.current) input.current.value = "";
+  }
+
+  return (
+    <div className="space-y-1 text-xs">
+      {c.attachments.length > 0 && (
+        <>
+          <p className="font-medium text-muted-foreground">Anexos que seguem com a resposta ({c.attachments.length})</p>
+          <ul className="space-y-1">
+            {c.attachments.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center gap-2">
+                <a href={`/api/cs-images/${a.id}`} target="_blank" rel="noreferrer" className="text-accent underline">
+                  {a.name || "anexo"}
+                </a>
+                <span className="text-muted-foreground">{fmtSize(a.size)}</span>
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => call({ method: "DELETE" }, `?imageId=${a.id}`)}
+                    className="text-muted-foreground underline disabled:opacity-50"
+                  >
+                    Retirar
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {canEdit && (
+        <label className={cn("inline-flex cursor-pointer items-center gap-1 text-muted-foreground underline", busy && "pointer-events-none opacity-50")}>
+          {busy ? "A guardar…" : "Juntar anexo (imagem ou PDF, até 4 MB)"}
+          <input
+            ref={input}
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/webp,application/pdf"
+            className="sr-only"
+            onChange={(e) => add(e.target.files)}
+          />
+        </label>
+      )}
+      {error && <p className="text-negative">{error}</p>}
     </div>
   );
 }
@@ -948,7 +1007,7 @@ function sortedTimeline(c: CsCaseView) {
 
 /** Só os emails trocados, por ordem: cliente à esquerda, nós à direita. */
 function caseEmails(c: CsCaseView) {
-  return threadEmails(c.timeline, { original: c.lastCustomerEmailOriginal, pt: c.lastCustomerEmailPt, at: c.lastCustomerAt });
+  return threadEmails(c.timeline, { original: c.lastCustomerEmailOriginal, pt: c.lastCustomerEmailPt, at: c.lastCustomerAt, fieldsAt: c.lastCustomerEmailAt });
 }
 
 function EmailThread({ c }: { c: CsCaseView }) {

@@ -127,6 +127,16 @@ const CsCaseSchema = new Schema(
       type: new Schema({ stage: String, messageId: String, at: Date, error: String }, { _id: false }),
       default: null,
     },
+    /** Anexos que seguem com a resposta (ficheiros em cs_case_images com purpose "resposta"). */
+    attachments: {
+      type: [
+        new Schema(
+          { name: String, imageId: Schema.Types.ObjectId, contentType: String, size: Number, addedAt: Date },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
     decidedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     openedAt: { type: Date, default: () => new Date() },
     deletedAt: { type: Date, default: null },

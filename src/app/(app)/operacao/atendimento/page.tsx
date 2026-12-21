@@ -56,5 +56,5 @@ export default async function AtendimentoPage({
       .reverse()
       .map((m) => ({ id: String(m._id), at: m.at.toISOString(), from: m.from as "mia" | "emanuel", text: m.text ?? "", textPt: m.textPt ?? "" })),
   };
-  return <AtendimentoClient productSales={productSales} miaWhatsApp={miaWhatsApp} data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
+  return <AtendimentoClient productSales={productSales} miaWhatsApp={miaWhatsApp} data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.items.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
 }
