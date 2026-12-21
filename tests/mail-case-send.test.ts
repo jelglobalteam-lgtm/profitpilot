@@ -129,10 +129,13 @@ describe("caseBlocker", () => {
     assert.match(why({ deletedAt: NOW })!, /apagado/);
     assert.match(why({ store: "alma-vicentina" })!, /não envia/);
   });
-  it("retém até a compensação estar executada", () => {
-    for (const s of ["proposta", "confirmada", "em_execucao", "falhada"]) {
+  it("retém até a compensação confirmada estar executada", () => {
+    for (const s of ["confirmada", "em_execucao", "falhada"]) {
       assert.match(why({ compensationStatus: s })!, /compensação/);
     }
+  });
+  it("deixa sair a oferta com a compensação só em proposta, sem a executar", () => {
+    assert.equal(why({ compensationStatus: "proposta" }), null);
   });
   it("retém marcadores, avisos da rotina e textos cortados", () => {
     assert.match(why({ proposedReply: REPLY.replace("Franco", "[TABELLA DELLE MISURE]") })!, /marcador/);

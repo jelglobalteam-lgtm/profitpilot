@@ -183,7 +183,9 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
   const tail = body.split("\n").map((l) => l.trim()).filter(Boolean).slice(-3).join(" ");
   if (!sender.signature.test(tail)) return "o texto não acaba com a assinatura da loja: pode estar cortado.";
 
-  if (c.compensationStatus && c.compensationStatus !== "executada") {
+  // "proposta" é uma oferta ainda por aceitar: o email sai e a compensação fica por confirmar (não se executa).
+  // Confirmada, em execução ou falhada: a resposta só sai depois de executada.
+  if (c.compensationStatus && c.compensationStatus !== "executada" && c.compensationStatus !== "proposta") {
     return `a compensação está «${c.compensationStatus}»: a resposta só sai depois de executada.`;
   }
   if (c.cancelSecondDueAt && time(c.cancelSecondDueAt) > now.getTime()) {
