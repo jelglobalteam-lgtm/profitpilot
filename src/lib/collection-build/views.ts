@@ -7,6 +7,7 @@ import { Store } from "@/models/Store";
 import { CollectionBuild } from "@/models/CollectionBuild";
 import { CollectionBuildAsset } from "@/models/CollectionBuildAsset";
 import { buildWarnings } from "@/lib/collection-build/service";
+import type { ImportPlan, ImportReport } from "@/lib/collection-build/import-checks";
 
 export type BuildListRow = {
   id: string;
@@ -117,6 +118,17 @@ export type BuildView = {
     importedAt: string | null;
     /** Product page por loja (ID → sufixo, "" = Default product). */
     templates: Record<string, string>;
+    /** Pedido que deu origem à pasta (link no grupo «Chefe JEL» do WhatsApp). */
+    origin: { kind: string; at: string; sender: string; text: string } | null;
+    /** Importação a correr no servidor (sem o navegador). */
+    run: { running: boolean; message: string; done: number; total: number } | null;
+    /** Resumo do que vai ser feito e se já foi confirmado. */
+    plan: ImportPlan | null;
+    confirmedAt: string | null;
+    /** Relatório das alterações e da verificação contra as regras. */
+    report: ImportReport | null;
+    /** Validação do Emanuel. */
+    review: { status: "ok" | "changes"; note: string; at: string } | null;
     /** Coleção criada pela importação, por loja. */
     collectionUrls: Array<{ storeId: string; storeName: string; url: string }>;
     items: Array<{
@@ -210,6 +222,28 @@ export async function getBuildView(user: CurrentUser, id: string): Promise<Build
       collectionTitle: b.importCollectionTitle ?? "",
       importedAt: b.importedAt ? new Date(b.importedAt).toISOString() : null,
       templates: { ...((b.importTemplates ?? {}) as Record<string, string>) },
+      origin: (() => {
+        const o = b.origin as { kind?: string; at?: string; sender?: string; text?: string } | null;
+        return o?.kind ? { kind: o.kind, at: o.at ?? "", sender: o.sender ?? "", text: o.text ?? "" } : null;
+      })(),
+      run: (() => {
+        const r = b.importRun as { until?: string | null; message?: string; done?: number; total?: number } | null;
+        if (!r) return null;
+        return {
+          running: Boolean(r.until && new Date(r.until) > new Date()),
+          message: r.message ?? "",
+          done: r.done ?? 0,
+          total: r.total ?? 0,
+        };
+      })(),
+      plan: (b.importPlan ?? null) as ImportPlan | null,
+      confirmedAt: b.importConfirmedAt ? new Date(b.importConfirmedAt).toISOString() : null,
+      report: (b.importReport ?? null) as ImportReport | null,
+      review: (() => {
+        const r = b.importReview as { status?: string; note?: string; at?: Date | string } | null;
+        if (!r || (r.status !== "ok" && r.status !== "changes")) return null;
+        return { status: r.status, note: r.note ?? "", at: r.at ? new Date(r.at).toISOString() : "" };
+      })(),
       collectionUrls: Object.entries((b.importCollectionUrls ?? {}) as Record<string, string>)
         .filter(([, url]) => !!url)
         .map(([id, url]) => ({ storeId: id, storeName: name.get(id) ?? "", url }))

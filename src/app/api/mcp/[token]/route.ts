@@ -31,9 +31,11 @@ import { CASE_TOOLS, callCaseTool } from "@/lib/mail/case-send";
 import { executeCaseCompensation } from "@/lib/compensation-run";
 import { PRIMEFLOW_TOOLS, callPrimeFlowTool } from "@/lib/primeflow";
 import { WHATSAPP_TOOLS, callWhatsAppTool } from "@/lib/whatsapp-mcp";
+import { IMPORT_TOOLS, callImportTool, kickImport } from "@/lib/collection-build/import-mcp";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// 300 s: a importação de coleções continua depois da resposta (after()).
+export const maxDuration = 300;
 
 /**
  * Servidor MCP (JSON-RPC sobre HTTP) para o Claude falar com TODAS as lojas
@@ -194,7 +196,7 @@ const TOOLS = [
       "{ title, handle, productType, descriptionHtml, seoTitle, seoDescription, options:[{name, values[]}] } } }] " +
       "(opções e valores na mesma ordem e quantidade da origem). 'collection_titles': { <ID da loja>: nome da coleção de origem traduzido para a língua da loja (ver collection_titles_rule) } " +
       "para as lojas em collection_titles_needed. Requer confirm=true. Repetir collection_import_pending até não haver mais; " +
-      "no fim, o utilizador carrega em «Importar» na app.",
+      "quando ficarem completos, a importação continua sozinha no servidor (collection_import_run para o estado).",
     inputSchema: {
       type: "object",
       properties: {
@@ -233,6 +235,7 @@ const TOOLS = [
   },
   ...PRIMEFLOW_TOOLS,
   ...WHATSAPP_TOOLS,
+  ...IMPORT_TOOLS,
 ];
 
 function rpcResult(id: RpcReq["id"], result: unknown) {
@@ -311,6 +314,7 @@ const BACKUPS: BackupStore = {
 async function callTool(name: string, args: Json) {
   if (name.startsWith("mail_")) return callMailTool(name, args);
   if (name.startsWith("whatsapp_")) return callWhatsAppTool(name, args);
+  if (IMPORT_TOOLS.some((t) => t.name === name)) return callImportTool(name, args);
   const stores = await loadStores();
   if (name.startsWith("case_") || name.startsWith("primeflow_")) {
     const gql = async (shopDomain: string, query: string, variables: Json) => {
@@ -341,6 +345,8 @@ async function callTool(name: string, args: Json) {
       }>,
       (args.collection_titles ?? undefined) as Record<string, string> | undefined,
     );
+    // Textos completos: a importação continua sozinha, sem carregar outra vez em «Importar».
+    if (r.remaining === 0 && r.saved > 0) kickImport(String(args.build_id));
     return text(JSON.stringify(r, null, 2), r.errors.length > 0 && r.saved === 0);
   }
   if (name === "collection_translations_pending") {
