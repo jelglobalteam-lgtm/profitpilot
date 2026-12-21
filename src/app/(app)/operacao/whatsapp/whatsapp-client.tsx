@@ -4,9 +4,15 @@ import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { BridgeStatus } from "@/lib/whatsapp-bridge-core";
-import { requestWhatsAppPairingAction, stopWhatsAppBridgeAction } from "./actions";
+import { requestWhatsAppPairingAction, setMiaChatAction, setSendPolicyAction, stopWhatsAppBridgeAction } from "./actions";
 
 export type WaChatView = { jid: string; name: string; isGroup: boolean };
+export type WaMiaView = {
+  chatJid: string;
+  teamChatJid: string;
+  coveredUntil: string | null;
+  bridgeReadAt: string | null;
+};
 export type WaMessageView = {
   id: string;
   chat: string;
@@ -59,12 +65,28 @@ export function WhatsAppClient(props: {
   chats: WaChatView[];
   selectedChat: string;
   messages: WaMessageView[];
+  mia: WaMiaView;
+  /** Regra de envio e se quem vê é o proprietário (o único que a muda). */
+  send: { policy: string; isOwner: boolean };
 }) {
   const router = useRouter();
   const [phone, setPhone] = useState(props.phone);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const st = STATUS[props.status];
+  const [miaChat, setMiaChat] = useState(props.mia.chatJid);
+  const [teamChat, setTeamChat] = useState(props.mia.teamChatJid);
+  const [miaNote, setMiaNote] = useState<string | null>(null);
+  const groups = props.chats.filter((c) => c.isGroup);
+  const guardarMia = () =>
+    start(async () => {
+      setError(null);
+      setMiaNote(null);
+      const r = await setMiaChatAction({ chatJid: miaChat, teamChatJid: miaChat ? teamChat : "" });
+      if (r.error) setError(r.error);
+      else setMiaNote(miaChat ? `Guardado. ${r.added ?? 0} mensagens novas passaram para a conversa do Atendimento.` : "Guardado. A conversa volta a entrar só por importação.");
+      router.refresh();
+    });
 
   // Enquanto espera pelo código, atualiza a página sozinha.
   useEffect(() => {
@@ -162,6 +184,92 @@ export function WhatsAppClient(props: {
         </p>
       </section>
 
+      {groups.length > 0 && (
+        <section className="space-y-2 rounded-lg border border-border bg-surface p-4">
+          <h2 className="text-sm font-medium">Conversa da Mia</h2>
+          <p className="text-xs text-muted-foreground">
+            O grupo do agente lê-se inteiro e entra sozinho na conversa do Atendimento, com o nome de quem escreveu, sem
+            exportar à mão. Quem escreve no grupo interno da equipa conta como o nosso lado.
+            {props.mia.bridgeReadAt ? ` Última leitura completa: ${fmt(props.mia.bridgeReadAt)}.` : ""}
+            {props.mia.coveredUntil ? ` Conversa lida até ${fmt(props.mia.coveredUntil)}.` : ""}
+          </p>
+          {props.canEdit ? (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <select
+                value={miaChat}
+                onChange={(e) => setMiaChat(e.target.value)}
+                className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                aria-label="Grupo do agente"
+              >
+                <option value="">Nenhum (só importação)</option>
+                {groups.map((g) => (
+                  <option key={g.jid} value={g.jid}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+              {miaChat && (
+                <select
+                  value={teamChat}
+                  onChange={(e) => setTeamChat(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                  aria-label="Grupo interno da equipa"
+                >
+                  <option value="">Grupo interno da equipa?</option>
+                  {groups
+                    .filter((g) => g.jid !== miaChat)
+                    .map((g) => (
+                      <option key={g.jid} value={g.jid}>
+                        {g.name}
+                      </option>
+                    ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={guardarMia}
+                disabled={pending || (Boolean(miaChat) && !teamChat)}
+                className="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-60"
+              >
+                Guardar
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">Só o proprietário ou um administrador escolhe o grupo.</p>
+          )}
+          {miaNote && <p className="text-xs text-positive">{miaNote}</p>}
+          {props.mia.chatJid && (
+            <div className="space-y-1 border-t border-border pt-2">
+              <p className="text-sm font-medium">Mensagens para a Mia pelo WhatsApp</p>
+              <p className="text-xs text-muted-foreground">
+                Aprovam-se em Atendimento, separador Mia, e saem na leitura seguinte (até 15 min). Dinheiro, reembolsos,
+                reclamações e a 1.ª mensagem no grupo precisam sempre do seu sim.
+              </p>
+              <label className="flex items-center gap-2 text-sm">
+                <span>Precisa do meu sim:</span>
+                <select
+                  value={props.send.policy}
+                  disabled={!props.send.isOwner || pending}
+                  onChange={(e) =>
+                    start(async () => {
+                      const r = await setSendPolicyAction(e.target.value);
+                      setError(r.error ?? null);
+                      router.refresh();
+                    })
+                  }
+                  className="rounded-lg border border-border bg-background px-3 py-2 text-sm disabled:opacity-60"
+                  aria-label="Regra de envio pelo WhatsApp"
+                >
+                  <option value="tudo_com_sim">Todas as mensagens</option>
+                  <option value="sensiveis_com_sim">Só dinheiro, reembolsos e reclamações</option>
+                </select>
+              </label>
+              {!props.send.isOwner && <p className="text-xs text-muted-foreground">Só o proprietário muda esta regra.</p>}
+            </div>
+          )}
+        </section>
+      )}
+
       {props.chats.length > 0 && (
         <div className="flex flex-wrap gap-2">
           <Link
@@ -201,8 +309,10 @@ export function WhatsAppClient(props: {
                 </p>
               )}
               {m.text && <p className="mt-1 whitespace-pre-wrap break-words text-sm">{m.text}</p>}
-              {m.kind === "documento" && (
-                <p className="mt-1 text-xs text-muted-foreground">Documento: {DOC_STATUS[m.docStatus] ?? m.docStatus}</p>
+              {(m.kind === "documento" || m.kind === "imagem") && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {m.kind === "imagem" ? "Texto da imagem" : "Documento"}: {DOC_STATUS[m.docStatus] ?? m.docStatus}
+                </p>
               )}
               {m.docParts.map((d, i) => (
                 <details key={`${m.id}-${i}`} className="mt-1">

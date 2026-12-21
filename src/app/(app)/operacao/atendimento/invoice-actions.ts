@@ -194,3 +194,13 @@ export async function importInvoicePdfAction(formData: FormData): Promise<{ save
   revalidatePath("/operacao/atendimento");
   return { saved: existing ? `${full} já estava registada.` : `Fatura ${full} registada.` };
 }
+
+/** Relê as faturas (Mia e agência) e os saldos da Mia que a ponte do WhatsApp já guardou (PDFs e conversas exportadas). Idempotente. */
+export async function syncMiaWhatsAppAction(): Promise<{ ok?: boolean; error?: string; faturas?: number; saldos?: number; recargas?: number; agencia?: number; extrato?: number }> {
+  const { user, error } = await editorUser();
+  if (error) return { error };
+  const { syncMiaFromWhatsApp } = await import("@/lib/mia-whatsapp-sync");
+  const r = await syncMiaFromWhatsApp(user.workspaceId);
+  revalidatePath("/operacao/atendimento");
+  return { ok: true, ...r };
+}

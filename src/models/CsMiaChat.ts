@@ -9,6 +9,8 @@ const CsMiaChatSchema = new Schema(
     /** mia = escrita pela Mia; emanuel = escrita por ele (ou por quem exportou a conversa). */
     from: { type: String, enum: ["mia", "emanuel"], required: true },
     text: { type: String, default: "" },
+    /** Tradução em português (escrita pela rotina ou pelo Chefe), para a app mostrar a conversa em português. */
+    textPt: { type: String, default: "" },
     /** Evita duplicados quando a mesma conversa é importada outra vez. */
     key: { type: String, required: true },
   },

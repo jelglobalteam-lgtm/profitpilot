@@ -13,6 +13,9 @@ import { loadChanges } from "@/lib/cs-change-data";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
+import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { CsMiaChat } from "@/models/CsMiaChat";
+import { listOutbox } from "@/lib/whatsapp-outbox";
 import { AtendimentoClient } from "./atendimento-client";
 
 export const metadata: Metadata = { title: "Atendimento · Operação" };
@@ -39,5 +42,17 @@ export default async function AtendimentoPage({
   const cov = await CsMiaCoverage.findOne({ workspaceId: new mongoose.Types.ObjectId(user.workspaceId) }).lean<{ coveredUntil: Date | null; interpretedUntil?: Date | null; updatedAt?: Date } | null>();
   const miaCoverage = { until: cov?.coveredUntil ? cov.coveredUntil.toISOString() : null, importedAt: cov?.updatedAt ? cov.updatedAt.toISOString() : null, interpretedUntil: cov?.interpretedUntil ? new Date(cov.interpretedUntil).toISOString() : null };
   const canEdit = roleRank(user.role) >= roleRank("editor");
-  return <AtendimentoClient data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
+  const wid = new mongoose.Types.ObjectId(user.workspaceId);
+  const bridge = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("mode miaChatJid sendPolicy").lean();
+  const waAvailable = Boolean(bridge?.miaChatJid) && bridge?.mode === "ler";
+  const miaWhatsApp = {
+    available: waAvailable,
+    canApprove: user.role === "owner",
+    policy: bridge?.sendPolicy ?? "tudo_com_sim",
+    outbox: bridge?.miaChatJid ? await listOutbox(wid, 20) : [],
+    chat: (await CsMiaChat.find({ workspaceId: wid }).sort({ at: -1 }).limit(30).lean())
+      .reverse()
+      .map((m) => ({ id: String(m._id), at: m.at.toISOString(), from: m.from as "mia" | "emanuel", text: m.text ?? "", textPt: m.textPt ?? "" })),
+  };
+  return <AtendimentoClient miaWhatsApp={miaWhatsApp} data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
 }

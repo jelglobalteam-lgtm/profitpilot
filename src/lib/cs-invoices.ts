@@ -21,7 +21,20 @@ export const INVOICE_KIND_LABEL: Record<InvoiceKind, string> = {
   agencia_google: "Agência Google (10%)",
 };
 
-export type AgencyLine = { label: string; spend: number; fee: number };
+export type AgencyLine = {
+  label: string;
+  spend: number;
+  fee: number;
+  /** Conta Google Ads (só dígitos) e período da linha (AAAA-MM-DD), quando a fatura os traz. */
+  account?: string;
+  from?: string | null;
+  to?: string | null;
+  /** Gasto dessa conta nesse período, lido da app (sync da API Google Ads). */
+  appSpend?: number | null;
+};
+
+/** Faturas da agência lidas sozinhas do WhatsApp a partir desta data (AAAA-MM-DD). As anteriores conferiram-se à mão a 20/12/2026. */
+export const AGENCY_WHATSAPP_FROM = "2026-11-01";
 
 export type InvoiceView = {
   id: string;
@@ -42,7 +55,16 @@ export type InvoiceView = {
   notes: string;
   /** Gasto Google Ads da app no período da fatura (só agência). */
   appSpend: number | null;
+  /** Loja da fatura da Mia ("Store Name" do PDF). Os números de encomenda repetem-se entre lojas. */
+  storeName?: string;
+  /** Intervalo tal como vem no PDF (ex.: "#2001-A - #2020-A"), com as letras das partes. */
+  rangeText?: string;
+  /** Linhas do resumo do PDF (normalmente só "EU Customs Duty"). */
+  label?: string;
 };
+
+/** Descrição normal de uma fatura de imposto da Mia. Outra descrição quer dizer que cobra outra coisa. */
+export const MIA_TAX_LABEL = "EU Customs Duty";
 
 /** `ask`: mensagem (em inglês) para o fornecedor; o aviso só sai depois de o Emanuel a enviar. */
 export type InvoiceIssue = { invoiceId: string; level: "alto" | "medio"; message: string; to?: "Mia" | "agência"; ask?: string };
@@ -83,7 +105,7 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now()): Invoic
       if (inv.quantity && inv.quantity > 0) {
         const rate = round2(inv.amount / inv.quantity);
         const expected = euCustomsFeePerOrderEurForDay(inv.issueDate.slice(0, 10));
-        if (rate > expected + 0.001) {
+        if (rate > expected + 0.001 && (!inv.label || inv.label === MIA_TAX_LABEL)) {
           ask(inv.id, "alto", `${inv.number}: ${eur(rate)} por encomenda, acima da tarifa de ${eur(expected)}.`, "Mia",
             `Hi Mia, invoice ${inv.number} charges ${rate.toFixed(2)} EUR per order, but we expected ${expected.toFixed(2)} EUR. Could you please confirm the rate applied and send the settlement list?`);
         }
@@ -95,12 +117,16 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now()): Invoic
           }
         }
       }
+      // Intervalos sobrepostos são normais: a Mia processa partes da mesma encomenda em dias diferentes
+      // (parte C num dia, parte B no seguinte). Só o mesmo intervalo exato, na mesma loja, é sinal de cobrança dupla.
       for (const other of mia) {
-        if (other.id === inv.id || other.issueDate > inv.issueDate) continue;
-        if (inv.orderFrom != null && inv.orderTo != null && other.orderFrom != null && other.orderTo != null && inv.orderFrom <= other.orderTo && other.orderFrom <= inv.orderTo) {
-          ask(inv.id, "alto", `${inv.number}: o intervalo de encomendas sobrepõe-se ao da fatura ${other.number}. Pode haver encomendas cobradas duas vezes.`, "Mia",
-            `Hi Mia, the order range of invoice ${inv.number} (#${inv.orderFrom} to #${inv.orderTo}) overlaps with invoice ${other.number} (#${other.orderFrom} to #${other.orderTo}). Some orders may have been charged twice. Could you please check?`);
-        }
+        if (other.id === inv.id || other.issueDate > inv.issueDate || other.number === inv.number) continue;
+        if ((other.storeName ?? "") !== (inv.storeName ?? "") || !inv.rangeText || other.rangeText !== inv.rangeText) continue;
+        ask(inv.id, "alto", `${inv.number}: cobra o mesmo intervalo (${inv.rangeText}) que a fatura ${other.number}, da mesma loja. Pode ser a mesma encomenda cobrada duas vezes.`, "Mia",
+          `Hi Mia, invoice ${inv.number} charges the same orders (${inv.rangeText}) as invoice ${other.number}. Could you please check whether these orders were charged twice?`);
+      }
+      if (inv.label && inv.label !== MIA_TAX_LABEL) {
+        out.push({ invoiceId: inv.id, level: "medio", message: `${inv.number}: a fatura não é só imposto (${inv.label}). Confirmar cada linha antes de pagar.` });
       }
       if (inv.miaBalance != null && round2(inv.miaBalance) < round2(running) - 0.05) {
         ask(inv.id, "alto", `${inv.number}: a Mia indica saldo de ${eur(inv.miaBalance)} e as nossas contas dão ${eur(round2(running))}.`, "Mia",
@@ -112,6 +138,15 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now()): Invoic
         if (l.fee > round2(l.spend * 0.1) + 0.011) {
           ask(inv.id, "alto", `${inv.number}, ${l.label}: 10% de ${eur(l.spend, inv.currency)} são ${eur(round2(l.spend * 0.1), inv.currency)} e a fatura cobra ${eur(l.fee, inv.currency)}.`, "agência",
             `Hi, on invoice ${inv.number} the line "${l.label}" charges ${l.fee.toFixed(2)} ${inv.currency}, but 10% of ${l.spend.toFixed(2)} ${inv.currency} is ${round2(l.spend * 0.1).toFixed(2)} ${inv.currency}. Could you please review it?`);
+        }
+      }
+      // Gasto de cada linha contra o gasto da mesma conta, no mesmo período, na app. Diferenças de cêntimos são normais (acertos do Google).
+      for (const l of inv.lines) {
+        if (l.appSpend == null || l.spend <= 0) continue;
+        const over = round2(l.spend - l.appSpend);
+        if (over > 1 && over / l.spend > 0.01) {
+          ask(inv.id, "medio", `${inv.number}, ${l.label}: a agência fatura sobre ${eur(l.spend, inv.currency)} e a app tem ${eur(l.appSpend, inv.currency)} de gasto nessa conta e período.`, "agência",
+            `Hi, on invoice ${inv.number} the line "${l.label}" bills 10% on ${l.spend.toFixed(2)} ${inv.currency}, but the Google Ads account shows ${l.appSpend.toFixed(2)} ${inv.currency} for the same period. Could you please confirm the figures?`);
         }
       }
       const feeSum = round2(inv.lines.reduce((s, l) => s + l.fee, 0));
@@ -137,24 +172,52 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now()): Invoic
     }
   }
   // Lacunas: encomendas entre intervalos de faturas da Mia que não estão cobertas por nenhuma fatura importada.
-  const ranged = mia
-    .filter((i) => i.orderFrom != null && i.orderTo != null)
-    .sort((a, b) => (a.orderFrom as number) - (b.orderFrom as number));
-  let reach: InvoiceView | null = null;
-  for (const inv of ranged) {
-    if (reach && (inv.orderFrom as number) > (reach.orderTo as number) + 1) {
-      const from = (reach.orderTo as number) + 1;
-      const to = (inv.orderFrom as number) - 1;
-      out.push({
-        invoiceId: inv.id,
-        level: "alto",
-        message: `Faltam faturas da Mia das encomendas #${from}${to > from ? ` a #${to}` : ""}, entre ${reach.number} e ${inv.number}. Importe as faturas em falta.`,
-      });
+  // Por loja: cada loja tem a sua numeração de encomendas.
+  const byStore = new Map<string, InvoiceView[]>();
+  for (const i of mia) {
+    if (i.orderFrom == null || i.orderTo == null) continue;
+    const k = i.storeName ?? "";
+    byStore.set(k, [...(byStore.get(k) ?? []), i]);
+  }
+  for (const [store, list] of byStore) {
+    const ranged = [...list].sort((a, b) => (a.orderFrom as number) - (b.orderFrom as number));
+    let reach: InvoiceView | null = null;
+    for (const inv of ranged) {
+      if (reach && (inv.orderFrom as number) > (reach.orderTo as number) + 1) {
+        const from = (reach.orderTo as number) + 1;
+        const to = (inv.orderFrom as number) - 1;
+        out.push({
+          invoiceId: inv.id,
+          level: "alto",
+          message: `Faltam faturas da Mia das encomendas #${from}${to > from ? ` a #${to}` : ""}${store ? ` (loja ${store})` : ""}, entre ${reach.number} e ${inv.number}. Importe as faturas em falta.`,
+        });
+      }
+      if (!reach || (inv.orderTo as number) > (reach.orderTo as number)) reach = inv;
     }
-    if (!reach || (inv.orderTo as number) > (reach.orderTo as number)) reach = inv;
   }
   if (running < 0 && mia.length) out.push({ invoiceId: mia[mia.length - 1].id, level: "alto", message: `O saldo pré-pago de impostos da Mia está negativo (${eur(round2(running))}). Falta uma recarga.` });
   return out;
+}
+
+/** Mensagem de saldo da Mia ("All left ...") guardada pela app, com a conta refeita por nós. */
+export type MiaLedgerNoteView = { at: string; expr: string; stated: number; computed: number };
+
+/** A Mia escreve o saldo depois de cada fatura. Se a conta dela der menos do que a conta certa, é dinheiro nosso. */
+export function ledgerIssues(notes: MiaLedgerNoteView[]): InvoiceIssue[] {
+  return notes
+    .filter((n) => round2(n.computed - n.stated) > 0.005)
+    .map((n) => {
+      const d = new Date(n.at).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" });
+      const en = new Date(n.at).toLocaleDateString("en-GB", { timeZone: "Europe/Lisbon" });
+      const diff = round2(n.computed - n.stated);
+      return {
+        invoiceId: "",
+        level: "alto" as const,
+        message: `Saldo da Mia de ${d}: a conta "${n.expr}" dá ${eur(n.computed)} e ela escreveu ${eur(n.stated)} (${eur(diff)} contra nós).`,
+        to: "Mia" as const,
+        ask: `Hi Mia, in the balance you sent on ${en} ("${n.expr}") the result should be ${n.computed.toFixed(2)} EUR, but it shows ${n.stated.toFixed(2)} EUR. Could you please correct the balance by ${diff.toFixed(2)} EUR?`,
+      };
+    });
 }
 
 /** Intervalos de importação: Mia de 3 em 3 dias, agência Google semanal. */
@@ -171,7 +234,28 @@ export function missingInvoiceAlerts(invoices: InvoiceView[], now = Date.now()):
     if (age == null) out.push({ invoiceId: "", level: "alto", message: `Ainda não importou nenhuma ${label}.` });
     else if (age >= days) out.push({ invoiceId: "", level: "alto", message: `Falta importar ${label}: a última registada é de há ${age} dias (importe de ${days} em ${days} dias).` });
   };
-  check("mia_imposto", MIA_IMPORT_DAYS, "fatura de imposto da Mia");
+  // As faturas da Mia entram sozinhas pela ponte do WhatsApp; se não chega nenhuma, a ponte ou a Mia pararam.
+  check("mia_imposto", MIA_IMPORT_DAYS, "fatura de imposto da Mia (pela ponte do WhatsApp ou à mão)");
   check("agencia_google", GOOGLE_IMPORT_DAYS, "fatura da agência Google");
   return out;
+}
+
+/** Recarga que a Mia diz ter recebido, com o valor em dólares tirado do registo ("… 100 USD …"). */
+export type RechargeView = { id: string; date: string; usd: number; eur: number };
+
+/**
+ * Recargas anunciadas pela Mia sem saída correspondente no extrato do banco (mesmo valor em USD, até 4 dias antes
+ * ou 1 dia depois do anúncio). Só se avalia o período coberto pelo extrato.
+ */
+export function bankRechargeIssues(recharges: RechargeView[], matches: { paymentId: string; found: boolean }[]): InvoiceIssue[] {
+  const byId = new Map(recharges.map((r) => [r.id, r]));
+  return matches
+    .filter((m) => !m.found)
+    .map((m) => byId.get(m.paymentId))
+    .filter((r): r is RechargeView => !!r)
+    .map((r) => ({
+      invoiceId: r.id,
+      level: "alto" as const,
+      message: `A Mia anunciou a ${r.date} uma recarga de ${r.usd} USD (${eur(r.eur)}) e o extrato do banco não tem nenhum pagamento desse valor nesses dias. Confirmar se o pagamento existiu ou se a recarga está repetida.`,
+    }));
 }

@@ -1,8 +1,14 @@
-# Ponte WhatsApp (só leitura)
+# Ponte WhatsApp (lê tudo; envia só o que foi aprovado)
 
 Liga o número WhatsApp Business da JEL à app como "dispositivo ligado" e guarda na app as
 mensagens dos grupos e conversas. Corre no GitHub Actions (`.github/workflows/whatsapp-ponte.yml`)
 de 15 em 15 minutos. Custo 0 € (repositório público).
+Cada execução lança a seguinte 15 minutos depois de começar; o cron do GitHub fica só
+como reserva (não arrancou a 20/12/2026). Para parar a cadeia: desligar o workflow.
+
+Anexos: documentos (PDF, folhas, txt/csv), zips de conversas exportadas e imagens jpg/png.
+As imagens e os PDFs digitalizados são lidos por OCR (Tesseract, instalado no runner só quando
+é preciso). Só o texto segue para a app; os ficheiros nunca saem do runner.
 
 ## Como funciona
 1. A execução pede um token OIDC ao GitHub (audiência `profitpilot-whatsapp`).
@@ -19,6 +25,12 @@ No iPhone: Definições, Dispositivos associados, Associar um dispositivo, "Asso
 No iPhone: Dispositivos associados, "JEL ProfitPilot", Terminar sessão. Na app: "Desligar" apaga a sessão.
 
 ## Regras
-- Não envia mensagens.
+- Envia só mensagens da fila `whatsapp_outbox` com estado "aprovada", e só para o grupo da Mia
+  escolhido em Operação > WhatsApp; no máximo 3 por execução, com pausa entre elas.
+- Quem aprova é o Emanuel na app. Com a política "Só o sensível precisa do meu sim" (ligada por ele),
+  mensagens operacionais do Chefe seguem sozinhas (máx. 3 por dia); dinheiro, reembolsos, reclamações
+  e a 1.ª mensagem num grupo precisam sempre do sim.
+- Uma mensagem levada e sem confirmação passa a "por confirmar" e nunca se reenvia sozinha; se a ponte
+  a ler de volta no grupo, passa a "enviada".
 - Não escreve conteúdo de mensagens nos registos do GitHub (são públicos).
 - `markOnlineOnConnect: false`, para o telemóvel continuar a receber notificações.

@@ -1,6 +1,11 @@
 # Ponte WhatsApp -> ProfitPilot (só leitura), de 15 em 15 minutos.
 # Sem segredos: a app confirma pelo token OIDC do GitHub que o pedido vem deste
 # repositório, deste ficheiro e do ramo main. Ver whatsapp-ponte/README.md.
+# O agendamento do GitHub (schedule) não arrancou nenhuma vez a 20/12/2026, por
+# isso cada execução lança a seguinte 15 minutos depois de ter começado (o
+# GITHUB_TOKEN pode lançar workflow_dispatch). O cron fica só como reserva para
+# retomar a cadeia se ela parar; o grupo de concorrência guarda no máximo uma
+# execução à espera, por isso duas cadeias nunca se somam.
 name: WhatsApp ponte
 
 on:
@@ -20,7 +25,8 @@ jobs:
   ponte:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    # Até ~18 min de OCR quando chega um zip grande com fotografias.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,3 +44,20 @@ jobs:
         env:
           APP_URL: https://profitpilot-topaz.vercel.app
         run: node ponte.mjs
+
+  seguinte:
+    needs: ponte
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+    steps:
+      - name: Lançar a próxima leitura 15 min depois do início desta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          inicio=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}" --jq .run_started_at)
+          falta=$(( $(date -d "$inicio" +%s) + 900 - $(date +%s) ))
+          if [ "$falta" -gt 0 ]; then sleep "$falta"; fi
+          gh api -X POST "repos/${{ github.repository }}/actions/workflows/whatsapp-ponte.yml/dispatches" -f ref=main

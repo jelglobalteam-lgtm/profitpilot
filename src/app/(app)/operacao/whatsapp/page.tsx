@@ -9,6 +9,7 @@ import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { documentTexts } from "@/lib/whatsapp-bridge";
+import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { WhatsAppClient, type WaChatView, type WaMessageView } from "./whatsapp-client";
 
 export const metadata: Metadata = { title: "WhatsApp · Operação" };
@@ -51,6 +52,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
     docParts: (docs.get(`${m.chatJid}|${m.msgId}`) ?? []).filter((d) => d.texto).map((d) => ({ name: d.parte, text: d.texto })),
   }));
   const code = pairingCodeVisible(bridge, now);
+  const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("coveredUntil bridgeReadAt").lean();
 
   return (
     <WhatsAppClient
@@ -63,6 +65,13 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
       chats={chats}
       selectedChat={chat}
       messages={messages}
+      mia={{
+        chatJid: bridge?.miaChatJid ?? "",
+        teamChatJid: bridge?.teamChatJid ?? "",
+        coveredUntil: cov?.coveredUntil ? cov.coveredUntil.toISOString() : null,
+        bridgeReadAt: cov?.bridgeReadAt ? cov.bridgeReadAt.toISOString() : null,
+      }}
+      send={{ policy: bridge?.sendPolicy ?? "tudo_com_sim", isOwner: user.role === "owner" }}
     />
   );
 }

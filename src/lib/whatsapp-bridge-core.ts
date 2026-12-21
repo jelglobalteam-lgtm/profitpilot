@@ -54,6 +54,8 @@ const message = z.object({
   fileName: z.string().max(300),
   mimetype: z.string().max(100),
   fileLength: z.number().nonnegative().optional(),
+  /** Anexos: referência para voltar a descarregar (gzip + base64), opaca para a app. */
+  media: z.string().max(60000).optional(),
 });
 
 /** Documento até 3 MB (em base64 cabe no limite de 4,5 MB de um pedido na Vercel). */
@@ -75,8 +77,23 @@ export const bridgeRequest = z.discriminatedUnion("acao", [
     /** Ficheiro dentro de um zip (vazio = o próprio documento). */
     parte: z.string().max(300).default(""),
     indice: z.number().int().nonnegative().default(0),
-    total: z.number().int().positive().max(300).default(1),
+    total: z.number().int().positive().max(1000).default(1),
     base64: z.string().min(4).max(Math.ceil((DOC_MAX_BYTES * 4) / 3) + 8),
+  }),
+  z.object({
+    /** Anexo conferido sem partes novas: a app só regista quantas partes úteis tem. */
+    acao: z.literal("total"),
+    mensagem: message,
+    total: z.number().int().nonnegative().max(1000),
+  }),
+  z.object({
+    /** Resultado do envio de uma mensagem da fila (whatsapp_outbox). */
+    acao: z.literal("enviado"),
+    id: z.string().regex(/^[a-f0-9]{24}$/),
+    waMsgId: z.string().max(200).optional(),
+    erro: z.string().max(300).optional(),
+    /** Não chegou a tentar enviar (sem ligação): volta a "aprovada" para a execução seguinte. */
+    voltar: z.boolean().optional(),
   }),
   z.object({
     acao: z.literal("fim"),
