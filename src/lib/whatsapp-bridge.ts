@@ -9,11 +9,13 @@ import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { createHash } from "node:crypto";
 import { DOC_MAX_BYTES, modeAfterRun, startMode, type BridgeMessageInput, type BridgeRequest } from "@/lib/whatsapp-bridge-core";
 import { extractDocText } from "@/lib/whatsapp-docs";
-import { importMiaDocumentText, importMiaMessageText } from "@/lib/mia-whatsapp-sync";
+import { catchUpMiaFromWhatsApp, importMiaDocumentText, importMiaMessageText, refreshParcels } from "@/lib/mia-whatsapp-sync";
+import { after } from "next/server";
 import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
 import { DEFAULT_MIA_GROUP_NAME, DEFAULT_TEAM_GROUP_NAME, groupByName } from "@/lib/mia-chat-bridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { claimForRun, reconcileEchoes, reportSend } from "@/lib/whatsapp-outbox";
+import { queueTeamReminders } from "@/lib/team-reminders";
 
 /** Lógica de servidor da ponte WhatsApp: o que a execução no GitHub pede e entrega. */
 
@@ -29,6 +31,8 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     if (mode === "parado") return { modo: "parado" };
     if (mode === "ligar") return { modo: "ligar", telefone: b.phone };
     // Mensagens aprovadas para enviar nesta execução (só os grupos da Mia e da equipa). Uma falha aqui não trava a leitura.
+    // Lembretes da equipa de hoje (tarefas e coleções), uma vez por dia a partir das 09:00 de Lisboa.
+    await queueTeamReminders(b, now).catch(() => null);
     const enviar = await claimForRun(b, runId, now).catch(() => []);
     return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar };
   }
@@ -171,6 +175,10 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
   }
   if (req.resultado === "desligado") set.authState = "";
   await WhatsAppBridge.updateOne({ _id: b._id }, { $set: set });
+  // Faturas, saldos e extratos guardados que ainda não passaram para a conferência. Uma falha aqui não trava a ponte.
+  if (req.resultado === "lido") await catchUpMiaFromWhatsApp(b._id, String(b.workspaceId)).catch(() => null);
+  // Pacotes por encomenda na PrimeFlow (taxas a dobrar): depois da resposta, no máximo de 6 em 6 horas.
+  if (req.resultado === "lido") after(() => refreshParcels(String(b.workspaceId)).catch(() => null));
   // Grupos ainda por configurar: escolhidos pelo nome, gravados e com o que já foi lido passado logo para a app.
   if (req.resultado === "lido" && (!b.miaChatJid || !b.teamChatJid)) {
     const cfg = await autoConfigureMiaGroups(b).catch(() => null);

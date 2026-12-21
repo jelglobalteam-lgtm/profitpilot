@@ -1,6 +1,9 @@
 import mongoose, { Schema } from "mongoose";
 
-/** Fotografia enviada pelo cliente num caso de atendimento (miniatura já reduzida pela rotina). */
+/**
+ * Ficheiro de um caso de atendimento: fotografia enviada pelo cliente (miniatura
+ * já reduzida pela rotina) ou anexo que segue com a nossa resposta.
+ */
 const CsCaseImageSchema = new Schema(
   {
     workspaceId: { type: Schema.Types.ObjectId, ref: "Workspace", required: true, index: true },
@@ -11,6 +14,8 @@ const CsCaseImageSchema = new Schema(
     /** SHA-1 do conteúdo, para não guardar duas vezes a mesma fotografia no mesmo caso. */
     hash: { type: String, default: "" },
     data: { type: Buffer, required: true },
+    /** "cliente" = fotografia recebida; "resposta" = anexo da nossa resposta (ver CsCase.attachments). */
+    purpose: { type: String, enum: ["cliente", "resposta"], default: "cliente" },
   },
   { timestamps: true, collection: "cs_case_images" },
 );

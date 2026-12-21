@@ -6,6 +6,7 @@ import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { documentTexts } from "@/lib/whatsapp-bridge";
 import { listOutbox, requestOutbox } from "@/lib/whatsapp-outbox";
+import { createTaskFromWhatsApp, setTaskMention } from "@/lib/team-reminders";
 import mongoose from "mongoose";
 import { CsMiaChat } from "@/models/CsMiaChat";
 
@@ -28,9 +29,10 @@ export const WHATSAPP_TOOLS = [
   {
     name: "whatsapp_send_request",
     description:
-      "Pede uma mensagem para um grupo do WhatsApp: 'destino' = 'mia' (grupo PF x Win Win, agente do fornecedor; por defeito) ou 'equipa' (grupo interno Chefe JEL). NÃO aprova: fica 'por_aprovar' até o Emanuel aprovar na app " +
-      "(Atendimento > Mia). Só se o Emanuel tiver ligado a política 'só o sensível precisa do meu sim', uma mensagem operacional segue sozinha " +
-      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem em cada grupo precisam sempre do sim. A categoria é calculada pelo texto; " +
+      "Pede uma mensagem para um grupo do WhatsApp: 'destino' = 'mia' (grupo PF x Win Win, agente do fornecedor; por defeito) ou 'equipa' (grupo interno Chefe JEL). " +
+      "EQUIPA: sai SEM aprovação na leitura seguinte (decisão do Emanuel 20/12/2026; travão de 30 por dia), por isso só peça o que é para sair já. " +
+      "MIA: NÃO aprova; fica 'por_aprovar' até o Emanuel aprovar na app (Atendimento > Mia). Só se o Emanuel tiver ligado a política 'só o sensível precisa do meu sim', uma mensagem operacional segue sozinha " +
+      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem precisam sempre do sim. A categoria é calculada pelo texto; " +
       "'category' só pode torná-la mais sensível. A ponte envia as aprovadas na leitura seguinte (até 15 min). " +
       "'text': a mensagem como vai ser lida (inglês para a Mia, português para a equipa). 'text_pt': tradução em português (obrigatória para a Mia), que é o que o Emanuel lê ao aprovar. 'reason': porquê, em português, para o Emanuel. " +
       "'mia_message_ids': ids de cs_mia_messages que a mensagem leva (passam a 'enviada' só quando a ponte confirmar o envio).",
@@ -72,6 +74,41 @@ export const WHATSAPP_TOOLS = [
     },
   },
   {
+    name: "whatsapp_task_create",
+    description:
+      "Cria uma tarefa na app (Operação > Tarefas) pedida por alguém num grupo do WhatsApp. Usar só quando a mensagem pede claramente uma tarefa. " +
+      "'title' curto; 'assignee' nome da pessoa responsável (como na app ou no grupo); 'due_date' AAAA-MM-DD (opcional; sem data, o responsável é lembrado todos os dias a perguntar se quer pôr data); " +
+      "'priority' low/medium/high/urgent; 'store' nome da loja (opcional); 'requested_by_name' quem pediu no grupo. " +
+      "Pede também a confirmação no grupo da equipa (Chefe JEL) com @menção e a ligação; essa mensagem sai sem aprovação, como tudo no grupo da equipa. " +
+      "Os lembretes (perto da data, em atraso, ou sem data) saem sozinhos uma vez por dia às 09:00 de Lisboa.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        description: { type: "string" },
+        assignee: { type: "string" },
+        due_date: { type: "string" },
+        priority: { type: "string", enum: ["low", "medium", "high", "urgent"] },
+        store: { type: "string" },
+        requested_by_name: { type: "string" },
+        confirm_in_group: { type: "boolean" },
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "whatsapp_task_mention_set",
+    description:
+      "Liga o responsável de tarefas (nome na app) a um participante do grupo da equipa (nome no WhatsApp), para a @menção nos lembretes, quando o nome não coincide. Sem correspondência, devolve as listas de nomes.",
+    inputSchema: {
+      type: "object",
+      properties: { assignee: { type: "string" }, group_name: { type: "string" } },
+      required: ["assignee", "group_name"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "whatsapp_outbox",
     description: "Fila de mensagens a enviar pela ponte WhatsApp (últimas 30): estado (por_aprovar, aprovada, a_enviar, enviada, por_confirmar, falhou, cancelada), categoria, quem pediu e porquê. Só leitura.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -83,6 +120,23 @@ const text = (t: string, isError = false) => ({ content: [{ type: "text", text: 
 
 export async function callWhatsAppTool(name: string, args: Json) {
   if (name === "whatsapp_send_request" || name === "whatsapp_outbox") return callOutboxTool(name, args);
+  if (name === "whatsapp_task_create") {
+    const r = await createTaskFromWhatsApp({
+      title: String(args.title ?? ""),
+      description: args.description ? String(args.description) : "",
+      assignee: args.assignee ? String(args.assignee) : "",
+      dueDate: args.due_date ? String(args.due_date) : "",
+      priority: args.priority ? String(args.priority) : "",
+      store: args.store ? String(args.store) : "",
+      requestedByName: args.requested_by_name ? String(args.requested_by_name) : "",
+      confirmInGroup: args.confirm_in_group !== false,
+    });
+    return r.ok ? text(JSON.stringify(r, null, 2)) : text(r.error, true);
+  }
+  if (name === "whatsapp_task_mention_set") {
+    const r = await setTaskMention(String(args.assignee ?? ""), String(args.group_name ?? ""));
+    return text(r.message, !r.ok);
+  }
   if (name === "whatsapp_mia_translations_pending" || name === "whatsapp_mia_translation_save") return callTranslationTool(name, args);
   if (name !== "whatsapp_messages") return text(`Ferramenta desconhecida: ${name}`, true);
   await connectToDatabase();

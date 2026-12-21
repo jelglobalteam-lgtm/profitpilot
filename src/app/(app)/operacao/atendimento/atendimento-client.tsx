@@ -2,7 +2,6 @@
 
 import { compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
 import { miaBatchMessage, miaBatchMessagePt } from "@/lib/cs-quotes";
-import { jpegFileName } from "@/lib/mail/photo-name";
 import { planMiaBatch, reminderText } from "@/lib/cs-mia-batch";
 import { useRouter } from "next/navigation";
 import {
@@ -11,6 +10,7 @@ import {
   Bot,
   CheckCheck,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleCheck,
   CircleHelp,
@@ -43,7 +43,6 @@ import {
   sinceLabel,
   type CsCaseView,
   type CsMiaMessageView,
-  type CsStatus,
   type CsStoreKey,
   type CsTemplateView,
 } from "@/lib/cs-types";
@@ -54,16 +53,21 @@ import { PricesTab } from "./prices-tab";
 import type { CogsChangeView } from "@/lib/cs-cogs-data";
 import { ShipmentsTab } from "./shipments-tab";
 import { InvoicesTab } from "./invoices-tab";
+import { invoiceActions } from "@/lib/cs-invoices";
 import { ReviewTab } from "./review-tab";
 import { ChangesTab, CaseChanges } from "./changes-tab";
 import type { ChangeView } from "@/lib/cs-change-data";
 import { HelpFunnels } from "./help-funnels";
+import { PhotoViewer } from "./photo-viewer";
+import { ProductsTab } from "./products-tab";
+import type { ProductSalesData } from "@/lib/cs-product-complaints";
 import type { ReviewItemView } from "@/lib/cs-review-data";
 import { MiaChatView, MiaWhatsAppApprove, MiaWhatsAppQueue, OriginalText, type MiaWhatsAppSend } from "./mia-whatsapp-send";
 import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useConfirmMiaSend, useMiaCoverage, type MiaCoverageView } from "./mia-send-guard";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { CS_PHASES, CS_RULES, computeCsAlerts, type CsAlertLevel } from "@/lib/cs-rules";
+import { groupOf, isAddress, isCancellation, isPending, isThreat, type CaseGroup } from "@/lib/cs-case-groups";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
   importMiaChatAction,
@@ -186,7 +190,7 @@ function useRun() {
   return { run, pending, error };
 }
 
-export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage, miaWhatsApp }: { miaWhatsApp: MiaWhatsAppSend; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
+export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage, miaWhatsApp }: { productSales: ProductSalesData; miaWhatsApp: MiaWhatsAppSend; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
   const [tab, setTab] = useState(
     ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
   );
@@ -229,7 +233,7 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
           { id: "produtos", label: "Produtos" },
           { id: "precos", label: "Preços", badge: withBang("precos", pill(quotes.filter((q) => q.status === "por_pedir").length)) },
           { id: "envios", label: "Envios", badge: withBang("envios", pill(shipments.filter((s) => shipmentAlert({ status: s.status, lastEventAt: s.lastEventAt ? new Date(s.lastEventAt) : null, orderedAt: s.orderedAt ? new Date(s.orderedAt) : null })).length)) },
-          { id: "faturas", label: "Faturas", badge: withBang("faturas", pill(invoices.issues.filter((i) => i.level === "alto").length)) },
+          { id: "faturas", label: "Faturas", badge: withBang("faturas", pill(invoiceActions(invoices.issues).pay.filter((i) => /venceu há/.test(i.message)).length)) },
           { id: "prazos", label: "Prazos e alertas", badge: withBang("prazos", pill(alerts.length), alerts.some((a) => a.level === "critico")) },
           { id: "alteracoes", label: "Alterações", badge: withBang("alteracoes", pill(changes.filter((c) => c.status === "problema").length)) },
           { id: "avaliar", label: "Por avaliar", badge: pill(reviewItems.filter((i) => i.status === "por_avaliar").length) },
@@ -239,7 +243,7 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
       {tab === "casos" && <CasesTab cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
       {tab === "mia" && <MiaTab messages={data.mia} canEdit={canEdit} whatsapp={miaWhatsApp} />}
-      {tab === "produtos" && <ProductsTab cases={data.cases} />}
+      {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
       {tab === "precos" && <PricesTab products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
       {tab === "faturas" && <InvoicesTab data={invoices} canEdit={canEdit} />}
@@ -260,7 +264,6 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
 
 /* ---------------------------------- Casos --------------------------------- */
 
-type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "pendente" | "moradas" | "cancelamentos" | "ameaca";
 
 const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "pendente", label: "Pendentes de si" },
@@ -343,49 +346,6 @@ function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count:
 /** Grupos que esperam uma ação do Emanuel. */
 const YOURS = new Set<CaseGroup>(["pendente", "para_aprovar", "escalar", "reembolso"]);
 
-/** Um caso com decisão do Emanuel mas ainda por tratar deixa de contar como "para aprovar". */
-function groupOf(c: CsCaseView): CaseGroup {
-  const decidable = c.status === "para_aprovar" || c.status === "reembolso";
-  if (decidable && (c.decision === "aprovado" || c.decision === "aprovado_com_edicao")) {
-    return "aprovado";
-  }
-  if (decidable && c.decision === "rejeitado") return "rejeitado";
-  if ((decidable || c.status === "escalar") && !c.decision && isPlaceholder(c)) return "rotina";
-  return c.status;
-}
-
-/**
- * Caso sem proposta: a rotina deixou o texto de aviso no lugar da resposta. O trabalho é da rotina, não do Emanuel
- * (decisão de 15/12/2026: nunca fica pendente dele um tema que está pendente da rotina).
- */
-function isPlaceholder(c: CsCaseView): boolean {
-  return /^\s*\[Sem resposta proposta/i.test(c.proposedReply);
-}
-
-/** Pedidos de confirmação ou alteração de morada ainda em aberto (a corrigir antes do envio). */
-function isAddress(c: CsCaseView): boolean {
-  return c.issueType === "alteracao_morada" && c.status !== "resolvido" && c.status !== "respondido";
-}
-
-/** Pedidos de cancelamento em aberto e ainda sem decisão do Emanuel (1.ª e 2.ª resposta do 3b). */
-function isCancellation(c: CsCaseView): boolean {
-  return c.issueType === "cancelamento" && c.status !== "resolvido" && c.status !== "respondido" && !c.decision;
-}
-
-/** Casos em aberto em que o cliente ameaçou chargeback ou contestar o pagamento. */
-function isThreat(c: CsCaseView): boolean {
-  return !!c.threat && c.status !== "resolvido";
-}
-
-/** Casos que esperam uma ação do Emanuel: para aprovar, escalados, reembolsos e moradas por ajustar na PrimeFlow. */
-function isPending(c: CsCaseView): boolean {
-  const g = groupOf(c);
-  // Rejeitados (a rotina reescreve), aprovados (a rotina envia) e casos sem proposta estão com a rotina.
-  if (g === "aprovado" || g === "rejeitado" || g === "rotina") return false;
-  // Moradas: só com proposta para aprovar ou escaladas (já incluídas acima); à espera do cliente são das rotinas (19/12/2026).
-  return g === "para_aprovar" || g === "escalar" || g === "reembolso";
-}
-
 function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const [status, setStatus] = useState<CaseGroup>("pendente");
   const [store, setStore] = useState<CsStoreKey | "all">("all");
@@ -397,7 +357,8 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
     const el = detailRef.current;
     if (!selected || !el) return;
     el.scrollTop = 0;
-    if (window.matchMedia("(max-width: 1023px)").matches) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    // Telemóvel: o caso abre em ecrã inteiro (a lista esconde-se), a começar no topo.
+    if (window.matchMedia("(max-width: 1023px)").matches) window.scrollTo({ top: 0 });
   }, [selected]);
   const [help, setHelp] = useState(false);
   const pick = (g: CaseGroup) => {
@@ -433,8 +394,11 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
   const list = ageFilter === null ? byStatus : byStatus.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
   const current = cases.find((c) => c.id === selected) ?? null;
 
+  // No telemóvel, com um caso aberto, só se vê o caso (com "Voltar à lista"); no computador, lista à esquerda e caso à direita.
+  const hideOnPhone = current ? "hidden lg:block" : "";
   return (
     <div className="space-y-3">
+      <div className={cn("space-y-3", hideOnPhone)}>
       {/* Os grupos ficam sempre à vista (o que é de si, o que é da rotina), mas em linhas compactas: a lista de emails aparece logo no primeiro ecrã. */}
       <div className="space-y-1 rounded-xl border border-border bg-surface/60 p-2 sm:space-y-1.5 sm:p-3">
         {GROUP_SECTIONS.map((sec) => (
@@ -505,9 +469,10 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           }}
         />
       )}
+      </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div className="space-y-2">
+        <div className={cn("space-y-2", hideOnPhone)}>
           {list.length === 0 && (
             <p className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground">
               Sem casos neste estado.
@@ -558,6 +523,16 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           ref={detailRef}
           className="scroll-mt-20 lg:sticky lg:top-16 lg:self-start lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto lg:overscroll-contain"
         >
+          {current && (
+            <button
+              type="button"
+              onClick={() => setSelected(null)}
+              className={cn("mb-3 inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted lg:hidden", FOCUS_RING)}
+            >
+              <ChevronLeft aria-hidden className="h-4 w-4" />
+              Voltar à lista
+            </button>
+          )}
           {current ? (
             <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} />
           ) : (
@@ -653,112 +628,6 @@ function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
   );
 }
 
-type ViewerPhoto = { src: string; name: string };
-
-/**
- * Fotografia em tamanho grande dentro da app. Não abre a imagem numa página nova
- * (o Safari do iPhone pergunta se quer descarregar e depois não a consegue abrir):
- * mostra-a aqui, com "Anterior"/"Seguinte" (setas do teclado ou deslizar no telemóvel)
- * e, para guardar, usa um URL blob com o nome certo.
- */
-function PhotoViewer({ photos, start, onClose }: { photos: ViewerPhoto[]; start: number; onClose: () => void }) {
-  const [index, setIndex] = useState(() => Math.min(Math.max(start, 0), photos.length - 1));
-  const [blob, setBlob] = useState<{ src: string; url: string } | null>(null);
-  const touchX = useRef<number | null>(null);
-  const total = photos.length;
-  const photo = photos[index];
-  const go = (step: number) => setIndex((i) => (i + step + total) % total);
-  const keys = useRef({ onClose, go });
-  useEffect(() => {
-    keys.current = { onClose, go };
-  });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") keys.current.onClose();
-      else if (e.key === "ArrowRight") keys.current.go(1);
-      else if (e.key === "ArrowLeft") keys.current.go(-1);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-  useEffect(() => {
-    if (!photo) return;
-    let url: string | null = null;
-    let alive = true;
-    fetch(photo.src)
-      .then((r) => r.blob())
-      .then((b) => {
-        url = URL.createObjectURL(b);
-        if (alive) setBlob({ src: photo.src, url });
-        else URL.revokeObjectURL(url);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [photo]);
-  if (!photo) return null;
-  const fileName = jpegFileName(photo.name, `fotografia-${index + 1}`);
-  const blobUrl = blob && blob.src === photo.src ? blob.url : null;
-  const navBtn = "rounded-md border border-white/40 px-3 py-1.5 disabled:opacity-40";
-  return (
-    <div
-      className="fixed inset-0 z-50 flex flex-col bg-black/90"
-      onClick={onClose}
-      onTouchStart={(e) => (touchX.current = e.touches[0]?.clientX ?? null)}
-      onTouchEnd={(e) => {
-        const x0 = touchX.current;
-        const x1 = e.changedTouches[0]?.clientX;
-        touchX.current = null;
-        if (total > 1 && x0 != null && x1 != null && Math.abs(x1 - x0) > 50) go(x1 < x0 ? 1 : -1);
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={photo.name}
-        className="flex items-center justify-between gap-2 p-3 text-sm text-white"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <span className="truncate opacity-80">
-          {total > 1 ? `${index + 1} de ${total} · ` : ""}
-          {fileName}
-        </span>
-        <div className="flex shrink-0 gap-2">
-          {blobUrl ? (
-            <a href={blobUrl} download={fileName} className="rounded-md border border-white/40 px-3 py-1.5">
-              Guardar
-            </a>
-          ) : null}
-          <button type="button" onClick={onClose} className="rounded-md bg-white px-3 py-1.5 font-medium text-black">
-            Fechar
-          </button>
-        </div>
-      </div>
-      <div className="flex min-h-0 flex-1 items-center justify-center p-3">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          key={photo.src}
-          src={photo.src}
-          alt={photo.name}
-          className="max-h-full max-w-full object-contain"
-          onClick={(e) => e.stopPropagation()}
-        />
-      </div>
-      {total > 1 ? (
-        <div className="flex items-center justify-center gap-3 p-3 text-sm text-white" onClick={(e) => e.stopPropagation()}>
-          <button type="button" onClick={() => go(-1)} className={navBtn} aria-label="Fotografia anterior">
-            Anterior
-          </button>
-          <button type="button" onClick={() => go(1)} className={navBtn} aria-label="Fotografia seguinte">
-            Seguinte
-          </button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 /** Texto com valores (€, %, n.º de encomenda) a negrito, para se lerem à primeira. */
 function Highlighted({ text }: { text: string }) {
@@ -892,7 +761,7 @@ function CustomerPhotos({ c }: { c: CsCaseView }) {
 function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string; setReply: (v: string) => void; canEdit: boolean }) {
   const open = c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar";
   const edited = reply !== c.proposedReply;
-  const hasClient = !!(c.lastCustomerEmailPt || c.lastCustomerEmailOriginal);
+  const hasClient = !!(c.lastCustomerEmailNewerSummary || c.lastCustomerEmailPt || c.lastCustomerEmailOriginal);
   const hasReply = !!(c.proposedReplyPt || c.proposedReply);
   const hasPhotos = c.images.length > 0 || !!c.photosLink;
   if (!hasClient && !hasReply && !hasPhotos) return null;
@@ -901,7 +770,12 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
     <div className="flex flex-col gap-3">
       <div className="mr-auto w-full max-w-[85%] space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
         <SectionLabel at={lastIn?.at ?? c.lastCustomerAt}>Último email do cliente</SectionLabel>
-        {hasClient ? (
+        {c.lastCustomerEmailNewerSummary ? (
+          <>
+            <p className="whitespace-pre-wrap">{c.lastCustomerEmailNewerSummary}</p>
+            <p className="text-xs text-warning">Resumo da rotina: o texto deste email não foi guardado. Leia o email original antes de decidir.</p>
+          </>
+        ) : hasClient ? (
           <>
             <p className="whitespace-pre-wrap">{c.lastCustomerEmailPt || c.lastCustomerEmailOriginal}</p>
             {!c.lastCustomerEmailPt && c.language.toUpperCase() !== "PT" && (
@@ -911,7 +785,7 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
         ) : (
           <p className="text-muted-foreground">Sem texto do email.</p>
         )}
-        {c.lastCustomerEmailPt && c.lastCustomerEmailOriginal && c.lastCustomerEmailOriginal !== c.lastCustomerEmailPt && (
+        {!c.lastCustomerEmailNewerSummary && c.lastCustomerEmailPt && c.lastCustomerEmailOriginal && c.lastCustomerEmailOriginal !== c.lastCustomerEmailPt && (
           <details className="text-xs text-muted-foreground">
             <summary className="cursor-pointer">Texto original ({c.language})</summary>
             <p className="mt-1 whitespace-pre-wrap">{c.lastCustomerEmailOriginal}</p>
@@ -948,8 +822,90 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
             )}
           </details>
         )}
+        <ReplyAttachments c={c} canEdit={canEdit && open} />
         {c.templateLabel && <p className="text-xs text-muted-foreground">Modelo: {c.templateLabel}</p>}
       </div>
+    </div>
+  );
+}
+
+function fmtSize(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** Anexos que seguem com a resposta: vê-se o que sai antes de aprovar e junta-se ou retira-se enquanto está por aprovar. */
+function ReplyAttachments({ c, canEdit }: { c: CsCaseView; canEdit: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  if (!canEdit && c.attachments.length === 0) return null;
+
+  async function call(init: RequestInit, query = "") {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fetch(`/api/cs-cases/${c.id}/attachments${query}`, init);
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      if (!r.ok) setError(j.error || "Não foi possível guardar.");
+      else router.refresh();
+    } catch {
+      setError("Sem ligação ao servidor.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function add(files: FileList | null) {
+    for (const f of Array.from(files ?? [])) {
+      const form = new FormData();
+      form.append("file", f);
+      await call({ method: "POST", body: form });
+    }
+    if (input.current) input.current.value = "";
+  }
+
+  return (
+    <div className="space-y-1 text-xs">
+      {c.attachments.length > 0 && (
+        <>
+          <p className="font-medium text-muted-foreground">Anexos que seguem com a resposta ({c.attachments.length})</p>
+          <ul className="space-y-1">
+            {c.attachments.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center gap-2">
+                <a href={`/api/cs-images/${a.id}`} target="_blank" rel="noreferrer" className="text-accent underline">
+                  {a.name || "anexo"}
+                </a>
+                <span className="text-muted-foreground">{fmtSize(a.size)}</span>
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => call({ method: "DELETE" }, `?imageId=${a.id}`)}
+                    className="text-muted-foreground underline disabled:opacity-50"
+                  >
+                    Retirar
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {canEdit && (
+        <label className={cn("inline-flex cursor-pointer items-center gap-1 text-muted-foreground underline", busy && "pointer-events-none opacity-50")}>
+          {busy ? "A guardar…" : "Juntar anexo (imagem ou PDF, até 4 MB)"}
+          <input
+            ref={input}
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/webp,application/pdf"
+            className="sr-only"
+            onChange={(e) => add(e.target.files)}
+          />
+        </label>
+      )}
+      {error && <p className="text-negative">{error}</p>}
     </div>
   );
 }
@@ -1052,7 +1008,7 @@ function sortedTimeline(c: CsCaseView) {
 
 /** Só os emails trocados, por ordem: cliente à esquerda, nós à direita. */
 function caseEmails(c: CsCaseView) {
-  return threadEmails(c.timeline, { original: c.lastCustomerEmailOriginal, pt: c.lastCustomerEmailPt, at: c.lastCustomerAt });
+  return threadEmails(c.timeline, { original: c.lastCustomerEmailOriginal, pt: c.lastCustomerEmailPt, at: c.lastCustomerAt, fieldsAt: c.lastCustomerEmailAt });
 }
 
 function EmailThread({ c }: { c: CsCaseView }) {
@@ -1869,112 +1825,3 @@ function DeadlinesTab({ alerts }: { alerts: ReturnType<typeof computeCsAlerts> }
   );
 }
 
-
-/* -------------------------------- Produtos -------------------------------- */
-
-const COMPLAINT_TYPES = new Set(["qualidade", "troca_tamanho", "devolucao", "reembolso", "disputa"]);
-
-const GENERIC_SUEDE = "Casaco de camurça (modelo não identificado)";
-
-/** Nome do produto sem variante, quantidade, nº de encomenda nem segundo artigo. */
-function productName(items: string): string {
-  const first = items.split(",")[0];
-  const name = first
-    .replace(/\([^)]*\)/g, " ") // variantes e notas entre parênteses
-    .split(/;|\.\s/)[0] // notas e segundos artigos separados por ; ou ponto
-    .split(/\s\+\s/)[0] // "A + B": fica só o primeiro artigo
-    .replace(/^\s*\d+\s*x\s+/i, "") // "2x "
-    .replace(/^\s*#\d+\s+/, "") // "#1066 "
-    .replace(/\s+x\d+$/i, "") // " x2" no fim
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!name || /^sem (encomenda|produto)/i.test(name)) return "Sem produto";
-  // Descrições vagas do casaco de camurça (sem nome de modelo) ficam numa só linha.
-  if (/^giacca (in|di) (camoscio|pelle scamosciata)( marrone)?$/i.test(name)) return GENERIC_SUEDE;
-  return name;
-}
-
-/** Chave para juntar o mesmo produto escrito de formas ligeiramente diferentes. */
-function productKey(name: string): string {
-  return name
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
-function ProductsTab({ cases }: { cases: CsCaseView[] }) {
-  const rows = useMemo(() => {
-    const complaints = cases.filter((c) => COMPLAINT_TYPES.has(c.issueType));
-    // Nomes limpos e respetivas chaves; um nome com pelo menos 3 palavras absorve os que
-    // começam por ele (ex.: "... Scamosciata Brown L" fica junto de "... Scamosciata").
-    const keys = [
-      ...new Set(
-        complaints.map((c) => productName(c.items)).filter((n) => n !== GENERIC_SUEDE).map(productKey),
-      ),
-    ].sort((a, b) => a.length - b.length);
-    const canonical = (key: string) =>
-      keys.find((k) => k.split(" ").length >= 3 && (key === k || key.startsWith(k + " "))) ?? key;
-    const map = new Map<string, { name: string; total: number; week: number; reasons: Map<string, number> }>();
-    for (const c of complaints) {
-      const name = productName(c.items);
-      const key = canonical(productKey(name));
-      const row = map.get(key) ?? { name, total: 0, week: 0, reasons: new Map() };
-      if (name.length < row.name.length) row.name = name;
-      row.total += 1;
-      if (c.ageDays <= 7) row.week += 1;
-      const reason = c.complaintReason.trim() || CS_ISSUE_LABEL[c.issueType];
-      row.reasons.set(reason, (row.reasons.get(reason) ?? 0) + 1);
-      map.set(key, row);
-    }
-    return [...map.values()]
-      .map((r) => ({
-        name: r.name,
-        total: r.total,
-        week: r.week,
-        reasons: [...r.reasons.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t),
-      }))
-      .sort((a, b) => b.total - a.total || b.week - a.week);
-  }, [cases]);
-
-  return (
-    <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">
-        Produtos com mais reclamações (qualidade, tamanho, devolução, reembolso e disputa). 3 ou mais numa semana
-        marcam o produto como de risco, para avisar a cadeia de abastecimento.
-      </p>
-      {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Ainda não há reclamações registadas.</p>
-      ) : (
-        <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-          <table className="w-full text-sm">
-            <thead className="text-left text-[13px] text-muted-foreground">
-              <tr>
-                <th className="p-3">#</th>
-                <th className="p-3">Produto</th>
-                <th className="p-3">Reclamações</th>
-                <th className="p-3">Últimos 7 dias</th>
-                <th className="p-3">Porque reclamam</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={r.name} className="border-t border-border align-top">
-                  <td className="p-3">{i + 1}</td>
-                  <td className="p-3 font-medium">
-                    {r.name}
-                    {r.week >= 3 && <span className="ml-2 text-xs text-negative">Produto de risco</span>}
-                  </td>
-                  <td className="p-3">{r.total}</td>
-                  <td className="p-3">{r.week}</td>
-                  <td className="p-3">{r.reasons.slice(0, 3).join("; ")}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}

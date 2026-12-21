@@ -4,13 +4,15 @@ import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { BridgeStatus } from "@/lib/whatsapp-bridge-core";
-import { requestWhatsAppPairingAction, setMiaChatAction, setSendPolicyAction, stopWhatsAppBridgeAction } from "./actions";
+import { HelpTip } from "@/components/help-tip";
+import { requestWhatsAppPairingAction, stopWhatsAppBridgeAction } from "./actions";
 
-export type WaChatView = { jid: string; name: string; isGroup: boolean };
+export type WaChatView = { jid: string; name: string; isGroup: boolean; messages: number };
 export type WaMiaView = {
-  chatJid: string;
-  teamChatJid: string;
-  coveredUntil: string | null;
+  /** Nome do grupo da Mia, escolhido sozinho pela ponte ("" enquanto não escolheu). */
+  groupName: string;
+  /** Nome do grupo da equipa ("Chefe JEL"). */
+  teamGroupName: string;
   bridgeReadAt: string | null;
 };
 export type WaMessageView = {
@@ -32,12 +34,12 @@ const DOC_STATUS: Record<string, string> = {
   erro: "não foi possível ler",
 };
 
-const STATUS: Record<BridgeStatus, { label: string; tone: string }> = {
-  desligado: { label: "Desligado", tone: "text-muted-foreground" },
-  a_ligar: { label: "À espera da ligação no telemóvel", tone: "text-accent" },
-  ligado: { label: "Ligado: lê de 15 em 15 minutos", tone: "text-positive" },
-  parado_sem_noticias: { label: "Sem notícias da ponte há mais de 1 hora", tone: "text-negative" },
-  erro: { label: "A última leitura falhou", tone: "text-negative" },
+const STATUS: Record<BridgeStatus, { label: string; tone: string; dot: string }> = {
+  desligado: { label: "Desligado", tone: "text-muted-foreground", dot: "bg-muted-foreground" },
+  a_ligar: { label: "À espera da ligação no telemóvel", tone: "text-accent", dot: "bg-accent" },
+  ligado: { label: "Ligado", tone: "text-positive", dot: "bg-positive" },
+  parado_sem_noticias: { label: "Parado há mais de 1 hora", tone: "text-negative", dot: "bg-negative" },
+  erro: { label: "A última leitura falhou", tone: "text-negative", dot: "bg-negative" },
 };
 
 const KIND: Record<string, string> = {
@@ -53,7 +55,15 @@ const KIND: Record<string, string> = {
 };
 
 const fmt = (iso: string) =>
-  new Date(iso).toLocaleString("pt-PT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+/** "há 5 minutos", "às 14:30 de 19/12"... em linguagem simples. */
+function ago(iso: string, now: number) {
+  const min = Math.round((now - new Date(iso).getTime()) / 60_000);
+  if (min < 1) return "agora mesmo";
+  if (min < 60) return `há ${min} ${min === 1 ? "minuto" : "minutos"}`;
+  return fmt(iso);
+}
 
 export function WhatsAppClient(props: {
   canEdit: boolean;
@@ -61,32 +71,20 @@ export function WhatsAppClient(props: {
   phone: string;
   pairingCode: string | null;
   lastRunAt: string | null;
+  /** Hora do servidor ao montar a página (para "há 5 minutos"). */
+  now: string;
   lastError: string;
   chats: WaChatView[];
   selectedChat: string;
   messages: WaMessageView[];
   mia: WaMiaView;
-  /** Regra de envio e se quem vê é o proprietário (o único que a muda). */
-  send: { policy: string; isOwner: boolean };
 }) {
   const router = useRouter();
   const [phone, setPhone] = useState(props.phone);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const st = STATUS[props.status];
-  const [miaChat, setMiaChat] = useState(props.mia.chatJid);
-  const [teamChat, setTeamChat] = useState(props.mia.teamChatJid);
-  const [miaNote, setMiaNote] = useState<string | null>(null);
   const groups = props.chats.filter((c) => c.isGroup);
-  const guardarMia = () =>
-    start(async () => {
-      setError(null);
-      setMiaNote(null);
-      const r = await setMiaChatAction({ chatJid: miaChat, teamChatJid: miaChat ? teamChat : "" });
-      if (r.error) setError(r.error);
-      else setMiaNote(miaChat ? `Guardado. ${r.added ?? 0} mensagens novas passaram para a conversa do Atendimento.` : "Guardado. A conversa volta a entrar só por importação.");
-      router.refresh();
-    });
 
   // Enquanto espera pelo código, atualiza a página sozinha.
   useEffect(() => {
@@ -110,6 +108,9 @@ export function WhatsAppClient(props: {
       router.refresh();
     });
 
+  const lastRead = props.lastRunAt ? ago(props.lastRunAt, new Date(props.now).getTime()) : null;
+  const connected = props.status !== "desligado" && props.status !== "a_ligar";
+
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -120,12 +121,50 @@ export function WhatsAppClient(props: {
       </div>
 
       <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <p className={`text-sm font-medium ${st.tone}`}>{st.label}</p>
-          {props.lastRunAt && <p className="text-xs text-muted-foreground">Última leitura: {fmt(props.lastRunAt)}</p>}
+        <div className="flex items-center gap-2">
+          <span className={`inline-block h-2.5 w-2.5 rounded-full ${st.dot}`} aria-hidden />
+          <p className={`text-base font-medium ${st.tone}`}>{st.label}</p>
         </div>
-        {props.status === "erro" && props.lastError && (
-          <p className="text-xs text-muted-foreground">Motivo: {props.lastError}</p>
+
+        {connected && (
+          <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
+            <dt className="text-muted-foreground">
+              Última leitura
+              <HelpTip label="Última leitura">
+                A app vai buscar as mensagens novas dos grupos de 15 em 15 minutos, sem precisar de nenhum computador ligado.
+                Uma mensagem escrita agora aparece aqui e é tratada na leitura seguinte.
+              </HelpTip>
+            </dt>
+            <dd>{lastRead ?? "ainda nenhuma"} · lê sozinho de 15 em 15 minutos</dd>
+            <dt className="text-muted-foreground">
+              Grupo da Mia
+              <HelpTip label="Grupo da Mia">
+                O grupo com o fornecedor. Lê-se inteiro e entra sozinho no Atendimento, separador Mia, já em português. As
+                mensagens para a Mia aprovam-se lá. Foi escolhido pelo nome do grupo; não é preciso fazer nada.
+              </HelpTip>
+            </dt>
+            <dd>{props.mia.groupName || "escolhe-se sozinho na próxima leitura"}</dd>
+            <dt className="text-muted-foreground">
+              Grupo da equipa
+              <HelpTip label="Grupo da equipa">
+                O grupo interno da JEL. É aqui que a equipa pede tarefas e importações de coleções, e onde saem os lembretes
+                e a contagem da nova coleção, sem precisar de aprovação. Quem escreve aqui conta como o nosso lado nas
+                conversas com a Mia.
+              </HelpTip>
+            </dt>
+            <dd>{props.mia.teamGroupName || "escolhe-se sozinho na próxima leitura"}</dd>
+            <dt className="text-muted-foreground">
+              Grupos lidos
+              <HelpTip label="Grupos lidos">
+                Todos os grupos onde o número da JEL está e que já têm mensagens. Toque no nome em baixo para ver só esse
+                grupo.
+              </HelpTip>
+            </dt>
+            <dd>{groups.length > 0 ? groups.map((g) => g.name).join(", ") : "nenhum ainda"}</dd>
+          </dl>
+        )}
+        {props.status === "erro" && (
+          <p className="text-sm text-muted-foreground">Volta a tentar sozinho dentro de 15 minutos.</p>
         )}
 
         {props.status === "a_ligar" && (
@@ -146,129 +185,63 @@ export function WhatsAppClient(props: {
           </div>
         )}
 
-        {props.canEdit ? (
+        {props.canEdit && !connected && (
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <input
-              inputMode="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="Número do WhatsApp da JEL, ex. 912345678"
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm sm:max-w-xs"
-            />
-            <button
-              type="button"
-              onClick={ligar}
-              disabled={pending}
-              className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
-            >
-              {props.status === "desligado" ? "Ligar o número" : "Pedir novo código"}
-            </button>
-            {props.status !== "desligado" && (
+            {props.status === "desligado" && (
+              <input
+                inputMode="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="Número do WhatsApp da JEL"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm sm:max-w-xs"
+              />
+            )}
+            {props.status === "desligado" ? (
+              <button
+                type="button"
+                onClick={ligar}
+                disabled={pending}
+                className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
+              >
+                Ligar o número
+              </button>
+            ) : (
               <button
                 type="button"
                 onClick={parar}
                 disabled={pending}
                 className="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-60"
               >
-                Desligar
+                Cancelar
               </button>
             )}
           </div>
-        ) : (
-          <p className="text-xs text-muted-foreground">Só o proprietário ou um administrador liga ou desliga o WhatsApp.</p>
         )}
         {error && <p className="text-sm text-negative">{error}</p>}
-        <p className="text-xs text-muted-foreground">
-          Só leitura. A app não envia mensagens. Para cortar o acesso no telemóvel: Dispositivos associados, toque em
-          &laquo;JEL ProfitPilot&raquo;, Terminar sessão.
-        </p>
-      </section>
 
-      {groups.length > 0 && (
-        <section className="space-y-2 rounded-lg border border-border bg-surface p-4">
-          <h2 className="text-sm font-medium">Conversa da Mia</h2>
-          <p className="text-xs text-muted-foreground">
-            O grupo do agente lê-se inteiro e entra sozinho na conversa do Atendimento, com o nome de quem escreveu, sem
-            exportar à mão. Quem escreve no grupo interno da equipa conta como o nosso lado.
-            {props.mia.bridgeReadAt ? ` Última leitura completa: ${fmt(props.mia.bridgeReadAt)}.` : ""}
-            {props.mia.coveredUntil ? ` Conversa lida até ${fmt(props.mia.coveredUntil)}.` : ""}
-          </p>
-          {props.canEdit ? (
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <select
-                value={miaChat}
-                onChange={(e) => setMiaChat(e.target.value)}
-                className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                aria-label="Grupo do agente"
-              >
-                <option value="">Nenhum (só importação)</option>
-                {groups.map((g) => (
-                  <option key={g.jid} value={g.jid}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-              {miaChat && (
-                <select
-                  value={teamChat}
-                  onChange={(e) => setTeamChat(e.target.value)}
-                  className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                  aria-label="Grupo interno da equipa"
-                >
-                  <option value="">Grupo interno da equipa?</option>
-                  {groups
-                    .filter((g) => g.jid !== miaChat)
-                    .map((g) => (
-                      <option key={g.jid} value={g.jid}>
-                        {g.name}
-                      </option>
-                    ))}
-                </select>
-              )}
-              <button
-                type="button"
-                onClick={guardarMia}
-                disabled={pending || (Boolean(miaChat) && !teamChat)}
-                className="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-60"
-              >
-                Guardar
-              </button>
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground">Só o proprietário ou um administrador escolhe o grupo.</p>
-          )}
-          {miaNote && <p className="text-xs text-positive">{miaNote}</p>}
-          {props.mia.chatJid && (
-            <div className="space-y-1 border-t border-border pt-2">
-              <p className="text-sm font-medium">Mensagens para a Mia pelo WhatsApp</p>
-              <p className="text-xs text-muted-foreground">
-                Aprovam-se em Atendimento, separador Mia, e saem na leitura seguinte (até 15 min). Dinheiro, reembolsos,
-                reclamações e a 1.ª mensagem no grupo precisam sempre do seu sim.
+        {connected && (
+          <details className="border-t border-border pt-2 text-sm">
+            <summary className="cursor-pointer text-muted-foreground">Mais opções</summary>
+            <div className="mt-2 space-y-2 text-muted-foreground">
+              {props.status === "erro" && props.lastError && <p className="text-xs">Detalhe da falha: {props.lastError}</p>}
+              <p className="text-xs">
+                Para cortar o acesso no telemóvel: Dispositivos associados, toque em &laquo;JEL ProfitPilot&raquo;, Terminar
+                sessão.
               </p>
-              <label className="flex items-center gap-2 text-sm">
-                <span>Precisa do meu sim:</span>
-                <select
-                  value={props.send.policy}
-                  disabled={!props.send.isOwner || pending}
-                  onChange={(e) =>
-                    start(async () => {
-                      const r = await setSendPolicyAction(e.target.value);
-                      setError(r.error ?? null);
-                      router.refresh();
-                    })
-                  }
-                  className="rounded-lg border border-border bg-background px-3 py-2 text-sm disabled:opacity-60"
-                  aria-label="Regra de envio pelo WhatsApp"
+              {props.canEdit && (
+                <button
+                  type="button"
+                  onClick={parar}
+                  disabled={pending}
+                  className="rounded-lg border border-border px-3 py-2 text-sm text-foreground disabled:opacity-60"
                 >
-                  <option value="tudo_com_sim">Todas as mensagens</option>
-                  <option value="sensiveis_com_sim">Só dinheiro, reembolsos e reclamações</option>
-                </select>
-              </label>
-              {!props.send.isOwner && <p className="text-xs text-muted-foreground">Só o proprietário muda esta regra.</p>}
+                  Desligar o WhatsApp da app
+                </button>
+              )}
             </div>
-          )}
-        </section>
-      )}
+          </details>
+        )}
+      </section>
 
       {props.chats.length > 0 && (
         <div className="flex flex-wrap gap-2">

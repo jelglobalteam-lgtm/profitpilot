@@ -15,6 +15,8 @@ export default async function TarefasPage({
     taskStore?: string;
     store?: string;
     assignee?: string;
+    /** Abre esta tarefa logo (link enviado nos lembretes do WhatsApp). */
+    tarefa?: string;
   }>;
 }) {
   const user = await getCurrentUser();
@@ -38,6 +40,7 @@ export default async function TarefasPage({
       initialStore={initialStore}
       initialMine={initialMine}
       initialUnassigned={initialUnassigned}
+      initialTaskId={params.tarefa ?? ""}
     />
   );
 }

@@ -10,6 +10,26 @@ const CsMiaCoverageSchema = new Schema(
     interpretedUntil: { type: Date, default: null },
     /** Última vez que a ponte WhatsApp entregou mensagens da conversa com a Mia (vazio = só importação manual). */
     bridgeReadAt: { type: Date, default: null },
+    /** Pedidos à Mia da conferência de faturas que já entraram numa mensagem da fila do WhatsApp (texto do aviso e mensagem). */
+    invoiceAsks: {
+      type: [{ message: { type: String, required: true }, outboxId: { type: Schema.Types.ObjectId, ref: "WhatsAppOutbox", required: true } }],
+      default: [],
+    },
+    /**
+     * Pacotes por encomenda na PrimeFlow (taxas a dobrar), refeito no máximo de 6 em 6 horas pela ponte.
+     * Só números de encomenda e lojas, sem dados de clientes.
+     */
+    parcels: {
+      at: { type: Date, default: null },
+      from: { type: String, default: "" },
+      complete: { type: Boolean, default: true },
+      orders: { type: Number, default: 0 },
+      packages: { type: Number, default: 0 },
+      split: {
+        type: [{ _id: false, order: String, store: String, packages: Number, avoidable: Boolean, paidDays: [String] }],
+        default: [],
+      },
+    },
   },
   { timestamps: true, collection: "cs_mia_coverage" },
 );

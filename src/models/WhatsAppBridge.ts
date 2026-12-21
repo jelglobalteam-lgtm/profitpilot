@@ -33,6 +33,12 @@ const WhatsAppBridgeSchema = new Schema(
      * sensiveis_com_sim = só dinheiro, reembolsos, reclamações e a 1.ª mensagem num grupo.
      */
     sendPolicy: { type: String, enum: ["tudo_com_sim", "sensiveis_com_sim"], default: "tudo_com_sim" },
+    /** Responsável da tarefa ("user:<id>" ou "person:<id>") -> participante do grupo da equipa (jid), para a @menção. */
+    taskMentions: [{ key: { type: String, required: true }, jid: { type: String, required: true }, _id: false }],
+    /** Até onde a conferência de faturas já leu o que a ponte guardou (ids de whatsapp_documents e whatsapp_messages). */
+    invoiceSyncDocId: { type: Schema.Types.ObjectId, default: null },
+    invoiceSyncMsgId: { type: Schema.Types.ObjectId, default: null },
+    invoiceSyncAt: { type: Date, default: null },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true, collection: "whatsapp_bridge" },

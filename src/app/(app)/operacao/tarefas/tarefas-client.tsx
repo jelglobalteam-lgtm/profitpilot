@@ -134,6 +134,7 @@ export function TarefasClient({
   initialStore = "",
   initialMine = false,
   initialUnassigned = false,
+  initialTaskId = "",
 }: {
   board: OperationTaskBoard;
   canEdit: boolean;
@@ -141,6 +142,8 @@ export function TarefasClient({
   initialStore?: string;
   initialMine?: boolean;
   initialUnassigned?: boolean;
+  /** ID da tarefa a abrir logo (?tarefa=). */
+  initialTaskId?: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -160,7 +163,13 @@ export function TarefasClient({
     initialMine ? [board.currentUserId] : initialUnassigned ? ["none"] : [],
   );
   const [priorityFilter, setPriorityFilter] = useState<OperationTaskPriority | "">("");
-  const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [dialog, setDialog] = useState<DialogState | null>(() => {
+    if (!initialTaskId) return null;
+    const task = Object.values(board.columns)
+      .flat()
+      .find((t) => t.id === initialTaskId);
+    return task ? { mode: "edit", task } : null;
+  });
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<{ col: OperationTaskStatus; index: number } | null>(null);

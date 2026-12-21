@@ -188,7 +188,8 @@ async function main() {
       if (i > 0) await espera(4000 + Math.floor(Math.random() * 4000));
       e.tentada = true;
       try {
-        const r = await sock.sendMessage(e.chatJid, { text: String(e.texto) });
+        const mentions = Array.isArray(e.mencoes) ? e.mencoes.filter((j) => typeof j === "string" && j.includes("@")).slice(0, 10) : [];
+        const r = await sock.sendMessage(e.chatJid, mentions.length ? { text: String(e.texto), mentions } : { text: String(e.texto) });
         enviadas++;
         await app("enviado", { id: e.id, waMsgId: r?.key?.id ?? "" }).catch(() => log("Envio feito mas a app não confirmou: fica por confirmar."));
       } catch (err) {

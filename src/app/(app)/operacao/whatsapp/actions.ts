@@ -116,3 +116,4 @@ export async function setSendPolicyAction(policy: string): Promise<Result> {
   revalidatePath("/operacao/atendimento");
   return { ok: true };
 }
+

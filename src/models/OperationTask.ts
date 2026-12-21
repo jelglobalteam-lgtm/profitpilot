@@ -50,6 +50,12 @@ const OperationTaskSchema = new Schema(
     number: { type: Number, default: null },
     deletedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    /** "whatsapp" = pedida num grupo do WhatsApp; só estas recebem lembretes no grupo da equipa. */
+    source: { type: String, default: "" },
+    /** Quem a pediu no WhatsApp (nome como aparece no grupo). */
+    requestedByName: { type: String, default: "" },
+    /** Dia de Lisboa (AAAA-MM-DD) do último lembrete no WhatsApp (um por dia, no máximo). */
+    lastReminderDay: { type: String, default: "" },
   },
   { timestamps: true },
 );

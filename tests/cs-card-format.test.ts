@@ -49,14 +49,14 @@ import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 
 test("pickLastCustomerEmail usa a tradução dos campos quando a cronologia só tem o original", () => {
   const tl = [{ role: "cliente", emailOriginal: "Ciao, dove è il mio ordine?", emailPt: "" }];
-  const r = pickLastCustomerEmail(tl, { original: "Ciao,  dove è il mio ordine?", pt: "Olá, onde está a minha encomenda?" });
-  assert.deepEqual(r, { original: "Ciao, dove è il mio ordine?", pt: "Olá, onde está a minha encomenda?" });
+  const r = pickLastCustomerEmail(tl, { original: "Ciao,  dove è il mio ordine?", pt: "Olá, onde está a minha encomenda?", newerSummary: "" });
+  assert.deepEqual(r, { original: "Ciao, dove è il mio ordine?", pt: "Olá, onde está a minha encomenda?", newerSummary: "" });
 });
 
 test("pickLastCustomerEmail não mistura a tradução de outro email", () => {
   const tl = [{ role: "cliente", emailOriginal: "Nuovo messaggio diverso", emailPt: "" }];
   const r = pickLastCustomerEmail(tl, { original: "Messaggio vecchio", pt: "Mensagem antiga" });
-  assert.deepEqual(r, { original: "Nuovo messaggio diverso", pt: "" });
+  assert.deepEqual(r, { original: "Nuovo messaggio diverso", pt: "", newerSummary: "" });
 });
 
 test("pickLastCustomerEmail prefere a tradução da cronologia e ignora entradas quase vazias", () => {
@@ -64,8 +64,8 @@ test("pickLastCustomerEmail prefere a tradução da cronologia e ignora entradas
     { role: "cliente", emailOriginal: "Grazie", emailPt: "Obrigado" },
     { role: "cliente", emailOriginal: ".", emailPt: "" },
   ];
-  assert.deepEqual(pickLastCustomerEmail(tl, { original: "", pt: "" }), { original: "Grazie", pt: "Obrigado" });
-  assert.deepEqual(pickLastCustomerEmail([], { original: "Ciao a tutti", pt: "Olá a todos" }), { original: "Ciao a tutti", pt: "Olá a todos" });
+  assert.deepEqual(pickLastCustomerEmail(tl, { original: "", pt: "" }), { original: "Grazie", pt: "Obrigado", newerSummary: "" });
+  assert.deepEqual(pickLastCustomerEmail([], { original: "Ciao a tutti", pt: "Olá a todos" }), { original: "Ciao a tutti", pt: "Olá a todos", newerSummary: "" });
 });
 
 test("pickLastCustomerEmail usa os campos quando o email mais recente da cronologia ficou sem texto", () => {
@@ -73,7 +73,7 @@ test("pickLastCustomerEmail usa os campos quando o email mais recente da cronolo
     { role: "cliente", emailOriginal: "Messaggio vecchio", emailPt: "Mensagem antiga" },
     { role: "cliente", emailOriginal: "", emailPt: "" },
   ];
-  assert.deepEqual(pickLastCustomerEmail(tl, { original: "Messaggio nuovo", pt: "Mensagem nova" }), { original: "Messaggio nuovo", pt: "Mensagem nova" });
+  assert.deepEqual(pickLastCustomerEmail(tl, { original: "Messaggio nuovo", pt: "Mensagem nova" }), { original: "Messaggio nuovo", pt: "Mensagem nova", newerSummary: "" });
 });
 
 import { threadEmails } from "@/lib/cs-card-format";
@@ -119,4 +119,45 @@ test("threadEmails reconhece notas antigas sem papel que registam emails do clie
   ];
   const r = threadEmails(tl, { original: "", pt: "", at: null });
   assert.deepEqual(r.map((e) => [e.role, e.summaryOnly]), [["cliente", true], ["cliente", true]]);
+});
+
+// #1403 (20/12/2026): a rotina registou o email novo do cliente só como resumo e não atualizou os campos do caso,
+// que ficaram com o email anterior. O email anterior não pode aparecer no lugar do novo.
+const staleTimeline = [
+  { n: 1, at: "2026-12-19T11:32:00Z", role: "cliente", summary: "Email 1626 (19/12 11:32): artigo não conforme.", emailOriginal: "", emailPt: "" },
+  { n: 2, at: "2026-12-20T00:47:00Z", role: "nos", summary: "Resposta enviada.", emailOriginal: "Buongiorno", emailPt: "Bom dia" },
+  { n: 3, at: "2026-12-20T10:52:00Z", role: "cliente", summary: "Email 1676 (20/12 10:52): aceita o reembolso de 10%.", emailOriginal: "", emailPt: "" },
+];
+const staleFields = { original: "Il prodotto non è conforme", pt: "O produto não está conforme" };
+
+test("threadEmails põe o email dos campos na entrada da sua hora, não no email mais recente só resumido", () => {
+  const r = threadEmails(staleTimeline, { ...staleFields, at: "2026-12-20T10:52:00Z", fieldsAt: "2026-12-19T11:32:00Z" });
+  assert.deepEqual(
+    r.map((e) => [e.role, e.summaryOnly, e.pt]),
+    [
+      ["cliente", false, "O produto não está conforme"],
+      ["nos", false, "Bom dia"],
+      ["cliente", true, "Email 1676 (20/12 10:52): aceita o reembolso de 10%."],
+    ],
+  );
+});
+
+test("threadEmails sem a hora dos campos continua a preencher o último email do cliente", () => {
+  const r = threadEmails(staleTimeline, { ...staleFields, at: "2026-12-20T10:52:00Z" });
+  assert.equal(r[2].pt, "O produto não está conforme");
+});
+
+test("pickLastCustomerEmail dá o resumo do email mais recente quando os campos são de um email anterior", () => {
+  const r = pickLastCustomerEmail(staleTimeline, { ...staleFields, at: "2026-12-19T11:32:00Z" });
+  assert.equal(r.newerSummary, "Email 1676 (20/12 10:52): aceita o reembolso de 10%.");
+  assert.equal(r.pt, "O produto não está conforme");
+});
+
+test("pickLastCustomerEmail usa os campos quando são do email mais recente, mesmo registado uma hora depois", () => {
+  const tl = [
+    { n: 1, at: "2026-12-18T09:00:00Z", role: "cliente", summary: "Email (18/12): pergunta.", emailOriginal: "Domanda", emailPt: "Pergunta" },
+    { n: 2, at: "2026-12-19T14:07:00Z", role: "cliente", summary: "Email 1640 (13:08): pergunta o custo.", emailOriginal: "", emailPt: "" },
+  ];
+  const r = pickLastCustomerEmail(tl, { original: "Quanto costa il reso?", pt: "Quanto custa a devolução?", at: "2026-12-19T13:08:00Z" });
+  assert.deepEqual(r, { original: "Quanto costa il reso?", pt: "Quanto custa a devolução?", newerSummary: "" });
 });
