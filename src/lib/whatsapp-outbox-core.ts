@@ -65,12 +65,26 @@ export function canAutoApprove(input: {
   /** Primeira mensagem num grupo (apresentação) precisa sempre do sim. */
   firstInChat: boolean;
 }): { ok: boolean; why: string } {
-  if (input.policy !== "sensiveis_com_sim") return { ok: false, why: "cada mensagem precisa do sim do Emanuel" };
-  if (input.firstInChat) return { ok: false, why: "a primeira mensagem num grupo precisa sempre do sim do Emanuel" };
-  if (input.category !== "operacional") return { ok: false, why: `mensagem de ${categoryLabel(input.category)}: precisa do sim do Emanuel` };
+  if (input.policy !== "sensiveis_com_sim") return { ok: false, why: "a regra em vigor pede o sim para todas as mensagens" };
+  if (input.firstInChat) return { ok: false, why: "é a primeira mensagem neste grupo" };
+  if (input.category !== "operacional") return { ok: false, why: `fala de ${categoryLabel(input.category)}` };
   if (input.autoApprovedToday >= AUTO_SEND_DAILY_CAP)
-    return { ok: false, why: `já seguiram ${input.autoApprovedToday} mensagens sem sim hoje (limite ${AUTO_SEND_DAILY_CAP})` };
+    return { ok: false, why: `já seguiram hoje ${input.autoApprovedToday} mensagens sem sim (limite ${AUTO_SEND_DAILY_CAP})` };
   return { ok: true, why: "operacional, segue sem sim (política do Emanuel)" };
+}
+
+/** Travão contra repetições: mensagens por dia no grupo da equipa. */
+export const TEAM_DAILY_CAP = 30;
+
+/**
+ * Grupo da equipa ("Chefe JEL"): as mensagens saem sem aprovação (Emanuel, 20/12/2026 23:47).
+ * Só pára no travão diário, para uma rotina com erro não encher o grupo.
+ */
+export function canAutoSendTeam(input: { destino: string; sentToday: number }): { ok: boolean; why: string } {
+  if (input.destino !== "equipa") return { ok: false, why: "só o grupo da equipa recebe mensagens sem aprovação" };
+  if (input.sentToday >= TEAM_DAILY_CAP)
+    return { ok: false, why: `já seguiram hoje ${input.sentToday} mensagens para o grupo da equipa (travão de ${TEAM_DAILY_CAP})` };
+  return { ok: true, why: "grupo da equipa: sai sem aprovação" };
 }
 
 export function categoryLabel(c: OutboxCategory): string {

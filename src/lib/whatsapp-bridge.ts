@@ -15,6 +15,7 @@ import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
 import { DEFAULT_MIA_GROUP_NAME, DEFAULT_TEAM_GROUP_NAME, groupByName } from "@/lib/mia-chat-bridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { claimForRun, reconcileEchoes, reportSend } from "@/lib/whatsapp-outbox";
+import { queueTeamReminders } from "@/lib/team-reminders";
 
 /** Lógica de servidor da ponte WhatsApp: o que a execução no GitHub pede e entrega. */
 
@@ -30,6 +31,8 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     if (mode === "parado") return { modo: "parado" };
     if (mode === "ligar") return { modo: "ligar", telefone: b.phone };
     // Mensagens aprovadas para enviar nesta execução (só os grupos da Mia e da equipa). Uma falha aqui não trava a leitura.
+    // Lembretes da equipa de hoje (tarefas e coleções), uma vez por dia a partir das 09:00 de Lisboa.
+    await queueTeamReminders(b, now).catch(() => null);
     const enviar = await claimForRun(b, runId, now).catch(() => []);
     return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar };
   }

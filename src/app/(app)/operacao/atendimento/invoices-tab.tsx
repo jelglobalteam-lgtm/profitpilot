@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AttentionBang } from "@/components/attention-bang";
-import { InfoTip } from "@/components/info-tip";
+import { HelpTip } from "@/components/help-tip";
 import { DoubleTaxList, MiaStatusLine, MiaWeekly } from "./mia-weekly";
 import type { InvoiceFinding } from "@/lib/cs-invoice-check";
 import { INVOICE_KIND_LABEL, invoiceActions, type InvoiceKind } from "@/lib/cs-invoices";
@@ -170,13 +170,13 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
           <>
             <p>
               Saldo pré-pago de impostos da Mia (todas as lojas), na última conta dela, de {when(balance.at)}
-              <InfoTip>{"O imposto aduaneiro da UE de cada encomenda é pago pela Mia com dinheiro que recarregamos antes (em USD, ela credita em €). Cada mensagem «All left» dela é o que sobra. A app refaz as contas de cada mensagem."}</InfoTip>:{" "}
+              <HelpTip>{"O imposto aduaneiro da UE de cada encomenda é pago pela Mia com dinheiro que recarregamos antes (em USD, ela credita em €). Cada mensagem «All left» dela é o que sobra. A app refaz as contas de cada mensagem."}</HelpTip>:{" "}
               <span className={balance.stated < 0 ? "font-semibold text-negative" : "font-semibold"}>{money(balance.stated, "EUR")}</span>
             </p>
             {balance.ourErrors > 0 && (
               <p className="text-muted-foreground">
                 Erros de conta dela contra nós desde 19/09: {money(balance.ourErrors, "EUR")}
-                <InfoTip>{"Vezes em que a conta escrita pela Mia deu menos do que a conta certa. É dinheiro nosso: segue sozinho no pedido à Mia, na fila do separador Mia."}</InfoTip>
+                <HelpTip>{"Vezes em que a conta escrita pela Mia deu menos do que a conta certa. É dinheiro nosso: segue sozinho no pedido à Mia, na fila do separador Mia."}</HelpTip>
               </p>
             )}
           </>
@@ -208,12 +208,12 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
             <thead className="text-[13px] text-muted-foreground">
               <tr>
                 <th className="p-3">Fatura</th>
-                <th className="p-3">Tipo<InfoTip>{"Mia, imposto UE: imposto aduaneiro por encomenda enviada para a UE (5 € desde 01/11). Mia, recarga: dinheiro que enviámos para o saldo. Agência Google: 10% do gasto em anúncios Google."}</InfoTip></th>
+                <th className="p-3">Tipo<HelpTip>{"Mia, imposto UE: imposto aduaneiro por encomenda enviada para a UE (5 € desde 01/11). Mia, recarga: dinheiro que enviámos para o saldo. Agência Google: 10% do gasto em anúncios Google."}</HelpTip></th>
                 <th className="p-3">Data</th>
                 <th className="p-3">Vencimento</th>
                 <th className="p-3">Valor</th>
                 <th className="p-3">Detalhe</th>
-                <th className="p-3">Paga<InfoTip>{"Faturas da agência: marcadas como pagas sozinhas quando o pagamento aparece no extrato do banco. Faturas da Mia: saem do saldo pré-pago, não há nada a pagar por cada uma."}</InfoTip></th>
+                <th className="p-3">Paga<HelpTip>{"Faturas da agência: marcadas como pagas sozinhas quando o pagamento aparece no extrato do banco. Faturas da Mia: saem do saldo pré-pago, não há nada a pagar por cada uma."}</HelpTip></th>
               </tr>
             </thead>
             <tbody>

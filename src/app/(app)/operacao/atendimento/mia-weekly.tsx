@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { InfoTip } from "@/components/info-tip";
+import { HelpTip } from "@/components/help-tip";
 import type { MiaWeek } from "@/lib/cs-mia-weekly";
 
 const eur = (n: number) => new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(n);
@@ -38,7 +38,7 @@ function WeekCard({ w, current }: { w: MiaWeek; current: boolean }) {
         {w.balance && (
           <span className={`text-sm font-semibold tabular-nums ${w.balance.stated < 0 ? "text-negative" : "text-positive"}`}>
             {eur(w.balance.stated)}
-            <InfoTip>{"Saldo pré-pago no fim da semana, segundo a última conta que a Mia escreveu no grupo («All left»). É um saldo só para todas as lojas."}</InfoTip>
+            <HelpTip>{"Saldo pré-pago no fim da semana, segundo a última conta que a Mia escreveu no grupo («All left»). É um saldo só para todas as lojas."}</HelpTip>
           </span>
         )}
       </header>
@@ -50,7 +50,7 @@ function WeekCard({ w, current }: { w: MiaWeek; current: boolean }) {
         </div>
         <div className="rounded-xl bg-muted/40 p-3">
           <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
-            Imposto pago<InfoTip>{"Imposto aduaneiro da UE que a Mia paga por cada encomenda enviada para a UE, descontado do saldo pré-pago. Lojas fora da UE pagam 0 €."}</InfoTip>
+            Imposto pago<HelpTip>{"Imposto aduaneiro da UE que a Mia paga por cada encomenda enviada para a UE, descontado do saldo pré-pago. Lojas fora da UE pagam 0 €."}</HelpTip>
           </p>
           <p className="text-xl font-semibold tabular-nums">{eur(w.tax)}</p>
         </div>
@@ -85,13 +85,13 @@ function WeekCard({ w, current }: { w: MiaWeek; current: boolean }) {
             Faturas recebidas: {w.received} de {w.announced}
           </>
         )}
-        <InfoTip>{"Faturas que a Mia anunciou no grupo e quantas já chegaram em PDF. Chegam sozinhas pela ponte do WhatsApp."}</InfoTip>
+        <HelpTip>{"Faturas que a Mia anunciou no grupo e quantas já chegaram em PDF. Chegam sozinhas pela ponte do WhatsApp."}</HelpTip>
       </p>
 
       {w.payments.length > 0 && (
         <div className="mt-3 space-y-2">
           <p className="text-xs font-medium text-muted-foreground">
-            Recargas enviadas<InfoTip>{"Transferências do banco para o saldo da Mia. «Creditada» quando a Mia a escreve no saldo, com o valor em euros que deu. Se ficar por creditar, a app prepara sozinha o pedido à Mia na fila do separador Mia."}</InfoTip>
+            Recargas enviadas<HelpTip>{"Transferências do banco para o saldo da Mia. «Creditada» quando a Mia a escreve no saldo, com o valor em euros que deu. Se ficar por creditar, a app prepara sozinha o pedido à Mia na fila do separador Mia."}</HelpTip>
           </p>
           {w.payments.map((p, n) => (
             <div key={n} className="flex items-center gap-1 rounded-xl border border-border px-2 py-2">
@@ -150,7 +150,7 @@ function Tile({ label, value, sub, tone, tip, children }: { label: string; value
     <div className="rounded-xl bg-muted/40 p-3">
       <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
         {label}
-        <InfoTip>{tip}</InfoTip>
+        <HelpTip>{tip}</HelpTip>
       </p>
       <p className={`text-xl font-semibold tabular-nums ${color}`}>{value}</p>
       {sub && <p className="text-[11px] text-muted-foreground">{sub}</p>}
@@ -213,7 +213,7 @@ export function DoubleTaxList({ s, storeNames }: { s: MiaSummaryData; storeNames
     <div className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
       <p className="font-medium">
         Taxas a dobrar desde {dm(p.from)}: {p.split.length === 0 ? "0 encomendas com taxa a dobrar" : `${p.split.length} encomendas, ${eur(p.extra)} a mais`}
-        <InfoTip>{"Lido da PrimeFlow de 6 em 6 horas. Pacotes = números de rastreio diferentes na mesma encomenda."}</InfoTip>
+        <HelpTip>{"Lido da PrimeFlow de 6 em 6 horas. Pacotes = números de rastreio diferentes na mesma encomenda."}</HelpTip>
       </p>
       {!p.complete && <p className="text-xs text-warning">Lista incompleta: a PrimeFlow devolveu mais encomendas do que a app lê de uma vez.</p>}
       {p.split.length > 0 && (
@@ -247,7 +247,7 @@ export function MiaWeekly({ weeks, syncedAt, summary }: { weeks: MiaWeek[]; sync
       <div className="flex items-baseline justify-between">
         <h2 className="text-base font-semibold">
           Mia, semana a semana
-          <InfoTip>{"Acompanhamento do imposto aduaneiro da UE pago pela Mia: encomendas e imposto por loja, faturas recebidas, recargas enviadas e se ela as creditou, e o saldo no fim de cada semana. Tudo lido sozinho do WhatsApp e do extrato. Não há nada a fazer aqui."}</InfoTip>
+          <HelpTip>{"Acompanhamento do imposto aduaneiro da UE pago pela Mia: encomendas e imposto por loja, faturas recebidas, recargas enviadas e se ela as creditou, e o saldo no fim de cada semana. Tudo lido sozinho do WhatsApp e do extrato. Não há nada a fazer aqui."}</HelpTip>
         </h2>
         {syncedAt && <span className="text-xs text-muted-foreground">atualizado {when(syncedAt)}</span>}
       </div>

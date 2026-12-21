@@ -20,7 +20,7 @@ import {
   type ProductSalesData,
 } from "@/lib/cs-product-complaints";
 import { PhotoViewer } from "./photo-viewer";
-import { InfoTip } from "@/components/info-tip";
+import { HelpTip } from "@/components/help-tip";
 
 /** Cor de cada causa na barra: o que aponta para o produto em tons do accent, o resto a cinza. */
 const CAUSE_COLOR: Record<ComplaintCause, string> = {
@@ -149,7 +149,7 @@ function SummaryTile({ label, value, caption, tone, tip, tipAlign }: { label: st
   return (
     <div className="min-w-0 rounded-xl border border-border bg-surface p-3 sm:p-4">
       <p className="text-[12px] font-medium leading-tight text-muted-foreground sm:text-[13px]">
-        {label} <InfoTip align={tipAlign}>{tip}</InfoTip>
+        {label} <HelpTip label={label} align={tipAlign === "right" ? "end" : "start"}>{tip}</HelpTip>
       </p>
       <p className={cn("mt-1 text-xl font-semibold tabular-nums sm:text-2xl", tone === "bad" && "text-negative")}>{value}</p>
       {caption ? <p className="mt-0.5 line-clamp-2 text-[11px] leading-tight text-muted-foreground sm:text-xs">{caption}</p> : null}
@@ -198,11 +198,11 @@ function ProductCard({ row, rank }: { row: ProductComplaintRow; rank: number }) 
             <div>
               <p className={cn("text-3xl font-semibold leading-none tabular-nums", TONE_TEXT[tone])}>
                 {row.rate !== null ? pct(row.rate) : "—"}
-                <InfoTip className="ml-1">
+                <HelpTip className="ml-1">
                   Em cada 100 peças vendidas, quantas voltaram com uma queixa sobre o próprio produto. Enganos do cliente e
                   problemas de entrega não contam. Até {RATE_WARN}% é normal, de {RATE_WARN}% a {RATE_BAD}% pede atenção e acima de {RATE_BAD}% o produto
                   precisa de ser corrigido.
-                </InfoTip>
+                </HelpTip>
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
                 {row.sold !== null
@@ -214,21 +214,21 @@ function ProductCard({ row, rank }: { row: ProductComplaintRow; rank: number }) 
               <div>
                 <dt className="text-muted-foreground">
                   Total
-                  <InfoTip>Todas as reclamações deste produto desde que há registo, incluindo as que não são culpa da peça.</InfoTip>
+                  <HelpTip>Todas as reclamações deste produto desde que há registo, incluindo as que não são culpa da peça.</HelpTip>
                 </dt>
                 <dd className="text-base font-semibold tabular-nums">{row.total}</dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">
                   7 dias
-                  <InfoTip>Reclamações abertas nos últimos 7 dias. A partir de {RISK_WEEK_THRESHOLD} o produto fica marcado como de risco.</InfoTip>
+                  <HelpTip>Reclamações abertas nos últimos 7 dias. A partir de {RISK_WEEK_THRESHOLD} o produto fica marcado como de risco.</HelpTip>
                 </dt>
                 <dd className={cn("text-base font-semibold tabular-nums", row.risk && "text-negative")}>{row.week}</dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">
                   Compensado
-                  <InfoTip align="right">Dinheiro ou crédito já dado aos clientes nos casos deste produto (compensações executadas).</InfoTip>
+                  <HelpTip align="end">Dinheiro ou crédito já dado aos clientes nos casos deste produto (compensações executadas).</HelpTip>
                 </dt>
                 <dd className="text-base font-semibold tabular-nums">{eur(row.paid)}</dd>
               </div>
@@ -255,9 +255,9 @@ function ProductCard({ row, rank }: { row: ProductComplaintRow; rank: number }) 
             <div className="space-y-1">
               <p>
                 {action}
-                <InfoTip align="right" className="ml-1">
+                <HelpTip align="end" className="ml-1">
                   Sugestão automática a partir da queixa principal. Não envia nada nem muda o produto: quem decide é o Emanuel ou o Chefe.
-                </InfoTip>
+                </HelpTip>
               </p>
               {highRate ? (
                 <p className="font-medium text-negative">Taxa acima de {RATE_BAD}%: rever se compensa anunciar este produto até corrigir.</p>
