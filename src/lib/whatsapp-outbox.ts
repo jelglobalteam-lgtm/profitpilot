@@ -60,7 +60,7 @@ export async function requestOutbox(input: {
   /** Aprovada já pelo Emanuel na app (o botão "Aprovar e enviar"). */
   approvedByUser?: string | null;
   /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
-  kind?: "" | "lembrete" | "tarefa" | "colecao";
+  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos";
   ref?: string;
   mentions?: string[];
 }): Promise<{ ok: true; id: string; status: OutboxStatus; category: OutboxCategory; why: string } | { ok: false; error: string }> {

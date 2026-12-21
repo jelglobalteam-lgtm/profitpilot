@@ -198,3 +198,23 @@ export function collectionCountdown(stores: StoreCollectionInfo[], now: Date): s
   lines.sort((a, b) => a.left - b.left);
   return `Coleções (uma nova de 7 em 7 dias por loja):\n\n${lines.map((l) => l.text).join("\n")}\n\nQuando a coleção estiver importada na app, a contagem recomeça sozinha.`;
 }
+
+/**
+ * Lembrete dos casos por decidir (Emanuel, 21/12/2026 00:13): só casos que chegaram antes de hoje,
+ * agrupados por antiguidade em dias, dos mais antigos para os mais recentes. Nada antigo = null (não sai mensagem).
+ */
+export function pendingCasesDigest(createdAt: Date[], now: Date, link: string): string | null {
+  const today = dayNumber(lisbonDay(now));
+  const byAge = new Map<number, number>();
+  for (const d of createdAt) {
+    const age = today - dayNumber(lisbonDay(d));
+    if (age < 1) continue;
+    byAge.set(age, (byAge.get(age) ?? 0) + 1);
+  }
+  if (!byAge.size) return null;
+  const total = [...byAge.values()].reduce((a, b) => a + b, 0);
+  const lines = [...byAge.entries()]
+    .sort((a, b) => b[0] - a[0])
+    .map(([age, n]) => `• ${n} ${n === 1 ? "caso" : "casos"} ${age === 1 ? "de ontem" : `há ${age} dias`}`);
+  return `${total === 1 ? "Há 1 caso" : `Há ${total} casos`} por decidir no Atendimento, de dias anteriores:\n\n${lines.join("\n")}\n\nVer e decidir: ${link}`;
+}

@@ -6,6 +6,7 @@ import { nextTaskNumber } from "@/lib/operation-tasks";
 import { appPublicBaseUrl } from "@/lib/shopify-webhook";
 import {
   collectionCountdown,
+  pendingCasesDigest,
   isReminderTime,
   lisbonDay,
   matchSender,
@@ -21,6 +22,7 @@ import { CollectionBuild } from "@/models/CollectionBuild";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
+import { CsCase } from "@/models/CsCase";
 
 /**
  * Tarefas pedidas no WhatsApp e lembretes da equipa no grupo "Chefe JEL" (pedidos do Emanuel, 20/12/2026 23:22 e 23:24):
@@ -74,6 +76,26 @@ export async function queueTeamReminders(b: Bridge, now: Date): Promise<void> {
   const today = lisbonDay(now);
   await queueTaskReminders(wid, b, now, today).catch((e) => console.error("[lembretes] tarefas:", e?.message ?? e));
   await queueCollectionCountdown(wid, now, today).catch((e) => console.error("[lembretes] coleções:", e?.message ?? e));
+  await queuePendingCases(wid, now, today).catch((e) => console.error("[lembretes] casos:", e?.message ?? e));
+}
+
+/** Casos por decidir de dias anteriores (os de hoje nunca entram), uma vez por dia, com o link para os decidir. */
+async function queuePendingCases(wid: Wid, now: Date, today: string) {
+  const ref = `casos|${today}`;
+  if (await WhatsAppOutbox.exists({ workspaceId: wid, kind: "casos", ref })) return;
+  // Mesmo critério do aviso "casos para decidir" (cs-pending.ts).
+  const rows = await CsCase.find({
+    workspaceId: wid,
+    deletedAt: null,
+    status: { $in: ["para_aprovar", "escalar", "reembolso"] },
+    decision: null,
+    proposedReply: { $not: /^\s*\[Sem resposta proposta/i },
+  })
+    .select("createdAt")
+    .lean<{ createdAt: Date }[]>();
+  const text = pendingCasesDigest(rows.map((r) => r.createdAt), now, `${appPublicBaseUrl() ?? DEFAULT_APP_URL}/operacao/atendimento?tab=casos`);
+  if (!text) return;
+  await requestOutbox({ workspaceId: wid, destino: "equipa", text, requestedBy: "lembretes", reason: "Casos por decidir de dias anteriores", kind: "casos", ref });
 }
 
 async function queueTaskReminders(wid: Wid, b: Bridge, now: Date, today: string) {
