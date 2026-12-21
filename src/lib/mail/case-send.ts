@@ -189,6 +189,8 @@ function liveDeps(gql: StoreGql): SendDeps {
           ],
         },
       };
+      // Os anexos seguiram com esta resposta: não voltam a sair com a próxima (os ficheiros ficam em cs_case_images).
+      if (c.attachments.length) set.attachments = { $literal: [] };
       if (c.addressAdjusted?.done && !c.addressAdjusted.customerNotifiedAt && /morada/i.test(c.templateLabel)) {
         set["addressAdjusted.customerNotifiedAt"] = now;
       }

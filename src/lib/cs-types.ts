@@ -124,6 +124,10 @@ export type CsCaseView = {
   requests: string;
   lastCustomerEmailOriginal: string;
   lastCustomerEmailPt: string;
+  /** Resumo do email mais recente do cliente quando a rotina não guardou o texto e os campos são de um email anterior ("" se não). */
+  lastCustomerEmailNewerSummary: string;
+  /** Hora gravada pela rotina para o email dos campos lastCustomerEmail* (null se não gravou). */
+  lastCustomerEmailAt: string | null;
   templateId: string;
   templateLabel: string;
   proposedReply: string;
@@ -135,6 +139,8 @@ export type CsCaseView = {
   pfDispute: { status: string; openedAt: string | null; supplierReply: string; inOurInterest: boolean | null } | null;
   addressAdjusted: { done: boolean; at: string | null; orderName: string; address: string; customerNotifiedAt: string | null } | null;
   images: { id: string; name: string }[];
+  /** Anexos que seguem com a resposta (imagem ou PDF guardados na app). */
+  attachments: { id: string; name: string; contentType: string; size: number }[];
   photosLink: { url: string; count: number } | null;
   /** Quando a rotina arrumou o email de um caso marcado "não responder" (null enquanto não o fez). */
   emailFiledAt: string | null;
