@@ -33,6 +33,15 @@ import {
   threadsReport,
   type PfCall,
 } from "@/lib/primeflow/core";
+import {
+  advertisedCollections,
+  collectionQuotesReport,
+  pfIndex,
+  pickQuotes,
+  sessionRows,
+  todayIn,
+  type CollectionPlan,
+} from "@/lib/primeflow/collection-quotes";
 
 /**
  * Ferramentas primeflow_* do conector MCP. A chave vem do cofre de acessos e nunca sai nas respostas.
@@ -247,6 +256,22 @@ export const PRIMEFLOW_TOOLS = [
     inputSchema: { type: "object", properties: { product_ids: { type: "array", items: { type: "number" } }, confirm: { type: "boolean" } }, required: ["product_ids"] },
   },
   {
+    name: "primeflow_collection_quotes",
+    description:
+      "PrimeFlow + Shopify: coleções que estão a ser anunciadas (visitas de entrada de ontem e anteontem acima do mínimo) e, para cada uma, os primeiros produtos pela ordem da coleção com o estado na PrimeFlow. " +
+      "Devolve a escolha do dia: um produto «Not quoted» de cada coleção (mais visitas primeiro) e o que sobrar do limite na coleção com mais visitas. Só leitura: o pedido faz-se depois com primeflow_quote_request. " +
+      "Por defeito: lojas ativas (rivasylt-it, marlow-and-co, monique-amsterdam), limit 5, min_sessions 100, first 24.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        stores: { type: "array", items: { type: "string" } },
+        limit: { type: "number" },
+        min_sessions: { type: "number" },
+        first: { type: "number" },
+      },
+    },
+  },
+  {
     name: "primeflow_quote_accept",
     description:
       "PrimeFlow: ACEITA a cotação de um fornecedor para um produto. MEXE EM DINHEIRO: fixa o preço que passamos a pagar por cada encomenda desse produto. " +
@@ -259,6 +284,65 @@ export const PRIMEFLOW_TOOLS = [
     inputSchema: { type: "object", properties: { type: { type: "string", enum: ["open", "closed"] }, page: { type: "number" } } },
   },
 ];
+
+const ACTIVE_STORES = ["rivasylt-it", "marlow-and-co", "monique-amsterdam"];
+
+/** Junta visitas por coleção (ShopifyQL), produtos da coleção (Shopify) e estado na PrimeFlow, e escolhe os pedidos do dia. */
+async function collectionQuotes(call: PfCall, gql: StoreGql, args: Json): Promise<string> {
+  const limit = Math.min(20, Math.max(1, Math.floor(Number(args.limit) || 5)));
+  const minSessions = Math.max(1, Math.floor(Number(args.min_sessions) || 100));
+  const first = Math.min(50, Math.max(1, Math.floor(Number(args.first) || 24)));
+  const keys = Array.isArray(args.stores) && args.stores.length ? args.stores.map((v) => str(v)) : ACTIVE_STORES;
+  const unknown = keys.filter((k) => !SHOP_BY_STORE[k]);
+  if (unknown.length) throw new PrimeFlowError(`Loja desconhecida: ${unknown.join(", ")}. Usar ${Object.keys(SHOP_BY_STORE).join(", ")}.`);
+  const shops = [...new Set(keys.map((k) => SHOP_BY_STORE[k]))];
+  const plans: CollectionPlan[] = [];
+  const notes: string[] = [];
+  for (const shop of shops) {
+    const storeName = shop.replace(/\.myshopify\.com$/, "");
+    const visits = (await gql(
+      shop,
+      `query { shop { ianaTimezone } shopifyqlQuery(query: "FROM sessions SHOW sessions WHERE landing_page_type = 'Collection' GROUP BY landing_page_path, day SINCE -4d UNTIL today ORDER BY sessions DESC LIMIT 200") { tableData { rows } parseErrors } }`,
+      {},
+    )) as { data?: { shop?: { ianaTimezone?: string }; shopifyqlQuery?: { tableData?: { rows?: unknown }; parseErrors?: unknown } } };
+    const q = visits.data?.shopifyqlQuery;
+    if (!q?.tableData) {
+      notes.push(`${storeName}: o Shopify não devolveu as visitas (${JSON.stringify(q?.parseErrors ?? visits).slice(0, 200)}).`);
+      continue;
+    }
+    const advertised = advertisedCollections(sessionRows(q.tableData.rows), todayIn(visits.data?.shop?.ianaTimezone || "Europe/Rome"), minSessions);
+    if (!advertised.length) continue;
+    const pfRows: Json[] = [];
+    for (let p = 1; p <= 10; p++) {
+      const d = await request(call, "get-products", { product_search_keys: storeName, page: p }, wait);
+      pfRows.push(...(Array.isArray(d.products_data) ? (d.products_data as Json[]) : []));
+      if (!(Number(d.pageCount) > p)) break;
+      if (p === 10) notes.push(`${storeName}: a PrimeFlow tem mais de 10 páginas de produtos; só as primeiras foram lidas.`);
+    }
+    const pf = pfIndex(pfRows, storeName);
+    for (const c of advertised) {
+      const res = (await gql(
+        shop,
+        `query($h: String!) { collectionByHandle(handle: $h) { title products(first: 100, sortKey: COLLECTION_DEFAULT) { nodes { legacyResourceId title status } } } }`,
+        { h: c.handle },
+      )) as { data?: { collectionByHandle?: { title: string; products: { nodes: Array<{ legacyResourceId: string; title: string; status: string }> } } | null } };
+      const col = res.data?.collectionByHandle;
+      if (!col) {
+        notes.push(`${storeName}: a coleção ${c.handle} tem visitas mas não existe no Shopify (página apagada ou com outro nome).`);
+        continue;
+      }
+      const items = col.products.nodes
+        .filter((n) => n.status === "ACTIVE")
+        .slice(0, first)
+        .map((n) => {
+          const hit = pf.get(String(n.legacyResourceId));
+          return { shopifyId: String(n.legacyResourceId), title: n.title, pfId: hit?.id ?? null, pfStatus: hit?.status ?? "" };
+        });
+      plans.push({ store: storeName, handle: c.handle, title: col.title, sessions: c.sessions, items });
+    }
+  }
+  return collectionQuotesReport(plans, pickQuotes(plans, limit), notes, { limit, minSessions, first });
+}
 
 export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql): Promise<McpResult> {
   try {
@@ -327,6 +411,8 @@ export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql)
         if (args.confirm !== true) return ok(`PRÉ-VISUALIZAÇÃO (nada pedido). Pedir cotação dos produtos ${ids.join(", ")}. Repita com confirm=true.`);
         return ok(perProductReport(await send(await writer(), "request-quotation", { product_ids: ids }, wait), "Cotação pedida."));
       }
+      case "primeflow_collection_quotes":
+        return ok(await collectionQuotes(call, gql, args));
       case "primeflow_quote_accept": {
         const productId = Math.floor(Number(args.product_id));
         const quotationId = Math.floor(Number(args.quotation_id));
