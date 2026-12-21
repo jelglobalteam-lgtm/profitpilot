@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { carrierOf, extraTax, splitParcels, taxPerPackage, type ParcelPart } from "@/lib/cs-mia-parcels";
+import { carrierOf, extraTax, sameDaySplitIssues, splitParcels, splitStatus, taxPerPackage, type ParcelPart } from "@/lib/cs-mia-parcels";
 
 const part = (number: string, tracking: string, paidOn: string, supplier = "F1", store = "loja-a"): ParcelPart => ({ number, store, tracking, supplier, paidOn });
 
@@ -52,4 +52,20 @@ test("taxPerPackage e extraTax: uma taxa por cada pacote além do primeiro", () 
   ];
   assert.equal(extraTax(split, per), 15);
   assert.equal(extraTax(split, per, true), 10);
+});
+
+test("sameDaySplitIssues: só partes pagas no mesmo dia, mesma transportadora e com imposto viram pedido à Mia", () => {
+  const split = [
+    { order: "3001", store: "loja-a", packages: 2, avoidable: true, paidDays: ["2026-01-05"] },
+    { order: "3002", store: "loja-a", packages: 2, avoidable: true, paidDays: ["2026-01-05", "2026-01-06"] },
+    { order: "3003", store: "loja-a", packages: 2, avoidable: false, paidDays: ["2026-01-05"] },
+    { order: "3004", store: "loja-b", packages: 2, avoidable: true, paidDays: ["2026-01-05"] },
+  ];
+  const r = sameDaySplitIssues(split, { "loja-a": 5, "loja-b": 0 }, { "loja-a": "Loja A" });
+  assert.equal(r.length, 1);
+  assert.equal(r[0].order, "3001");
+  assert.match(r[0].issue.message, /#3001 \(Loja A\).*05\/01.*2 pacotes, 5,00 €/);
+  assert.match(r[0].issue.ask, /^Hi Mia, order #3001/);
+  assert.equal(splitStatus({ ...split[1] }, null).state, "nao_se_reclama");
+  assert.match(splitStatus({ ...split[2] }, null).text, /armazéns/);
 });

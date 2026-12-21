@@ -65,7 +65,8 @@ export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "sto
   add("envios", plural(shipAlerts, "envio com alerta", "envios com alerta"), shipAlerts, "envios");
   if (lastImport && Date.now() - lastImport > 2 * DAY) add("envios-import", "Importar o CSV do Parcel Panel", 1, "envios");
 
-  const nIssues = invoices.issues.length;
+  // Pedidos à Mia já em conversa com ela (ou a caminho) não são pendentes do Emanuel; só os por aprovar.
+  const nIssues = invoices.issues.filter((i) => !i.mia || i.mia.state === "por_aprovar").length;
   add("faturas", plural(nIssues, "aviso em faturas", "avisos em faturas"), nIssues, "faturas");
   return items;
 }

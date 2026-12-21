@@ -1,5 +1,6 @@
 "use client";
 
+import type React from "react";
 import { InfoTip } from "@/components/info-tip";
 import type { MiaWeek } from "@/lib/cs-mia-weekly";
 
@@ -109,9 +110,25 @@ function WeekCard({ w, current }: { w: MiaWeek; current: boolean }) {
   );
 }
 
+export type MiaStatus = { state: string; text: string; reply?: string };
+
+/** Frase curta com o estado da conversa com a Mia sobre uma diferença, e a resposta dela quando houver. */
+export function MiaStatusLine({ m }: { m: MiaStatus | null | undefined }) {
+  if (!m) return null;
+  const tone =
+    m.state === "respondido" ? "text-positive" : m.state === "nao_se_reclama" ? "text-muted-foreground" : m.state === "por_reportar" || m.state === "por_aprovar" ? "text-warning" : "text-accent";
+  return (
+    <span className="mt-0.5 block text-xs">
+      <span className={tone}>● {m.text}</span>
+      {m.reply && <span className="mt-0.5 block border-l-2 border-border pl-2 italic text-muted-foreground">«{m.reply}»</span>}
+    </span>
+  );
+}
+
 export type MiaSummaryData = {
   balance: { at: string; stated: number } | null;
   pendingCredit: { date: string; usd: number }[];
+  pendingCreditMia: MiaStatus | null;
   from: string | null;
   taxes: number;
   taxEur: number;
@@ -121,13 +138,13 @@ export type MiaSummaryData = {
     complete: boolean;
     orders: number;
     packages: number;
-    split: { order: string; store: string; packages: number; avoidable: boolean; paidDays: string[]; extra: number }[];
+    split: { order: string; store: string; packages: number; avoidable: boolean; paidDays: string[]; extra: number; mia: MiaStatus }[];
     extra: number;
     avoidableExtra: number;
   } | null;
 };
 
-function Tile({ label, value, sub, tone, tip }: { label: string; value: string; sub?: string; tone?: "neg" | "pos" | "warn"; tip: string }) {
+function Tile({ label, value, sub, tone, tip, children }: { label: string; value: string; sub?: string; tone?: "neg" | "pos" | "warn"; tip: string; children?: React.ReactNode }) {
   const color = tone === "neg" ? "text-negative" : tone === "pos" ? "text-positive" : tone === "warn" ? "text-warning" : "";
   return (
     <div className="rounded-xl bg-muted/40 p-3">
@@ -137,6 +154,7 @@ function Tile({ label, value, sub, tone, tip }: { label: string; value: string; 
       </p>
       <p className={`text-xl font-semibold tabular-nums ${color}`}>{value}</p>
       {sub && <p className="text-[11px] text-muted-foreground">{sub}</p>}
+      {children}
     </div>
   );
 }
@@ -155,7 +173,9 @@ export function MiaSummary({ s }: { s: MiaSummaryData }) {
           sub={s.balance ? `conta da Mia de ${when(s.balance.at)}${pending ? ` · ${usd(pending)} por creditar` : ""}` : undefined}
           tone={s.balance ? (s.balance.stated < 0 ? "neg" : "pos") : undefined}
           tip="Saldo pré-pago de onde a Mia paga o imposto aduaneiro da UE, segundo a última conta dela no grupo, refeita pela app. Um saldo só para todas as lojas. «Por creditar»: recarga que saiu do banco e que ela ainda não somou."
-        />
+        >
+          {pending > 0 && <MiaStatusLine m={s.pendingCreditMia} />}
+        </Tile>
         <Tile
           label="Encomendas enviadas"
           value={p ? String(p.orders) : "…"}
@@ -206,6 +226,7 @@ export function DoubleTaxList({ s, storeNames }: { s: MiaSummaryData; storeNames
                   {x.packages} pacotes · {x.avoidable ? "mesmo fornecedor e transportadora" : "armazéns ou transportadoras diferentes"}
                   {x.paidDays.length > 1 ? ` · partes pagas a ${x.paidDays.map(dm).join(", ").replace(/, ([^,]*)$/, " e $1")}` : x.paidDays.length === 1 ? ` · pagas a ${dm(x.paidDays[0])}` : ""}
                 </span>
+                <MiaStatusLine m={x.mia} />
               </span>
               <span className={`shrink-0 tabular-nums ${x.avoidable ? "text-warning" : "text-muted-foreground"}`}>{x.extra > 0 ? `+${eur(x.extra)}` : "sem imposto"}</span>
             </li>

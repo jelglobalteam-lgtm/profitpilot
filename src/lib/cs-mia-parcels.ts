@@ -95,3 +95,44 @@ export function extraTax(split: SplitOrder[], perPackage: Record<string, number>
     split.filter((s) => !onlyAvoidable || s.avoidable).reduce((t, s) => t + (s.packages - 1) * (perPackage[s.store] ?? 0), 0),
   );
 }
+
+const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+const euro = (n: number) => `${n.toFixed(2).replace(".", ",")} €`;
+
+/**
+ * Encomendas com as partes todas pagas no mesmo dia que saíram em vários pacotes pela mesma transportadora:
+ * a Mia junta o que é pago no mesmo dia, por isso a taxa a mais é reclamável. Viram pedidos à Mia (por aprovar).
+ */
+export function sameDaySplitIssues(
+  split: Omit<SplitOrder, "extra">[],
+  perPackage: Record<string, number>,
+  storeNames: Record<string, string>,
+): { store: string; order: string; issue: { invoiceId: string; level: "medio"; to: "Mia"; message: string; ask: string } }[] {
+  return split
+    .filter((s) => s.avoidable && s.paidDays.length === 1 && (s.packages - 1) * (perPackage[s.store] ?? 0) > 0)
+    .map((s) => {
+      const extra = Math.round((s.packages - 1) * (perPackage[s.store] ?? 0) * 100) / 100;
+      const day = dmy(s.paidDays[0]);
+      return {
+        store: s.store,
+        order: s.order,
+        issue: {
+          invoiceId: "",
+          level: "medio" as const,
+          to: "Mia" as const,
+          message: `Encomenda #${s.order} (${storeNames[s.store] ?? s.store}): partes pagas no mesmo dia (${day}) saíram em ${s.packages} pacotes, ${euro(extra)} de imposto a mais.`,
+          ask: `Hi Mia, order #${s.order}: all parts were paid on the same day (${day}) but were shipped in ${s.packages} parcels, so we paid the customs duty ${s.packages} times (€${extra.toFixed(2)} extra). Could you please check and credit the extra duty back to our balance?`,
+        },
+      };
+    });
+}
+
+export type SplitStatus = { state: string; text: string; reply?: string };
+
+/** Frase curta sobre a conversa com a Mia numa encomenda com taxa a dobrar. */
+export function splitStatus(s: SplitOrder & { extra?: number }, mia: SplitStatus | null): SplitStatus {
+  if (mia) return mia;
+  if (!s.avoidable) return { state: "nao_se_reclama", text: "Não se reclama: armazéns ou transportadoras diferentes" };
+  if (s.paidDays.length > 1) return { state: "nao_se_reclama", text: "Não se reclama: partes pagas em dias diferentes (a Mia só junta o que é pago no mesmo dia)" };
+  return { state: "nao_se_reclama", text: "Não se reclama: sem imposto a mais nesta loja" };
+}

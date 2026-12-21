@@ -12,9 +12,10 @@ import { Store } from "@/models/Store";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { miaWeeklyTimeline } from "@/lib/cs-mia-weekly";
-import { extraTax, taxPerPackage, type SplitOrder } from "@/lib/cs-mia-parcels";
+import { extraTax, sameDaySplitIssues, splitStatus, taxPerPackage, type SplitOrder } from "@/lib/cs-mia-parcels";
+import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
-import { isInvoiceInScope, checkInvoices, bankRechargeIssues, ledgerIssues, miaLedgerBalance, miaBalanceIssues, rechargeBankCheck, MIA_STORES_NOT_CHECKED, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
+import { isInvoiceInScope, checkInvoices, miaAskStatus, bankRechargeIssues, ledgerIssues, miaLedgerBalance, miaBalanceIssues, rechargeBankCheck, MIA_STORES_NOT_CHECKED, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
 
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
 const key = (d: Date) => d.toISOString().slice(0, 10);
@@ -117,17 +118,28 @@ export async function loadInvoices(workspaceId: string) {
     }>();
   const links = cov?.invoiceAsks ?? [];
   const outbox = links.length
-    ? await WhatsAppOutbox.find({ _id: { $in: links.map((l) => l.outboxId) } }).select("_id status").lean<{ _id: mongoose.Types.ObjectId; status: string }[]>()
+    ? await WhatsAppOutbox.find({ _id: { $in: links.map((l) => l.outboxId) } })
+        .select("_id status sentAt approvedAt")
+        .lean<{ _id: mongoose.Types.ObjectId; status: string; sentAt?: Date | null; approvedAt?: Date | null }[]>()
     : [];
-  const statusOf = new Map(outbox.map((o) => [String(o._id), o.status]));
-  const sent = new Set<string>();
-  const awaiting = new Map<string, string>();
+  const outById = new Map(outbox.map((o) => [String(o._id), o]));
+  // Para cada pedido à Mia, a mensagem mais recente da fila que o leva (uma cancelada ou falhada volta a «por reportar»).
+  const linkOf = new Map<string, { status: string; sentAt: string | null; approvedAt: string | null; id: string }>();
   for (const l of links) {
-    const s = statusOf.get(String(l.outboxId));
-    if (s === "por_aprovar") awaiting.set(l.message, String(l.outboxId));
-    else if (s && s !== "cancelada" && s !== "falhou") sent.add(l.message);
+    const o = outById.get(String(l.outboxId));
+    if (o) linkOf.set(l.message, { status: o.status, sentAt: iso(o.sentAt), approvedAt: iso(o.approvedAt), id: String(o._id) });
   }
-  const issues = [
+  // Nome de cada loja (as faturas da Mia trazem só o identificador da loja Shopify).
+  const stores = await Store.find({ workspaceId: wid }).select("name shopDomain").lean<{ name: string; shopDomain?: string }[]>();
+  const storeNames: Record<string, string> = {};
+  for (const s of stores) if (s.shopDomain) storeNames[s.shopDomain.replace(/\.myshopify\.com$/, "")] = s.name;
+  // Taxas a dobrar (encomendas em mais de um pacote), com a taxa por pacote de cada loja.
+  const customs = invoices.filter((i) => i.kind === "mia_imposto" && /^EU Customs Duty$/i.test((i.label || "EU Customs Duty").trim()));
+  const perPackage = taxPerPackage(customs.map((i) => ({ storeName: i.storeName ?? "", amount: i.amount, quantity: i.quantity })));
+  const p = cov?.parcels;
+  const split = (p?.split ?? []).map((x) => ({ order: x.order, store: x.store, packages: x.packages, avoidable: !!x.avoidable, paidDays: [...(x.paidDays ?? [])] }));
+  const splitAsks = new Map(sameDaySplitIssues(split, perPackage, storeNames).map((x) => [`${x.store}|${x.order}`, x.issue]));
+  const issues: InvoiceIssue[] = [
     ...announced,
     // Saldo negativo com uma recarga enviada e ainda não creditada: é a Mia que tem de a creditar (vai no pedido a ela).
     ...(uncredited.length ? [] : miaBalanceIssues(balance)),
@@ -136,13 +148,22 @@ export async function loadInvoices(workspaceId: string) {
     ...ledgerIssues(ledgerViews),
     ...bankRechargeIssues(recharges, rechargeMatches),
     ...uncredited,
-  ].filter(
-    (i) => (!i.invoiceId || !(dismissed.get(i.invoiceId) ?? []).includes(i.message)) && !sent.has(i.message),
-  );
-  // Nome de cada loja (as faturas da Mia trazem só o identificador da loja Shopify).
-  const stores = await Store.find({ workspaceId: wid }).select("name shopDomain").lean<{ name: string; shopDomain?: string }[]>();
-  const storeNames: Record<string, string> = {};
-  for (const s of stores) if (s.shopDomain) storeNames[s.shopDomain.replace(/\.myshopify\.com$/, "")] = s.name;
+    ...splitAsks.values(),
+  ].filter((i) => !i.invoiceId || !(dismissed.get(i.invoiceId) ?? []).includes(i.message));
+  // Estado da conversa com a Mia em cada pedido: da fila do WhatsApp e das mensagens dela no grupo depois do envio.
+  const bridge = await WhatsAppBridge.findOne({ workspaceId: wid }).select("invoiceSyncAt miaChatJid").lean<{ invoiceSyncAt?: Date | null; miaChatJid?: string }>();
+  const firstSent = [...linkOf.values()].map((l) => l.sentAt).filter((x): x is string => !!x).sort()[0];
+  const replies =
+    firstSent && bridge?.miaChatJid
+      ? (
+          await WhatsAppMessage.find({ workspaceId: wid, chatJid: bridge.miaChatJid, fromMe: false, kind: "texto", at: { $gt: new Date(firstSent) } })
+            .sort({ at: 1 })
+            .limit(300)
+            .select("at text")
+            .lean<{ at: Date; text: string }[]>()
+        ).map((m) => ({ at: new Date(m.at).toISOString(), text: m.text ?? "" }))
+      : [];
+  for (const i of issues) if (i.to === "Mia" && i.ask) i.mia = miaAskStatus(linkOf.get(i.message) ?? null, replies);
   // Acompanhamento semanal (só leitura): lojas acompanhadas, faturas, recargas enviadas e creditadas, saldo.
   const rechargeById = new Map(invoices.filter((i) => i.kind === "mia_recarga").map((i) => [i.id, i]));
   const weeks = miaWeeklyTimeline({
@@ -161,21 +182,18 @@ export async function loadInvoices(workspaceId: string) {
     weeks: 6,
     now: Date.now(),
   });
-  const bridge = await WhatsAppBridge.findOne({ workspaceId: wid }).select("invoiceSyncAt").lean<{ invoiceSyncAt?: Date | null }>();
   // Pedido à Mia à espera do sim do Emanuel (a mensagem que os leva), para o botão do topo.
-  const waiting = issues.filter((i) => awaiting.has(i.message));
-  const miaApproval = waiting.length ? { count: waiting.length, outboxId: awaiting.get(waiting[0].message) as string, items: waiting.map((i) => i.message) } : null;
+  const waiting = issues.filter((i) => i.mia?.state === "por_aprovar");
+  const miaApproval = waiting.length ? { count: waiting.length, outboxId: linkOf.get(waiting[0].message)?.id as string, items: waiting.map((i) => i.message) } : null;
   // Resumo do topo: saldo atual, encomendas enviadas, taxas pagas e taxas a dobrar (encomendas em mais de um pacote).
-  const customs = invoices.filter((i) => i.kind === "mia_imposto" && /^EU Customs Duty$/i.test((i.label || "EU Customs Duty").trim()));
-  const perPackage = taxPerPackage(customs.map((i) => ({ storeName: i.storeName ?? "", amount: i.amount, quantity: i.quantity })));
-  const p = cov?.parcels;
-  const split = (p?.split ?? []).map((x) => ({ order: x.order, store: x.store, packages: x.packages, avoidable: !!x.avoidable, paidDays: [...(x.paidDays ?? [])] }));
+  const creditAsk = issues.find((i) => i.to === "Mia" && /ainda não aparece no saldo da Mia/.test(i.message))?.mia ?? null;
   const summary = {
     balance: balance ? { at: balance.at, stated: balance.stated } : null,
     // Recargas do banco depois da última que a Mia creditou e que ela ainda não registou.
     pendingCredit: bankPayments
       .filter((x) => !x.rechargeId && x.date > bankPayments.filter((y) => y.rechargeId).reduce((m, y) => (y.date > m ? y.date : m), ""))
       .map((x) => ({ date: x.date, usd: x.usd })),
+    pendingCreditMia: creditAsk,
     from: weeks.length ? weeks[weeks.length - 1].start : null,
     taxes: weeks.reduce((t, w) => t + w.orders, 0),
     taxEur: Math.round(weeks.reduce((t, w) => t + w.tax, 0) * 100) / 100,
@@ -186,7 +204,11 @@ export async function loadInvoices(workspaceId: string) {
           complete: p.complete !== false,
           orders: p.orders ?? 0,
           packages: p.packages ?? 0,
-          split: split.map((x) => ({ ...x, extra: Math.round((x.packages - 1) * (perPackage[x.store] ?? 0) * 100) / 100 })),
+          split: split.map((x) => ({
+            ...x,
+            extra: Math.round((x.packages - 1) * (perPackage[x.store] ?? 0) * 100) / 100,
+            mia: splitStatus(x, issues.find((i) => i === splitAsks.get(`${x.store}|${x.order}`))?.mia ?? null),
+          })),
           extra: extraTax(split, perPackage),
           avoidableExtra: extraTax(split, perPackage, true),
         }

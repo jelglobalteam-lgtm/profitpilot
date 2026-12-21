@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AttentionBang } from "@/components/attention-bang";
 import { InfoTip } from "@/components/info-tip";
-import { DoubleTaxList, MiaWeekly } from "./mia-weekly";
+import { DoubleTaxList, MiaStatusLine, MiaWeekly } from "./mia-weekly";
 import type { InvoiceFinding } from "@/lib/cs-invoice-check";
 import { INVOICE_KIND_LABEL, invoiceActions, type InvoiceKind } from "@/lib/cs-invoices";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
@@ -188,12 +188,15 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
         </p>
       </div>
 
-      {actions.others.length > 0 && (
+      {actions.pay.length + actions.miaAsks.length + actions.others.length > 0 && (
         <ul className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
           <li className="text-xs text-muted-foreground">Conferência (a rotina e o Chefe tratam; os pedidos à Mia seguem pela fila do separador Mia):</li>
           {[...actions.pay, ...actions.miaAsks, ...actions.others].map((i, n) => (
             <li key={n} className="flex items-start gap-2 text-muted-foreground">
-              <span className="flex-1">{i.message}</span>
+              <span className="flex-1">
+                {i.message}
+                <MiaStatusLine m={i.mia} />
+              </span>
             </li>
           ))}
         </ul>

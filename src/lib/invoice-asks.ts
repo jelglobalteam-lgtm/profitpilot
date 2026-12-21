@@ -12,9 +12,8 @@ import { CsMiaCoverage } from "@/models/CsMiaCoverage";
  */
 export async function queueInvoiceAsks(workspaceId: string): Promise<{ queued: number; error?: string }> {
   const data = await loadInvoices(workspaceId);
-  const awaiting = new Set(data.miaApproval?.items ?? []);
-  // loadInvoices já tira os pedidos que seguiram; os que estão à espera de aprovação não se repetem.
-  const asks = invoiceActions(data.issues).miaAsks.filter((i) => !awaiting.has(i.message));
+  // Só os que ainda não estão em nenhuma mensagem (por aprovar, aprovada ou enviada não se repetem).
+  const asks = invoiceActions(data.issues).miaAsks.filter((i) => !i.mia || i.mia.state === "por_reportar");
   const msg = miaAskMessage(asks);
   if (!msg) return { queued: 0 };
   const wid = new mongoose.Types.ObjectId(workspaceId);

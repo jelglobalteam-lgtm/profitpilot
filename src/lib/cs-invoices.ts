@@ -75,7 +75,38 @@ export type InvoiceView = {
 export const MIA_TAX_LABEL = "EU Customs Duty";
 
 /** `ask`: mensagem (em inglês) para o fornecedor; o aviso só sai depois de o Emanuel a enviar. */
-export type InvoiceIssue = { invoiceId: string; level: "alto" | "medio"; message: string; to?: "Mia" | "agência"; ask?: string };
+export type InvoiceIssue = {
+  invoiceId: string;
+  level: "alto" | "medio";
+  message: string;
+  to?: "Mia" | "agência";
+  ask?: string;
+  /** Estado da conversa com a Mia sobre esta diferença (só nos pedidos à Mia). */
+  mia?: MiaAskStatus;
+};
+
+export type MiaAskState = "por_reportar" | "por_aprovar" | "aprovada" | "reportado" | "respondido";
+export type MiaAskStatus = { state: MiaAskState; text: string; reply?: string };
+
+/**
+ * Estado de um pedido à Mia numa frase curta, a partir da mensagem da fila do WhatsApp que o leva e das mensagens
+ * dela no grupo. A resposta mostrada é a primeira mensagem de texto dela depois do envio (cortada), para o
+ * Emanuel ver o que ela disse; a diferença desaparece sozinha quando os dados mostram que ficou resolvida.
+ */
+export function miaAskStatus(
+  out: { status: string; sentAt?: string | null; approvedAt?: string | null } | null,
+  replies: { at: string; text: string }[],
+): MiaAskStatus {
+  const dm = (iso: string) => new Date(iso).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit" });
+  if (!out || out.status === "cancelada" || out.status === "falhou") return { state: "por_reportar", text: "Por reportar à Mia (a mensagem prepara-se sozinha)" };
+  if (out.status === "por_aprovar") return { state: "por_aprovar", text: "Mensagem à Mia por aprovar no separador Mia" };
+  if (!out.sentAt) return { state: "aprovada", text: "Aprovada, segue para a Mia na próxima leitura do WhatsApp" };
+  const sent = out.sentAt;
+  const reply = [...replies].sort((a, b) => a.at.localeCompare(b.at)).find((r) => r.at > sent && r.text.trim());
+  if (!reply) return { state: "reportado", text: `Reportado à Mia a ${dm(sent)}, a aguardar resposta` };
+  const t = reply.text.trim().replace(/\s+/g, " ");
+  return { state: "respondido", text: `Reportado a ${dm(sent)}. Mia respondeu a ${dm(reply.at)}`, reply: t.length > 140 ? `${t.slice(0, 139)}…` : t };
+}
 
 const eur = (n: number, c = "EUR") => `${n.toFixed(2)} ${c === "EUR" ? "€" : c}`;
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;

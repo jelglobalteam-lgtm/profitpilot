@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkInvoices, ledgerIssues, type InvoiceView } from "../src/lib/cs-invoices.ts";
+import { checkInvoices, ledgerIssues, miaAskStatus, type InvoiceView } from "../src/lib/cs-invoices.ts";
 
 // Dados inventados, só com o formato das faturas reais.
 const base: InvoiceView = {
@@ -125,4 +125,19 @@ test("recarga enviada e não creditada vira pedido à Mia; destinatário aprendi
   assert.equal(r.uncredited[0].to, "Mia");
   // Enviada há menos de um dia: ainda é cedo para pedir.
   assert.equal(rechargeBankCheck(rec, bank, Date.parse("2099-01-09T20:00:00Z")).uncredited.length, 0);
+});
+
+test("miaAskStatus: frase curta do estado da conversa com a Mia", () => {
+  assert.equal(miaAskStatus(null, []).state, "por_reportar");
+  assert.equal(miaAskStatus({ status: "falhou" }, []).state, "por_reportar");
+  assert.equal(miaAskStatus({ status: "por_aprovar" }, []).state, "por_aprovar");
+  assert.equal(miaAskStatus({ status: "aprovada", approvedAt: "2026-01-05T10:00:00Z" }, []).state, "aprovada");
+  const sent = { status: "enviada", sentAt: "2026-01-05T10:00:00Z" };
+  const r1 = miaAskStatus(sent, [{ at: "2026-01-05T09:00:00Z", text: "antes" }]);
+  assert.equal(r1.state, "reportado");
+  assert.match(r1.text, /^Reportado à Mia a 05\/01, a aguardar resposta$/);
+  const r2 = miaAskStatus(sent, [{ at: "2026-01-06T09:00:00Z", text: "  ok,   deducted  " }, { at: "2026-01-07T09:00:00Z", text: "later" }]);
+  assert.equal(r2.state, "respondido");
+  assert.equal(r2.reply, "ok, deducted");
+  assert.match(r2.text, /Mia respondeu a 06\/01/);
 });
