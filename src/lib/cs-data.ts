@@ -175,6 +175,14 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
         }
       : null,
     images,
+    attachments: (d.attachments ?? [])
+      .filter((a) => a?.imageId)
+      .map((a) => ({
+        id: String(a.imageId),
+        name: a.name ?? "",
+        contentType: a.contentType ?? "",
+        size: a.size ?? 0,
+      })),
     photosLink:
       d.photosLink?.url && /^https:\/\/mail\.hostinger\.com\//.test(d.photosLink.url)
         ? { url: d.photosLink.url, count: d.photosLink.count ?? 0 }
@@ -262,7 +270,11 @@ export async function loadCsData(workspaceId: string) {
       .limit(200)
       .lean<CsMiaMessageDoc[]>(),
   ]);
-  const imgs = await CsCaseImage.find({ workspaceId: wid, caseId: { $in: cases.map((c) => c._id) } }, { name: 1, caseId: 1 })
+  const imgs = await CsCaseImage.find(
+    // Os anexos da nossa resposta mostram-se à parte, não nas fotografias do cliente.
+    { workspaceId: wid, caseId: { $in: cases.map((c) => c._id) }, purpose: { $ne: "resposta" } },
+    { name: 1, caseId: 1 },
+  )
     .sort({ createdAt: 1 })
     .lean<{ _id: mongoose.Types.ObjectId; name: string; caseId: mongoose.Types.ObjectId }[]>();
   const byCase = new Map<string, { id: string; name: string }[]>();

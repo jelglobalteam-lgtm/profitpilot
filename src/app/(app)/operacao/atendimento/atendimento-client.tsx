@@ -909,8 +909,90 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
             )}
           </details>
         )}
+        <ReplyAttachments c={c} canEdit={canEdit && open} />
         {c.templateLabel && <p className="text-xs text-muted-foreground">Modelo: {c.templateLabel}</p>}
       </div>
+    </div>
+  );
+}
+
+function fmtSize(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** Anexos que seguem com a resposta: vê-se o que sai antes de aprovar e junta-se ou retira-se enquanto está por aprovar. */
+function ReplyAttachments({ c, canEdit }: { c: CsCaseView; canEdit: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  if (!canEdit && c.attachments.length === 0) return null;
+
+  async function call(init: RequestInit, query = "") {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fetch(`/api/cs-cases/${c.id}/attachments${query}`, init);
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      if (!r.ok) setError(j.error || "Não foi possível guardar.");
+      else router.refresh();
+    } catch {
+      setError("Sem ligação ao servidor.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function add(files: FileList | null) {
+    for (const f of Array.from(files ?? [])) {
+      const form = new FormData();
+      form.append("file", f);
+      await call({ method: "POST", body: form });
+    }
+    if (input.current) input.current.value = "";
+  }
+
+  return (
+    <div className="space-y-1 text-xs">
+      {c.attachments.length > 0 && (
+        <>
+          <p className="font-medium text-muted-foreground">Anexos que seguem com a resposta ({c.attachments.length})</p>
+          <ul className="space-y-1">
+            {c.attachments.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center gap-2">
+                <a href={`/api/cs-images/${a.id}`} target="_blank" rel="noreferrer" className="text-accent underline">
+                  {a.name || "anexo"}
+                </a>
+                <span className="text-muted-foreground">{fmtSize(a.size)}</span>
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => call({ method: "DELETE" }, `?imageId=${a.id}`)}
+                    className="text-muted-foreground underline disabled:opacity-50"
+                  >
+                    Retirar
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {canEdit && (
+        <label className={cn("inline-flex cursor-pointer items-center gap-1 text-muted-foreground underline", busy && "pointer-events-none opacity-50")}>
+          {busy ? "A guardar…" : "Juntar anexo (imagem ou PDF, até 4 MB)"}
+          <input
+            ref={input}
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/webp,application/pdf"
+            className="sr-only"
+            onChange={(e) => add(e.target.files)}
+          />
+        </label>
+      )}
+      {error && <p className="text-negative">{error}</p>}
     </div>
   );
 }
