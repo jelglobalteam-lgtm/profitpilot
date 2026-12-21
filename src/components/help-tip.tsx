@@ -1,12 +1,25 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
 
 /**
  * Ícone "?" ao lado de um termo: no computador abre ao passar o rato, no telemóvel ao tocar.
  * Fecha ao tocar fora, com Escape ou ao tocar outra vez. Explica o termo em linguagem simples.
+ * É a única peça de ajuda da app: usar sempre esta para explicar um número ou um termo.
  */
-export function HelpTip({ label, children, align = "start" }: { label: string; children: React.ReactNode; align?: "start" | "end" }) {
+export function HelpTip({
+  label,
+  children,
+  align = "start",
+  className,
+}: {
+  /** Termo explicado: título da caixa. Sem ele, a caixa mostra só a explicação. */
+  label?: string;
+  children: React.ReactNode;
+  align?: "start" | "end";
+  className?: string;
+}) {
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -56,14 +69,14 @@ export function HelpTip({ label, children, align = "start" }: { label: string; c
   return (
     <span
       ref={ref}
-      className="relative inline-flex align-middle"
+      className={cn("relative inline-flex align-middle", className)}
       onPointerEnter={(e) => e.pointerType === "mouse" && show(true)}
       onPointerLeave={(e) => e.pointerType === "mouse" && !pinned && setOpen(false)}
     >
       <button
         ref={btn}
         type="button"
-        aria-label={`O que é: ${label}`}
+        aria-label={label ? `O que é: ${label}` : "O que significa"}
         aria-expanded={open}
         aria-describedby={open ? id : undefined}
         onClick={() => {
@@ -82,7 +95,7 @@ export function HelpTip({ label, children, align = "start" }: { label: string; c
           style={{ left: pos.left, top: pos.top, width: "min(18rem, calc(100vw - 1rem))" }}
           className="fixed z-50 rounded-lg border border-border bg-surface p-3 text-left text-xs font-normal leading-relaxed text-foreground shadow-lg"
         >
-          <span className="mb-1 block font-medium">{label}</span>
+          {label && <span className="mb-1 block font-medium">{label}</span>}
           {children}
         </span>
       )}

@@ -3,12 +3,19 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { AdAccount } from "@/models/AdAccount";
 import { CsBankLine } from "@/models/CsBankLine";
-import { matchPayments, type BankLine } from "@/lib/bank-statement";
+import { type BankLine } from "@/lib/bank-statement";
 import { AdCampaignDay } from "@/models/AdCampaignDay";
 import { CsInvoice, type CsInvoiceDoc } from "@/models/CsInvoice";
 import { CsMiaInvoiceNote } from "@/models/CsMiaInvoiceNote";
 import { CsMiaLedgerNote } from "@/models/CsMiaLedgerNote";
-import { isInvoiceInScope, checkInvoices, bankRechargeIssues, ledgerIssues, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
+import { Store } from "@/models/Store";
+import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { CsMiaCoverage } from "@/models/CsMiaCoverage";
+import { miaWeeklyTimeline } from "@/lib/cs-mia-weekly";
+import { extraTax, sameDaySplitIssues, splitStatus, taxPerPackage, type SplitOrder } from "@/lib/cs-mia-parcels";
+import { WhatsAppMessage } from "@/models/WhatsAppMessage";
+import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
+import { isInvoiceInScope, checkInvoices, miaAskStatus, bankRechargeIssues, ledgerIssues, miaLedgerBalance, miaBalanceIssues, rechargeBankCheck, MIA_STORES_NOT_CHECKED, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
 
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
 const key = (d: Date) => d.toISOString().slice(0, 10);
@@ -79,14 +86,15 @@ export async function loadInvoices(workspaceId: string) {
       label: d.label ?? "",
     });
   }
-  const notes = await CsMiaInvoiceNote.find({ workspaceId: wid }).lean<{ number: string; amount: number | null }[]>();
+  const notes = await CsMiaInvoiceNote.find({ workspaceId: wid }).lean<{ number: string; amount: number | null; announcedAt: Date }[]>();
   const announced = notes
     .filter((n) => isInvoiceInScope(n.number))
     .filter((n) => !invoices.some((i) => i.kind === "mia_imposto" && i.number.toUpperCase().startsWith(n.number.toUpperCase())))
     .map((n): InvoiceIssue => ({
       invoiceId: "",
       level: "alto",
-      message: `A Mia enviou na conversa a fatura ${n.number}${n.amount != null ? ` (${n.amount} €)` : ""} e ainda não foi importada. Importe o PDF.`,
+      // As faturas entram sozinhas pela ponte; se uma anunciada não entrou, o PDF não chegou ao WhatsApp da JEL.
+      message: `A Mia anunciou na conversa a fatura ${n.number}${n.amount != null ? ` (${n.amount} €)` : ""} e o PDF ainda não chegou ao WhatsApp da JEL. Pedir à Mia que o envie no grupo.`,
     }));
   const ledger = await CsMiaLedgerNote.find({ workspaceId: wid, stated: { $ne: null }, computed: { $ne: null } })
     .sort({ at: 1 })
@@ -98,21 +106,114 @@ export async function loadInvoices(workspaceId: string) {
     .filter((i) => i.kind === "mia_recarga")
     .map((i) => ({ id: i.id, date: i.issueDate.slice(0, 10), usd: Number(i.number.match(/(\d+(?:\.\d+)?)\s*USD/)?.[1] ?? NaN), eur: i.amount }))
     .filter((r) => Number.isFinite(r.usd));
-  const rechargeMatches = matchPayments(
-    recharges.map((r) => ({ id: r.id, date: r.date, amount: r.usd, currency: "USD" })),
-    bank,
-    4,
-    1,
-  ).map((m) => ({ paymentId: m.paymentId, found: !!m.bank }));
-  const issues = [
+  const { matches: rechargeMatches, uncredited, payments: bankPayments } = rechargeBankCheck(recharges, bank, Date.now());
+  const balance = miaLedgerBalance(ledgerViews);
+  // Pedidos à Mia que já estão numa mensagem da fila do WhatsApp: por aprovar (o Emanuel aprova no separador Mia)
+  // ou já aprovados/enviados (deixam de aparecer). Mensagens canceladas ou falhadas voltam a ser pedidos por enviar.
+  const cov = await CsMiaCoverage.findOne({ workspaceId: wid })
+    .select("invoiceAsks parcels")
+    .lean<{
+      invoiceAsks?: { message: string; outboxId: mongoose.Types.ObjectId }[];
+      parcels?: { at?: Date | null; from?: string; complete?: boolean; orders?: number; packages?: number; split?: SplitOrder[] };
+    }>();
+  const links = cov?.invoiceAsks ?? [];
+  const outbox = links.length
+    ? await WhatsAppOutbox.find({ _id: { $in: links.map((l) => l.outboxId) } })
+        .select("_id status sentAt approvedAt")
+        .lean<{ _id: mongoose.Types.ObjectId; status: string; sentAt?: Date | null; approvedAt?: Date | null }[]>()
+    : [];
+  const outById = new Map(outbox.map((o) => [String(o._id), o]));
+  // Para cada pedido à Mia, a mensagem mais recente da fila que o leva (uma cancelada ou falhada volta a «por reportar»).
+  const linkOf = new Map<string, { status: string; sentAt: string | null; approvedAt: string | null; id: string }>();
+  for (const l of links) {
+    const o = outById.get(String(l.outboxId));
+    if (o) linkOf.set(l.message, { status: o.status, sentAt: iso(o.sentAt), approvedAt: iso(o.approvedAt), id: String(o._id) });
+  }
+  // Nome de cada loja (as faturas da Mia trazem só o identificador da loja Shopify).
+  const stores = await Store.find({ workspaceId: wid }).select("name shopDomain").lean<{ name: string; shopDomain?: string }[]>();
+  const storeNames: Record<string, string> = {};
+  for (const s of stores) if (s.shopDomain) storeNames[s.shopDomain.replace(/\.myshopify\.com$/, "")] = s.name;
+  // Taxas a dobrar (encomendas em mais de um pacote), com a taxa por pacote de cada loja.
+  const customs = invoices.filter((i) => i.kind === "mia_imposto" && /^EU Customs Duty$/i.test((i.label || "EU Customs Duty").trim()));
+  const perPackage = taxPerPackage(customs.map((i) => ({ storeName: i.storeName ?? "", amount: i.amount, quantity: i.quantity })));
+  const p = cov?.parcels;
+  const split = (p?.split ?? []).map((x) => ({ order: x.order, store: x.store, packages: x.packages, avoidable: !!x.avoidable, paidDays: [...(x.paidDays ?? [])] }));
+  const splitAsks = new Map(sameDaySplitIssues(split, perPackage, storeNames).map((x) => [`${x.store}|${x.order}`, x.issue]));
+  const issues: InvoiceIssue[] = [
     ...announced,
+    // Saldo negativo com uma recarga enviada e ainda não creditada: é a Mia que tem de a creditar (vai no pedido a ela).
+    ...(uncredited.length ? [] : miaBalanceIssues(balance)),
     ...missingInvoiceAlerts(invoices),
     ...checkInvoices(invoices),
     ...ledgerIssues(ledgerViews),
     ...bankRechargeIssues(recharges, rechargeMatches),
-  ].filter(
-    (i) => !i.invoiceId || !(dismissed.get(i.invoiceId) ?? []).includes(i.message),
-  );
-  return { invoices, issues };
+    ...uncredited,
+    ...splitAsks.values(),
+  ].filter((i) => !i.invoiceId || !(dismissed.get(i.invoiceId) ?? []).includes(i.message));
+  // Estado da conversa com a Mia em cada pedido: da fila do WhatsApp e das mensagens dela no grupo depois do envio.
+  const bridge = await WhatsAppBridge.findOne({ workspaceId: wid }).select("invoiceSyncAt miaChatJid").lean<{ invoiceSyncAt?: Date | null; miaChatJid?: string }>();
+  const firstSent = [...linkOf.values()].map((l) => l.sentAt).filter((x): x is string => !!x).sort()[0];
+  const replies =
+    firstSent && bridge?.miaChatJid
+      ? (
+          await WhatsAppMessage.find({ workspaceId: wid, chatJid: bridge.miaChatJid, fromMe: false, kind: "texto", at: { $gt: new Date(firstSent) } })
+            .sort({ at: 1 })
+            .limit(300)
+            .select("at text")
+            .lean<{ at: Date; text: string }[]>()
+        ).map((m) => ({ at: new Date(m.at).toISOString(), text: m.text ?? "" }))
+      : [];
+  for (const i of issues) if (i.to === "Mia" && i.ask) i.mia = miaAskStatus(linkOf.get(i.message) ?? null, replies);
+  // Acompanhamento semanal (só leitura): lojas acompanhadas, faturas, recargas enviadas e creditadas, saldo.
+  const rechargeById = new Map(invoices.filter((i) => i.kind === "mia_recarga").map((i) => [i.id, i]));
+  const weeks = miaWeeklyTimeline({
+    invoices: invoices
+      .filter((i) => i.kind === "mia_imposto")
+      .map((i) => ({ number: i.number, issueDate: i.issueDate, storeName: i.storeName ?? "", amount: i.amount, quantity: i.quantity })),
+    announced: notes.filter((n) => isInvoiceInScope(n.number)).map((n) => ({ number: n.number, at: new Date(n.announcedAt).toISOString() })),
+    payments: bankPayments.map((p) => {
+      const r = p.rechargeId ? rechargeById.get(p.rechargeId) : null;
+      return { date: p.date, usd: p.usd, credited: r ? { at: r.issueDate, eur: r.amount } : null };
+    }),
+    ledger: ledgerViews.map((l) => ({ at: l.at, stated: l.stated })),
+    stores: Object.entries(storeNames)
+      .filter(([id]) => !MIA_STORES_NOT_CHECKED.includes(id))
+      .map(([id, name]) => ({ id, name })),
+    weeks: 6,
+    now: Date.now(),
+  });
+  // Pedido à Mia à espera do sim do Emanuel (a mensagem que os leva), para o botão do topo.
+  const waiting = issues.filter((i) => i.mia?.state === "por_aprovar");
+  const miaApproval = waiting.length ? { count: waiting.length, outboxId: linkOf.get(waiting[0].message)?.id as string, items: waiting.map((i) => i.message) } : null;
+  // Resumo do topo: saldo atual, encomendas enviadas, taxas pagas e taxas a dobrar (encomendas em mais de um pacote).
+  const creditAsk = issues.find((i) => i.to === "Mia" && /ainda não aparece no saldo da Mia/.test(i.message))?.mia ?? null;
+  const summary = {
+    balance: balance ? { at: balance.at, stated: balance.stated } : null,
+    // Recargas do banco depois da última que a Mia creditou e que ela ainda não registou.
+    pendingCredit: bankPayments
+      .filter((x) => !x.rechargeId && x.date > bankPayments.filter((y) => y.rechargeId).reduce((m, y) => (y.date > m ? y.date : m), ""))
+      .map((x) => ({ date: x.date, usd: x.usd })),
+    pendingCreditMia: creditAsk,
+    from: weeks.length ? weeks[weeks.length - 1].start : null,
+    taxes: weeks.reduce((t, w) => t + w.orders, 0),
+    taxEur: Math.round(weeks.reduce((t, w) => t + w.tax, 0) * 100) / 100,
+    parcels: p?.at
+      ? {
+          at: new Date(p.at).toISOString(),
+          from: p.from ?? "",
+          complete: p.complete !== false,
+          orders: p.orders ?? 0,
+          packages: p.packages ?? 0,
+          split: split.map((x) => ({
+            ...x,
+            extra: Math.round((x.packages - 1) * (perPackage[x.store] ?? 0) * 100) / 100,
+            mia: splitStatus(x, issues.find((i) => i === splitAsks.get(`${x.store}|${x.order}`))?.mia ?? null),
+          })),
+          extra: extraTax(split, perPackage),
+          avoidableExtra: extraTax(split, perPackage, true),
+        }
+      : null,
+  };
+  return { invoices, issues, balance, storeNames, syncedAt: iso(bridge?.invoiceSyncAt), miaApproval, weeks, summary };
 }
 export type InvoiceData = Awaited<ReturnType<typeof loadInvoices>>;

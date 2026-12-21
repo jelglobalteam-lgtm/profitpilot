@@ -108,36 +108,71 @@ function realText(s: string | undefined | null): string {
   return s && norm(s).replace(/[^\p{L}\p{N}]/gu, "").length >= 3 ? s : "";
 }
 
+/** Margem entre a hora gravada em lastCustomerEmailAt e a hora da entrada da cronologia que regista esse email. */
+const FIELDS_SLACK_MS = 5 * 60 * 1000;
+
+/**
+ * Entrada da cronologia (das que registam emails do cliente, por ordem) a que pertencem os campos lastCustomerEmail*:
+ * a primeira registada na hora do email ou depois. A rotina nem sempre atualiza esses campos quando chega um email
+ * novo (#1403, 20/12/2026): sem esta conta, o email antigo aparecia no lugar do novo, com a data do novo.
+ * -1 quando a hora dos campos não é conhecida ou nenhuma entrada é posterior.
+ */
+function fieldsSlot(entries: { at: string | null }[], fieldsAt: string | null | undefined): number {
+  const t0 = fieldsAt ? Date.parse(fieldsAt) : NaN;
+  if (Number.isNaN(t0)) return -1;
+  return entries.findIndex((e) => e.at !== null && Date.parse(e.at) >= t0 - FIELDS_SLACK_MS);
+}
+
+export type LastCustomerEmail = {
+  original: string;
+  pt: string;
+  /**
+   * Resumo do email mais recente do cliente quando a rotina não guardou o texto dele e os campos do caso são de um
+   * email anterior ("" nos outros casos). original e pt continuam a ser os dos campos (o email anterior).
+   */
+  newerSummary: string;
+};
+
 /**
  * Último email do cliente para o cartão: original e tradução em português.
  * A cronologia manda (a rotina nem sempre atualiza os campos lastCustomerEmail*), mas muitas entradas da
  * cronologia só trazem o original; nesse caso usa-se a tradução dos campos do caso quando o original é o mesmo
- * email. Se o email mais recente da cronologia não tem texto, valem os campos do caso. Sem tradução conhecida, pt fica vazio e o cartão mostra o original com essa indicação.
+ * email. Se o email mais recente da cronologia não tem texto, valem os campos do caso, a não ser que a hora deles
+ * (fieldsAt) mostre que são de um email anterior: aí vem também o resumo desse email mais recente (newerSummary). Sem tradução conhecida, pt fica
+ * vazio e o cartão mostra o original com essa indicação.
  */
 export function pickLastCustomerEmail(
-  timeline: { role?: string; emailOriginal: string; emailPt: string }[],
-  fields: { original: string; pt: string },
-): { original: string; pt: string } {
+  timeline: { n?: number; at?: string | null; role?: string; summary?: string; emailOriginal: string; emailPt: string }[],
+  fields: { original: string; pt: string; at?: string | null },
+): LastCustomerEmail {
   const fOrig = realText(fields.original);
   const fPt = realText(fields.pt);
+  const clients = timeline.filter((t) => t.role === "cliente");
+  const slot = fieldsSlot(
+    clients.map((t) => ({ at: t.at ?? null })),
+    fields.at,
+  );
   let newest = true;
-  for (let i = timeline.length - 1; i >= 0; i--) {
-    const t = timeline[i];
-    if (t.role !== "cliente") continue;
+  for (let i = clients.length - 1; i >= 0; i--) {
+    const t = clients[i];
     const orig = realText(t.emailOriginal);
     const pt = realText(t.emailPt);
     if (!orig && !pt) {
+      if (newest && slot !== -1 && slot < i && (t.summary ?? "").trim()) {
+        // Os campos do caso são de um email anterior a este: o cartão mostra o resumo, nunca o email antigo.
+        return { original: fOrig, pt: fPt && norm(fPt) !== norm(fOrig) ? fPt : "", newerSummary: (t.summary ?? "").trim() };
+      }
       // O email mais recente do cliente ficou sem texto na cronologia: os campos do caso são mais recentes
       // do que qualquer email anterior da cronologia.
       if (newest && (fOrig || fPt)) break;
       newest = false;
       continue;
     }
-    if (pt) return { original: orig || pt, pt };
+    if (pt) return { original: orig || pt, pt, newerSummary: "" };
     const same = !!fOrig && norm(fOrig).slice(0, 60) === norm(orig).slice(0, 60);
-    return { original: orig, pt: same && fPt && norm(fPt) !== norm(fOrig) ? fPt : "" };
+    return { original: orig, pt: same && fPt && norm(fPt) !== norm(fOrig) ? fPt : "", newerSummary: "" };
   }
-  return { original: fOrig, pt: fPt && norm(fPt) !== norm(fOrig) ? fPt : "" };
+  return { original: fOrig, pt: fPt && norm(fPt) !== norm(fOrig) ? fPt : "", newerSummary: "" };
 }
 
 export type ThreadEmail = {
@@ -162,12 +197,12 @@ function isClientEntry(t: { role?: string; summary?: string }): boolean {
 /**
  * Emails para o separador "Emails", por ordem. Entram os emails com texto e também os emails do cliente que a rotina
  * só registou como resumo (com o resumo, assinalados), para a conversa não ficar só com o nosso lado. O último email
- * do cliente guardado nos campos do caso preenche a última entrada do cliente sem texto; se não houver nenhuma,
- * entra na sua data.
+ * do cliente guardado nos campos do caso preenche a entrada do cliente sem texto registada na hora desse email
+ * (fieldsAt; sem ela, a última); se não houver nenhuma, entra na sua data.
  */
 export function threadEmails(
   timeline: { n: number; at: string | null; role?: string; summary?: string; emailOriginal: string; emailPt: string }[],
-  last: { original: string; pt: string; at: string | null },
+  last: { original: string; pt: string; at: string | null; fieldsAt?: string | null },
 ): ThreadEmail[] {
   const list: ThreadEmail[] = [];
   for (const t of [...timeline].sort((a, b) => (a.n || 999) - (b.n || 999))) {
@@ -187,13 +222,18 @@ export function threadEmails(
   );
   if (known) return list;
   const filled = { pt: realText(last.pt), original: realText(last.original) || realText(last.pt) };
-  const lastClient = [...list].reverse().find((e) => e.role === "cliente");
-  if (lastClient?.summaryOnly) {
-    Object.assign(lastClient, filled, { fromCase: true, summaryOnly: false });
+  // Com a hora dos campos conhecida, o texto vai para o email do cliente registado nessa hora (não para o último,
+  // que pode ser um email mais recente que a rotina só resumiu); sem ela, para o último email do cliente.
+  const clients = list.filter((e) => e.role === "cliente");
+  const slot = fieldsSlot(clients, last.fieldsAt);
+  const target = last.fieldsAt ? (slot === -1 ? undefined : clients[slot]) : clients[clients.length - 1];
+  if (target?.summaryOnly) {
+    Object.assign(target, filled, { fromCase: true, summaryOnly: false });
     return list;
   }
-  const extra: ThreadEmail = { role: "cliente", at: last.at, ...filled, fromCase: true, summaryOnly: false };
-  const t0 = last.at ? Date.parse(last.at) : NaN;
+  const at = last.fieldsAt ?? last.at;
+  const extra: ThreadEmail = { role: "cliente", at, ...filled, fromCase: true, summaryOnly: false };
+  const t0 = at ? Date.parse(at) : NaN;
   const idx = Number.isNaN(t0) ? -1 : list.findIndex((e) => e.at !== null && Date.parse(e.at) > t0);
   if (idx === -1) list.push(extra);
   else list.splice(idx, 0, extra);
