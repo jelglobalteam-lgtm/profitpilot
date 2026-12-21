@@ -8,7 +8,8 @@ import { MontagemClient } from "./montagem-client";
 export const metadata: Metadata = { title: "Montagem de coleção · Operação" };
 export const dynamic = "force-dynamic";
 /** Ler origens, procurar correspondências e aplicar na Shopify podem demorar. */
-export const maxDuration = 60;
+// 300 s: «Confirmar e importar» continua a importação no servidor depois da resposta (after()).
+export const maxDuration = 300;
 
 export default async function MontagemPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();

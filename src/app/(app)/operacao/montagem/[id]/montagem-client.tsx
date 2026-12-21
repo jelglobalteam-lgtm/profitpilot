@@ -53,6 +53,7 @@ import {
 import { DropZone, LinkRows, MAX_BYTES, extFor, fitUnder1MB, kb, uploadFiles, type PendingFile } from "../shared";
 import { startUpload } from "../upload-queue";
 import { DuplicateDialog } from "../duplicate-dialog";
+import { ImportReportPanel } from "./import-report-panel";
 
 /** Cor da estrela e do contorno dos criativos best seller. */
 /** Ícone do WinningHunter (o mesmo do site deles). */
@@ -801,7 +802,8 @@ function ProductsTab({
     if (
       !window.confirm(
         `Importar ${todo || products.length} produtos para ${stores.map((s) => s.name).join(", ")}?\n\n` +
-          `Os produtos que já existem só recebem as etiquetas. Se faltarem textos, a app diz o que pedir ao Claude no chat. ` +
+          `Os produtos que já existem só recebem as etiquetas. Se faltarem textos, a app diz o que pedir ao Claude no chat ` +
+          `(depois a importação continua sozinha). No fim fica um relatório das alterações para validar. ` +
           `Não feche esta página durante a importação.`,
       )
     )
@@ -868,6 +870,7 @@ function ProductsTab({
 
   return (
     <div className="space-y-4">
+      <ImportReportPanel view={view} run={run} disabled={disabled || importing} />
       {creativesOnly && (
         <CreativesOnlyNote>
           <b>Esta coleção é só de criativos: nada é criado nas lojas.</b> Só precisa de mexer aqui se quiser importar os
@@ -1235,7 +1238,7 @@ function ProductsTab({
               <b>
                 Faltam os textos de {waitingCount} {waitingCount === 1 ? "produto" : "produtos"}.
               </b>{" "}
-              No chat do Claude, peça: <b>«escreve os textos da {view.tag}»</b>. Quando ele acabar, carregue outra vez em Importar.
+              No chat do Claude, peça: <b>«escreve os textos da {view.tag}»</b>. Quando ele acabar, a importação continua sozinha no servidor.
             </p>
           )}
           {!importing && errorCount > 0 && (
@@ -1270,7 +1273,9 @@ function ProductsTab({
               Para cada produto: o Claude do chat escreve título, descrição, SEO e opções na língua de cada loja (sem custos); a app
               cria o produto com preços em x4,95/x9,95, cada cor ligada à sua imagem, código JEL, etiquetas 10DESCONTO e{" "}
               {info.collectionTag || view.tag}, ativo em todos os canais. No fim põe tudo na coleção pela ordem dos links. Os
-              produtos que já existem só recebem as etiquetas.
+              produtos que já existem só recebem as etiquetas. No fim, a app lê os produtos de volta, verifica-os contra estas
+              regras e mostra o relatório para validar. Também se pode pedir no grupo Chefe JEL do WhatsApp, enviando o link da
+              coleção.
             </p>
           </details>
         </aside>

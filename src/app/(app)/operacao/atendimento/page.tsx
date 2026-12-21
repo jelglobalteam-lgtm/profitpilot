@@ -10,6 +10,7 @@ import { loadInvoices } from "@/lib/cs-invoice-data";
 import { loadCsPending } from "@/lib/cs-pending";
 import { loadReviewItems } from "@/lib/cs-review-data";
 import { loadChanges } from "@/lib/cs-change-data";
+import { loadProductSales } from "@/lib/cs-product-sales";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
@@ -28,7 +29,7 @@ export default async function AtendimentoPage({
   const { store, tab } = await searchParams;
   const user = await getCurrentUser();
   if (!user?.workspaceId) redirect("/login");
-  const [data, quotes, cogsChanges, shipments, invoices, pending, reviewItems, changes] = await Promise.all([
+  const [data, quotes, cogsChanges, shipments, invoices, pending, reviewItems, changes, productSales] = await Promise.all([
     loadCsData(user.workspaceId),
     loadQuotes(user, store),
     loadCogsChanges(user, store),
@@ -37,6 +38,7 @@ export default async function AtendimentoPage({
     loadCsPending(user),
     loadReviewItems(user.workspaceId),
     loadChanges(user.workspaceId),
+    loadProductSales(user.workspaceId),
   ]);
   await connectToDatabase();
   const cov = await CsMiaCoverage.findOne({ workspaceId: new mongoose.Types.ObjectId(user.workspaceId) }).lean<{ coveredUntil: Date | null; interpretedUntil?: Date | null; updatedAt?: Date } | null>();
@@ -54,5 +56,5 @@ export default async function AtendimentoPage({
       .reverse()
       .map((m) => ({ id: String(m._id), at: m.at.toISOString(), from: m.from as "mia" | "emanuel", text: m.text ?? "", textPt: m.textPt ?? "" })),
   };
-  return <AtendimentoClient miaWhatsApp={miaWhatsApp} data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
+  return <AtendimentoClient productSales={productSales} miaWhatsApp={miaWhatsApp} data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.items.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
 }
