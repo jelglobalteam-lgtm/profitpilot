@@ -95,10 +95,16 @@ function lastCustomerAt(timeline: CsCaseView["timeline"], stored: Date | null | 
 function lastCustomerEmail(
   timeline: CsCaseView["timeline"],
   d: CsCaseDoc,
-): { lastCustomerEmailOriginal: string; lastCustomerEmailPt: string } {
-  const r = pickLastCustomerEmail(timeline, { original: d.lastCustomerEmailOriginal ?? "", pt: d.lastCustomerEmailPt ?? "" });
+): Pick<CsCaseView, "lastCustomerEmailOriginal" | "lastCustomerEmailPt" | "lastCustomerEmailNewerSummary" | "lastCustomerEmailAt"> {
+  const fieldsAt = d.lastCustomerEmailAt ? new Date(d.lastCustomerEmailAt).toISOString() : null;
+  const r = pickLastCustomerEmail(timeline, { original: d.lastCustomerEmailOriginal ?? "", pt: d.lastCustomerEmailPt ?? "", at: fieldsAt });
   // lastCustomerEmailPt vazio quando não há tradução: o cartão mostra o original e diz que falta a tradução.
-  return { lastCustomerEmailOriginal: r.original, lastCustomerEmailPt: r.pt };
+  return {
+    lastCustomerEmailOriginal: r.original,
+    lastCustomerEmailPt: r.pt,
+    lastCustomerEmailNewerSummary: r.newerSummary,
+    lastCustomerEmailAt: fieldsAt,
+  };
 }
 
 /** Ameaça de chargeback ou de contestar o pagamento no banco ou no PayPal, gravada pela rotina (threatAt). */

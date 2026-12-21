@@ -124,6 +124,10 @@ export type CsCaseView = {
   requests: string;
   lastCustomerEmailOriginal: string;
   lastCustomerEmailPt: string;
+  /** Resumo do email mais recente do cliente quando a rotina não guardou o texto e os campos são de um email anterior ("" se não). */
+  lastCustomerEmailNewerSummary: string;
+  /** Hora gravada pela rotina para o email dos campos lastCustomerEmail* (null se não gravou). */
+  lastCustomerEmailAt: string | null;
   templateId: string;
   templateLabel: string;
   proposedReply: string;

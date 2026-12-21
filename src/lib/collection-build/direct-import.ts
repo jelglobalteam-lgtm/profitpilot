@@ -173,7 +173,7 @@ function copyStore(ctx: StoreCtx): CopyStore {
   };
 }
 
-async function rateBetween(from: string, to: string): Promise<number> {
+export async function rateBetween(from: string, to: string): Promise<number> {
   const f = from.toUpperCase();
   const t = to.toUpperCase();
   if (f === t) return 1;
@@ -239,7 +239,7 @@ function sourceForCopy(f: PublicFull): CopySource {
 const currencyCache = new Map<string, string>();
 
 /** Moeda da loja de origem (por defeito EUR). */
-async function sourceCurrency(domain: string): Promise<string> {
+export async function sourceCurrency(domain: string): Promise<string> {
   const hit = currencyCache.get(domain);
   if (hit) return hit;
   let cur = "EUR";
@@ -517,9 +517,11 @@ export async function importStep(
   workspaceId: string,
   runId: string,
   canUse: (storeId: string) => boolean,
+  /** Tempo máximo deste passo (por defeito o do pedido do navegador). */
+  budgetMs: number = STEP_BUDGET_MS,
 ): Promise<ImportProgress> {
   const started = Date.now();
-  const left = () => STEP_BUDGET_MS - (Date.now() - started);
+  const left = () => budgetMs - (Date.now() - started);
   await connectToDatabase();
   let build = await CollectionBuild.findOne({ _id: buildId, workspaceId, deletedAt: null });
   if (!build) throw new Error("Montagem não encontrada.");
@@ -718,7 +720,7 @@ export async function importStep(
         build,
         "products",
         false,
-        `Faltam os textos de ${waiting} ${waiting === 1 ? "produto" : "produtos"}. No chat do Claude, peça: «escreve os textos da ${build.tag}». Depois carregue outra vez em Importar.`,
+        `Faltam os textos de ${waiting} ${waiting === 1 ? "produto" : "produtos"}. No chat do Claude, peça: «escreve os textos da ${build.tag}». Quando os textos ficarem completos, a importação continua sozinha (não precisa de deixar esta página aberta).`,
       );
     }
     return progress(build, "products", false, "Alguns produtos falharam.");
@@ -974,6 +976,6 @@ export async function saveImportCopies(
     errors,
     next: remaining
       ? "Ainda há produtos à espera: chame outra vez collection_import_pending."
-      : `Textos completos. Diga ao utilizador para carregar em «Importar» na pasta ${build.tag}.`,
+      : `Textos completos. A importação da ${build.tag} continua sozinha no servidor: veja o estado com collection_import_run e, no fim, collection_import_report.`,
   };
 }

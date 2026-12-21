@@ -43,7 +43,6 @@ import {
   sinceLabel,
   type CsCaseView,
   type CsMiaMessageView,
-  type CsStatus,
   type CsStoreKey,
   type CsTemplateView,
 } from "@/lib/cs-types";
@@ -64,6 +63,7 @@ import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useConfirmMiaSend, us
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { CS_PHASES, CS_RULES, computeCsAlerts, type CsAlertLevel } from "@/lib/cs-rules";
+import { groupOf, isAddress, isCancellation, isPending, isThreat, type CaseGroup } from "@/lib/cs-case-groups";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
   importMiaChatAction,
@@ -260,7 +260,6 @@ export function AtendimentoClient({ data, quotes, cogsChanges, shipments, invoic
 
 /* ---------------------------------- Casos --------------------------------- */
 
-type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "pendente" | "moradas" | "cancelamentos" | "ameaca";
 
 const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "pendente", label: "Pendentes de si" },
@@ -342,49 +341,6 @@ function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count:
 
 /** Grupos que esperam uma ação do Emanuel. */
 const YOURS = new Set<CaseGroup>(["pendente", "para_aprovar", "escalar", "reembolso"]);
-
-/** Um caso com decisão do Emanuel mas ainda por tratar deixa de contar como "para aprovar". */
-function groupOf(c: CsCaseView): CaseGroup {
-  const decidable = c.status === "para_aprovar" || c.status === "reembolso";
-  if (decidable && (c.decision === "aprovado" || c.decision === "aprovado_com_edicao")) {
-    return "aprovado";
-  }
-  if (decidable && c.decision === "rejeitado") return "rejeitado";
-  if ((decidable || c.status === "escalar") && !c.decision && isPlaceholder(c)) return "rotina";
-  return c.status;
-}
-
-/**
- * Caso sem proposta: a rotina deixou o texto de aviso no lugar da resposta. O trabalho é da rotina, não do Emanuel
- * (decisão de 15/12/2026: nunca fica pendente dele um tema que está pendente da rotina).
- */
-function isPlaceholder(c: CsCaseView): boolean {
-  return /^\s*\[Sem resposta proposta/i.test(c.proposedReply);
-}
-
-/** Pedidos de confirmação ou alteração de morada ainda em aberto (a corrigir antes do envio). */
-function isAddress(c: CsCaseView): boolean {
-  return c.issueType === "alteracao_morada" && c.status !== "resolvido" && c.status !== "respondido";
-}
-
-/** Pedidos de cancelamento em aberto e ainda sem decisão do Emanuel (1.ª e 2.ª resposta do 3b). */
-function isCancellation(c: CsCaseView): boolean {
-  return c.issueType === "cancelamento" && c.status !== "resolvido" && c.status !== "respondido" && !c.decision;
-}
-
-/** Casos em aberto em que o cliente ameaçou chargeback ou contestar o pagamento. */
-function isThreat(c: CsCaseView): boolean {
-  return !!c.threat && c.status !== "resolvido";
-}
-
-/** Casos que esperam uma ação do Emanuel: para aprovar, escalados, reembolsos e moradas por ajustar na PrimeFlow. */
-function isPending(c: CsCaseView): boolean {
-  const g = groupOf(c);
-  // Rejeitados (a rotina reescreve), aprovados (a rotina envia) e casos sem proposta estão com a rotina.
-  if (g === "aprovado" || g === "rejeitado" || g === "rotina") return false;
-  // Moradas: só com proposta para aprovar ou escaladas (já incluídas acima); à espera do cliente são das rotinas (19/12/2026).
-  return g === "para_aprovar" || g === "escalar" || g === "reembolso";
-}
 
 function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const [status, setStatus] = useState<CaseGroup>("pendente");
@@ -892,7 +848,7 @@ function CustomerPhotos({ c }: { c: CsCaseView }) {
 function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string; setReply: (v: string) => void; canEdit: boolean }) {
   const open = c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar";
   const edited = reply !== c.proposedReply;
-  const hasClient = !!(c.lastCustomerEmailPt || c.lastCustomerEmailOriginal);
+  const hasClient = !!(c.lastCustomerEmailNewerSummary || c.lastCustomerEmailPt || c.lastCustomerEmailOriginal);
   const hasReply = !!(c.proposedReplyPt || c.proposedReply);
   const hasPhotos = c.images.length > 0 || !!c.photosLink;
   if (!hasClient && !hasReply && !hasPhotos) return null;
@@ -901,7 +857,12 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
     <div className="flex flex-col gap-3">
       <div className="mr-auto w-full max-w-[85%] space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
         <SectionLabel at={lastIn?.at ?? c.lastCustomerAt}>Último email do cliente</SectionLabel>
-        {hasClient ? (
+        {c.lastCustomerEmailNewerSummary ? (
+          <>
+            <p className="whitespace-pre-wrap">{c.lastCustomerEmailNewerSummary}</p>
+            <p className="text-xs text-warning">Resumo da rotina: o texto deste email não foi guardado. Leia o email original antes de decidir.</p>
+          </>
+        ) : hasClient ? (
           <>
             <p className="whitespace-pre-wrap">{c.lastCustomerEmailPt || c.lastCustomerEmailOriginal}</p>
             {!c.lastCustomerEmailPt && c.language.toUpperCase() !== "PT" && (
@@ -911,7 +872,7 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
         ) : (
           <p className="text-muted-foreground">Sem texto do email.</p>
         )}
-        {c.lastCustomerEmailPt && c.lastCustomerEmailOriginal && c.lastCustomerEmailOriginal !== c.lastCustomerEmailPt && (
+        {!c.lastCustomerEmailNewerSummary && c.lastCustomerEmailPt && c.lastCustomerEmailOriginal && c.lastCustomerEmailOriginal !== c.lastCustomerEmailPt && (
           <details className="text-xs text-muted-foreground">
             <summary className="cursor-pointer">Texto original ({c.language})</summary>
             <p className="mt-1 whitespace-pre-wrap">{c.lastCustomerEmailOriginal}</p>
@@ -1134,7 +1095,7 @@ function sortedTimeline(c: CsCaseView) {
 
 /** Só os emails trocados, por ordem: cliente à esquerda, nós à direita. */
 function caseEmails(c: CsCaseView) {
-  return threadEmails(c.timeline, { original: c.lastCustomerEmailOriginal, pt: c.lastCustomerEmailPt, at: c.lastCustomerAt });
+  return threadEmails(c.timeline, { original: c.lastCustomerEmailOriginal, pt: c.lastCustomerEmailPt, at: c.lastCustomerAt, fieldsAt: c.lastCustomerEmailAt });
 }
 
 function EmailThread({ c }: { c: CsCaseView }) {
