@@ -8,10 +8,12 @@ import { CsMiaLedgerNote } from "@/models/CsMiaLedgerNote";
 import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
-import { AGENCY_WHATSAPP_FROM, MIA_INVOICES_FROM } from "@/lib/cs-invoices";
+import { AGENCY_WHATSAPP_FROM, MIA_INVOICES_FROM, MIA_STORES_NOT_CHECKED } from "@/lib/cs-invoices";
 import { parseAgencyInvoicePdf } from "@/lib/agency-invoice-pdf";
 import { matchPayments, parseBankStatement, type BankLine } from "@/lib/bank-statement";
 import { CsBankLine } from "@/models/CsBankLine";
+import { CsMiaCoverage } from "@/models/CsMiaCoverage";
+import { splitParcels } from "@/lib/cs-mia-parcels";
 import { parseWhatsAppExport } from "@/lib/cs-whatsapp";
 import { parseMiaInvoicePdf, parseMiaLedgerLine } from "@/lib/mia-invoice-pdf";
 
@@ -286,4 +288,23 @@ export async function catchUpMiaFromWhatsApp(bridgeId: mongoose.Types.ObjectId, 
   const { queueInvoiceAsks } = await import("@/lib/invoice-asks");
   await queueInvoiceAsks(workspaceId).catch(() => null);
   return { faturas: r.faturas, saldos: r.saldos, recargas: r.recargas, agencia: r.agencia, extrato: r.extrato };
+}
+
+/** Pacotes por encomenda (taxas a dobrar), lidos da PrimeFlow no máximo de 6 em 6 horas, nas últimas 6 semanas. */
+export async function refreshParcels(workspaceId: string, now = Date.now()): Promise<void> {
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(workspaceId);
+  const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("parcels.at").lean<{ parcels?: { at?: Date | null } }>();
+  const at = cov?.parcels?.at ? new Date(cov.parcels.at).getTime() : 0;
+  if (now - at < 6 * 3600_000) return;
+  const from = new Date(now - 42 * 86400_000).toISOString().slice(0, 10);
+  const { partsSince } = await import("@/lib/primeflow");
+  const { parts, complete } = await partsSince(from, 30);
+  const stores = [...new Set(parts.map((p) => p.store))].filter((s) => s && !MIA_STORES_NOT_CHECKED.includes(s));
+  const r = splitParcels(parts, stores);
+  await CsMiaCoverage.updateOne(
+    { workspaceId: wid },
+    { $set: { parcels: { at: new Date(now), from, complete, orders: r.orders, packages: r.packages, split: r.split } } },
+    { upsert: true },
+  );
 }

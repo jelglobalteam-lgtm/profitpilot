@@ -109,9 +109,117 @@ function WeekCard({ w, current }: { w: MiaWeek; current: boolean }) {
   );
 }
 
+export type MiaSummaryData = {
+  balance: { at: string; stated: number } | null;
+  pendingCredit: { date: string; usd: number }[];
+  from: string | null;
+  taxes: number;
+  taxEur: number;
+  parcels: {
+    at: string;
+    from: string;
+    complete: boolean;
+    orders: number;
+    packages: number;
+    split: { order: string; store: string; packages: number; avoidable: boolean; paidDays: string[]; extra: number }[];
+    extra: number;
+    avoidableExtra: number;
+  } | null;
+};
+
+function Tile({ label, value, sub, tone, tip }: { label: string; value: string; sub?: string; tone?: "neg" | "pos" | "warn"; tip: string }) {
+  const color = tone === "neg" ? "text-negative" : tone === "pos" ? "text-positive" : tone === "warn" ? "text-warning" : "";
+  return (
+    <div className="rounded-xl bg-muted/40 p-3">
+      <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+        {label}
+        <InfoTip text={tip} />
+      </p>
+      <p className={`text-xl font-semibold tabular-nums ${color}`}>{value}</p>
+      {sub && <p className="text-[11px] text-muted-foreground">{sub}</p>}
+    </div>
+  );
+}
+
+/** Resumo do topo: saldo atual, encomendas enviadas, taxas pagas e taxas a dobrar. */
+export function MiaSummary({ s }: { s: MiaSummaryData }) {
+  const p = s.parcels;
+  const doubles = p ? p.split.length : null;
+  const pending = s.pendingCredit.reduce((t, x) => t + x.usd, 0);
+  return (
+    <section className="rounded-2xl border border-border bg-surface p-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Tile
+          label="Saldo atual"
+          value={s.balance ? eur(s.balance.stated) : "sem conta"}
+          sub={s.balance ? `conta da Mia de ${when(s.balance.at)}${pending ? ` · ${usd(pending)} por creditar` : ""}` : undefined}
+          tone={s.balance ? (s.balance.stated < 0 ? "neg" : "pos") : undefined}
+          tip="Saldo pré-pago de onde a Mia paga o imposto aduaneiro da UE, segundo a última conta dela no grupo, refeita pela app. Um saldo só para todas as lojas. «Por creditar»: recarga que saiu do banco e que ela ainda não somou."
+        />
+        <Tile
+          label="Encomendas enviadas"
+          value={p ? String(p.orders) : "…"}
+          sub={p ? `${p.packages} pacotes · desde ${dm(p.from)}` : "a ler da PrimeFlow"}
+          tip="Encomendas das lojas acompanhadas com rastreio na PrimeFlow, pela data da encomenda, nas últimas 6 semanas. Cada pacote (número de rastreio) paga uma taxa."
+        />
+        <Tile
+          label="Taxas pagas"
+          value={String(s.taxes)}
+          sub={`${eur(s.taxEur)}${s.from ? ` · desde ${dm(s.from)}` : ""}`}
+          tip="Taxas cobradas nas faturas da Mia das lojas acompanhadas, pela data da fatura, nas últimas 6 semanas. As faturas chegam uns dias depois do envio, por isso os números não coincidem semana a semana."
+        />
+        <Tile
+          label="Taxas a dobrar"
+          value={doubles == null ? "…" : String(doubles)}
+          sub={doubles == null ? "a ler da PrimeFlow" : doubles === 0 ? "0 encomendas com taxa a dobrar" : `${eur(p!.extra)} a mais`}
+          tone={doubles ? "warn" : doubles === 0 ? "pos" : undefined}
+          tip="Encomendas que saíram em mais de um pacote e pagaram uma taxa por pacote. Evitáveis quando os pacotes vêm do mesmo fornecedor e transportadora (quase sempre por pagar as partes em dias diferentes; regra: pagar todas as partes no mesmo dia). A lista está em «Ver detalhe»."
+        />
+      </div>
+      {p && p.split.length > 0 && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {p.split.filter((x) => x.avoidable).length} evitáveis ({eur(p.avoidableExtra)}), as outras saíram de armazéns ou transportadoras diferentes.
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Lista das encomendas com taxa a dobrar, para o «Ver detalhe». */
+export function DoubleTaxList({ s, storeNames }: { s: MiaSummaryData; storeNames: Record<string, string> }) {
+  const p = s.parcels;
+  if (!p) return null;
+  return (
+    <div className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
+      <p className="font-medium">
+        Taxas a dobrar desde {dm(p.from)}: {p.split.length === 0 ? "0 encomendas com taxa a dobrar" : `${p.split.length} encomendas, ${eur(p.extra)} a mais`}
+        <InfoTip text="Lido da PrimeFlow de 6 em 6 horas. Pacotes = números de rastreio diferentes na mesma encomenda." />
+      </p>
+      {!p.complete && <p className="text-xs text-warning">Lista incompleta: a PrimeFlow devolveu mais encomendas do que a app lê de uma vez.</p>}
+      {p.split.length > 0 && (
+        <ul className="divide-y divide-border">
+          {p.split.map((x) => (
+            <li key={`${x.store}-${x.order}`} className="flex items-baseline justify-between gap-2 py-1.5">
+              <span className="min-w-0">
+                <span className="font-medium">#{x.order}</span> <span className="text-muted-foreground">{storeNames[x.store] ?? x.store}</span>
+                <span className="block text-xs text-muted-foreground">
+                  {x.packages} pacotes · {x.avoidable ? "mesmo fornecedor e transportadora" : "armazéns ou transportadoras diferentes"}
+                  {x.paidDays.length > 1 ? ` · partes pagas a ${x.paidDays.map(dm).join(", ").replace(/, ([^,]*)$/, " e $1")}` : x.paidDays.length === 1 ? ` · pagas a ${dm(x.paidDays[0])}` : ""}
+                </span>
+              </span>
+              <span className={`shrink-0 tabular-nums ${x.avoidable ? "text-warning" : "text-muted-foreground"}`}>{x.extra > 0 ? `+${eur(x.extra)}` : "sem imposto"}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-xs text-muted-foreground">Lido a {when(p.at)}.</p>
+    </div>
+  );
+}
+
 /** Acompanhamento da Mia, semana a semana. Só leitura. */
-export function MiaWeekly({ weeks, syncedAt }: { weeks: MiaWeek[]; syncedAt: string | null }) {
-  if (!weeks.length) return null;
+export function MiaWeekly({ weeks, syncedAt, summary }: { weeks: MiaWeek[]; syncedAt: string | null; summary?: MiaSummaryData }) {
+  if (!weeks.length && !summary) return null;
   const [current, ...past] = weeks;
   return (
     <div className="space-y-3">
@@ -122,7 +230,8 @@ export function MiaWeekly({ weeks, syncedAt }: { weeks: MiaWeek[]; syncedAt: str
         </h2>
         {syncedAt && <span className="text-xs text-muted-foreground">atualizado {when(syncedAt)}</span>}
       </div>
-      <WeekCard w={current} current />
+      {summary && <MiaSummary s={summary} />}
+      {current && <WeekCard w={current} current />}
       {past.length > 0 && (
         <details className="group">
           <summary className="cursor-pointer text-sm font-medium text-muted-foreground">Semanas anteriores ({past.length})</summary>

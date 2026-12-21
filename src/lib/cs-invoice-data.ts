@@ -12,6 +12,7 @@ import { Store } from "@/models/Store";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { miaWeeklyTimeline } from "@/lib/cs-mia-weekly";
+import { extraTax, taxPerPackage, type SplitOrder } from "@/lib/cs-mia-parcels";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { isInvoiceInScope, checkInvoices, bankRechargeIssues, ledgerIssues, miaLedgerBalance, miaBalanceIssues, rechargeBankCheck, MIA_STORES_NOT_CHECKED, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
 
@@ -108,7 +109,12 @@ export async function loadInvoices(workspaceId: string) {
   const balance = miaLedgerBalance(ledgerViews);
   // Pedidos à Mia que já estão numa mensagem da fila do WhatsApp: por aprovar (o Emanuel aprova no separador Mia)
   // ou já aprovados/enviados (deixam de aparecer). Mensagens canceladas ou falhadas voltam a ser pedidos por enviar.
-  const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("invoiceAsks").lean<{ invoiceAsks?: { message: string; outboxId: mongoose.Types.ObjectId }[] }>();
+  const cov = await CsMiaCoverage.findOne({ workspaceId: wid })
+    .select("invoiceAsks parcels")
+    .lean<{
+      invoiceAsks?: { message: string; outboxId: mongoose.Types.ObjectId }[];
+      parcels?: { at?: Date | null; from?: string; complete?: boolean; orders?: number; packages?: number; split?: SplitOrder[] };
+    }>();
   const links = cov?.invoiceAsks ?? [];
   const outbox = links.length
     ? await WhatsAppOutbox.find({ _id: { $in: links.map((l) => l.outboxId) } }).select("_id status").lean<{ _id: mongoose.Types.ObjectId; status: string }[]>()
@@ -159,6 +165,33 @@ export async function loadInvoices(workspaceId: string) {
   // Pedido à Mia à espera do sim do Emanuel (a mensagem que os leva), para o botão do topo.
   const waiting = issues.filter((i) => awaiting.has(i.message));
   const miaApproval = waiting.length ? { count: waiting.length, outboxId: awaiting.get(waiting[0].message) as string, items: waiting.map((i) => i.message) } : null;
-  return { invoices, issues, balance, storeNames, syncedAt: iso(bridge?.invoiceSyncAt), miaApproval, weeks };
+  // Resumo do topo: saldo atual, encomendas enviadas, taxas pagas e taxas a dobrar (encomendas em mais de um pacote).
+  const customs = invoices.filter((i) => i.kind === "mia_imposto" && /^EU Customs Duty$/i.test((i.label || "EU Customs Duty").trim()));
+  const perPackage = taxPerPackage(customs.map((i) => ({ storeName: i.storeName ?? "", amount: i.amount, quantity: i.quantity })));
+  const p = cov?.parcels;
+  const split = (p?.split ?? []).map((x) => ({ order: x.order, store: x.store, packages: x.packages, avoidable: !!x.avoidable, paidDays: [...(x.paidDays ?? [])] }));
+  const summary = {
+    balance: balance ? { at: balance.at, stated: balance.stated } : null,
+    // Recargas do banco depois da última que a Mia creditou e que ela ainda não registou.
+    pendingCredit: bankPayments
+      .filter((x) => !x.rechargeId && x.date > bankPayments.filter((y) => y.rechargeId).reduce((m, y) => (y.date > m ? y.date : m), ""))
+      .map((x) => ({ date: x.date, usd: x.usd })),
+    from: weeks.length ? weeks[weeks.length - 1].start : null,
+    taxes: weeks.reduce((t, w) => t + w.orders, 0),
+    taxEur: Math.round(weeks.reduce((t, w) => t + w.tax, 0) * 100) / 100,
+    parcels: p?.at
+      ? {
+          at: new Date(p.at).toISOString(),
+          from: p.from ?? "",
+          complete: p.complete !== false,
+          orders: p.orders ?? 0,
+          packages: p.packages ?? 0,
+          split: split.map((x) => ({ ...x, extra: Math.round((x.packages - 1) * (perPackage[x.store] ?? 0) * 100) / 100 })),
+          extra: extraTax(split, perPackage),
+          avoidableExtra: extraTax(split, perPackage, true),
+        }
+      : null,
+  };
+  return { invoices, issues, balance, storeNames, syncedAt: iso(bridge?.invoiceSyncAt), miaApproval, weeks, summary };
 }
 export type InvoiceData = Awaited<ReturnType<typeof loadInvoices>>;

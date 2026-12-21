@@ -15,6 +15,21 @@ const CsMiaCoverageSchema = new Schema(
       type: [{ message: { type: String, required: true }, outboxId: { type: Schema.Types.ObjectId, ref: "WhatsAppOutbox", required: true } }],
       default: [],
     },
+    /**
+     * Pacotes por encomenda na PrimeFlow (taxas a dobrar), refeito no máximo de 6 em 6 horas pela ponte.
+     * Só números de encomenda e lojas, sem dados de clientes.
+     */
+    parcels: {
+      at: { type: Date, default: null },
+      from: { type: String, default: "" },
+      complete: { type: Boolean, default: true },
+      orders: { type: Number, default: 0 },
+      packages: { type: Number, default: 0 },
+      split: {
+        type: [{ _id: false, order: String, store: String, packages: Number, avoidable: Boolean, paidDays: [String] }],
+        default: [],
+      },
+    },
   },
   { timestamps: true, collection: "cs_mia_coverage" },
 );

@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AttentionBang } from "@/components/attention-bang";
 import { InfoTip } from "@/components/info-tip";
-import { MiaWeekly } from "./mia-weekly";
+import { DoubleTaxList, MiaWeekly } from "./mia-weekly";
 import type { InvoiceFinding } from "@/lib/cs-invoice-check";
 import { INVOICE_KIND_LABEL, invoiceActions, type InvoiceKind } from "@/lib/cs-invoices";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
@@ -152,10 +152,11 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
   const input = "w-full rounded-md border border-border bg-background px-2 py-1 text-sm";
   return (
     <div className="space-y-5">
-      <MiaWeekly weeks={data.weeks} syncedAt={data.syncedAt} />
+      <MiaWeekly weeks={data.weeks} syncedAt={data.syncedAt} summary={data.summary} />
 
       <details className="space-y-5">
-        <summary className="cursor-pointer text-sm font-medium">Ver detalhe (faturas uma a uma e conferência)</summary>
+        <summary className="cursor-pointer text-sm font-medium">Ver detalhe (faturas uma a uma, taxas a dobrar e conferência)</summary>
+      <DoubleTaxList s={data.summary} storeNames={data.storeNames} />
       <p className="text-sm text-muted-foreground">
         As faturas da Mia são de imposto aduaneiro da UE, pagas a partir de um saldo pré-pago que o Emanuel recarrega. A
         agência cobra 10% do gasto em Google Ads. As faturas da Mia e da agência e os saldos que chegam ao WhatsApp entram

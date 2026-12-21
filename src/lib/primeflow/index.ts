@@ -32,6 +32,8 @@ import {
   request,
   threadsReport,
   type PfCall,
+  type Part,
+  toPart,
 } from "@/lib/primeflow/core";
 
 /**
@@ -131,6 +133,22 @@ async function shopifyAddress(gql: StoreGql, store: string, id: number): Promise
 
 const DATE = { type: "string", description: "AAAA-MM-DD" };
 const ORDER_ARGS = { store: { type: "string", enum: Object.keys(SHOP_BY_STORE) }, order: { type: "string", description: "Número da Shopify, ex. #1433" } };
+/**
+ * Todas as partes com data de encomenda desde minDate (só leitura), para a conferência das taxas da Mia.
+ * Páginas de 50; para no fim ou em maxPages. complete=false se ficou a meio.
+ */
+export async function partsSince(minDate: string, maxPages = 30): Promise<{ parts: Part[]; complete: boolean }> {
+  const call = liveCall(await apiKey());
+  const parts: Part[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const d = await request(call, "get-orders-for-client", { min_date: minDate, page }, wait);
+    const rows = Array.isArray(d.orders_data) ? (d.orders_data as Json[]) : [];
+    parts.push(...rows.map(toPart));
+    if (!rows.length || page >= (Number(d.pageCount) || 1)) return { parts, complete: true };
+  }
+  return { parts, complete: false };
+}
+
 export const PRIMEFLOW_TOOLS = [
   {
     name: "primeflow_order",
