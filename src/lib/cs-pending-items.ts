@@ -1,0 +1,92 @@
+/** Um exemplo dentro de uma linha do quadro (ex.: "#1364" e a pergunta de decisão). */
+export type PendingDetail = { ref: string; text: string; at: string | null };
+
+/** Uma linha do quadro "Para decidir": quantas, o quê, o que fazer, onde, e os primeiros casos. */
+export type PendingItem = {
+  key: string;
+  count: number;
+  label: string;
+  hint: string;
+  tab: string;
+  /** Data do pedido mais antigo da linha (ISO), para mostrar há quanto tempo espera. */
+  oldestAt: string | null;
+  /** Até 5 exemplos, do mais antigo para o mais recente. */
+  details: PendingDetail[];
+};
+
+/** Trabalho que existe mas não precisa do Emanuel (aparece só na explicação do quadro). */
+export type NotForYou = { key: string; count: number; label: string; tab: string };
+
+export type PendingBoardData = { items: PendingItem[]; notForYou: NotForYou[] };
+
+export type PendingInput = {
+  /** Casos de clientes à espera de aprovação ou de escolha. */
+  cases: { ref: string; question: string; at: string | null }[];
+  /** Pedidos à Mia em rascunho (cs_mia_messages). */
+  miaDrafts: { id: string; ref: string; text: string; at: string | null }[];
+  /** Fila de envio do WhatsApp ainda não enviada nem cancelada. */
+  outbox: { status: string; miaMessageIds: string[]; reason: string; text: string; at: string | null }[];
+  /** Contrapropostas de preço da Mia por aceitar ou recusar. */
+  counterOffers: { title: string; at: string | null }[];
+  /** Mensagens dos avisos de faturas (só as que pedem dinheiro ao Emanuel chegam ao quadro). */
+  invoiceMessages: string[];
+  /** Contagens do trabalho que fica nos separadores, para a explicação do quadro. */
+  quotesToRequest?: number;
+  priceIncreases?: number;
+  pricesToConfirm?: number;
+};
+
+const word = (n: number, one: string, many: string) => (n === 1 ? one : many);
+
+/** Texto curto para caber numa linha: corta num espaço, nunca a meio de uma palavra. */
+export function shortText(s: string, max = 110): string {
+  const clean = s.replace(/\s+/g, " ").trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max - 1);
+  const at = cut.lastIndexOf(" ");
+  return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s.,;:]+$/, "")}…`;
+}
+
+/** Avisos de faturas que pedem um pagamento ao Emanuel; os outros são das rotinas (importar, conferir, perguntar). */
+export function isPaymentIssue(message: string): boolean {
+  return /^O saldo pré-pago de impostos da Mia está negativo/.test(message) || /\bvenceu há \d+ dia/.test(message);
+}
+
+const byAt = <T extends { at: string | null }>(a: T, b: T) => (a.at ?? "").localeCompare(b.at ?? "");
+const oldest = (list: { at: string | null }[]) => list.map((x) => x.at).filter((x): x is string => !!x).sort()[0] ?? null;
+
+/**
+ * O quadro mostra só o que precisa de uma decisão do Emanuel.
+ * Mensagens à Mia: as da fila do WhatsApp por aprovar e os rascunhos que ainda não estão nessa fila (sem contar duas vezes).
+ */
+export function pendingDecisions(i: PendingInput): PendingBoardData {
+  const queued = new Set(i.outbox.flatMap((o) => o.miaMessageIds));
+  const mia = [
+    ...i.outbox.filter((o) => o.status === "por_aprovar").map((o) => ({ ref: "WhatsApp", text: shortText(o.reason || o.text), at: o.at })),
+    ...i.miaDrafts.filter((d) => !queued.has(d.id)).map((d) => ({ ref: d.ref || "Mia", text: shortText(d.text), at: d.at })),
+  ].sort(byAt);
+  const payments = i.invoiceMessages.filter(isPaymentIssue);
+  const otherInvoices = i.invoiceMessages.length - payments.length;
+  const cases = [...i.cases].sort(byAt).map((c) => ({ ref: c.ref, text: c.question ? shortText(c.question) : "Aprovar a resposta proposta.", at: c.at }));
+  const offers = [...i.counterOffers].sort(byAt).map((o) => ({ ref: "Preço", text: o.title, at: o.at }));
+
+  const items: PendingItem[] = [];
+  const add = (key: string, list: PendingDetail[], one: string, many: string, hint: string, tab: string) => {
+    if (list.length === 0) return;
+    items.push({ key, count: list.length, label: word(list.length, one, many), hint, tab, oldestAt: oldest(list), details: list.slice(0, 5) });
+  };
+  add("casos", cases, "caso de cliente", "casos de clientes", "aprovar a resposta ou escolher a opção", "casos");
+  add("mia", mia, "mensagem à Mia", "mensagens à Mia", "aprovar antes de seguir pelo WhatsApp", "mia");
+  add("contrapropostas", offers, "contraproposta de preço", "contrapropostas de preço", "aceitar ou recusar o preço da Mia", "precos");
+  add("pagamentos", payments.map((m) => ({ ref: "Pagar", text: shortText(m), at: null })), "pagamento por fazer", "pagamentos por fazer", "fatura vencida ou saldo da Mia negativo", "faturas");
+
+  const notForYou: NotForYou[] = [];
+  const later = (key: string, count: number | undefined, one: string, many: string, tab: string) => {
+    if (count && count > 0) notForYou.push({ key, count, label: word(count, one, many), tab });
+  };
+  later("cotacoes", i.quotesToRequest, "produto com cotação por pedir", "produtos com cotação por pedir", "precos");
+  later("aumentos", i.priceIncreases, "aumento de preço a confirmar na PrimeFlow", "aumentos de preço a confirmar na PrimeFlow", "precos");
+  later("confirmar", i.pricesToConfirm, "preço novo a conferir na fatura", "preços novos a conferir na fatura", "precos");
+  later("faturas", otherInvoices, "aviso de faturas (importar ou conferir)", "avisos de faturas (importar ou conferir)", "faturas");
+  return { items, notForYou };
+}

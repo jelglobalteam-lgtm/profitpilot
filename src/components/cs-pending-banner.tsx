@@ -3,13 +3,28 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { BellRing } from "lucide-react";
+import { BellRing, ChevronRight, Info } from "lucide-react";
+import type { PendingBoardData } from "@/lib/cs-pending-items";
+import { cn } from "@/lib/utils";
 
-type Item = { key: string; label: string; count: number; tab: string };
+const EMPTY: PendingBoardData = { items: [], notForYou: [] };
 
-/** Aviso em todas as páginas com o que está pendente do lado do Emanuel (atendimento, cotações, faturas, envios). */
+/** "há 3 h", "há 2 dias": quanto tempo o pedido mais antigo espera. */
+export function waitingFor(at: string | null, now = Date.now()): string | null {
+  if (!at) return null;
+  const mins = Math.max(0, Math.round((now - new Date(at).getTime()) / 60_000));
+  if (mins < 60) return `há ${mins} min`;
+  const h = Math.round(mins / 60);
+  if (h < 24) return `há ${h} h`;
+  const d = Math.round(h / 24);
+  return `há ${d} ${d === 1 ? "dia" : "dias"}`;
+}
+
+const tabHref = (tab: string) => `/operacao/atendimento?tab=${tab}`;
+
+/** Quadro em todas as páginas com o que precisa de uma decisão do Emanuel. O trabalho das rotinas não aparece aqui. */
 export function CsPendingBanner() {
-  const [items, setItems] = useState<Item[]>([]);
+  const [board, setBoard] = useState<PendingBoardData>(EMPTY);
   const pathname = usePathname();
 
   useEffect(() => {
@@ -18,8 +33,8 @@ export function CsPendingBanner() {
       try {
         const r = await fetch("/api/cs-pending", { cache: "no-store" });
         if (!r.ok) return;
-        const j = (await r.json()) as { items?: Item[] };
-        if (alive) setItems(j.items ?? []);
+        const j = (await r.json()) as Partial<PendingBoardData>;
+        if (alive) setBoard({ items: j.items ?? [], notForYou: j.notForYou ?? [] });
       } catch {
         /* sem rede: mantém o último estado */
       }
@@ -32,23 +47,89 @@ export function CsPendingBanner() {
     };
   }, [pathname]);
 
-  if (items.length === 0) return null;
+  return <PendingBoard board={board} key={pathname} />;
+}
+
+function Explanation({ board, onClose }: { board: PendingBoardData; onClose: () => void }) {
   return (
-    <div className="border-b border-warning/30 bg-warning/10 px-4 py-2.5 md:px-6">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-1.5">
-        <p className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <BellRing className="h-4 w-4 shrink-0 text-warning" />
-          Tem coisas por fazer
-        </p>
-        {items.map((i) => (
-          <Link
-            key={i.key}
-            href={`/operacao/atendimento?tab=${i.tab}`}
-            className="rounded-md border border-warning/40 bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
-          >
-            {i.label}
-          </Link>
-        ))}
+    <div className="mt-2 rounded-lg border border-border bg-background p-3 text-sm">
+      <p>
+        Aqui só aparece o que precisa de uma decisão sua. Toque numa linha para ir direto à lista: escolha um caso e
+        o email abre ao lado (no telemóvel, em ecrã inteiro).
+      </p>
+      {board.notForYou.length > 0 && (
+        <>
+          <p className="mt-3 text-xs font-medium text-muted-foreground">Existe, mas não precisa de si</p>
+          <ul className="mt-1 space-y-1">
+            {board.notForYou.map((n) => (
+              <li key={n.key}>
+                <Link href={tabHref(n.tab)} onClick={onClose} className="text-muted-foreground hover:text-foreground">
+                  <span className="tabular-nums">{n.count}</span> {n.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Parte visual do quadro (sem pedidos à API). */
+export function PendingBoard({ board, initialOpen = null }: { board: PendingBoardData; initialOpen?: string | null }) {
+  const [open, setOpen] = useState<string | null>(initialOpen);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  if (board.items.length === 0) return null;
+  const toggle = (k: string) => setOpen((o) => (o === k ? null : k));
+  return (
+    <div className="border-b border-border bg-surface px-4 py-2.5 md:px-6">
+      <div className="mx-auto max-w-7xl">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+          <div className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
+            <BellRing className="h-4 w-4 shrink-0 text-muted-foreground" />
+            Para decidir
+            <button
+              type="button"
+              onClick={() => toggle("info")}
+              aria-expanded={open === "info"}
+              aria-label="O que é este quadro"
+              title="O que é este quadro"
+              className={cn(
+                "rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground",
+                open === "info" && "bg-muted text-foreground",
+              )}
+            >
+              <Info className="h-4 w-4" />
+            </button>
+          </div>
+          <ul className="flex flex-wrap gap-2">
+            {board.items.map((i) => {
+              const wait = waitingFor(i.oldestAt);
+              return (
+                <li key={i.key}>
+                  <Link
+                    href={tabHref(i.tab)}
+                    title={`${i.count} ${i.label}: ${i.hint}`}
+                    className="group inline-flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground hover:bg-muted"
+                  >
+                    <span className="font-semibold tabular-nums text-accent">{i.count}</span>
+                    <span>{i.label}</span>
+                    <span className="hidden text-xs text-muted-foreground lg:inline">{i.hint}</span>
+                    {wait && <span className="text-xs text-muted-foreground">· o mais antigo {wait}</span>}
+                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-foreground" />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+        {open === "info" && <Explanation board={board} onClose={() => setOpen(null)} />}
       </div>
     </div>
   );

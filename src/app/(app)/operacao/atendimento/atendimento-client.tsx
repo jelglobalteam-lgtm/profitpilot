@@ -11,6 +11,7 @@ import {
   Bot,
   CheckCheck,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleCheck,
   CircleHelp,
@@ -353,7 +354,8 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
     const el = detailRef.current;
     if (!selected || !el) return;
     el.scrollTop = 0;
-    if (window.matchMedia("(max-width: 1023px)").matches) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    // Telemóvel: o caso abre em ecrã inteiro (a lista esconde-se), a começar no topo.
+    if (window.matchMedia("(max-width: 1023px)").matches) window.scrollTo({ top: 0 });
   }, [selected]);
   const [help, setHelp] = useState(false);
   const pick = (g: CaseGroup) => {
@@ -389,8 +391,11 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
   const list = ageFilter === null ? byStatus : byStatus.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
   const current = cases.find((c) => c.id === selected) ?? null;
 
+  // No telemóvel, com um caso aberto, só se vê o caso (com "Voltar à lista"); no computador, lista à esquerda e caso à direita.
+  const hideOnPhone = current ? "hidden lg:block" : "";
   return (
     <div className="space-y-3">
+      <div className={cn("space-y-3", hideOnPhone)}>
       {/* Os grupos ficam sempre à vista (o que é de si, o que é da rotina), mas em linhas compactas: a lista de emails aparece logo no primeiro ecrã. */}
       <div className="space-y-1 rounded-xl border border-border bg-surface/60 p-2 sm:space-y-1.5 sm:p-3">
         {GROUP_SECTIONS.map((sec) => (
@@ -461,9 +466,10 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           }}
         />
       )}
+      </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div className="space-y-2">
+        <div className={cn("space-y-2", hideOnPhone)}>
           {list.length === 0 && (
             <p className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground">
               Sem casos neste estado.
@@ -514,6 +520,16 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           ref={detailRef}
           className="scroll-mt-20 lg:sticky lg:top-16 lg:self-start lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto lg:overscroll-contain"
         >
+          {current && (
+            <button
+              type="button"
+              onClick={() => setSelected(null)}
+              className={cn("mb-3 inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted lg:hidden", FOCUS_RING)}
+            >
+              <ChevronLeft aria-hidden className="h-4 w-4" />
+              Voltar à lista
+            </button>
+          )}
           {current ? (
             <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} />
           ) : (

@@ -8,6 +8,7 @@ import { Store } from "@/models/Store";
 import { CogsHistory } from "@/models/CogsHistory";
 import { ProductCatalog } from "@/models/ProductCatalog";
 import { CsQuote, type CsQuoteDoc } from "@/models/CsQuote";
+import { observedDiffers as obsDiffersFn, productCostHistory, type CostPoint as VariantCostPoint } from "@/lib/cogs-variant-history";
 import { quoteStatus, type QuoteResponse, type QuoteRoundView, type QuoteStatus } from "@/lib/cs-quotes";
 
 export type QuoteProductView = {
@@ -46,8 +47,6 @@ function toRounds(q: CsQuoteDoc | undefined): QuoteRoundView[] {
     note: r.note ?? "",
   }));
 }
-
-type CostPoint = { cost: number; from: Date };
 
 /** Unidades vendidas por produto (encomendas não canceladas) das lojas visíveis, com histórico de COGS e de cotações. */
 export async function loadQuotes(
@@ -102,15 +101,14 @@ export async function loadQuotes(
     CsQuote.find({ workspaceId: wid, deletedAt: null }).lean<CsQuoteDoc[]>(),
     CogsHistory.find({ storeId: { $in: storeIds }, productId: { $in: productIds } })
       .sort({ effectiveFrom: 1 })
-      .select("productId cost effectiveFrom")
-      .lean<{ productId: string; cost: number; effectiveFrom: Date }[]>(),
+      .select("productId variantId cost effectiveFrom")
+      .lean<{ productId: string; variantId?: string; cost: number; effectiveFrom: Date }[]>(),
   ]);
   const handleBy = new Map(catalog.filter((c) => c.handle).map((c) => [c.productId, c.handle as string]));
-  const costsBy = new Map<string, CostPoint[]>();
+  const costsBy = new Map<string, VariantCostPoint[]>();
   for (const c of costs) {
     const list = costsBy.get(c.productId) ?? [];
-    const prev = list[list.length - 1];
-    if (!prev || Math.abs(prev.cost - c.cost) > 0.004) list.push({ cost: c.cost, from: new Date(c.effectiveFrom) });
+    list.push({ cost: c.cost, from: new Date(c.effectiveFrom), variantId: c.variantId ?? null });
     costsBy.set(c.productId, list);
   }
 
@@ -119,15 +117,15 @@ export async function loadQuotes(
     .map((s): QuoteProductView => {
       const q = byId.get(s._id);
       const rounds = toRounds(q);
-      const hist = costsBy.get(s._id) ?? [];
-      const changed = hist.length > 1 ? hist[hist.length - 1] : null;
-      const current = q?.currentCogs ?? hist[hist.length - 1]?.cost ?? (s.cost || null);
-      const original = q?.originalCogs ?? hist[0]?.cost ?? (s.cost || null);
+      const hist = productCostHistory(costsBy.get(s._id) ?? []);
+      const changed = hist.lastChange;
+      const current = q?.currentCogs ?? hist.current ?? (s.cost || null);
+      const original = q?.originalCogs ?? hist.original ?? (s.cost || null);
       const obs = q?.observed?.length ? q.observed[q.observed.length - 1] : null;
       const lastRound = rounds[rounds.length - 1];
       const lastTouch = lastRound ? new Date(lastRound.repliedAt ?? lastRound.requestedAt) : null;
-      const cogsMovedAlone = !!changed && (!lastTouch || changed.from > lastTouch);
-      const observedDiffers = !!obs && current != null && Math.abs(obs.price - current) > 0.004;
+      const cogsMovedAlone = !!changed && (!lastTouch || changed.at > lastTouch);
+      const observedDiffers = obsDiffersFn(obs ? { price: obs.price, at: new Date(obs.at) } : null, hist, current);
       return {
         productId: s._id,
         storeName: storeName.get(String(s.storeId)) ?? "—",
@@ -139,7 +137,7 @@ export async function loadQuotes(
         currency: q?.currency ?? "EUR",
         originalCogs: original,
         currentCogs: current,
-        cogsChangedAt: changed ? changed.from.toISOString() : null,
+        cogsChangedAt: changed ? changed.at.toISOString() : null,
         observedPrice: obs ? obs.price : null,
         observedAt: obs ? new Date(obs.at).toISOString() : null,
         changedWithoutRequest: cogsMovedAlone || observedDiffers,
