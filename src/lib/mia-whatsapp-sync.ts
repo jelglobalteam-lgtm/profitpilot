@@ -7,10 +7,13 @@ import { CsInvoice } from "@/models/CsInvoice";
 import { CsMiaLedgerNote } from "@/models/CsMiaLedgerNote";
 import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
-import { AGENCY_WHATSAPP_FROM, MIA_INVOICES_FROM } from "@/lib/cs-invoices";
+import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { AGENCY_WHATSAPP_FROM, MIA_INVOICES_FROM, MIA_STORES_NOT_CHECKED } from "@/lib/cs-invoices";
 import { parseAgencyInvoicePdf } from "@/lib/agency-invoice-pdf";
 import { matchPayments, parseBankStatement, type BankLine } from "@/lib/bank-statement";
 import { CsBankLine } from "@/models/CsBankLine";
+import { CsMiaCoverage } from "@/models/CsMiaCoverage";
+import { splitParcels } from "@/lib/cs-mia-parcels";
 import { parseWhatsAppExport } from "@/lib/cs-whatsapp";
 import { parseMiaInvoicePdf, parseMiaLedgerLine } from "@/lib/mia-invoice-pdf";
 
@@ -44,7 +47,8 @@ async function saveInvoice(wid: mongoose.Types.ObjectId, text: string): Promise<
         quantity: f.quantity,
         orderFrom: f.orderFrom,
         orderTo: f.orderTo,
-        paid: false,
+        // Paga com o saldo pré-pago: não há nada a pagar por fatura.
+        paid: true,
         source: "whatsapp",
         notes:
           `Lida do PDF enviado no WhatsApp. Intervalo ${f.rangeText || "sem intervalo"}.` +
@@ -156,7 +160,17 @@ async function saveLedger(wid: mongoose.Types.ObjectId, text: string, at: Date):
   let recargas = 0;
   if (r.upsertedCount > 0) {
     for (const [i, d] of l.deposits.entries()) {
-      for (let k = 0; k < d.times; k++) {
+      // A Mia às vezes reescreve o saldo do dia anterior com a mesma recarga (mesmo valor em USD e em €):
+      // é a mesma recarga, não uma nova.
+      const repeated = await CsInvoice.countDocuments({
+        workspaceId: wid,
+        kind: "mia_recarga",
+        amount: d.eur,
+        number: new RegExp(`^Recarga segundo a Mia \\d{4}-\\d{2}-\\d{2} ${d.usd} USD `),
+        issueDate: { $gte: new Date(at.getTime() - 3 * 86_400_000), $lt: at },
+        deletedAt: null,
+      });
+      for (let k = repeated; k < d.times; k++) {
         const number = `Recarga segundo a Mia ${dayKey(at)} ${d.usd} USD (${sourceKey.slice(11, 19)}-${i}-${k})`;
         const rr = await CsInvoice.updateOne(
           { workspaceId: wid, kind: "mia_recarga", number, deletedAt: null },
@@ -208,8 +222,14 @@ export async function importMiaMessageText(wid: mongoose.Types.ObjectId, text: s
   return { faturas: 0, agencia: 0, ...r };
 }
 
-/** Relê tudo o que a ponte já guardou (documentos e mensagens). Idempotente. */
-export async function syncMiaFromWhatsApp(workspaceId: string): Promise<MiaSyncResult> {
+/**
+ * Relê o que a ponte guardou (documentos e mensagens), por ordem de chegada. Idempotente.
+ * `after`: só o que chegou depois destes ids (o que já foi lido numa execução anterior não se relê).
+ */
+export async function syncMiaFromWhatsApp(
+  workspaceId: string,
+  after: { doc?: mongoose.Types.ObjectId | null; msg?: mongoose.Types.ObjectId | null } = {},
+): Promise<MiaSyncResult & { lastDoc: mongoose.Types.ObjectId | null; lastMsg: mongoose.Types.ObjectId | null }> {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(workspaceId);
   const out: MiaSyncResult = { faturas: 0, saldos: 0, recargas: 0, agencia: 0 };
@@ -220,9 +240,15 @@ export async function syncMiaFromWhatsApp(workspaceId: string): Promise<MiaSyncR
     out.saldos += r.saldos;
     out.recargas += r.recargas;
   };
-  const docs = await WhatsAppDocument.find({ workspaceId: wid, status: "lido", $or: [{ part: /WWLLY|INF-|\.txt$|statement|extrato|transactions|movimentos/i }, { fileName: /WWLLY|INF-|statement|extrato|transactions|movimentos/i }] })
-    .select("part fileName text")
-    .lean<{ part: string; fileName: string; text: string }[]>();
+  const docs = await WhatsAppDocument.find({
+    workspaceId: wid,
+    status: "lido",
+    ...(after.doc ? { _id: { $gt: after.doc } } : {}),
+    $or: [{ part: /WWLLY|INF-|\.txt$|statement|extrato|transactions|movimentos/i }, { fileName: /WWLLY|INF-|statement|extrato|transactions|movimentos/i }],
+  })
+    .sort({ _id: 1 })
+    .select("_id part fileName text")
+    .lean<{ _id: mongoose.Types.ObjectId; part: string; fileName: string; text: string }[]>();
   for (const d of docs) {
     let text = "";
     try {
@@ -232,9 +258,53 @@ export async function syncMiaFromWhatsApp(workspaceId: string): Promise<MiaSyncR
     }
     add(await importMiaDocumentText(wid, d.part || d.fileName, text));
   }
-  const msgs = await WhatsAppMessage.find({ workspaceId: wid, kind: "texto", text: MIA_TEXT })
-    .select("text at")
-    .lean<{ text: string; at: Date }[]>();
+  const msgs = await WhatsAppMessage.find({ workspaceId: wid, kind: "texto", text: MIA_TEXT, ...(after.msg ? { _id: { $gt: after.msg } } : {}) })
+    .sort({ at: 1 })
+    .select("_id text at")
+    .lean<{ _id: mongoose.Types.ObjectId; text: string; at: Date }[]>();
   for (const m of msgs) add(await importMiaMessageText(wid, m.text, new Date(m.at)));
-  return out;
+  // O extrato pode ter chegado antes das faturas da agência que paga: confere-se no fim, com tudo lido.
+  await markAgencyPaidFromBank(wid);
+  // Marca até onde se leu: o maior id que existia ao começar (inclui o que não interessa, para não o voltar a ver).
+  const [lastDoc, lastMsg] = await Promise.all([
+    WhatsAppDocument.findOne({ workspaceId: wid }).sort({ _id: -1 }).select("_id").lean<{ _id: mongoose.Types.ObjectId }>(),
+    WhatsAppMessage.findOne({ workspaceId: wid }).sort({ _id: -1 }).select("_id").lean<{ _id: mongoose.Types.ObjectId }>(),
+  ]);
+  return { ...out, lastDoc: lastDoc?._id ?? null, lastMsg: lastMsg?._id ?? null };
+}
+
+/**
+ * Leitura de faturas, saldos e extratos que a ponte guardou e ainda não passaram para a conferência
+ * (por exemplo, recebidos antes desta leitura existir, ou repetidos). Corre no fim de cada execução da ponte.
+ */
+export async function catchUpMiaFromWhatsApp(bridgeId: mongoose.Types.ObjectId, workspaceId: string): Promise<MiaSyncResult> {
+  const b = await WhatsAppBridge.findById(bridgeId).select("invoiceSyncDocId invoiceSyncMsgId").lean<{ invoiceSyncDocId?: mongoose.Types.ObjectId | null; invoiceSyncMsgId?: mongoose.Types.ObjectId | null }>();
+  const r = await syncMiaFromWhatsApp(workspaceId, { doc: b?.invoiceSyncDocId ?? null, msg: b?.invoiceSyncMsgId ?? null });
+  await WhatsAppBridge.updateOne(
+    { _id: bridgeId },
+    { $set: { invoiceSyncDocId: r.lastDoc, invoiceSyncMsgId: r.lastMsg, invoiceSyncAt: new Date() } },
+  );
+  // Diferenças a nosso desfavor passam a uma mensagem à Mia por aprovar (fila do WhatsApp), sem passos à mão.
+  const { queueInvoiceAsks } = await import("@/lib/invoice-asks");
+  await queueInvoiceAsks(workspaceId).catch(() => null);
+  return { faturas: r.faturas, saldos: r.saldos, recargas: r.recargas, agencia: r.agencia, extrato: r.extrato };
+}
+
+/** Pacotes por encomenda (taxas a dobrar), lidos da PrimeFlow no máximo de 6 em 6 horas, nas últimas 6 semanas. */
+export async function refreshParcels(workspaceId: string, now = Date.now()): Promise<void> {
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(workspaceId);
+  const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("parcels.at").lean<{ parcels?: { at?: Date | null } }>();
+  const at = cov?.parcels?.at ? new Date(cov.parcels.at).getTime() : 0;
+  if (now - at < 6 * 3600_000) return;
+  const from = new Date(now - 42 * 86400_000).toISOString().slice(0, 10);
+  const { partsSince } = await import("@/lib/primeflow");
+  const { parts, complete } = await partsSince(from, 30);
+  const stores = [...new Set(parts.map((p) => p.store))].filter((s) => s && !MIA_STORES_NOT_CHECKED.includes(s));
+  const r = splitParcels(parts, stores);
+  await CsMiaCoverage.updateOne(
+    { workspaceId: wid },
+    { $set: { parcels: { at: new Date(now), from, complete, orders: r.orders, packages: r.packages, split: r.split } } },
+    { upsert: true },
+  );
 }

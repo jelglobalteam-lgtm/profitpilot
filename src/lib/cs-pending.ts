@@ -55,7 +55,8 @@ export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "sto
       at: iso(o.createdAt),
     })),
     counterOffers: quotes.filter((q) => q.status === "a_negociar").map((q) => ({ title: q.title, at: q.rounds.at(-1)?.repliedAt ?? null })),
-    invoiceMessages: invoices.issues.map((i) => i.message),
+    // Pedidos à Mia já em conversa com ela (ou a caminho) não são pendentes do Emanuel; só os por aprovar.
+    invoiceMessages: invoices.issues.filter((i) => !i.mia || i.mia.state === "por_aprovar").map((i) => i.message),
     quotesToRequest: quotes.filter((q) => q.status === "por_pedir").length,
     priceIncreases: cogs.filter((c) => c.alert).length,
     pricesToConfirm: quotes.filter((q) => q.status === "por_confirmar").length,

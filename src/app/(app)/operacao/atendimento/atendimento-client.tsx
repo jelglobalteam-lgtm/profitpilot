@@ -53,6 +53,7 @@ import { PricesTab } from "./prices-tab";
 import type { CogsChangeView } from "@/lib/cs-cogs-data";
 import { ShipmentsTab } from "./shipments-tab";
 import { InvoicesTab } from "./invoices-tab";
+import { invoiceActions } from "@/lib/cs-invoices";
 import { ReviewTab } from "./review-tab";
 import { ChangesTab, CaseChanges } from "./changes-tab";
 import type { ChangeView } from "@/lib/cs-change-data";
@@ -232,7 +233,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
           { id: "produtos", label: "Produtos" },
           { id: "precos", label: "Preços", badge: withBang("precos", pill(quotes.filter((q) => q.status === "por_pedir").length)) },
           { id: "envios", label: "Envios", badge: withBang("envios", pill(shipments.filter((s) => shipmentAlert({ status: s.status, lastEventAt: s.lastEventAt ? new Date(s.lastEventAt) : null, orderedAt: s.orderedAt ? new Date(s.orderedAt) : null })).length)) },
-          { id: "faturas", label: "Faturas", badge: withBang("faturas", pill(invoices.issues.filter((i) => i.level === "alto").length)) },
+          { id: "faturas", label: "Faturas", badge: withBang("faturas", pill(invoiceActions(invoices.issues).pay.filter((i) => /venceu há/.test(i.message)).length)) },
           { id: "prazos", label: "Prazos e alertas", badge: withBang("prazos", pill(alerts.length), alerts.some((a) => a.level === "critico")) },
           { id: "alteracoes", label: "Alterações", badge: withBang("alteracoes", pill(changes.filter((c) => c.status === "problema").length)) },
           { id: "avaliar", label: "Por avaliar", badge: pill(reviewItems.filter((i) => i.status === "por_avaliar").length) },

@@ -3,15 +3,13 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AttentionBang } from "@/components/attention-bang";
+import { InfoTip } from "@/components/info-tip";
+import { DoubleTaxList, MiaStatusLine, MiaWeekly } from "./mia-weekly";
 import type { InvoiceFinding } from "@/lib/cs-invoice-check";
-import {
-  INVOICE_KIND_LABEL,
-  prepaidBalance,
-  type InvoiceKind,
-} from "@/lib/cs-invoices";
+import { INVOICE_KIND_LABEL, invoiceActions, type InvoiceKind } from "@/lib/cs-invoices";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { useConfirmMiaSend } from "./mia-send-guard";
-import { addCsInvoiceAction, importInvoicePdfAction, checkMiaInvoiceAction, dismissCsInvoiceIssueAction, setCsInvoicePaidAction, syncMiaWhatsAppAction } from "./invoice-actions";
+import { addCsInvoiceAction, importInvoicePdfAction, checkMiaInvoiceAction, setCsInvoicePaidAction } from "./invoice-actions";
 
 function LineChecker({ canEdit }: { canEdit: boolean }) {
   const [fee, setFee] = useState("5");
@@ -103,7 +101,6 @@ const money = (n: number, c: string) =>
 
 export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boolean }) {
   const router = useRouter();
-  const confirmSend = useConfirmMiaSend();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [kind, setKind] = useState<InvoiceKind>("mia_imposto");
@@ -111,21 +108,9 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
   const [pdf, setPdf] = useState<File | null>(null);
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setF((x) => ({ ...x, [k]: e.target.value }));
-  const balance = prepaidBalance(data.invoices);
-  const [syncMsg, setSyncMsg] = useState<string | null>(null);
-
-  function syncWhatsApp() {
-    setError(null);
-    setSyncMsg(null);
-    start(async () => {
-      const r = await syncMiaWhatsAppAction();
-      if (r.error) setError(r.error);
-      else {
-        setSyncMsg(`Lido do WhatsApp: ${r.faturas ?? 0} faturas da Mia novas, ${r.agencia ?? 0} da agência, ${r.saldos ?? 0} saldos, ${r.recargas ?? 0} recargas e ${r.extrato ?? 0} movimentos do extrato.`);
-        router.refresh();
-      }
-    });
-  }
+  const balance = data.balance;
+  const actions = invoiceActions(data.issues);
+  const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
   function parseLines(text: string) {
     return text
@@ -167,55 +152,51 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
   const input = "w-full rounded-md border border-border bg-background px-2 py-1 text-sm";
   return (
     <div className="space-y-5">
+      <MiaWeekly weeks={data.weeks} syncedAt={data.syncedAt} summary={data.summary} />
+
+      <details className="space-y-5">
+        <summary className="cursor-pointer text-sm font-medium">Ver detalhe (faturas uma a uma, taxas a dobrar e conferência)</summary>
+      <DoubleTaxList s={data.summary} storeNames={data.storeNames} />
       <p className="text-sm text-muted-foreground">
         As faturas da Mia são de imposto aduaneiro da UE, pagas a partir de um saldo pré-pago que o Emanuel recarrega. A
         agência cobra 10% do gasto em Google Ads. As faturas da Mia e da agência e os saldos que chegam ao WhatsApp entram
         sozinhos; a app refaz as contas e confere os valores, o saldo, o gasto de cada conta Google e os prazos. O que se
-        escreve nos grupos nunca se dá como certo. Uma fatura só se marca como paga depois de ver o pagamento no extrato: o extrato mensal do banco (CSV
-        enviado ao grupo, com «extrato» ou «statement» no nome) marca sozinho as faturas da agência pagas e confere as recargas.
+        escreve nos grupos nunca se dá como certo. As faturas da Mia saem do saldo pré-pago (não há nada a pagar por fatura). O
+        extrato mensal do banco (CSV enviado ao grupo, com «extrato» ou «statement» no nome) marca sozinho as faturas da agência
+        pagas e confere as recargas.
       </p>
-      {canEdit && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <button
-            type="button"
-            disabled={pending}
-            onClick={syncWhatsApp}
-            className="rounded-md border border-border px-3 py-1 text-sm hover:bg-muted disabled:opacity-60"
-          >
-            {pending ? "A ler..." : "Ler faturas do WhatsApp"}
-          </button>
-          {syncMsg && <span className="text-muted-foreground">{syncMsg}</span>}
-        </div>
-      )}
-      <div className="rounded-lg border border-border bg-surface p-3 text-sm">
-        Saldo pré-pago de impostos da Mia segundo a app:{" "}
-        <span className={balance < 0 ? "font-semibold text-negative" : "font-semibold"}>{money(balance, "EUR")}</span>
+      <div className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
+        {balance ? (
+          <>
+            <p>
+              Saldo pré-pago de impostos da Mia (todas as lojas), na última conta dela, de {when(balance.at)}
+              <InfoTip>{"O imposto aduaneiro da UE de cada encomenda é pago pela Mia com dinheiro que recarregamos antes (em USD, ela credita em €). Cada mensagem «All left» dela é o que sobra. A app refaz as contas de cada mensagem."}</InfoTip>:{" "}
+              <span className={balance.stated < 0 ? "font-semibold text-negative" : "font-semibold"}>{money(balance.stated, "EUR")}</span>
+            </p>
+            {balance.ourErrors > 0 && (
+              <p className="text-muted-foreground">
+                Erros de conta dela contra nós desde 19/09: {money(balance.ourErrors, "EUR")}
+                <InfoTip>{"Vezes em que a conta escrita pela Mia deu menos do que a conta certa. É dinheiro nosso: segue sozinho no pedido à Mia, na fila do separador Mia."}</InfoTip>
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="text-muted-foreground">Ainda não chegou nenhuma mensagem de saldo da Mia.</p>
+        )}
+        <p className="text-xs text-muted-foreground">
+          {data.syncedAt ? `Faturas, saldos e extratos lidos sozinhos do WhatsApp; última leitura ${when(data.syncedAt)}.` : "Faturas, saldos e extratos lidos sozinhos do WhatsApp, de 15 em 15 minutos."}
+        </p>
       </div>
 
-      {data.issues.length > 0 && (
+      {actions.pay.length + actions.miaAsks.length + actions.others.length > 0 && (
         <ul className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
-          {data.issues.map((i, n) => (
-            <li key={n} className={`flex items-start gap-2 ${i.level === "alto" ? "text-negative" : ""}`}><AttentionBang title="Aviso a ver" />
-              <span className="flex-1">{i.message}</span>
-              {i.ask && (
-                <button
-                  type="button"
-                  onClick={() => confirmSend(() => { void navigator.clipboard.writeText(i.ask as string); })}
-                  className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs text-foreground hover:bg-muted"
-                >
-                  Copiar mensagem à {i.to}
-                </button>
-              )}
-              {canEdit && i.ask && i.invoiceId && (
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() => start(async () => { await dismissCsInvoiceIssueAction({ id: i.invoiceId, message: i.message }); router.refresh(); })}
-                  className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs text-foreground hover:bg-muted disabled:opacity-50"
-                >
-                  Já enviei
-                </button>
-              )}
+          <li className="text-xs text-muted-foreground">Conferência (a rotina e o Chefe tratam; os pedidos à Mia seguem pela fila do separador Mia):</li>
+          {[...actions.pay, ...actions.miaAsks, ...actions.others].map((i, n) => (
+            <li key={n} className="flex items-start gap-2 text-muted-foreground">
+              <span className="flex-1">
+                {i.message}
+                <MiaStatusLine m={i.mia} />
+              </span>
             </li>
           ))}
         </ul>
@@ -227,12 +208,12 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
             <thead className="text-[13px] text-muted-foreground">
               <tr>
                 <th className="p-3">Fatura</th>
-                <th className="p-3">Tipo</th>
+                <th className="p-3">Tipo<InfoTip>{"Mia, imposto UE: imposto aduaneiro por encomenda enviada para a UE (5 € desde 01/11). Mia, recarga: dinheiro que enviámos para o saldo. Agência Google: 10% do gasto em anúncios Google."}</InfoTip></th>
                 <th className="p-3">Data</th>
                 <th className="p-3">Vencimento</th>
                 <th className="p-3">Valor</th>
                 <th className="p-3">Detalhe</th>
-                <th className="p-3">Paga</th>
+                <th className="p-3">Paga<InfoTip>{"Faturas da agência: marcadas como pagas sozinhas quando o pagamento aparece no extrato do banco. Faturas da Mia: saem do saldo pré-pago, não há nada a pagar por cada uma."}</InfoTip></th>
               </tr>
             </thead>
             <tbody>
@@ -249,11 +230,12 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
                   <td className="p-3">{day(i.dueDate)}</td>
                   <td className="p-3 tabular-nums">{money(i.amount, i.currency)}</td>
                   <td className="p-3 text-xs text-muted-foreground">
+                    {i.kind === "mia_imposto" && i.storeName ? `${data.storeNames[i.storeName] ?? i.storeName}. ` : ""}
                     {i.kind === "mia_imposto" && i.quantity ? `${i.quantity} encomendas (${money(i.amount / i.quantity, i.currency)} cada)` : ""}
                     {i.kind === "agencia_google" && i.appSpend != null ? `Gasto na app: ${money(i.appSpend, i.currency)}` : ""}
                   </td>
                   <td className="p-3">
-                    {i.kind === "mia_recarga" ? "—" : (
+                    {i.kind === "mia_recarga" ? "—" : i.kind === "mia_imposto" ? "Do saldo" : (
                       <input
                         type="checkbox"
                         checked={i.paid}
@@ -270,8 +252,8 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
       )}
 
       {canEdit && (
-        <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
-          <p className="text-sm font-medium">Registar fatura</p>
+        <details className="space-y-2 rounded-lg border border-border bg-surface p-3">
+          <summary className="cursor-pointer text-sm font-medium">Registar fatura à mão (só se a ponte do WhatsApp parar)</summary>
           <select className={input} value={kind} onChange={(e) => { setKind(e.target.value as InvoiceKind); setF({}); }}>
             {(Object.keys(INVOICE_KIND_LABEL) as InvoiceKind[]).map((k) => (
               <option key={k} value={k}>{INVOICE_KIND_LABEL[k]}</option>
@@ -341,7 +323,7 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
             </>
           )}
           {error && <p className={error.startsWith("Fatura") ? "text-sm text-muted-foreground" : "text-sm text-negative"}>{error}</p>}
-        </div>
+        </details>
       )}
 
       <details>
@@ -349,6 +331,7 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
         <div className="mt-3">
           <LineChecker canEdit={canEdit} />
         </div>
+      </details>
       </details>
     </div>
   );
