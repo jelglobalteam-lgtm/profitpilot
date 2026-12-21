@@ -1,0 +1,60 @@
+import type { CsCaseView, CsStatus } from "@/lib/cs-types";
+
+/**
+ * Filtros do ecrã Casos (Atendimento). Separado do componente para se poder testar.
+ * Regra de 20/12/2026 (Emanuel): um caso já aprovado não fica pendente. Os filtros por tema
+ * (Moradas, Ameaças de chargeback) mostram só o que ainda espera uma decisão dele.
+ */
+
+export type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "pendente" | "moradas" | "cancelamentos" | "ameaca";
+
+type GroupCase = Pick<CsCaseView, "status" | "decision" | "proposedReply" | "issueType" | "threat">;
+
+/**
+ * Caso sem proposta: a rotina deixou o texto de aviso no lugar da resposta. O trabalho é da rotina, não do Emanuel
+ * (decisão de 15/12/2026: nunca fica pendente dele um tema que está pendente da rotina).
+ */
+export function isPlaceholder(c: Pick<CsCaseView, "proposedReply">): boolean {
+  return /^\s*\[Sem resposta proposta/i.test(c.proposedReply);
+}
+
+/** Um caso com decisão do Emanuel mas ainda por tratar deixa de contar como "para aprovar". */
+export function groupOf(c: GroupCase): CaseGroup {
+  const decidable = c.status === "para_aprovar" || c.status === "reembolso";
+  if (decidable && (c.decision === "aprovado" || c.decision === "aprovado_com_edicao")) {
+    return "aprovado";
+  }
+  if (decidable && c.decision === "rejeitado") return "rejeitado";
+  if ((decidable || c.status === "escalar") && !c.decision && isPlaceholder(c)) return "rotina";
+  return c.status;
+}
+
+/** Casos que esperam uma ação do Emanuel: para aprovar, escalados e reembolsos. */
+export function isPending(c: GroupCase): boolean {
+  const g = groupOf(c);
+  // Rejeitados (a rotina reescreve), aprovados (a rotina envia) e casos sem proposta estão com a rotina.
+  if (g === "aprovado" || g === "rejeitado" || g === "rotina") return false;
+  // Moradas: só com proposta para aprovar ou escaladas; à espera do cliente são das rotinas (19/12/2026).
+  return g === "para_aprovar" || g === "escalar" || g === "reembolso";
+}
+
+/**
+ * Pedidos de confirmação ou alteração de morada que esperam o Emanuel.
+ * Aprovados, à espera do cliente ou do fornecedor e fechados estão com as rotinas (20/12/2026).
+ */
+export function isAddress(c: GroupCase): boolean {
+  return c.issueType === "alteracao_morada" && isPending(c);
+}
+
+/** Pedidos de cancelamento em aberto e ainda sem decisão do Emanuel (1.ª e 2.ª resposta do 3b). */
+export function isCancellation(c: GroupCase): boolean {
+  return c.issueType === "cancelamento" && c.status !== "resolvido" && c.status !== "respondido" && !c.decision;
+}
+
+/**
+ * Casos com ameaça de chargeback que esperam o Emanuel. Depois de aprovados saem deste filtro (20/12/2026);
+ * o sinal "Ameaça de chargeback" continua no caso, em qualquer outro filtro.
+ */
+export function isThreat(c: GroupCase): boolean {
+  return !!c.threat && isPending(c);
+}
