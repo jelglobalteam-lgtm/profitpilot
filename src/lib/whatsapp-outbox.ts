@@ -1,0 +1,266 @@
+import "server-only";
+import mongoose from "mongoose";
+import { connectToDatabase } from "@/lib/db";
+import {
+  canAutoApprove,
+  cleanOutboxText,
+  effectiveCategory,
+  lisbonDay,
+  matchSentEcho,
+  pickForRun,
+  staleClaims,
+  textHash,
+  type OutboxCategory,
+  type OutboxRow,
+  type OutboxStatus,
+} from "@/lib/whatsapp-outbox-core";
+import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
+import { CsMiaMessage } from "@/models/CsMiaMessage";
+import { CsCase } from "@/models/CsCase";
+
+/** Lógica de servidor da fila de envio pela ponte WhatsApp. */
+
+type Wid = mongoose.Types.ObjectId;
+
+export type OutboxDestino = "mia" | "equipa";
+
+type BridgeChats = { miaChatJid?: string | null; teamChatJid?: string | null };
+
+/**
+ * Grupos para onde a ponte pode enviar, escolhidos em Operação > WhatsApp: o grupo da Mia ("PF x Win Win")
+ * e o grupo interno da equipa ("Chefe JEL", campo teamChatJid do PR 35). Mais nenhum.
+ */
+export function allowedSendChats(b: BridgeChats | null): string[] {
+  return [b?.miaChatJid ?? "", b?.teamChatJid ?? ""].filter(Boolean);
+}
+
+function chatFor(b: BridgeChats | null, destino: OutboxDestino): string {
+  return (destino === "equipa" ? b?.teamChatJid : b?.miaChatJid) ?? "";
+}
+
+/**
+ * Pede uma mensagem para o grupo da Mia ou para o grupo da equipa. Fica "por aprovar", exceto com a política do Emanuel
+ * "sensiveis_com_sim" para mensagens operacionais (limite diário). Devolve o estado e o porquê.
+ */
+export async function requestOutbox(input: {
+  workspaceId: Wid;
+  text: string;
+  /** Tradução em português do que se envia (obrigatória para a Mia, que recebe em inglês). */
+  textPt?: string;
+  /** Grupo de destino (por defeito o da Mia). */
+  destino?: OutboxDestino;
+  requestedBy: string;
+  reason?: string;
+  category?: string | null;
+  miaMessageIds?: string[];
+  /** Aprovada já pelo Emanuel na app (o botão "Aprovar e enviar"). */
+  approvedByUser?: string | null;
+}): Promise<{ ok: true; id: string; status: OutboxStatus; category: OutboxCategory; why: string } | { ok: false; error: string }> {
+  await connectToDatabase();
+  const clean = cleanOutboxText(input.text);
+  if (!clean.ok) return clean;
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: input.workspaceId }).lean<(BridgeChats & { sendPolicy?: string }) | null>();
+  const destino: OutboxDestino = input.destino === "equipa" ? "equipa" : "mia";
+  const textPt = String(input.textPt ?? "").trim().slice(0, 6000);
+  if (destino === "mia" && !textPt) return { ok: false, error: "Falta a tradução em português (text_pt): o Emanuel aprova a ler em português." };
+  const chatJid = chatFor(b, destino);
+  if (!b || !chatJid)
+    return { ok: false, error: `Escolha primeiro o grupo ${destino === "equipa" ? "da equipa (Chefe JEL)" : "da Mia"} em Operação > WhatsApp.` };
+  const category = effectiveCategory(clean.text, input.category);
+  const hash = textHash(clean.text);
+  const dup = await WhatsAppOutbox.findOne({
+    workspaceId: input.workspaceId,
+    chatJid,
+    hash,
+    status: { $in: ["por_aprovar", "aprovada", "a_enviar", "por_confirmar"] },
+  })
+    .select("_id status")
+    .lean();
+  if (dup) return { ok: false, error: `Já existe a mesma mensagem na fila (${dup.status}).` };
+
+  const now = new Date();
+  const miaIds = (input.miaMessageIds ?? []).filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id));
+  let status: OutboxStatus = "por_aprovar";
+  let why = "à espera do sim do Emanuel";
+  const set: Record<string, unknown> = {};
+  if (input.approvedByUser) {
+    status = "aprovada";
+    why = "aprovada pelo Emanuel na app";
+    Object.assign(set, { approvedBy: new mongoose.Types.ObjectId(input.approvedByUser), approvedHow: "emanuel", approvedAt: now });
+  } else {
+    const day = lisbonDay(now);
+    const [autoApprovedToday, sentBefore] = await Promise.all([
+      WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, approvedHow: "politica", autoDay: day }),
+      WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, status: "enviada" }),
+    ]);
+    const auto = canAutoApprove({ policy: b.sendPolicy, category, autoApprovedToday, firstInChat: sentBefore === 0 });
+    why = auto.why;
+    if (auto.ok) {
+      status = "aprovada";
+      Object.assign(set, { approvedHow: "politica", approvedAt: now, autoDay: day });
+    }
+  }
+  const doc = await WhatsAppOutbox.create({
+    workspaceId: input.workspaceId,
+    chatJid,
+    text: clean.text,
+    textPt,
+    hash,
+    category,
+    status,
+    requestedBy: input.requestedBy.slice(0, 60),
+    reason: (input.reason ?? "").slice(0, 500),
+    miaMessageIds: miaIds,
+    ...set,
+  });
+  return { ok: true, id: String(doc._id), status, category, why };
+}
+
+/** O Emanuel aprova (ou cancela) uma mensagem por aprovar. */
+export async function decideOutbox(workspaceId: Wid, id: string, userId: string, approve: boolean): Promise<{ ok?: boolean; error?: string }> {
+  if (!mongoose.isValidObjectId(id)) return { error: "Mensagem inválida." };
+  await connectToDatabase();
+  const uid = new mongoose.Types.ObjectId(userId);
+  const r = approve
+    ? await WhatsAppOutbox.updateOne(
+        { _id: id, workspaceId, status: { $in: ["por_aprovar", "falhou"] } },
+        { $set: { status: "aprovada", approvedBy: uid, approvedHow: "emanuel", approvedAt: new Date(), error: "" } },
+      )
+    : await WhatsAppOutbox.updateOne(
+        { _id: id, workspaceId, status: { $in: ["por_aprovar", "aprovada", "por_confirmar", "falhou"] } },
+        { $set: { status: "cancelada", cancelledBy: uid } },
+      );
+  return r.modifiedCount ? { ok: true } : { error: "A mensagem já mudou de estado. Atualize a página." };
+}
+
+/** Início de uma execução da ponte: marca as levadas sem notícias e entrega as aprovadas a enviar. */
+export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, runId: string, now: Date) {
+  const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
+  const open = await WhatsAppOutbox.find({ workspaceId: wid, status: { $in: ["aprovada", "a_enviar"] } })
+    .select("status chatJid text approvedAt claimedAt")
+    .lean();
+  const rows: OutboxRow[] = open.map((o) => ({
+    id: String(o._id),
+    status: o.status as OutboxStatus,
+    chatJid: o.chatJid,
+    text: o.text,
+    approvedAt: o.approvedAt ?? null,
+    claimedAt: o.claimedAt ?? null,
+  }));
+  const stale = staleClaims(rows, now);
+  if (stale.length) {
+    await WhatsAppOutbox.updateMany(
+      { _id: { $in: stale.map((s) => s.id) }, status: "a_enviar" },
+      { $set: { status: "por_confirmar", error: "A ponte levou a mensagem e não confirmou o envio. Veja o grupo antes de reenviar." } },
+    );
+  }
+  const picked = pickForRun(rows, allowedSendChats(b));
+  const out: { id: string; chatJid: string; texto: string }[] = [];
+  for (const p of picked) {
+    // Só leva o que ainda está "aprovada" (outra execução não a pode levar duas vezes).
+    const r = await WhatsAppOutbox.updateOne({ _id: p.id, status: "aprovada" }, { $set: { status: "a_enviar", claimedAt: now, claimedRun: runId } });
+    if (r.modifiedCount) out.push({ id: p.id, chatJid: p.chatJid, texto: p.text });
+  }
+  return out;
+}
+
+/** Resultado do envio de uma mensagem, dado pela ponte. */
+export async function reportSend(b: { workspaceId: unknown }, input: { id: string; waMsgId?: string; erro?: string; voltar?: boolean }, now: Date) {
+  if (!mongoose.isValidObjectId(input.id)) return;
+  const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
+  if (input.voltar) {
+    // A ponte não chegou a tentar (sem ligação): segura para a execução seguinte.
+    await WhatsAppOutbox.updateOne({ _id: input.id, workspaceId: wid, status: "a_enviar" }, { $set: { status: "aprovada", claimedAt: null, claimedRun: "" } });
+    return;
+  }
+  if (input.erro) {
+    // Falha antes de sair: não se reenvia sozinha; o Emanuel volta a aprovar se quiser.
+    await WhatsAppOutbox.updateOne({ _id: input.id, workspaceId: wid, status: "a_enviar" }, { $set: { status: "falhou", error: input.erro.slice(0, 300) } });
+    return;
+  }
+  await markSent(wid, input.id, input.waMsgId ?? "", now);
+}
+
+/**
+ * Mensagens nossas lidas no grupo: confirmam envios de que a app não teve notícia
+ * (a execução caiu entre o envio e o aviso). Chamado em cada "guardar".
+ */
+export async function reconcileEchoes(b: { workspaceId: unknown }, mensagens: { chatJid: string; msgId: string; fromMe: boolean; text: string }[], now: Date) {
+  const mine = mensagens.filter((m) => m.fromMe && m.text);
+  if (!mine.length) return;
+  const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
+  const pending = await WhatsAppOutbox.find({ workspaceId: wid, status: { $in: ["a_enviar", "por_confirmar"] } })
+    .select("chatJid hash status")
+    .lean();
+  const pairs = matchSentEcho(
+    pending.map((p) => ({ id: String(p._id), chatJid: p.chatJid, hash: p.hash, status: p.status as OutboxStatus })),
+    mine,
+  );
+  for (const p of pairs) await markSent(wid, p.id, p.msgId, now);
+}
+
+async function markSent(wid: Wid, id: string, waMsgId: string, now: Date) {
+  const doc = await WhatsAppOutbox.findOneAndUpdate(
+    { _id: id, workspaceId: wid, status: { $in: ["a_enviar", "por_confirmar"] } },
+    { $set: { status: "enviada", sentAt: now, waMsgId, error: "" } },
+    { new: true },
+  ).lean();
+  if (!doc?.miaMessageIds?.length) return;
+  // Os pedidos à Mia que a mensagem levava passam a "enviada" só agora (regra 21: enviada prova-se pela conversa).
+  const msgs = await CsMiaMessage.find({ _id: { $in: doc.miaMessageIds }, workspaceId: wid }).select("caseId status").lean();
+  await CsMiaMessage.updateMany(
+    { _id: { $in: msgs.map((m) => m._id) }, status: { $in: ["rascunho", "enviada"] } },
+    { $set: { status: "enviada" }, $inc: { sentCount: 1 } },
+  );
+  for (const m of msgs) {
+    if (!m.caseId) continue;
+    const c = await CsCase.findOne({ _id: m.caseId, workspaceId: wid }).select("timeline").lean();
+    if (!c) continue;
+    await CsCase.updateOne(
+      { _id: m.caseId },
+      {
+        $set: { status: "a_aguardar_fornecedor" },
+        $push: { timeline: { at: now, n: ((c.timeline ?? []).length as number) + 1, summary: "Pedido enviado à Mia pelo WhatsApp. A aguardar resposta." } },
+      },
+    );
+  }
+}
+
+export type OutboxView = {
+  id: string;
+  destino: OutboxDestino;
+  textPt: string;
+  text: string;
+  category: OutboxCategory;
+  status: OutboxStatus;
+  requestedBy: string;
+  reason: string;
+  approvedHow: string;
+  createdAt: string;
+  sentAt: string | null;
+  error: string;
+};
+
+/** Últimas mensagens da fila, para a app e para o conector. */
+export async function listOutbox(workspaceId: Wid, limit = 30): Promise<OutboxView[]> {
+  await connectToDatabase();
+  const [rows, b] = await Promise.all([
+    WhatsAppOutbox.find({ workspaceId }).sort({ createdAt: -1 }).limit(limit).lean(),
+    WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>(),
+  ]);
+  return rows.map((r) => ({
+    id: String(r._id),
+    destino: b?.teamChatJid && r.chatJid === b.teamChatJid ? ("equipa" as const) : ("mia" as const),
+    textPt: r.textPt ?? "",
+    text: r.text,
+    category: r.category as OutboxCategory,
+    status: r.status as OutboxStatus,
+    requestedBy: r.requestedBy ?? "",
+    reason: r.reason ?? "",
+    approvedHow: r.approvedHow ?? "",
+    createdAt: r.createdAt.toISOString(),
+    sentAt: r.sentAt ? r.sentAt.toISOString() : null,
+    error: r.error ?? "",
+  }));
+}

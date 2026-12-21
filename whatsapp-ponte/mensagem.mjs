@@ -53,6 +53,8 @@ function numero(ts) {
   if (ts == null) return null;
   if (typeof ts === "number") return ts;
   if (typeof ts === "object" && typeof ts.toNumber === "function") return ts.toNumber();
+  // Long já convertido em JSON (ex.: referência guardada na app): { low, high, unsigned }.
+  if (typeof ts === "object" && typeof ts.low === "number") return (ts.high ?? 0) * 2 ** 32 + (ts.low >>> 0);
   const n = Number(String(ts));
   return Number.isFinite(n) ? n : null;
 }

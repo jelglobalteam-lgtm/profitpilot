@@ -10,7 +10,10 @@ import { join } from "node:path";
 
 const correr = (cmd, args, timeout = 120_000) =>
   new Promise((resolve, reject) =>
-    execFile(cmd, args, { timeout, maxBuffer: 20_000_000 }, (e, stdout) => (e ? reject(e) : resolve(String(stdout)))),
+    // Um fio por processo: correm vários em paralelo e o Tesseract, com vários fios cada, fica muito lento.
+    execFile(cmd, args, { timeout, maxBuffer: 20_000_000, env: { ...process.env, OMP_THREAD_LIMIT: "1" } }, (e, stdout) =>
+      e ? reject(e) : resolve(String(stdout)),
+    ),
   );
 
 const LINGUAS = "eng+por+ita";

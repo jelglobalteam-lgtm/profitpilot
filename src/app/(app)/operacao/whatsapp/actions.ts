@@ -8,6 +8,8 @@ import { connectToDatabase } from "@/lib/db";
 import { roleRank } from "@/lib/rbac";
 import { normalizePhone } from "@/lib/whatsapp-bridge-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { SEND_POLICIES, type SendPolicy } from "@/lib/whatsapp-outbox-core";
+import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
 
 type Result = { ok?: boolean; error?: string };
 
@@ -67,5 +69,50 @@ export async function stopWhatsAppBridgeAction(): Promise<Result> {
     },
   );
   revalidatePath("/operacao/whatsapp");
+  return { ok: true };
+}
+
+/**
+ * Escolhe o grupo do agente (lido inteiro e passado sozinho para a conversa do Atendimento) e o grupo interno
+ * da equipa (quem lá escreve conta como o nosso lado). As mensagens já lidas pela ponte entram logo.
+ * Sem grupo do agente volta à importação manual.
+ */
+export async function setMiaChatAction(input: { chatJid: string; teamChatJid: string }): Promise<Result & { added?: number }> {
+  const { user, error } = await admin();
+  if (error) return { error };
+  const chatJid = String(input.chatJid ?? "").trim().slice(0, 200);
+  const teamChatJid = String(input.teamChatJid ?? "").trim().slice(0, 200);
+  if (chatJid && !teamChatJid) return { error: "Escolha também o grupo interno da equipa." };
+  if (chatJid && chatJid === teamChatJid) return { error: "Os dois grupos têm de ser diferentes." };
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(user.workspaceId);
+  const r = await WhatsAppBridge.updateOne(
+    { key: "default", workspaceId: wid },
+    { $set: { miaChatJid: chatJid, teamChatJid: chatJid ? teamChatJid : "", updatedBy: new mongoose.Types.ObjectId(user.id) } },
+  );
+  if (r.matchedCount === 0) return { error: "Ligue primeiro o número do WhatsApp." };
+  const res = chatJid ? await ingestMiaBridge(wid, { miaChatJid: chatJid, teamChatJid }) : null;
+  revalidatePath("/operacao/whatsapp");
+  revalidatePath("/operacao/atendimento");
+  return { ok: true, added: res?.saved ?? 0 };
+}
+
+/**
+ * Regra de envio pelo WhatsApp (só o proprietário): tudo_com_sim = cada mensagem precisa do sim;
+ * sensiveis_com_sim = só dinheiro, reembolsos, reclamações e a 1.ª mensagem num grupo.
+ */
+export async function setSendPolicyAction(policy: string): Promise<Result> {
+  const user = await getCurrentUser();
+  if (!user?.workspaceId) redirect("/login");
+  if (user.role !== "owner") return { error: "Só o proprietário muda a regra de envio." };
+  if (!SEND_POLICIES.includes(policy as SendPolicy)) return { error: "Regra inválida." };
+  await connectToDatabase();
+  const r = await WhatsAppBridge.updateOne(
+    { key: "default", workspaceId: new mongoose.Types.ObjectId(user.workspaceId) },
+    { $set: { sendPolicy: policy, updatedBy: new mongoose.Types.ObjectId(user.id) } },
+  );
+  if (r.matchedCount === 0) return { error: "Ligue primeiro o número do WhatsApp." };
+  revalidatePath("/operacao/whatsapp");
+  revalidatePath("/operacao/atendimento");
   return { ok: true };
 }

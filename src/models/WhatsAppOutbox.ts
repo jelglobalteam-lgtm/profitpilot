@@ -1,0 +1,57 @@
+import mongoose, { Schema } from "mongoose";
+
+/**
+ * Mensagens a enviar pela ponte WhatsApp (v1: só para o grupo da Mia).
+ * Nada sai sem estar "aprovada": aprova o Emanuel na app, ou a política "sensiveis_com_sim"
+ * (ligada por ele) para mensagens operacionais. A ponte leva as aprovadas na execução seguinte (até 15 min).
+ */
+const WhatsAppOutboxSchema = new Schema(
+  {
+    workspaceId: { type: Schema.Types.ObjectId, ref: "Workspace", required: true },
+    chatJid: { type: String, required: true },
+    /** O que sai no WhatsApp (para a Mia, em inglês). */
+    text: { type: String, required: true },
+    /** Tradução em português, para o Emanuel ver o que aprova (vazio quando o texto já é português). */
+    textPt: { type: String, default: "" },
+    /** Impressão digital do texto (textHash), para reconhecer a mensagem quando a ponte a lê de volta. */
+    hash: { type: String, required: true },
+    category: { type: String, enum: ["dinheiro", "reembolso", "reclamacao", "operacional"], required: true },
+    status: {
+      type: String,
+      enum: ["por_aprovar", "aprovada", "a_enviar", "enviada", "por_confirmar", "falhou", "cancelada"],
+      default: "por_aprovar",
+    },
+    /** Quem pediu: "emanuel" (na app), "chefe" ou o nome da rotina (pelo conector). */
+    requestedBy: { type: String, default: "" },
+    /** Porque se envia (aparece ao Emanuel ao aprovar). */
+    reason: { type: String, default: "" },
+    /** Pedidos à Mia (cs_mia_messages) que esta mensagem leva; passam a "enviada" só quando a ponte confirma. */
+    miaMessageIds: [{ type: Schema.Types.ObjectId, ref: "CsMiaMessage" }],
+    /** Aprovação: utilizador da app, ou "politica" quando seguiu sozinha. */
+    approvedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    approvedHow: { type: String, enum: ["", "emanuel", "politica"], default: "" },
+    approvedAt: { type: Date, default: null },
+    /** Dia de Lisboa da aprovação automática (limite diário). */
+    autoDay: { type: String, default: "" },
+    claimedAt: { type: Date, default: null },
+    claimedRun: { type: String, default: "" },
+    sentAt: { type: Date, default: null },
+    waMsgId: { type: String, default: "" },
+    error: { type: String, default: "" },
+    cancelledBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+  },
+  { timestamps: true, collection: "whatsapp_outbox" },
+);
+
+WhatsAppOutboxSchema.index({ workspaceId: 1, status: 1, approvedAt: 1 });
+WhatsAppOutboxSchema.index({ workspaceId: 1, createdAt: -1 });
+
+export type WhatsAppOutboxDoc = mongoose.InferSchemaType<typeof WhatsAppOutboxSchema> & {
+  _id: mongoose.Types.ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export const WhatsAppOutbox =
+  (mongoose.models.WhatsAppOutbox as mongoose.Model<WhatsAppOutboxDoc>) ||
+  mongoose.model<WhatsAppOutboxDoc>("WhatsAppOutbox", WhatsAppOutboxSchema);

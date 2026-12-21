@@ -1,5 +1,5 @@
 /**
- * Ponte WhatsApp -> ProfitPilot (só leitura).
+ * Ponte WhatsApp <-> ProfitPilot (lê tudo; envia só mensagens aprovadas na app).
  *
  * Corre no GitHub Actions de 15 em 15 minutos. Em cada execução:
  *   1. pede à app o estado da ligação (a app só responde a este repositório, ramo main,
@@ -8,7 +8,9 @@
  *   3. recolhe as mensagens que chegaram desde a última vez e entrega-as à app;
  *   4. devolve à app o estado da sessão (a app guarda-o cifrado) e desliga-se.
  *
- * Não envia mensagens. Não escreve conteúdo das mensagens nos registos (o repositório é público).
+ * Envio: a app entrega no passo 1 as mensagens já aprovadas (fila whatsapp_outbox, só o grupo da Mia,
+ * no máximo 3 por execução); a ponte envia-as depois de ligar e avisa a app de cada uma. Nunca reenvia
+ * sozinha uma mensagem de que não teve confirmação. Não escreve conteúdo das mensagens nos registos (o repositório é público).
  */
 import { gzipSync, gunzipSync } from "node:zlib";
 import pino from "pino";
@@ -168,15 +170,37 @@ async function main() {
     try {
       const m = daReferencia(r.media);
       const l = linhaDaMensagem(m);
-      if (l && documentoAceite(l)) documentos.set(`${l.chatJid}|${l.msgId}`, { m, l, recuperado: true });
+      if (l && documentoAceite(l)) documentos.set(`${l.chatJid}|${l.msgId}`, { m, l, feitas: new Set(r.feitas ?? []) });
     } catch {
       /* referência inválida: fica sem ler */
     }
   }
+  // Mensagens aprovadas na app para enviar (só o grupo da Mia). Enviadas uma vez, depois de ligar.
+  const porEnviar = Array.isArray(inicio.enviar) ? inicio.enviar.slice(0, 3) : [];
+  let enviadas = 0;
+  let envioFeito = false;
+  let envio = null;
+  /** Envia as mensagens aprovadas, uma de cada vez, com pausa entre elas, e avisa a app de cada uma. */
+  const enviarAprovadas = async () => {
+    if (envioFeito || !porEnviar.length) return;
+    envioFeito = true;
+    for (const [i, e] of porEnviar.entries()) {
+      if (i > 0) await espera(4000 + Math.floor(Math.random() * 4000));
+      e.tentada = true;
+      try {
+        const r = await sock.sendMessage(e.chatJid, { text: String(e.texto) });
+        enviadas++;
+        await app("enviado", { id: e.id, waMsgId: r?.key?.id ?? "" }).catch(() => log("Envio feito mas a app não confirmou: fica por confirmar."));
+      } catch (err) {
+        await app("enviado", { id: e.id, erro: String(err?.message ?? err).slice(0, 300) }).catch(() => null);
+      }
+      ultimaAtividade = Date.now();
+    }
+  };
   let documentosEntregues = 0;
   let imagensLidas = 0;
   let imagensPorLer = 0;
-  let ocrGasto = 0;
+  let ocrInicio = 0;
   const juntar = (msgs, desde = 0) => {
     for (const m of msgs ?? []) {
       const l = linhaDaMensagem(m);
@@ -197,20 +221,19 @@ async function main() {
 
   /** Texto lido por OCR, como parte de texto simples (a app guarda-o cifrado). */
   const ocr = async (f) => {
-    if (ocrGasto > LIMITE_OCR_MS || !(await prepararOcr())) {
+    ocrInicio ||= Date.now();
+    if (Date.now() - ocrInicio > LIMITE_OCR_MS || !(await prepararOcr())) {
       imagensPorLer++;
       return null;
     }
-    const t0 = Date.now();
     try {
       const texto = await f();
       imagensLidas++;
       return texto;
     } catch (e) {
-      log("OCR falhou:", e?.message ?? e);
+      imagensPorLer++;
+      log("OCR falhou:", String(e?.killed ? "demorou demasiado" : e?.stderr || e?.message || e).slice(0, 200));
       return null;
-    } finally {
-      ocrGasto += Date.now() - t0;
     }
   };
   // Texto vazio vai como espaço: a app marca a parte "sem texto".
@@ -233,7 +256,7 @@ async function main() {
 
   /** Descarrega um anexo de cada vez e entrega à app só o texto (a app guarda-o cifrado). */
   const entregarDocumentos = async () => {
-    for (const [k, { m, l }] of [...documentos]) {
+    for (const [k, { m, l, feitas }] of [...documentos]) {
       documentos.delete(k);
       try {
         const buf = await downloadMediaMessage(m, "buffer", {}, { logger: pino({ level: "silent" }), reuploadRequest: sock.updateMediaMessage });
@@ -246,21 +269,21 @@ async function main() {
             : buf.length <= DOC_MAX_BYTES
               ? [{ nome: "", dados: buf, tipo: "texto" }]
               : [];
-        const prontas = new Array(brutas.length);
-        await emParalelo([...brutas.keys()], OCR_EM_PARALELO, async (i) => {
-          prontas[i] = await lerParte(brutas[i]);
+        // Numa nova tentativa, salta as partes que a app já tem.
+        const guardada = (p) => (p.tipo === "imagem" ? parteOcr(p.nome) : p.nome);
+        const porLer = feitas ? brutas.filter((p) => !feitas.has(guardada(p))) : brutas;
+        const total = Math.min(brutas.length, 1000);
+        const mensagem = { ...l, media: undefined };
+        const prontas = new Array(porLer.length);
+        await emParalelo([...porLer.keys()], OCR_EM_PARALELO, async (i) => {
+          prontas[i] = await lerParte(porLer[i]);
         });
         const partes = prontas.flat().filter(Boolean);
         for (const [i, p] of partes.entries()) {
-          const r = await app("documento", {
-            mensagem: { ...l, media: undefined },
-            parte: p.nome,
-            indice: i,
-            total: Math.min(partes.length, 1000),
-            base64: Buffer.from(p.dados).toString("base64"),
-          });
+          const r = await app("documento", { mensagem, parte: p.nome, indice: i, total, base64: Buffer.from(p.dados).toString("base64") });
           if (!r?.repetido) documentosEntregues++;
         }
+        if (!partes.length && total) await app("total", { mensagem, total });
       } catch (e) {
         log("Anexo não lido:", e?.message ?? e);
       }
@@ -325,6 +348,10 @@ async function main() {
         } catch {
           /* nomes dos grupos ficam para a próxima */
         }
+        if (!modoLigar && sessao.state.creds.registered) {
+          envio = enviarAprovadas().catch((e) => log("Envio interrompido:", e?.message ?? e));
+          await envio;
+        }
       }
       if (u.connection === "close") {
         aberto = false;
@@ -352,6 +379,9 @@ async function main() {
   }
 
   if (aberto && documentos.size) await entregarDocumentos();
+  if (envio) await envio;
+  // Mensagens que nem se tentou enviar (sem ligação): voltam para a execução seguinte.
+  for (const e of porEnviar.filter((x) => !x.tentada)) await app("enviado", { id: e.id, voltar: true }).catch(() => null);
   terminando = true;
   try {
     sock?.end(undefined);
@@ -370,7 +400,7 @@ async function main() {
   await app("fim", { resultado });
   log(
     `Fim: ${resultado}. Mensagens entregues: ${total}. Documentos: ${documentosEntregues}.` +
-      ` Imagens lidas por OCR: ${imagensLidas}.` +
+      ` Imagens lidas por OCR: ${imagensLidas}. Mensagens enviadas: ${enviadas}.` +
       (imagensPorLer ? ` Imagens por ler (limite de tempo ou OCR indisponível): ${imagensPorLer}.` : ""),
   );
 }

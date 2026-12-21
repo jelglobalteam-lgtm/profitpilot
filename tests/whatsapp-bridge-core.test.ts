@@ -60,6 +60,9 @@ describe("ponte WhatsApp: regras", () => {
       true,
     );
     assert.equal(bridgeRequest.safeParse({ acao: "guardar", mensagens: [{ ...msg, media: "x".repeat(60001) }], grupos: [] }).success, false);
+    // anexo conferido sem partes novas: só o total
+    assert.equal(bridgeRequest.safeParse({ acao: "total", mensagem: msg, total: 580 }).success, true);
+    assert.equal(bridgeRequest.safeParse({ acao: "total", mensagem: msg, total: 5000 }).success, false);
     assert.equal(bridgeRequest.safeParse({ acao: "enviar" }).success, false);
   });
 });
