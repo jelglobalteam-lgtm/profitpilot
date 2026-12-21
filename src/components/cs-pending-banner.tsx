@@ -92,7 +92,7 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
       <div className="mx-auto max-w-7xl">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
           <div className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
-            <BellRing className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <BellRing aria-hidden className="bell-ring h-4 w-4 shrink-0 text-warning" />
             Para decidir
             <button
               type="button"
