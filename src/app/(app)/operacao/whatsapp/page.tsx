@@ -9,13 +9,15 @@ import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
+import { loadMiaPanel } from "@/lib/mia-panel-data";
 import { WhatsAppClient, type WaChatView, type WaSentView } from "./whatsapp-client";
+import { MiaPanel } from "./mia-panel";
 
 export const metadata: Metadata = { title: "WhatsApp · Operação" };
 export const dynamic = "force-dynamic";
 
 /**
- * Só o estado: ligação, última leitura, grupos lidos (com o número de mensagens) e as últimas 5 mensagens
+ * No topo, as mensagens para a Mia por aprovar (único sítio de aprovação, 21/12/2026). Por baixo, só o estado: ligação, última leitura, grupos lidos (com o número de mensagens) e as últimas 5 mensagens
  * que saíram para o grupo da equipa. As mensagens lidas e os documentos ficam na base, para as rotinas (Chefe, 21/12/2026).
  */
 export default async function WhatsAppPage() {
@@ -61,6 +63,7 @@ export default async function WhatsAppPage() {
     at: m.sentAt ? m.sentAt.toISOString() : null,
   }));
   const code = pairingCodeVisible(bridge, now);
+  const mia = await loadMiaPanel({ workspaceId: user.workspaceId, role: user.role });
 
   return (
     <WhatsAppClient
@@ -73,6 +76,7 @@ export default async function WhatsAppPage() {
       lastError={bridge?.lastError ?? ""}
       groups={groups}
       sent={sent}
+      mia={<MiaPanel messages={mia.messages} whatsapp={mia.whatsapp} coverage={mia.coverage} now={now.toISOString()} />}
     />
   );
 }

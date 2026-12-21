@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { BellRing, ChevronRight, Info } from "lucide-react";
-import type { PendingBoardData } from "@/lib/cs-pending-items";
+import { pendingHref, type PendingBoardData } from "@/lib/cs-pending-items";
 import { cn } from "@/lib/utils";
 
 const EMPTY: PendingBoardData = { items: [], notForYou: [] };
@@ -20,7 +20,7 @@ export function waitingFor(at: string | null, now = Date.now()): string | null {
   return `há ${d} ${d === 1 ? "dia" : "dias"}`;
 }
 
-const tabHref = (tab: string) => `/operacao/atendimento?tab=${tab}`;
+const tabHref = pendingHref;
 
 /** Quadro em todas as páginas com o que precisa de uma decisão do Emanuel. O trabalho das rotinas não aparece aqui. */
 export function CsPendingBanner() {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { BridgeStatus } from "@/lib/whatsapp-bridge-core";
@@ -41,6 +41,7 @@ export function WhatsAppClient(props: {
   lastError: string;
   groups: WaChatView[];
   sent: WaSentView[];
+  mia?: ReactNode;
 }) {
   const router = useRouter();
   const [phone, setPhone] = useState(props.phone);
@@ -82,6 +83,9 @@ export function WhatsAppClient(props: {
         </Link>
       </div>
 
+      {props.mia}
+
+      <h2 className="pt-2 text-lg font-semibold">Estado da ligação</h2>
       <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
         <div className="flex items-center gap-2">
           <span className={`inline-block h-2.5 w-2.5 rounded-full ${st.dot}`} aria-hidden />
@@ -185,8 +189,8 @@ export function WhatsAppClient(props: {
           <h2 className="text-sm font-medium">
             Grupos lidos
             <HelpTip label="Grupos lidos">
-              Os grupos onde o número da JEL está, com as mensagens já lidas. O grupo da Mia entra sozinho no Atendimento
-              (separador Mia), onde se aprovam as mensagens para ela. No grupo da equipa a equipa pede tarefas e coleções, e é
+              Os grupos onde o número da JEL está, com as mensagens já lidas. O que as rotinas querem dizer à Mia aprova-se
+              no topo desta página, em «Mensagens por aprovar». No grupo da equipa a equipa pede tarefas e coleções, e é
               lá que saem os lembretes, sem precisar de aprovação. As mensagens ficam guardadas para as rotinas.
             </HelpTip>
           </h2>
@@ -199,7 +203,7 @@ export function WhatsAppClient(props: {
                   <span className="min-w-0 break-words">
                     {g.name}
                     {g.role && (
-                      <span className="ml-2 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+                      <span className="ml-2 inline-block whitespace-nowrap rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
                         {g.role === "mia" ? "grupo da Mia" : "grupo da equipa"}
                       </span>
                     )}

@@ -14,6 +14,14 @@ export type PendingItem = {
   details: PendingDetail[];
 };
 
+/** As mensagens para a Mia aprovam-se no topo da página WhatsApp (Emanuel e Chefe, 21/12/2026). */
+export const MIA_APPROVAL_HREF = "/operacao/whatsapp#mensagens";
+
+/** Para onde leva cada linha do quadro: o separador do Atendimento, ou a página WhatsApp no caso da Mia. */
+export function pendingHref(tab: string): string {
+  return tab === "mia" ? MIA_APPROVAL_HREF : `/operacao/atendimento?tab=${tab}`;
+}
+
 /** Trabalho que existe mas não precisa do Emanuel (aparece só na explicação do quadro). */
 export type NotForYou = { key: string; count: number; label: string; tab: string };
 

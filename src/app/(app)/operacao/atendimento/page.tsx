@@ -11,11 +11,8 @@ import { loadCsPending } from "@/lib/cs-pending";
 import { loadReviewItems } from "@/lib/cs-review-data";
 import { loadChanges } from "@/lib/cs-change-data";
 import { loadProductSales } from "@/lib/cs-product-sales";
-import mongoose from "mongoose";
-import { connectToDatabase } from "@/lib/db";
-import { CsMiaCoverage } from "@/models/CsMiaCoverage";
-import { WhatsAppBridge } from "@/models/WhatsAppBridge";
-import { listOutbox } from "@/lib/whatsapp-outbox";
+import { loadMiaCoverage, loadMiaPanelCount } from "@/lib/mia-panel-data";
+import { MIA_APPROVAL_HREF } from "@/lib/cs-pending-items";
 import { AtendimentoClient } from "./atendimento-client";
 
 export const metadata: Metadata = { title: "Atendimento · Operação" };
@@ -26,9 +23,11 @@ export default async function AtendimentoPage({
   searchParams: Promise<{ store?: string; tab?: string }>;
 }) {
   const { store, tab } = await searchParams;
+  // As mensagens para a Mia aprovam-se na página WhatsApp (21/12/2026): o separador Mia leva para lá.
+  if (tab === "mia") redirect(MIA_APPROVAL_HREF);
   const user = await getCurrentUser();
   if (!user?.workspaceId) redirect("/login");
-  const [data, quotes, cogsChanges, shipments, invoices, pending, reviewItems, changes, productSales] = await Promise.all([
+  const [data, quotes, cogsChanges, shipments, invoices, pending, reviewItems, changes, productSales, miaCoverage, miaCount] = await Promise.all([
     loadCsData(user.workspaceId),
     loadQuotes(user, store),
     loadCogsChanges(user, store),
@@ -38,19 +37,9 @@ export default async function AtendimentoPage({
     loadReviewItems(user.workspaceId),
     loadChanges(user.workspaceId),
     loadProductSales(user.workspaceId),
+    loadMiaCoverage(user.workspaceId),
+    loadMiaPanelCount(user),
   ]);
-  await connectToDatabase();
-  const cov = await CsMiaCoverage.findOne({ workspaceId: new mongoose.Types.ObjectId(user.workspaceId) }).lean<{ coveredUntil: Date | null; interpretedUntil?: Date | null; updatedAt?: Date } | null>();
-  const miaCoverage = { until: cov?.coveredUntil ? cov.coveredUntil.toISOString() : null, importedAt: cov?.updatedAt ? cov.updatedAt.toISOString() : null, interpretedUntil: cov?.interpretedUntil ? new Date(cov.interpretedUntil).toISOString() : null };
   const canEdit = roleRank(user.role) >= roleRank("editor");
-  const wid = new mongoose.Types.ObjectId(user.workspaceId);
-  const bridge = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("mode miaChatJid sendPolicy").lean();
-  const waAvailable = Boolean(bridge?.miaChatJid) && bridge?.mode === "ler";
-  const miaWhatsApp = {
-    available: waAvailable,
-    canApprove: user.role === "owner",
-    policy: bridge?.sendPolicy ?? "tudo_com_sim",
-    outbox: bridge?.miaChatJid ? await listOutbox(wid, 20, "mia") : [],
-  };
-  return <AtendimentoClient productSales={productSales} miaWhatsApp={miaWhatsApp} data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.items.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
+  return <AtendimentoClient productSales={productSales} miaCount={miaCount} data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.items.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
 }

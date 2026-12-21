@@ -1,8 +1,6 @@
 "use client";
 
 import { compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
-import { miaBatchMessage, miaBatchMessagePt } from "@/lib/cs-quotes";
-import { planMiaBatch, reminderText } from "@/lib/cs-mia-batch";
 import { useRouter } from "next/navigation";
 import {
   ArrowUpRight,
@@ -62,8 +60,8 @@ import { PhotoViewer } from "./photo-viewer";
 import { ProductsTab } from "./products-tab";
 import type { ProductSalesData } from "@/lib/cs-product-complaints";
 import type { ReviewItemView } from "@/lib/cs-review-data";
-import { MiaWhatsAppApprove, WaText, MiaWhatsAppQueue, OriginalText, type MiaWhatsAppSend } from "./mia-whatsapp-send";
-import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useMiaCoverage, type MiaCoverageView } from "./mia-send-guard";
+import { MiaSendGuard, type MiaCoverageView } from "./mia-send-guard";
+import { MIA_APPROVAL_HREF } from "@/lib/cs-pending-items";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { CS_PHASES, CS_RULES, computeCsAlerts, type CsAlertLevel } from "@/lib/cs-rules";
@@ -188,13 +186,14 @@ function useRun() {
   return { run, pending, error };
 }
 
-export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage, miaWhatsApp }: { productSales: ProductSalesData; miaWhatsApp: MiaWhatsAppSend; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
+export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage, miaCount }: { productSales: ProductSalesData; miaCount: number; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
+  const router = useRouter();
   const [tab, setTab] = useState(
-    ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
+    ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
   );
   // Ao carregar na faixa de pendentes já dentro do Atendimento, o endereço muda (?tab=) mas o componente mantém-se: seguir o separador pedido.
   useEffect(() => {
-    if (initialTab && ["casos", "templates", "mia", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab)) setTab(initialTab);
+    if (initialTab && ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab)) setTab(initialTab);
   }, [initialTab]);
   const open = data.cases.filter((c) => c.status !== "resolvido" && c.status !== "respondido");
   const alerts = useMemo(() => computeCsAlerts(data.cases, data.mia), [data.cases, data.mia]);
@@ -223,11 +222,12 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
       </div>
       <PageTabs
         active={tab}
-        onChange={setTab}
+        // A Mia aprova-se na página WhatsApp: o separador continua aqui, com o contador, mas leva para lá.
+        onChange={(id) => (id === "mia" ? router.push(MIA_APPROVAL_HREF) : setTab(id))}
         tabs={[
           { id: "casos", label: "Casos", badge: withBang("casos", pill(open.length)) },
           { id: "templates", label: "Templates", badge: pill(data.templates.filter((t) => t.approvedClean >= AUTONOMY_THRESHOLD && !t.autoSend && !t.alwaysManual).length) },
-          { id: "mia", label: "Mia", badge: bang("mia") },
+          { id: "mia", label: "Mia", badge: withBang("mia", pill(miaCount)) },
           { id: "produtos", label: "Produtos" },
           { id: "precos", label: "Preços", badge: withBang("precos", pill(quotes.filter((q) => q.status === "por_pedir").length)) },
           { id: "envios", label: "Envios", badge: withBang("envios", pill(shipments.filter((s) => shipmentAlert({ status: s.status, lastEventAt: s.lastEventAt ? new Date(s.lastEventAt) : null, orderedAt: s.orderedAt ? new Date(s.orderedAt) : null })).length)) },
@@ -240,7 +240,6 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
       />
       {tab === "casos" && <CasesTab cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
-      {tab === "mia" && <MiaTab messages={data.mia} whatsapp={miaWhatsApp} />}
       {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
       {tab === "precos" && <PricesTab products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
@@ -1539,66 +1538,6 @@ function TemplateRow({ t, canEdit }: { t: CsTemplateView; canEdit: boolean }) {
 }
 
 /* ----------------------------------- Mia ----------------------------------- */
-
-export function MiaTab({ messages, whatsapp }: { messages: CsMiaMessageView[]; whatsapp: MiaWhatsAppSend }) {
-  const uninterpreted = miaUninterpreted(useMiaCoverage());
-  const { fresh, reminders, held, waiting } = planMiaBatch(messages, Date.now());
-  const toSend = [...fresh, ...reminders];
-  // Depois de uma resposta intermédia da Mia, o lembrete usa o texto de seguimento escrito pela rotina, não a pergunta original.
-  const text = miaBatchMessage(fresh.map((m) => m.textEn), reminders.map(reminderText));
-  // Em português para o Emanuel ver o que aprova; à Mia segue sempre o texto em inglês.
-  const textPt = miaBatchMessagePt(fresh.map((m) => m.textPt), reminders.map((m) => m.textPt));
-
-  return (
-    <div className="grid min-w-0 grid-cols-1 gap-4 [overflow-wrap:anywhere]">
-      <section className="min-w-0 space-y-3">
-        <h2 className="text-lg font-semibold">Mensagem para a Mia</h2>
-        {uninterpreted && (
-          <p className="rounded-lg border border-negative/40 bg-surface p-3 text-sm font-medium text-negative">{MIA_ROUTINE_HINT}</p>
-        )}
-        {toSend.length === 0 ? (
-          <p className="rounded-lg border border-border bg-surface p-3 text-sm text-muted-foreground">Nada por enviar à Mia.</p>
-        ) : (
-          <div className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
-            {textPt ? (
-              <>
-                <WaText text={textPt} />
-                <OriginalText text={text} />
-              </>
-            ) : (
-              <WaText text={text} />
-            )}
-            <MiaWhatsAppApprove send={whatsapp} ids={toSend.map((m) => m.id)} text={text} textPt={textPt} />
-          </div>
-        )}
-        {/* Só os que precisam de uma decisão sua; os que a rotina tem de reescrever ficam com a rotina. */}
-        {held.some((h) => h.forUser) && (
-          <div className="space-y-1 rounded-lg border border-warning/40 bg-surface p-3 text-sm">
-            <p className="font-medium">Lembretes à espera da sua decisão</p>
-            {held
-              .filter((h) => h.forUser)
-              .map(({ message: m, why }) => (
-                <p key={m.id} className="break-words text-muted-foreground [overflow-wrap:anywhere]">
-                  {m.textPt} <span className="font-medium text-foreground">({why})</span>
-                </p>
-              ))}
-          </div>
-        )}
-        <MiaWhatsAppQueue send={whatsapp} />
-        {waiting.length > 0 && (
-          <div className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
-            <p className="font-medium">À espera da resposta da Mia</p>
-            {waiting.map((m) => (
-              <p key={m.id} className="text-muted-foreground">{m.textPt}</p>
-            ))}
-          </div>
-        )}
-      </section>
-
-    </div>
-  );
-}
-
 
 /* ------------------------------- Visão geral ------------------------------- */
 
