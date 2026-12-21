@@ -43,4 +43,12 @@ describe("ponte WhatsApp: registos públicos", () => {
     const t = limpo("erro 351912345678@s.whatsapp.net, +351 912 345 678, código ABCD-1234, grupo 1203630@g.us");
     assert.doesNotMatch(t, /\d{5,}|ABCD|@/);
   });
+  it("mantém a data quando a hora vem de uma referência guardada (Long em JSON)", () => {
+    const l = linhaDaMensagem({
+      key: { remoteJid: "1@g.us", id: "X", participant: "2@s.whatsapp.net" },
+      message: { conversation: "ola" },
+      messageTimestamp: { low: 1766266891, high: 0, unsigned: true },
+    });
+    assert.equal(l?.at, new Date(1766266891 * 1000).toISOString());
+  });
 });

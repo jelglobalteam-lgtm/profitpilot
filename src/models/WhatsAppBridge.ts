@@ -22,6 +22,17 @@ const WhatsAppBridgeSchema = new Schema(
     lastResult: { type: String, default: "" },
     lastError: { type: String, default: "" },
     lastMessageAt: { type: Date, default: null },
+    /**
+     * Grupo do agente (jid): lido inteiro e passado sozinho para cs_mia_chat. Grupo interno da equipa (jid):
+     * quem lá escreve conta como o nosso lado; todos os outros do grupo do agente contam como o fornecedor.
+     */
+    miaChatJid: { type: String, default: "" },
+    teamChatJid: { type: String, default: "" },
+    /**
+     * Envio pela ponte (só o Emanuel muda): tudo_com_sim = cada mensagem precisa do sim dele;
+     * sensiveis_com_sim = só dinheiro, reembolsos, reclamações e a 1.ª mensagem num grupo.
+     */
+    sendPolicy: { type: String, enum: ["tudo_com_sim", "sensiveis_com_sim"], default: "tudo_com_sim" },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true, collection: "whatsapp_bridge" },
