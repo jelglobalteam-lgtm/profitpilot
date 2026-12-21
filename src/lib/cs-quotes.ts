@@ -1,3 +1,4 @@
+import { formatMiaList } from "@/lib/mia-message-format";
 /** Patamares de unidades vendidas em que se pode pedir nova cotação (curso: 30, 60, 90 e depois a cada 100). */
 export function nextQuoteThreshold(lastRoundUnits: number): number {
   if (lastRoundUnits < 30) return 30;
@@ -92,9 +93,9 @@ export function miaBatchMessage(texts: string[], reminders: string[] = []): stri
   const news = clean(texts);
   const old = clean(reminders);
   if (news.length === 0 && old.length === 0) return "";
-  const list = (l: string[]) => (l.length === 1 ? l[0] : l.map((b, i) => `${i + 1}. ${b}`).join("\n\n"));
+  const list = (l: string[]) => formatMiaList(l, "en");
   const parts: string[] = [];
-  if (news.length) parts.push(news.length === 1 ? news[0] : `A few questions:\n\n${list(news)}`);
+  if (news.length) parts.push(news.length === 1 ? list(news) : `A few questions:\n\n${list(news)}`);
   if (old.length) parts.push(`${news.length ? "Also, a" : "A"} gentle reminder, I'm still waiting for your answer on ${old.length === 1 ? "my earlier question" : "my earlier questions"}:\n\n${list(old)}`);
   return `Hi Mia,\n\n${parts.join("\n\n")}\n\nThank you.`;
 }
@@ -112,9 +113,9 @@ export function miaBatchMessagePt(texts: string[], reminders: string[] = []): st
   const news = clean(texts);
   const old = clean(reminders);
   if (news.length === 0 && old.length === 0) return "";
-  const list = (l: string[]) => (l.length === 1 ? l[0] : l.map((b, i) => `${i + 1}. ${b}`).join("\n\n"));
+  const list = (l: string[]) => formatMiaList(l, "pt");
   const parts: string[] = [];
-  if (news.length) parts.push(news.length === 1 ? news[0] : `Algumas perguntas:\n\n${list(news)}`);
+  if (news.length) parts.push(news.length === 1 ? list(news) : `Algumas perguntas:\n\n${list(news)}`);
   if (old.length) parts.push(`${news.length ? "E um" : "Um"} lembrete: ainda aguardo a sua resposta ${old.length === 1 ? "à pergunta anterior" : "às perguntas anteriores"}:\n\n${list(old)}`);
   return `Olá Mia,\n\n${parts.join("\n\n")}\n\nObrigado.`;
 }

@@ -8,69 +8,59 @@ import { bridgeStatus, formatPairingCode, pairingCodeVisible } from "@/lib/whats
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
-import { documentTexts } from "@/lib/whatsapp-bridge";
-import { CsMiaCoverage } from "@/models/CsMiaCoverage";
-import { WhatsAppClient, type WaChatView, type WaMessageView } from "./whatsapp-client";
+import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
+import { WhatsAppClient, type WaChatView, type WaSentView } from "./whatsapp-client";
 
 export const metadata: Metadata = { title: "WhatsApp · Operação" };
 export const dynamic = "force-dynamic";
 
-export default async function WhatsAppPage({ searchParams }: { searchParams: Promise<{ chat?: string }> }) {
+/**
+ * Só o estado: ligação, última leitura, grupos lidos (com o número de mensagens) e as últimas 5 mensagens
+ * que saíram para o grupo da equipa. As mensagens lidas e os documentos ficam na base, para as rotinas (Chefe, 21/12/2026).
+ */
+export default async function WhatsAppPage() {
   const user = await getCurrentUser();
   if (!user?.workspaceId) redirect("/login");
-  const params = await searchParams;
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const now = new Date();
 
   const bridge = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).lean();
-  const chatsRaw = bridge ? await WhatsAppChat.find({ workspaceId: wid }).sort({ name: 1 }).limit(300).lean() : [];
-  const chat = params.chat && chatsRaw.some((c) => c.jid === params.chat) ? params.chat : "";
-  const msgsRaw = bridge
-    ? await WhatsAppMessage.find({ workspaceId: wid, ...(chat ? { chatJid: chat } : {}) })
-        .sort({ at: -1 })
-        .limit(150)
-        .lean()
-    : [];
-  const names = new Map(chatsRaw.map((c) => [c.jid, c.name]));
-  const docs = await documentTexts(
-    wid,
-    msgsRaw.filter((m) => m.docStatus === "lido").map((m) => ({ chatJid: m.chatJid, msgId: m.msgId })),
-    20_000,
-  );
-
-  // Só conversas com mensagens lidas, uma por nome (o WhatsApp pode ter dois grupos com o mesmo nome).
-  const counts = bridge
-    ? await WhatsAppMessage.aggregate<{ _id: string; n: number }>([
-        { $match: { workspaceId: wid } },
-        { $group: { _id: "$chatJid", n: { $sum: 1 } } },
+  const [chatsRaw, counts, sentRaw] = bridge
+    ? await Promise.all([
+        WhatsAppChat.find({ workspaceId: wid, isGroup: true }).select("jid name").limit(300).lean(),
+        WhatsAppMessage.aggregate<{ _id: string; n: number }>([
+          { $match: { workspaceId: wid } },
+          { $group: { _id: "$chatJid", n: { $sum: 1 } } },
+        ]),
+        bridge.teamChatJid
+          ? WhatsAppOutbox.find({ workspaceId: wid, chatJid: bridge.teamChatJid, status: "enviada" })
+              .sort({ sentAt: -1 })
+              .limit(5)
+              .select("text sentAt kind")
+              .lean()
+          : Promise.resolve([]),
       ])
-    : [];
+    : [[], [], []];
+
+  // Um grupo por nome (o WhatsApp pode ter dois com o mesmo nome) e só os que já têm mensagens.
   const countBy = new Map(counts.map((c) => [c._id, c.n]));
-  const seen = new Set<string>();
-  const chats: WaChatView[] = [];
-  for (const c of [...chatsRaw].sort((a, b) => (countBy.get(b.jid) ?? 0) - (countBy.get(a.jid) ?? 0))) {
+  const byName = new Map<string, WaChatView>();
+  for (const c of chatsRaw) {
     const name = c.name || "(sem nome)";
     const n = countBy.get(c.jid) ?? 0;
-    if (n === 0 && c.jid !== chat) continue;
-    if (seen.has(name.toLowerCase()) && c.jid !== chat) continue;
-    seen.add(name.toLowerCase());
-    chats.push({ jid: c.jid, name, isGroup: Boolean(c.isGroup), messages: n });
+    if (n === 0) continue;
+    const role = c.jid === bridge?.miaChatJid ? "mia" : c.jid === bridge?.teamChatJid ? "equipa" : "";
+    const prev = byName.get(name.toLowerCase());
+    if (!prev || role || n > prev.messages) byName.set(name.toLowerCase(), { jid: c.jid, name, messages: (prev?.messages ?? 0) + n, role });
   }
-  chats.sort((a, b) => a.name.localeCompare(b.name, "pt"));
-  const messages: WaMessageView[] = msgsRaw.map((m) => ({
+  const groups = [...byName.values()].sort((a, b) => b.messages - a.messages);
+  const sent: WaSentView[] = sentRaw.map((m) => ({
     id: String(m._id),
-    chat: names.get(m.chatJid) || (m.isGroup ? "Grupo" : "Conversa"),
-    sender: m.fromMe ? "JEL" : m.senderName || "Participante",
-    at: m.at.toISOString(),
-    kind: m.kind,
     text: m.text,
-    fileName: m.fileName,
-    docStatus: m.docStatus ?? "",
-    docParts: (docs.get(`${m.chatJid}|${m.msgId}`) ?? []).filter((d) => d.texto).map((d) => ({ name: d.parte, text: d.texto })),
+    at: m.sentAt ? m.sentAt.toISOString() : null,
   }));
   const code = pairingCodeVisible(bridge, now);
-  const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("bridgeReadAt").lean();
 
   return (
     <WhatsAppClient
@@ -81,14 +71,8 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
       lastRunAt={bridge?.lastRunAt ? bridge.lastRunAt.toISOString() : null}
       now={now.toISOString()}
       lastError={bridge?.lastError ?? ""}
-      chats={chats}
-      selectedChat={chat}
-      messages={messages}
-      mia={{
-        groupName: bridge?.miaChatJid ? names.get(bridge.miaChatJid) || "Grupo da Mia" : "",
-        teamGroupName: bridge?.teamChatJid ? names.get(bridge.teamChatJid) || "Grupo da equipa" : "",
-        bridgeReadAt: cov?.bridgeReadAt ? cov.bridgeReadAt.toISOString() : null,
-      }}
+      groups={groups}
+      sent={sent}
     />
   );
 }

@@ -62,16 +62,14 @@ import { PhotoViewer } from "./photo-viewer";
 import { ProductsTab } from "./products-tab";
 import type { ProductSalesData } from "@/lib/cs-product-complaints";
 import type { ReviewItemView } from "@/lib/cs-review-data";
-import { MiaChatView, MiaWhatsAppApprove, MiaWhatsAppQueue, OriginalText, type MiaWhatsAppSend } from "./mia-whatsapp-send";
-import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useConfirmMiaSend, useMiaCoverage, type MiaCoverageView } from "./mia-send-guard";
+import { MiaWhatsAppApprove, WaText, MiaWhatsAppQueue, OriginalText, type MiaWhatsAppSend } from "./mia-whatsapp-send";
+import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, useMiaCoverage, type MiaCoverageView } from "./mia-send-guard";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { CS_PHASES, CS_RULES, computeCsAlerts, type CsAlertLevel } from "@/lib/cs-rules";
 import { groupOf, isAddress, isCancellation, isPending, isThreat, type CaseGroup } from "@/lib/cs-case-groups";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
-  importMiaChatAction,
-  sendMiaBatchAction,
   closeCsCaseAction,
   decideCsCaseAction,
   revertCsDecisionAction,
@@ -242,7 +240,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
       />
       {tab === "casos" && <CasesTab cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
-      {tab === "mia" && <MiaTab messages={data.mia} canEdit={canEdit} whatsapp={miaWhatsApp} />}
+      {tab === "mia" && <MiaTab messages={data.mia} whatsapp={miaWhatsApp} />}
       {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
       {tab === "precos" && <PricesTab products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
@@ -1542,10 +1540,7 @@ function TemplateRow({ t, canEdit }: { t: CsTemplateView; canEdit: boolean }) {
 
 /* ----------------------------------- Mia ----------------------------------- */
 
-function MiaTab({ messages, canEdit, whatsapp }: { messages: CsMiaMessageView[]; canEdit: boolean; whatsapp: MiaWhatsAppSend }) {
-  const { run, pending, error } = useRun();
-  const [copied, setCopied] = useState(false);
-  const confirmSend = useConfirmMiaSend();
+export function MiaTab({ messages, whatsapp }: { messages: CsMiaMessageView[]; whatsapp: MiaWhatsAppSend }) {
   const uninterpreted = miaUninterpreted(useMiaCoverage());
   const { fresh, reminders, held, waiting } = planMiaBatch(messages, Date.now());
   const toSend = [...fresh, ...reminders];
@@ -1555,8 +1550,8 @@ function MiaTab({ messages, canEdit, whatsapp }: { messages: CsMiaMessageView[];
   const textPt = miaBatchMessagePt(fresh.map((m) => m.textPt), reminders.map((m) => m.textPt));
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <section className="space-y-3">
+    <div className="grid min-w-0 grid-cols-1 gap-4 [overflow-wrap:anywhere]">
+      <section className="min-w-0 space-y-3">
         <h2 className="text-lg font-semibold">Mensagem para a Mia</h2>
         {uninterpreted && (
           <p className="rounded-lg border border-negative/40 bg-surface p-3 text-sm font-medium text-negative">{MIA_ROUTINE_HINT}</p>
@@ -1567,39 +1562,26 @@ function MiaTab({ messages, canEdit, whatsapp }: { messages: CsMiaMessageView[];
           <div className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
             {textPt ? (
               <>
-                <p className="whitespace-pre-wrap">{textPt}</p>
+                <WaText text={textPt} />
                 <OriginalText text={text} />
               </>
             ) : (
-              <p className="whitespace-pre-wrap">{text}</p>
-            )}
-            {canEdit && (
-              <button
-                type="button"
-                disabled={pending}
-                onClick={() =>
-                  confirmSend(() => {
-                    void navigator.clipboard.writeText(text);
-                    setCopied(true);
-                    run(() => sendMiaBatchAction({ ids: toSend.map((m) => m.id) }));
-                  })
-                }
-                className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
-              >
-                {copied ? "Copiado e marcado como enviado" : "Copiar e marcar como enviado"}
-              </button>
+              <WaText text={text} />
             )}
             <MiaWhatsAppApprove send={whatsapp} ids={toSend.map((m) => m.id)} text={text} textPt={textPt} />
           </div>
         )}
-        {held.length > 0 && (
-          <div className="space-y-1 rounded-lg border border-negative/40 bg-surface p-3 text-sm">
-            <p className="font-medium">Lembretes parados (não entram na mensagem)</p>
-            {held.map(({ message: m, why }) => (
-              <p key={m.id} className="text-muted-foreground">
-                {m.textPt} <span className="font-medium text-negative">({why})</span>
-              </p>
-            ))}
+        {/* Só os que precisam de uma decisão sua; os que a rotina tem de reescrever ficam com a rotina. */}
+        {held.some((h) => h.forUser) && (
+          <div className="space-y-1 rounded-lg border border-warning/40 bg-surface p-3 text-sm">
+            <p className="font-medium">Lembretes à espera da sua decisão</p>
+            {held
+              .filter((h) => h.forUser)
+              .map(({ message: m, why }) => (
+                <p key={m.id} className="break-words text-muted-foreground [overflow-wrap:anywhere]">
+                  {m.textPt} <span className="font-medium text-foreground">({why})</span>
+                </p>
+              ))}
           </div>
         )}
         <MiaWhatsAppQueue send={whatsapp} />
@@ -1613,92 +1595,10 @@ function MiaTab({ messages, canEdit, whatsapp }: { messages: CsMiaMessageView[];
         )}
       </section>
 
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold">Conversa da Mia</h2>
-        <MiaChatView chat={whatsapp.chat} />
-        {canEdit && <MiaChatImport />}
-      </section>
-      {error && <p className="text-sm text-negative lg:col-span-2">{error}</p>}
     </div>
   );
 }
 
-/** Lê um .txt ou o .zip que o WhatsApp gera ao exportar (extrai o primeiro .txt). */
-async function readChatFile(f: File): Promise<string> {
-  const buf = await f.arrayBuffer();
-  const b = new DataView(buf);
-  if (b.byteLength < 4 || b.getUint32(0, true) !== 0x04034b50) return new TextDecoder().decode(buf);
-  let o = 0;
-  while (o + 30 <= b.byteLength && b.getUint32(o, true) === 0x04034b50) {
-    const flags = b.getUint16(o + 6, true);
-    const method = b.getUint16(o + 8, true);
-    const csize = b.getUint32(o + 18, true);
-    const nlen = b.getUint16(o + 26, true);
-    const xlen = b.getUint16(o + 28, true);
-    const name = new TextDecoder().decode(new Uint8Array(buf, o + 30, nlen));
-    const start = o + 30 + nlen + xlen;
-    if (flags & 8) throw new Error("zip");
-    if (name.toLowerCase().endsWith(".txt")) {
-      const data = new Uint8Array(buf, start, csize);
-      if (method === 0) return new TextDecoder().decode(data);
-      const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-      return new TextDecoder().decode(await new Response(stream).arrayBuffer());
-    }
-    o = start + csize;
-  }
-  throw new Error("zip");
-}
-
-function MiaChatImport() {
-  const router = useRouter();
-  const [pending, start] = useTransition();
-  const [text, setText] = useState("");
-  const [senders, setSenders] = useState<string[]>([]);
-  const [msg, setMsg] = useState("");
-  const send = (body: string, name: string) =>
-    start(async () => {
-      const r = await importMiaChatAction({ text: body, miaName: name });
-      if (r.error) setMsg(r.error);
-      else if (r.senders) { setSenders(r.senders); setMsg("Quem é a Mia nesta conversa?"); }
-      else { setSenders([]); setText(""); setMsg(`Importado: ${r.imported ?? 0} mensagens da Mia. Conversa guardada com as suas mensagens (${r.saved ?? 0} novas). ${r.markedSent ? `${r.markedSent} rascunho(s) passaram a enviados, porque a conversa mostra que já os enviou. ` : ""}Reveja as respostas e as perguntas pendentes. Conversa lida até ${new Date(r.until as string).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon" })}.${r.missingInvoices?.length ? ` Há ${r.missingInvoices.length} faturas anunciadas pela Mia por importar; veja o separador Faturas.` : ""}`); router.refresh(); }
-    });
-  return (
-    <div className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
-      <p className="font-medium">Importar a conversa da Mia</p>
-      <p className="text-muted-foreground">No WhatsApp: abrir a conversa, Exportar conversa, sem multimédia, e escolher aqui o ficheiro (.zip ou .txt). Importa logo ao escolher.</p>
-      <label className={cn("inline-block cursor-pointer rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground", pending && "opacity-50")}>
-        {pending ? "A importar..." : "Importar conversa"}
-        <input
-          type="file"
-          className="sr-only"
-          disabled={pending}
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            e.target.value = "";
-            if (!f) return;
-            try {
-              const t = await readChatFile(f);
-              if (!t.trim()) return setMsg("O ficheiro está vazio.");
-              setText(t);
-              setSenders([]);
-              send(t, "");
-            } catch {
-              setMsg("Não consegui ler este ficheiro. Exporte a conversa sem multimédia, em .txt ou .zip.");
-            }
-          }}
-        />
-      </label>
-      {senders.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {senders.map((n) => (
-            <button key={n} type="button" disabled={pending} onClick={() => send(text, n)} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted">{n}</button>
-          ))}
-        </div>
-      )}
-      {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
-    </div>
-  );
-}
 
 /* ------------------------------- Visão geral ------------------------------- */
 

@@ -15,7 +15,6 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
-import { CsMiaChat } from "@/models/CsMiaChat";
 import { listOutbox } from "@/lib/whatsapp-outbox";
 import { AtendimentoClient } from "./atendimento-client";
 
@@ -52,9 +51,6 @@ export default async function AtendimentoPage({
     canApprove: user.role === "owner",
     policy: bridge?.sendPolicy ?? "tudo_com_sim",
     outbox: bridge?.miaChatJid ? await listOutbox(wid, 20, "mia") : [],
-    chat: (await CsMiaChat.find({ workspaceId: wid }).sort({ at: -1 }).limit(30).lean())
-      .reverse()
-      .map((m) => ({ id: String(m._id), at: m.at.toISOString(), from: m.from as "mia" | "emanuel", text: m.text ?? "", textPt: m.textPt ?? "" })),
   };
   return <AtendimentoClient productSales={productSales} miaWhatsApp={miaWhatsApp} data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.items.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
 }

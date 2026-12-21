@@ -5,34 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { BridgeStatus } from "@/lib/whatsapp-bridge-core";
 import { HelpTip } from "@/components/help-tip";
+import { WaText } from "../atendimento/mia-whatsapp-send";
 import { requestWhatsAppPairingAction, stopWhatsAppBridgeAction } from "./actions";
 
-export type WaChatView = { jid: string; name: string; isGroup: boolean; messages: number };
-export type WaMiaView = {
-  /** Nome do grupo da Mia, escolhido sozinho pela ponte ("" enquanto não escolheu). */
-  groupName: string;
-  /** Nome do grupo da equipa ("Chefe JEL"). */
-  teamGroupName: string;
-  bridgeReadAt: string | null;
-};
-export type WaMessageView = {
-  id: string;
-  chat: string;
-  sender: string;
-  at: string;
-  kind: string;
-  text: string;
-  fileName: string;
-  docStatus: string;
-  docParts: { name: string; text: string }[];
-};
-
-const DOC_STATUS: Record<string, string> = {
-  "": "por ler",
-  lido: "texto lido",
-  sem_texto: "sem texto legível",
-  erro: "não foi possível ler",
-};
+export type WaChatView = { jid: string; name: string; messages: number; role: "" | "mia" | "equipa" };
+export type WaSentView = { id: string; text: string; at: string | null };
 
 const STATUS: Record<BridgeStatus, { label: string; tone: string; dot: string }> = {
   desligado: { label: "Desligado", tone: "text-muted-foreground", dot: "bg-muted-foreground" },
@@ -40,18 +17,6 @@ const STATUS: Record<BridgeStatus, { label: string; tone: string; dot: string }>
   ligado: { label: "Ligado", tone: "text-positive", dot: "bg-positive" },
   parado_sem_noticias: { label: "Parado há mais de 1 hora", tone: "text-negative", dot: "bg-negative" },
   erro: { label: "A última leitura falhou", tone: "text-negative", dot: "bg-negative" },
-};
-
-const KIND: Record<string, string> = {
-  imagem: "Imagem",
-  video: "Vídeo",
-  audio: "Áudio",
-  documento: "Documento",
-  autocolante: "Autocolante",
-  contacto: "Contacto",
-  localizacao: "Localização",
-  sondagem: "Sondagem",
-  outro: "Mensagem",
 };
 
 const fmt = (iso: string) =>
@@ -74,17 +39,14 @@ export function WhatsAppClient(props: {
   /** Hora do servidor ao montar a página (para "há 5 minutos"). */
   now: string;
   lastError: string;
-  chats: WaChatView[];
-  selectedChat: string;
-  messages: WaMessageView[];
-  mia: WaMiaView;
+  groups: WaChatView[];
+  sent: WaSentView[];
 }) {
   const router = useRouter();
   const [phone, setPhone] = useState(props.phone);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const st = STATUS[props.status];
-  const groups = props.chats.filter((c) => c.isGroup);
 
   // Enquanto espera pelo código, atualiza a página sozinha.
   useEffect(() => {
@@ -127,40 +89,15 @@ export function WhatsAppClient(props: {
         </div>
 
         {connected && (
-          <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
+          <dl className="space-y-1 text-sm">
             <dt className="text-muted-foreground">
               Última leitura
               <HelpTip label="Última leitura">
                 A app vai buscar as mensagens novas dos grupos de 15 em 15 minutos, sem precisar de nenhum computador ligado.
-                Uma mensagem escrita agora aparece aqui e é tratada na leitura seguinte.
+                Uma mensagem escrita agora é tratada na leitura seguinte.
               </HelpTip>
             </dt>
             <dd>{lastRead ?? "ainda nenhuma"} · lê sozinho de 15 em 15 minutos</dd>
-            <dt className="text-muted-foreground">
-              Grupo da Mia
-              <HelpTip label="Grupo da Mia">
-                O grupo com o fornecedor. Lê-se inteiro e entra sozinho no Atendimento, separador Mia, já em português. As
-                mensagens para a Mia aprovam-se lá. Foi escolhido pelo nome do grupo; não é preciso fazer nada.
-              </HelpTip>
-            </dt>
-            <dd>{props.mia.groupName || "escolhe-se sozinho na próxima leitura"}</dd>
-            <dt className="text-muted-foreground">
-              Grupo da equipa
-              <HelpTip label="Grupo da equipa">
-                O grupo interno da JEL. É aqui que a equipa pede tarefas e importações de coleções, e onde saem os lembretes
-                e a contagem da nova coleção, sem precisar de aprovação. Quem escreve aqui conta como o nosso lado nas
-                conversas com a Mia.
-              </HelpTip>
-            </dt>
-            <dd>{props.mia.teamGroupName || "escolhe-se sozinho na próxima leitura"}</dd>
-            <dt className="text-muted-foreground">
-              Grupos lidos
-              <HelpTip label="Grupos lidos">
-                Todos os grupos onde o número da JEL está e que já têm mensagens. Toque no nome em baixo para ver só esse
-                grupo.
-              </HelpTip>
-            </dt>
-            <dd>{groups.length > 0 ? groups.map((g) => g.name).join(", ") : "nenhum ainda"}</dd>
           </dl>
         )}
         {props.status === "erro" && (
@@ -243,62 +180,57 @@ export function WhatsAppClient(props: {
         )}
       </section>
 
-      {props.chats.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          <Link
-            href="/operacao/whatsapp"
-            className={`rounded-full border px-3 py-1 text-xs ${props.selectedChat ? "border-border" : "border-accent text-accent"}`}
-          >
-            Todas
-          </Link>
-          {props.chats.map((c) => (
-            <Link
-              key={c.jid}
-              href={`/operacao/whatsapp?chat=${encodeURIComponent(c.jid)}`}
-              className={`rounded-full border px-3 py-1 text-xs ${props.selectedChat === c.jid ? "border-accent text-accent" : "border-border"}`}
-            >
-              {c.name}
-            </Link>
-          ))}
-        </div>
+      {connected && (
+        <section className="space-y-2 rounded-lg border border-border bg-surface p-4">
+          <h2 className="text-sm font-medium">
+            Grupos lidos
+            <HelpTip label="Grupos lidos">
+              Os grupos onde o número da JEL está, com as mensagens já lidas. O grupo da Mia entra sozinho no Atendimento
+              (separador Mia), onde se aprovam as mensagens para ela. No grupo da equipa a equipa pede tarefas e coleções, e é
+              lá que saem os lembretes, sem precisar de aprovação. As mensagens ficam guardadas para as rotinas.
+            </HelpTip>
+          </h2>
+          {props.groups.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Ainda nenhum grupo com mensagens.</p>
+          ) : (
+            <ul className="divide-y divide-border text-sm">
+              {props.groups.map((g) => (
+                <li key={g.jid} className="flex items-baseline justify-between gap-3 py-1.5">
+                  <span className="min-w-0 break-words">
+                    {g.name}
+                    {g.role && (
+                      <span className="ml-2 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+                        {g.role === "mia" ? "grupo da Mia" : "grupo da equipa"}
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 tabular-nums text-muted-foreground">
+                    {g.messages} {g.messages === 1 ? "mensagem" : "mensagens"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
 
-      <section className="space-y-2">
-        {props.messages.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Ainda não há mensagens lidas.</p>
-        ) : (
-          props.messages.map((m) => (
-            <article key={m.id} className="rounded-lg border border-border bg-surface p-3">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-muted-foreground">
-                <span>
-                  <span className="font-medium text-foreground">{m.sender}</span> em {m.chat}
-                </span>
-                <time dateTime={m.at}>{fmt(m.at)}</time>
-              </div>
-              {m.kind !== "texto" && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {KIND[m.kind] ?? "Mensagem"}
-                  {m.fileName ? `: ${m.fileName}` : ""}
-                </p>
-              )}
-              {m.text && <p className="mt-1 whitespace-pre-wrap break-words text-sm">{m.text}</p>}
-              {(m.kind === "documento" || m.kind === "imagem") && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {m.kind === "imagem" ? "Texto da imagem" : "Documento"}: {DOC_STATUS[m.docStatus] ?? m.docStatus}
-                </p>
-              )}
-              {m.docParts.map((d, i) => (
-                <details key={`${m.id}-${i}`} className="mt-1">
-                  <summary className="cursor-pointer text-xs text-accent">Ver texto: {d.name || "documento"}</summary>
-                  <pre className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border p-2 text-xs">
-                    {d.text}
-                  </pre>
-                </details>
+      {connected && (
+        <section className="space-y-2 rounded-lg border border-border bg-surface p-4">
+          <h2 className="text-sm font-medium">Últimas mensagens enviadas para a equipa</h2>
+          {props.sent.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Ainda nada enviado.</p>
+          ) : (
+            <ul className="space-y-3">
+              {props.sent.map((m) => (
+                <li key={m.id} className="space-y-1">
+                  {m.at && <p className="text-xs text-muted-foreground">{fmt(m.at)}</p>}
+                  <WaText text={m.text} className="line-clamp-4 text-sm" />
+                </li>
               ))}
-            </article>
-          ))
-        )}
-      </section>
+            </ul>
+          )}
+        </section>
+      )}
     </div>
   );
 }
