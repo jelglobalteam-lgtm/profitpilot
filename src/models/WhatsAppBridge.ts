@@ -44,6 +44,8 @@ const WhatsAppBridgeSchema = new Schema(
     teamWakeDay: { type: String, default: "" },
     teamWakes: { type: Number, default: 0 },
     teamWakeError: { type: String, default: "" },
+    /** Participantes do grupo da equipa (jid) a quem o Chefe está sempre atento, mesmo sem o chamarem. Escolhe-se na página. */
+    teamHeardJids: [{ type: String }],
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true, collection: "whatsapp_bridge" },

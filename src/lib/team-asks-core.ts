@@ -39,6 +39,8 @@ const HOUR = 60 * MIN;
 
 /** Silêncio no grupo antes de acordar o Chefe, para juntar mensagens seguidas. */
 export const QUIET_MS = 20_000;
+/** O mesmo, quando a pessoa não o chamou: costuma escrever em várias mensagens, e um só aviso chega. */
+export const QUIET_HEARD_MS = 60_000;
 /** Entre dois avisos ao Chefe: o que chegar entretanto é visto por quem já está a responder. */
 export const WAKE_COOLDOWN_MS = 5 * MIN;
 /** Avisos ao Chefe por dia (cada um gasta uso do Claude). */
@@ -85,6 +87,14 @@ export function isFollowUpTime(now: Date): boolean {
 
 export type AskRow = { status: AskStatus; wakeAt: Date | null; lastWakeAt: Date | null; replyPending: boolean };
 
+const THANKS =
+  /^(?:(?:muito |mt )?obrigad[oa]s?|obg|ok(?:ay|ey)?|certo|perfeito|combinado|boa|[oó]timo|excelente|bom dia|boa tarde|boa noite|at[eé] (?:logo|amanh[aã])|a todos|chefe|[\s,.!]|\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}\u200d\ufe0f])+$/iu;
+
+/** Alguém a quem o Chefe está sempre atento escreveu sem o chamar: vale um aviso, a não ser que seja só um "obrigada". */
+export function isHeard(m: { fromMe: boolean; text: string }): boolean {
+  return !m.fromMe && !THANKS.test(m.text.trim());
+}
+
 /** Pedidos de que o Chefe deve ser avisado agora. */
 export function dueAsks<T extends AskRow>(asks: T[], now: Date): T[] {
   return asks.filter(
@@ -94,11 +104,11 @@ export function dueAsks<T extends AskRow>(asks: T[], now: Date): T[] {
 
 /** Pode-se avisar o Chefe agora? Só com o grupo calado, com intervalo entre avisos e dentro do limite do dia. */
 export function wakeGate(
-  s: { lastHumanAt: Date | null; lastWakeAt: Date | null; wakeDay: string; wakesToday: number },
+  s: { lastHumanAt: Date | null; lastWakeAt: Date | null; wakeDay: string; wakesToday: number; quietMs?: number },
   now: Date,
 ): "sim" | "esperar" | "limite" {
   if (s.wakeDay === lisbonDay(now) && s.wakesToday >= WAKES_PER_DAY) return "limite";
-  if (s.lastHumanAt && now.getTime() - s.lastHumanAt.getTime() < QUIET_MS) return "esperar";
+  if (s.lastHumanAt && now.getTime() - s.lastHumanAt.getTime() < (s.quietMs ?? QUIET_MS)) return "esperar";
   if (s.lastWakeAt && now.getTime() - s.lastWakeAt.getTime() < WAKE_COOLDOWN_MS) return "esperar";
   return "sim";
 }
