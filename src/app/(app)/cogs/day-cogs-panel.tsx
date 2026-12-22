@@ -217,7 +217,7 @@ export function DayCogsPanel({
         <p className="mt-1 text-sm text-muted-foreground">
           Custo total dos produtos vendidos em cada dia em{" "}
           <Sensitive as="span">{storeName}</Sensitive>. Converte para{" "}
-          {baseCurrency} na dashboard. O BER actualiza com o COGS desse dia
+          {baseCurrency} na dashboard. O BER atualiza com o COGS desse dia
           (REV − COGS − taxas).
         </p>
         {missingCount > 0 && (

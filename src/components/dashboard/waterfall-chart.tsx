@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { metricLabel } from "@/lib/metric-labels";
 import type { WaterfallStep } from "@/lib/metrics";
 
 export function WaterfallChart({ steps }: { steps: WaterfallStep[] }) {
@@ -40,7 +41,7 @@ export function WaterfallChart({ steps }: { steps: WaterfallStep[] }) {
             key={`${step.key}-lbl`}
             className="min-w-0 flex-1 text-center text-[10px] leading-tight text-muted-foreground sm:text-xs"
           >
-            {step.type === "negative" ? `− ${step.label}` : step.label}
+            {step.type === "negative" ? `− ${metricLabel(step.label)}` : metricLabel(step.label)}
           </p>
         ))}
       </div>

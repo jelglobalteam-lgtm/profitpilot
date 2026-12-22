@@ -240,7 +240,7 @@ export function CampaignsPanel({
   if (!hasLinkedAccounts) {
     const empty = (
       <p className="text-sm text-muted-foreground">
-        Liga uma conta em Contas API para ver campanhas activas.
+        Ligue uma conta em «Contas ligadas» para ver as campanhas ativas.
       </p>
     );
     if (embedded) {
@@ -259,7 +259,7 @@ export function CampaignsPanel({
     return (
       <CollapsibleSection
         title="Campanhas"
-        description="Liga uma conta API para ver campanhas activas."
+        description="Ligue uma conta de anúncios para ver as campanhas ativas."
       >
         {empty}
       </CollapsibleSection>
@@ -305,7 +305,7 @@ export function CampaignsPanel({
           {syncedLabel && (
             <p className="text-xs text-muted-foreground">
               Último sync: {syncedLabel}
-              {data?.source === "live" ? " · actualizado agora" : " · cache BD"}
+              {data?.source === "live" ? " · atualizado agora" : " · cache BD"}
               {data?.displayCurrency && data?.fxDateKey
                 ? ` · valores em ${data.displayCurrency} (câmbio ${data.fxDateKey})`
                 : ""}
@@ -318,12 +318,12 @@ export function CampaignsPanel({
             onClick={runSync}
             disabled={syncing || isFetching}
             className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
-            title="Sincroniza hoje na API e actualiza a tabela"
+            title="Sincroniza hoje na API e atualiza a tabela"
           >
             <RefreshCw
               className={cn("h-4 w-4", (syncing || isFetching) && "animate-spin")}
             />
-            {syncing ? "A sincronizar…" : "Actualizar"}
+            {syncing ? "A sincronizar…" : "Atualizar"}
           </button>
         </div>
       </div>
@@ -337,7 +337,7 @@ export function CampaignsPanel({
       {adApiQuotaPaused && (
         <p className="mb-4 rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-sm text-muted-foreground">
           Quota da API esgotada — sync automático pausado (só cron + botão
-          «Actualizar»). Os dados na BD mantêm-se.
+          «Atualizar»). Os dados na BD mantêm-se.
         </p>
       )}
 
@@ -368,7 +368,7 @@ export function CampaignsPanel({
         <p className="text-sm text-muted-foreground">
           Nenhuma campanha com dados neste período na BD.
           {includesToday
-            ? " Clica em Actualizar para sincronizar hoje na API."
+            ? " Clica em Atualizar para sincronizar hoje na API."
             : " Os dados são guardados quando o sync corre (automático em «Hoje»)."}
         </p>
       )}

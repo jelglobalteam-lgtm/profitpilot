@@ -725,7 +725,7 @@ export async function runChunkedSyncStep(
               : "A importar custos vendidos (cor/tamanho)…"
             : wantProductCatalog
               ? incremental
-                ? "A actualizar coleções (produtos novos)…"
+                ? "A atualizar coleções (produtos novos)…"
                 : "A importar coleções Shopify…"
               : incremental
                 ? "A finalizar atualização…"

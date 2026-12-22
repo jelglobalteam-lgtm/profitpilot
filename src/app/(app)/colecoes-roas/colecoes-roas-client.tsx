@@ -668,7 +668,7 @@ export function ColecoesRoasClient({ storeId }: { storeId: string }) {
             disabled={isFetching || autoSyncing}
             className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground disabled:opacity-50"
           >
-            {autoSyncing ? "A sincronizar…" : isFetching ? "A actualizar…" : "Actualizar URLs"}
+            {autoSyncing ? "A sincronizar…" : isFetching ? "A atualizar…" : "Atualizar URLs"}
           </button>
         </div>
       </div>

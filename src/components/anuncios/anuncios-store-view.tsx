@@ -22,7 +22,7 @@ type TabId = "gasto" | "contas" | "campanhas" | "historico";
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "gasto", label: "Gasto manual" },
-  { id: "contas", label: "Contas API" },
+  { id: "contas", label: "Contas ligadas" },
   { id: "campanhas", label: "Campanhas" },
   { id: "historico", label: "Histórico" },
 ];
@@ -70,13 +70,13 @@ export function AnunciosStoreView({
           onClick={() => setTab("gasto")}
         />
         <SummaryCard
-          label="Contas API"
+          label="Contas ligadas"
           value={String(apiCount)}
           tone={apiCount > 0 ? "ok" : "muted"}
           onClick={() => setTab("contas")}
         />
         <SummaryCard
-          label="Moeda base"
+          label="Moeda"
           value={s.baseCurrency}
           tone="muted"
         />
@@ -121,9 +121,9 @@ export function AnunciosStoreView({
             <div>
               <h2 className="text-lg font-semibold">Gasto manual</h2>
               <p className="text-sm text-muted-foreground">
-                O que entra no lucro — Meta, Google e TikTok por dia. Sugestão:
-                ontem ({s.yesterday}). Hoje ({s.today}) actualiza via API se
-                tiveres contas ligadas.
+                O que entra no lucro: Meta, Google e TikTok por dia. Sugestão:
+                ontem ({s.yesterday.split("-").reverse().join("/")}). O dia de hoje atualiza-se sozinho
+                se tiver contas ligadas.
               </p>
             </div>
             <AdSpendForm
@@ -144,7 +144,7 @@ export function AnunciosStoreView({
         {tab === "contas" && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-lg font-semibold">Contas API</h2>
+              <h2 className="text-lg font-semibold">Contas ligadas</h2>
               <p className="text-sm text-muted-foreground">
                 Opcional — puxa gasto e campanhas automaticamente. Ao trocar de
                 conta, desliga a antiga: o histórico fica na BD; o sync usa a

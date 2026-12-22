@@ -74,7 +74,7 @@ export function CashInjectionPanel({
           )}
           {addState.ok && (
             <p className="rounded-lg border border-positive/30 bg-positive/10 px-3 py-2 text-sm text-positive">
-              Movimento registado. A tesouraria actualiza automaticamente.
+              Movimento registado. A tesouraria atualiza automaticamente.
             </p>
           )}
 

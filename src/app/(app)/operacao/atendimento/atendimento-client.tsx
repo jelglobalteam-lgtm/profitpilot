@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpTip } from "@/components/help-tip";
 import { MailReadLine } from "./mail-read-line";
 import type { MailboxReadSummary } from "@/lib/mailbox-read-summary";
 import { compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
@@ -83,6 +84,14 @@ const TONE_CLASS = {
   vermelho: "bg-negative/10 text-negative",
 } as const;
 
+/** Classificação da rotina (matriz de autonomia) dita por palavras, em vez de «verde», «amarelo», «vermelho». */
+const CLASS_LABEL = { verde: "Simples", amarelo: "Com regra", vermelho: "Decide o Emanuel" } as const;
+const CLASS_HINT = {
+  verde: "Caso simples: candidato a seguir sozinho depois de validado.",
+  amarelo: "Segue uma regra clara ou precisa de uma pergunta sua.",
+  vermelho: "Reembolsos e casos graves: decide sempre o Emanuel.",
+} as const;
+
 /** Dias de calendário (Europe/Lisbon) entre a data indicada e hoje. */
 function daysAgoLisbon(iso: string): number {
   const key = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
@@ -140,9 +149,9 @@ function AgeSummary({
 
 const TONE_DOT = { verde: "bg-positive", amarelo: "bg-warning", vermelho: "bg-negative" } as const;
 
-function Pill({ tone, children }: { tone: keyof typeof TONE_CLASS; children: React.ReactNode }) {
+function Pill({ tone, children, title }: { tone: keyof typeof TONE_CLASS; children: React.ReactNode; title?: string }) {
   return (
-    <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium", TONE_CLASS[tone])}>
+    <span title={title} className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium", TONE_CLASS[tone])}>
       <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", TONE_DOT[tone])} />
       {children}
     </span>
@@ -197,7 +206,8 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
   useEffect(() => {
     if (initialTab && ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab)) setTab(initialTab);
   }, [initialTab]);
-  const open = data.cases.filter((c) => c.status !== "resolvido" && c.status !== "respondido");
+  // O número do separador é o mesmo do «Para decidir» e do filtro «Pendentes de si»: só o que espera uma decisão.
+  const pendingCount = data.cases.filter(isPending).length;
   const alerts = useMemo(() => computeCsAlerts(data.cases, data.mia), [data.cases, data.mia]);
   const pill = (n: number) =>
     n ? (
@@ -224,7 +234,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
         onChange={(id) => (id === "mia" ? router.push(MIA_APPROVAL_HREF) : setTab(id))}
         mobilePrimary={["casos", "mia", "produtos"]}
         tabs={[
-          { id: "casos", label: "Casos", badge: withBang("casos", pill(open.length)) },
+          { id: "casos", label: "Casos", badge: withBang("casos", pill(pendingCount)) },
           { id: "templates", label: "Templates", badge: pill(data.templates.filter((t) => t.approvedClean >= AUTONOMY_THRESHOLD && !t.autoSend && !t.alwaysManual).length) },
           { id: "mia", label: "Mia", badge: withBang("mia", pill(miaCount)) },
           { id: "produtos", label: "Produtos" },
@@ -274,6 +284,16 @@ const GROUPS: { key: CaseGroup; label: string }[] = [
 ];
 
 const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.key, g.label])) as Record<CaseGroup, string>;
+
+/** Nomes curtos para o telemóvel: os filtros quebram a linha em vez de ficarem cortados ou a deslizar para o lado. */
+const GROUP_SHORT: Partial<Record<CaseGroup, string>> = {
+  ameaca: "Ameaças",
+  aprovado: "A enviar",
+  rejeitado: "A rever",
+  rotina: "Sem proposta",
+  a_aguardar_cliente: "Cliente",
+  a_aguardar_fornecedor: "Fornecedor",
+};
 
 const GROUP_ICON: Record<CaseGroup, LucideIcon> = {
   pendente: Inbox,
@@ -326,7 +346,14 @@ function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count:
       )}
     >
       <Icon aria-hidden className="hidden h-3.5 w-3.5 shrink-0 sm:block" />
-      {GROUP_LABEL[group]}
+      {GROUP_SHORT[group] ? (
+        <>
+          <span className="sm:hidden">{GROUP_SHORT[group]}</span>
+          <span className="hidden sm:inline">{GROUP_LABEL[group]}</span>
+        </>
+      ) : (
+        GROUP_LABEL[group]
+      )}
       <span
         className={cn(
           "min-w-6 rounded-full px-1.5 py-0.5 text-center text-xs font-semibold leading-none tabular-nums",
@@ -398,12 +425,12 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
       {/* Os grupos ficam sempre à vista (o que é de si, o que é da rotina), mas em linhas compactas: a lista de emails aparece logo no primeiro ecrã. */}
       <div className="space-y-1 rounded-xl border border-border bg-surface/60 p-2 sm:space-y-1.5 sm:p-3">
         {GROUP_SECTIONS.map((sec) => (
-          <section key={sec.title} aria-label={sec.title} className="flex items-center gap-2">
-            <h2 className="w-[4.5rem] shrink-0 text-[10px] font-semibold uppercase leading-tight tracking-wide text-muted-foreground sm:w-44 sm:text-xs">
+          <section key={sec.title} aria-label={sec.title} className="flex items-start gap-2 sm:items-center">
+            <h2 className="w-[4.5rem] shrink-0 pt-2.5 text-[10px] font-semibold uppercase leading-tight tracking-wide text-muted-foreground sm:w-44 sm:pt-0 sm:text-xs">
               <span className="sm:hidden">{sec.short ?? sec.title}</span>
               <span className="hidden sm:inline">{sec.title}</span>
             </h2>
-            <div className="-my-0.5 flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-0.5 [scrollbar-width:none] sm:flex-wrap sm:overflow-visible">
+            <div className="-my-0.5 flex min-w-0 flex-1 flex-wrap gap-1.5 py-0.5">
               {sec.keys.map((g) => (
                 <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={status === g} onClick={() => pick(g)} />
               ))}
@@ -491,7 +518,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
                   <span className="min-w-0 flex-1 truncate text-base font-semibold">
                     {c.customerName || c.customerEmail || "Sem nome"}
                   </span>
-                  <Pill tone={c.classification}>{c.classification}</Pill>
+                  <Pill tone={c.classification} title={CLASS_HINT[c.classification]}>{CLASS_LABEL[c.classification]}</Pill>
                 </span>
                 <span className="mt-1 block truncate text-sm text-muted-foreground">
                   {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
@@ -1174,7 +1201,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
     <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold">{c.customerName || c.customerEmail}</h2>
-        <Pill tone={c.classification}>{c.classification}</Pill>
+        <Pill tone={c.classification} title={CLASS_HINT[c.classification]}>{CLASS_LABEL[c.classification]}</Pill>
         {c.decision === "nao_responder" && <NoReplyBadge />}
         <span className="rounded-full border border-border px-2 py-0.5 text-xs">{CS_ISSUE_LABEL[c.issueType]}</span>
         <span className="text-xs text-muted-foreground">
@@ -1453,12 +1480,28 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
 function TemplatesTab({ templates, canEdit }: { templates: CsTemplateView[]; canEdit: boolean }) {
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">
-        Por defeito, todos os templates exigem a sua aprovação. Com {AUTONOMY_THRESHOLD} aprovações sem edição,
-        o template fica pronto para autonomia e o botão pisca; só passa a seguir sozinho quando o ativar. Os que
-        seguem sozinhos mostram o aviso «Envio automático ativo». Uma resposta que rejeitou ou que o Chefe reviu
-        antes de a aprovar conta como editada, não como aprovação sem edição.
-      </p>
+      {(() => {
+        const ready = templates.filter((t) => t.approvedClean >= AUTONOMY_THRESHOLD && !t.autoSend && !t.alwaysManual).length;
+        const auto = templates.filter((t) => t.autoSend).length;
+        return (
+          <p className="flex flex-wrap items-center gap-1 text-sm">
+            <span className={ready ? "font-medium text-foreground" : "text-muted-foreground"}>
+              {ready
+                ? `${ready} ${ready === 1 ? "template pode" : "templates podem"} passar a seguir sozinho${ready === 1 ? "" : "s"}: veja o botão a piscar.`
+                : "Nenhum template precisa de uma decisão sua."}
+            </span>
+            <span className="text-muted-foreground">
+              {auto ? `${auto} ${auto === 1 ? "segue" : "seguem"} sozinho${auto === 1 ? "" : "s"}.` : ""}
+            </span>
+            <HelpTip label="Como funcionam os templates">
+              Por defeito, todos os templates exigem a sua aprovação. Com {AUTONOMY_THRESHOLD} aprovações sem edição, o
+              template fica pronto para seguir sozinho e o botão pisca; só passa a seguir sozinho quando o ativar. Os que
+              seguem sozinhos mostram o aviso «Envio automático ativo». Uma resposta que rejeitou ou que o Chefe reviu antes
+              de a aprovar conta como editada.
+            </HelpTip>
+          </p>
+        );
+      })()}
       {templates.map((t) => (
         <TemplateRow key={t.id} t={t} canEdit={canEdit} />
       ))}
@@ -1483,7 +1526,7 @@ function TemplateRow({ t, canEdit }: { t: CsTemplateView; canEdit: boolean }) {
           disabled={!canEdit}
           className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm"
         />
-        <Pill tone={t.classification}>{t.classification}</Pill>
+        <Pill tone={t.classification} title={CLASS_HINT[t.classification]}>{CLASS_LABEL[t.classification]}</Pill>
         <span className="text-xs tabular-nums text-muted-foreground">
           {t.approvedClean} sem edição · {t.approvedEdited} editado{t.approvedEdited === 1 ? "" : "s"}
           {" "}de {AUTONOMY_THRESHOLD} necessárias

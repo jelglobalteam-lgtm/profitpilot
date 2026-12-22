@@ -131,7 +131,7 @@ export function navGroupsForStoreScope(
       items: pick("/dashboard", "/anuncios", "/financas", "/decisao"),
     },
     {
-      label: "Operação",
+      label: "Vendas e dinheiro",
       items: pick("/pedidos", "/cogs", "/payouts", "/reembolsos", "/chargebacks"),
     },
     {

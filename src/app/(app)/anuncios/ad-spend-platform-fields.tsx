@@ -91,7 +91,7 @@ export function AdSpendPlatformFields({
             )}
             <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
-                <label className={labelCls}>Gasto em ads</label>
+                <label className={labelCls}>Gasto em anúncios</label>
                 <DecimalInput
                   name={`${platform}_spend`}
                   defaultValue={d?.spend ?? ""}
@@ -102,7 +102,7 @@ export function AdSpendPlatformFields({
                 />
               </div>
               <div>
-                <label className={labelCls}>Fee fixa (agência)</label>
+                <label className={labelCls}>Valor fixo da agência</label>
                 <DecimalInput
                   name={`${platform}_extraFee`}
                   defaultValue={d?.extraFee ?? ""}
@@ -113,7 +113,7 @@ export function AdSpendPlatformFields({
                 />
               </div>
               <div>
-                <label className={labelCls}>Fee % sobre o gasto</label>
+                <label className={labelCls}>Comissão da agência (%)</label>
                 <div className="relative">
                   <DecimalInput
                     name={`${platform}_agencyPercent`}
@@ -140,9 +140,9 @@ export function AdSpendPlatformFields({
         />
       </div>
       <p className="text-xs text-muted-foreground">
-        Preenche as plataformas que usaste ou marca «Sem gasto (0€)». Fee fixa
-        e % aplicam-se sobre o gasto em ads de cada plataforma. Com conta API
-        ligada, o gasto de hoje actualiza sozinho na dashboard.
+        Preencha as plataformas usadas ou marque «Sem gasto (0€)». O valor fixo e
+        a comissão da agência aplicam-se ao gasto de cada plataforma. Com a conta
+        ligada, o gasto de hoje atualiza-se sozinho no Dashboard.
       </p>
     </div>
   );

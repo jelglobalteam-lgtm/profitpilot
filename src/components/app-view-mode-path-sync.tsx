@@ -7,12 +7,13 @@ import { useAppViewModeContext } from "@/components/app-view-mode-provider";
 
 /**
  * Alinha o modo com a rota quando o utilizador navega (sidebar, URL, etc.).
- * Só reage a mudanças de pathname — não interfere com o toggle em curso.
+ * Reage à primeira página aberta (link direto, quadro «Para decidir») e a cada mudança de pathname;
+ * não interfere com o toggle em curso.
  */
 export function AppViewModePathSync() {
   const pathname = usePathname();
-  const { ready, setMode } = useAppViewModeContext();
-  const prevPathname = useRef(pathname);
+  const { ready, mode, setMode } = useAppViewModeContext();
+  const prevPathname = useRef<string | null>(null);
 
   useEffect(() => {
     if (!ready) return;
@@ -20,7 +21,8 @@ export function AppViewModePathSync() {
     prevPathname.current = pathname;
 
     const inferred = modeInferredFromPath(pathname);
-    if (inferred) void setMode(inferred);
+    if (inferred && inferred !== mode) void setMode(inferred);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- só a rota decide; mudar o modo à mão não reaplica.
   }, [pathname, ready, setMode]);
 
   return null;

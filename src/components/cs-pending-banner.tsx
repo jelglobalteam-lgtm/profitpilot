@@ -88,9 +88,9 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
   if (board.items.length === 0) return null;
   const toggle = (k: string) => setOpen((o) => (o === k ? null : k));
   return (
-    <div className="border-b border-border bg-surface px-4 py-2.5 md:px-6">
+    <div className="border-b border-border bg-surface px-3 py-2 sm:px-4 sm:py-2.5 md:px-6">
       <div className="mx-auto max-w-7xl">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 sm:flex-nowrap sm:gap-4">
           <div className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
             <BellRing aria-hidden className="bell-ring h-4 w-4 shrink-0 text-warning" />
             Para decidir
@@ -108,7 +108,7 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
               <Info className="h-4 w-4" />
             </button>
           </div>
-          <ul className="flex flex-wrap gap-2">
+          <ul className="contents sm:flex sm:flex-wrap sm:gap-2">
             {board.items.map((i) => {
               const wait = waitingFor(i.oldestAt);
               return (
@@ -116,12 +116,18 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
                   <Link
                     href={tabHref(i.tab)}
                     title={`${i.count} ${i.label}: ${i.hint}`}
-                    className="group inline-flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground hover:bg-muted"
+                    className="group inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 text-sm text-foreground hover:bg-muted sm:gap-2 sm:px-3 sm:py-1.5"
                   >
                     <span className="font-semibold tabular-nums text-accent">{i.count}</span>
                     <span>{i.label}</span>
                     <span className="hidden text-xs text-muted-foreground lg:inline">{i.hint}</span>
-                    {wait && <span className="text-xs text-muted-foreground">· o mais antigo {wait}</span>}
+                    {wait && (
+                      <span className="text-xs text-muted-foreground">
+                        · <span className="hidden sm:inline">o mais antigo </span>
+                        <span className="sm:hidden">{wait.replace(/^há /, "")}</span>
+                        <span className="hidden sm:inline">{wait}</span>
+                      </span>
+                    )}
                     <ChevronRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-foreground" />
                   </Link>
                 </li>

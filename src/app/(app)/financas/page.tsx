@@ -89,9 +89,9 @@ export default async function FinancasPage({
     share?: number;
   }> = [
     { label: "Receita líquida", value: totals.revenue, tone: "" },
-    { label: "COGS", value: -totals.cogs, tone: "text-negative", share: totals.cogs },
+    { label: "Custo do produto", value: -totals.cogs, tone: "text-negative", share: totals.cogs },
     { label: "Taxas de transação", value: -totals.fees, tone: "text-negative", share: totals.fees },
-    { label: "Ad Spend", value: -totals.adSpend, tone: "text-negative", share: totals.adSpend },
+    { label: "Gasto em anúncios", value: -totals.adSpend, tone: "text-negative", share: totals.adSpend },
   ];
   if (totals.shipping > 0) {
     lines.push({

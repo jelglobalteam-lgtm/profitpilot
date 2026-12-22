@@ -479,7 +479,7 @@ export async function deleteWorkspaceGoogleLoginAction(
 }
 
 /**
- * Sync rápido: só hoje + ontem (para o botão "Actualizar" e auto-sync).
+ * Sync rápido: só hoje + ontem (para o botão "Atualizar" e auto-sync).
  * Muito mais rápido que o backfill completo (2 dias vs 45).
  */
 export async function syncAdAccountsNowAction(

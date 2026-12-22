@@ -178,7 +178,7 @@ export function DashboardClient() {
 
   const isStoreView = Boolean(workspaceData?.scopeName);
   const headerTitle =
-    workspaceData?.scopeDomain ?? workspaceData?.scopeName ?? "Dashboard";
+    workspaceData?.scopeName ?? workspaceData?.scopeDomain ?? "Dashboard";
 
   const liveActions = <DashboardLiveActions />;
 

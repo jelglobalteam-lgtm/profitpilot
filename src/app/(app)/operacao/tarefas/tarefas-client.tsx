@@ -14,6 +14,7 @@ import {
   Store,
   Trash2,
   UserPlus,
+  UserRound,
   X,
 } from "lucide-react";
 import {
@@ -89,7 +90,7 @@ function Avatar({
           className,
         )}
       >
-        ?
+        <UserRound aria-hidden className="h-3.5 w-3.5" />
       </span>
     );
   }
@@ -371,7 +372,7 @@ export function TarefasClient({
         )}
         <span className="ml-auto text-xs text-muted-foreground">
           {total} {total === 1 ? "tarefa" : "tarefas"}
-          {canEdit && " · tecla C para criar"}
+          {canEdit && <span className="hidden lg:inline"> · tecla C para criar</span>}
         </span>
       </div>
 
@@ -670,8 +671,7 @@ function TaskCard({ task, dragging, onOpen }: { task: OperationTaskView; draggin
       )}
       <div className="mt-2 flex items-center gap-2">
         <PriorityIcon priority={task.priority} />
-        {task.key && <span className="text-[11px] font-medium tabular-nums text-muted-foreground">{task.key}</span>}
-        <span className="flex-1" />
+                <span className="flex-1" />
         <Avatar name={task.assigneeName} id={task.assigneeId} />
       </div>
     </button>
