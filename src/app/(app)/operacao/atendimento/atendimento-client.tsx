@@ -232,7 +232,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
         active={tab}
         // A Mia aprova-se na página WhatsApp: o separador continua aqui, com o contador, mas leva para lá.
         onChange={(id) => (id === "mia" ? router.push(MIA_APPROVAL_HREF) : setTab(id))}
-        mobilePrimary={["casos", "mia", "produtos"]}
+        mobilePrimary={["casos", "mia"]}
         tabs={[
           { id: "casos", label: "Casos", badge: withBang("casos", pill(pendingCount)) },
           { id: "templates", label: "Templates", badge: pill(data.templates.filter((t) => t.approvedClean >= AUTONOMY_THRESHOLD && !t.autoSend && !t.alwaysManual).length) },
@@ -425,12 +425,13 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
       {/* Os grupos ficam sempre à vista (o que é de si, o que é da rotina), mas em linhas compactas: a lista de emails aparece logo no primeiro ecrã. */}
       <div className="space-y-1 rounded-xl border border-border bg-surface/60 p-2 sm:space-y-1.5 sm:p-3">
         {GROUP_SECTIONS.map((sec) => (
-          <section key={sec.title} aria-label={sec.title} className="flex items-start gap-2 sm:items-center">
-            <h2 className="w-[4.5rem] shrink-0 pt-2.5 text-[10px] font-semibold uppercase leading-tight tracking-wide text-muted-foreground sm:w-44 sm:pt-0 sm:text-xs">
+          <section key={sec.title} aria-label={sec.title} className="flex items-center gap-2">
+            <h2 className="w-[4.5rem] shrink-0 text-[10px] font-semibold uppercase leading-tight tracking-wide text-muted-foreground sm:w-44 sm:text-xs">
               <span className="sm:hidden">{sec.short ?? sec.title}</span>
               <span className="hidden sm:inline">{sec.title}</span>
             </h2>
-            <div className="-my-0.5 flex min-w-0 flex-1 flex-wrap gap-1.5 py-0.5">
+            {/* Telemóvel: uma linha por grupo, a deslizar, com a ponta esbatida a mostrar que há mais (decisão de 20/12: lista no 1.º ecrã). */}
+            <div className="-my-0.5 flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-0.5 pr-6 [mask-image:linear-gradient(to_right,black_85%,transparent)] [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pr-0 sm:[mask-image:none]">
               {sec.keys.map((g) => (
                 <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={status === g} onClick={() => pick(g)} />
               ))}
