@@ -8,7 +8,8 @@ import { MiaWhatsAppApprove, MiaWhatsAppQueue, OriginalText, WaText, type MiaWha
 import { MIA_ROUTINE_HINT, MiaSendGuard, miaUninterpreted, type MiaCoverageView } from "../atendimento/mia-send-guard";
 
 /**
- * "Mensagens por aprovar": o único sítio onde se aprova o que segue para a Mia (Emanuel e Chefe, 21/12/2026).
+ * "Mensagens por aprovar": o único sítio da app onde se aprova o que segue para a Mia (Emanuel e Chefe, 21/12/2026).
+ * Fora da app, só por palavras na conversa (whatsapp_mia_approve_spoken, 22/12/2026).
  * O separador Mia do Atendimento e a linha "mensagem à Mia" do Para decidir trazem para aqui (#mensagens).
  */
 export function MiaPanel({ messages, whatsapp, coverage, now }: { messages: CsMiaMessageView[]; whatsapp: MiaWhatsAppSend; coverage: MiaCoverageView; now: string }) {
