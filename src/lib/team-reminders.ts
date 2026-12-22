@@ -256,7 +256,7 @@ export async function createTaskFromWhatsApp(input: {
 
   if (input.confirmInGroup !== false && b.teamChatJid) {
     const jid = who ? (await mentionJids(wid, b, [who])).get(who.key) ?? "" : "";
-    const mention = who ? (jid ? `@${jid.split("@")[0]}` : who.name) : "sem responsável";
+    const mention = who ? (jid ? `@${jid.split("@")[0]}` : who.name) : "por definir";
     const when = dueDate
       ? new Intl.DateTimeFormat("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit" }).format(dueDate)
       : "sem data (lembro todos os dias até ter uma)";

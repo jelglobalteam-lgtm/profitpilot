@@ -83,7 +83,7 @@ function lineText(l: ReminderLine, link: (id: string) => string): string {
         ? `termina amanhã (${fmtDate(l.task.dueDate as Date)})`
         : l.kind === "atraso"
           ? `em atraso há ${l.daysLate} ${l.daysLate === 1 ? "dia" : "dias"} (data limite ${fmtDate(l.task.dueDate as Date)})`
-          : "sem data limite: quer pôr uma data ou ajustar a tarefa?";
+          : "ainda não tem data. Quer marcar uma ou mudar a tarefa?";
   return `• ${name}: ${when}\n${link(l.task.id)}`;
 }
 
@@ -95,7 +95,11 @@ export function reminderText(name: string, jid: string, lines: ReminderLine[], l
   const head = lines.length === 1 ? `${who}, tem esta tarefa por fazer:` : `${who}, tem estas tarefas por fazer:`;
   const body = shown.map((l) => lineText(l, link)).join("\n\n");
   const tail = more > 0 ? `\n\nE mais ${more} na app.` : "";
-  return `${head}\n\n${body}${tail}\n\nQuando estiver feita, marque-a como concluída na app ou diga aqui. Se precisar de mudar a data, diga aqui.`;
+  const close =
+    lines.length === 1
+      ? "Quando acabar, marque-a como concluída na app ou avise aqui. Se precisar de outra data, diga."
+      : "À medida que as acabar, marque-as como concluídas na app ou avise aqui. Se precisar de outra data, diga.";
+  return `${head}\n\n${body}${tail}\n\n${close}`;
 }
 
 /**
@@ -196,7 +200,7 @@ export function collectionCountdown(stores: StoreCollectionInfo[], now: Date): s
   }
   if (!lines.length) return null;
   lines.sort((a, b) => a.left - b.left);
-  return `Coleções (uma nova de 7 em 7 dias por loja):\n\n${lines.map((l) => l.text).join("\n")}\n\nQuando a coleção estiver importada na app, a contagem recomeça sozinha.`;
+  return `Cada loja leva uma coleção nova de 7 em 7 dias:\n\n${lines.map((l) => l.text).join("\n")}\n\nA contagem recomeça quando a coleção for importada na app.`;
 }
 
 /**
