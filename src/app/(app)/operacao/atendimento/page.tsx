@@ -13,6 +13,7 @@ import { loadChanges } from "@/lib/cs-change-data";
 import { loadProductSales } from "@/lib/cs-product-sales";
 import { loadMiaCoverage, loadMiaPanelCount } from "@/lib/mia-panel-data";
 import { MIA_APPROVAL_HREF } from "@/lib/cs-pending-items";
+import { loadMailboxReads } from "@/lib/mailbox-reads";
 import { AtendimentoClient } from "./atendimento-client";
 
 export const metadata: Metadata = { title: "Atendimento · Operação" };
@@ -27,7 +28,7 @@ export default async function AtendimentoPage({
   if (tab === "mia") redirect(MIA_APPROVAL_HREF);
   const user = await getCurrentUser();
   if (!user?.workspaceId) redirect("/login");
-  const [data, quotes, cogsChanges, shipments, invoices, pending, reviewItems, changes, productSales, miaCoverage, miaCount] = await Promise.all([
+  const [data, quotes, cogsChanges, shipments, invoices, pending, reviewItems, changes, productSales, miaCoverage, miaCount, mailReads] = await Promise.all([
     loadCsData(user.workspaceId),
     loadQuotes(user, store),
     loadCogsChanges(user, store),
@@ -39,7 +40,8 @@ export default async function AtendimentoPage({
     loadProductSales(user.workspaceId),
     loadMiaCoverage(user.workspaceId),
     loadMiaPanelCount(user),
+    loadMailboxReads(user.workspaceId),
   ]);
   const canEdit = roleRank(user.role) >= roleRank("editor");
-  return <AtendimentoClient productSales={productSales} miaCount={miaCount} data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.items.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
+  return <AtendimentoClient mailReads={mailReads} productSales={productSales} miaCount={miaCount} data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.items.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
 }

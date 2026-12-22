@@ -18,6 +18,7 @@ import {
 } from "@/lib/store-timezone";
 import { convertToBaseCurrency } from "@/lib/fx";
 import { formatCurrency, formatPercent } from "@/lib/utils";
+import { disputeOutcome, outcomeTotals, type DisputeOutcome, type OutcomeTotals } from "@/lib/chargeback-outcome";
 
 const STATUS_LABELS: Record<string, string> = {
   needs_response: "Resposta necessária",
@@ -42,6 +43,7 @@ export type ChargebackListRow = {
   orderName: string;
   initiatedAtLabel: string;
   statusLabel: string;
+  outcome: DisputeOutcome;
   reason: string;
   amountFmt: string;
   amountBaseFmt: string;
@@ -54,6 +56,8 @@ export type ChargebackStats = {
   chargebackRate: number;
   chargebackRateFmt: string;
   ordersInPeriod: number;
+  /** Contagens e valores (moeda base) por resultado: ganhas, perdidas, em curso. */
+  outcomes: OutcomeTotals;
 };
 
 type ListResult = {
@@ -128,6 +132,7 @@ export async function listStoreChargebacks(
         chargebackRate: 0,
         chargebackRateFmt: "0%",
         ordersInPeriod: 0,
+        outcomes: outcomeTotals([]),
       },
       storeName: "",
       periodLabel: period.label,
@@ -174,6 +179,7 @@ export async function listStoreChargebacks(
             })
           : "—",
         statusLabel: statusLabel(d.status),
+        outcome: disputeOutcome(d.status),
         reason: d.reason ?? "—",
         amountFmt: formatCurrency(d.amount ?? 0, d.currency ?? currency),
         amountBaseFmt: fmt(fx.amountBase),
@@ -182,6 +188,7 @@ export async function listStoreChargebacks(
   );
 
   let totalBase = 0;
+  const baseRows: { status?: string | null; amount: number }[] = [];
   for (const d of disputes) {
     const dateKey = d.initiatedAt
       ? d.initiatedAt.toISOString().slice(0, 10)
@@ -193,6 +200,7 @@ export async function listStoreChargebacks(
       dateKey,
     );
     totalBase += fx.amountBase;
+    baseRows.push({ status: d.status, amount: fx.amountBase });
   }
 
   const chargebackRate =
@@ -207,6 +215,7 @@ export async function listStoreChargebacks(
       chargebackRate,
       chargebackRateFmt: fmtPct(chargebackRate),
       ordersInPeriod,
+      outcomes: outcomeTotals(baseRows),
     },
     storeName: store.name,
     periodLabel: period.label,
