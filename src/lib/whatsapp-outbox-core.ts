@@ -102,6 +102,60 @@ export function canWithdraw(row: { status: string; requestedBy?: string | null }
   return { ok: true };
 }
 
+/** Aprovações por palavras na conversa, por dia de Lisboa. O resto aprova-se na app. */
+export const SPOKEN_DAILY_CAP = 3;
+/** Entre o sim do Emanuel e a aprovação não pode passar mais do que isto. */
+export const SPOKEN_MAX_AGE_MS = 2 * 3_600_000;
+/** Tolerância para relógios desacertados. */
+const SPOKEN_SKEW_MS = 2 * 60_000;
+
+export type SpokenApproval = {
+  /** Palavras exatas do Emanuel. */
+  quote: string;
+  /** Quando as escreveu (ISO com fuso). */
+  saidAt: string;
+  /** Id da mensagem dele na conversa (cmsg_...), para se poder conferir. */
+  messageId: string;
+  /** Impressão do texto que lhe foi mostrado (whatsapp_outbox). */
+  fingerprint: string;
+};
+
+/** Impressão do que o Emanuel lê e do que segue para a Mia: muda se qualquer dos dois mudar. */
+export function outboxFingerprint(row: { text: string; textPt?: string | null }): string {
+  return createHash("sha256").update(JSON.stringify([row.text, row.textPt ?? ""])).digest("hex").slice(0, 16);
+}
+
+/**
+ * O sim escrito na conversa serve para esta mensagem? (Emanuel, 22/12/2026 14:30)
+ * O servidor não vê a conversa: não prova que a frase é dele. Confere o que pode e guarda a citação e o id para se conferir.
+ */
+export function canApproveSpoken(input: {
+  row: { status: string; destino: "mia" | "equipa"; text: string; textPt?: string | null; createdAt: Date };
+  approval: SpokenApproval;
+  /** Aprovadas por palavras hoje (dia de Lisboa). */
+  spokenToday: number;
+  /** Esta mensagem dele já serviu para aprovar alguma coisa. */
+  messageUsed: boolean;
+  now: Date;
+}): { ok: true; saidAt: Date } | { ok: false; error: string } {
+  const { row, approval, now } = input;
+  const no = (error: string) => ({ ok: false as const, error });
+  if (row.destino !== "mia") return no("Só se aprovam por palavras as mensagens para a Mia.");
+  if (row.status !== "por_aprovar") return no(`A mensagem não está por aprovar (está ${row.status}).`);
+  if (!approval.quote.trim()) return no("Faltam as palavras exatas do Emanuel ('quote').");
+  if (!/^cmsg_[A-Za-z0-9]{8,}$/.test(approval.messageId)) return no("Falta o id da mensagem dele na conversa ('message_id', cmsg_...).");
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(approval.saidAt) || Number.isNaN(Date.parse(approval.saidAt)))
+    return no("'said_at' tem de ser a data e hora ISO com fuso, por exemplo 2026-12-22T14:29:31Z.");
+  const saidAt = new Date(approval.saidAt);
+  if (saidAt.getTime() > now.getTime() + SPOKEN_SKEW_MS) return no("A hora do sim está no futuro.");
+  if (now.getTime() - saidAt.getTime() > SPOKEN_MAX_AGE_MS) return no("O sim tem mais de 2 horas: mostrar outra vez o texto e pedir um sim novo.");
+  if (saidAt.getTime() < row.createdAt.getTime()) return no("O sim é anterior a esta mensagem: ele não pode ter visto este texto.");
+  if (approval.fingerprint !== outboxFingerprint(row)) return no("O texto não é o que lhe foi mostrado: ler a fila, mostrar-lhe o texto atual e pedir um sim novo.");
+  if (input.messageUsed) return no("Esse sim já serviu para uma aprovação: cada mensagem precisa do seu.");
+  if (input.spokenToday >= SPOKEN_DAILY_CAP) return no(`Já foram aprovadas hoje ${input.spokenToday} por palavras (limite ${SPOKEN_DAILY_CAP}): esta aprova-se na app.`);
+  return { ok: true, saidAt };
+}
+
 export function categoryLabel(c: OutboxCategory): string {
   return c === "dinheiro" ? "dinheiro" : c === "reembolso" ? "reembolso" : c === "reclamacao" ? "reclamação" : "operacional";
 }

@@ -45,9 +45,14 @@ const WhatsAppOutboxSchema = new Schema(
     reason: { type: String, default: "" },
     /** Pedidos à Mia (cs_mia_messages) que esta mensagem leva; passam a "enviada" só quando a ponte confirma. */
     miaMessageIds: [{ type: Schema.Types.ObjectId, ref: "CsMiaMessage" }],
-    /** Aprovação: utilizador da app, ou "politica" quando seguiu sozinha. */
+    /** Aprovação: utilizador da app ("emanuel"), "politica" quando seguiu sozinha, ou "conversa" por palavras dele no chat do projeto. */
     approvedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
-    approvedHow: { type: String, enum: ["", "emanuel", "politica"], default: "" },
+    approvedHow: { type: String, enum: ["", "emanuel", "politica", "conversa"], default: "" },
+    /** Só em "conversa": palavras exatas dele, quando as escreveu, id da mensagem dele e quem as registou. */
+    approvalQuote: { type: String, default: "" },
+    approvalSaidAt: { type: Date, default: null },
+    approvalMessageId: { type: String, default: "" },
+    approvalBy: { type: String, default: "" },
     approvedAt: { type: Date, default: null },
     /** Dia de Lisboa da aprovação automática (limite diário). */
     autoDay: { type: String, default: "" },

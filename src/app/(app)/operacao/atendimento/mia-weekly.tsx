@@ -2,6 +2,7 @@
 
 import type React from "react";
 import { HelpTip } from "@/components/help-tip";
+import type { MiaBalanceEstimate } from "@/lib/cs-invoices";
 import type { MiaWeek } from "@/lib/cs-mia-weekly";
 
 const eur = (n: number) => new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(n);
@@ -36,9 +37,14 @@ function WeekCard({ w, current }: { w: MiaWeek; current: boolean }) {
           {current && <span className="ml-2 text-xs font-normal text-muted-foreground">{dm(w.start)} a {dm(w.end)}</span>}
         </h3>
         {w.balance && (
-          <span className={`text-sm font-semibold tabular-nums ${w.balance.stated < 0 ? "text-negative" : "text-positive"}`}>
+          <span className={`shrink-0 text-sm font-semibold tabular-nums ${w.balance.stated < 0 ? "text-negative" : "text-positive"}`}>
             {eur(w.balance.stated)}
-            <HelpTip>{"Saldo pré-pago no fim da semana, segundo a última conta que a Mia escreveu no grupo («All left»). É um saldo só para todas as lojas."}</HelpTip>
+            <HelpTip>
+              {w.balance.estimated
+                ? "Última conta que a Mia escreveu no grupo («All left»), mais as recargas e menos as faturas que entraram depois. É um saldo só para todas as lojas."
+                : "Saldo pré-pago no fim da semana, segundo a última conta que a Mia escreveu no grupo («All left»). É um saldo só para todas as lojas."}
+            </HelpTip>
+            {w.balance.estimated && <span className="block text-right text-xs font-normal text-muted-foreground">estimativa</span>}
           </span>
         )}
       </header>
@@ -126,7 +132,8 @@ export function MiaStatusLine({ m }: { m: MiaStatus | null | undefined }) {
 }
 
 export type MiaSummaryData = {
-  balance: { at: string; stated: number } | null;
+  /** `estimate`: o que entrou depois da última conta da Mia; null quando a conta dela é a mais recente. */
+  balance: { at: string; stated: number; estimate: MiaBalanceEstimate | null } | null;
   pendingCredit: { date: string; usd: number }[];
   pendingCreditMia: MiaStatus | null;
   from: string | null;
@@ -159,20 +166,32 @@ function Tile({ label, value, sub, tone, tip, children }: { label: string; value
   );
 }
 
+/** Uma linha da conta do saldo estimado. */
+function MoveRow({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className={`min-w-0 break-words ${strong ? "" : "text-muted-foreground"}`}>{label}</dt>
+      <dd className="shrink-0 tabular-nums">{value}</dd>
+    </div>
+  );
+}
+
 /** Resumo do topo: saldo atual, encomendas enviadas, taxas pagas e taxas a dobrar. */
 export function MiaSummary({ s }: { s: MiaSummaryData }) {
   const p = s.parcels;
   const doubles = p ? p.split.length : null;
   const pending = s.pendingCredit.reduce((t, x) => t + x.usd, 0);
+  const estimate = s.balance?.estimate ?? null;
+  const current = estimate ? estimate.value : (s.balance?.stated ?? 0);
   return (
     <section className="rounded-2xl border border-border bg-surface p-4">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Tile
-          label="Saldo atual"
-          value={s.balance ? eur(s.balance.stated) : "sem conta"}
-          sub={s.balance ? `conta da Mia de ${when(s.balance.at)}${pending ? ` · ${usd(pending)} por creditar` : ""}` : undefined}
-          tone={s.balance ? (s.balance.stated < 0 ? "neg" : "pos") : undefined}
-          tip="Saldo pré-pago de onde a Mia paga o imposto aduaneiro da UE, segundo a última conta dela no grupo, refeita pela app. Um saldo só para todas as lojas. «Por creditar»: recarga que saiu do banco e que ela ainda não somou."
+          label={estimate ? "Saldo estimado" : "Saldo atual"}
+          value={s.balance ? eur(current) : "sem conta"}
+          sub={s.balance ? `${estimate ? "a Mia ainda não enviou a conta" : `conta da Mia de ${when(s.balance.at)}`}${pending ? ` · ${usd(pending)} por creditar` : ""}` : undefined}
+          tone={s.balance ? (current < 0 ? "neg" : "pos") : undefined}
+          tip="Saldo pré-pago de onde a Mia paga o imposto aduaneiro da UE. Um saldo só para todas as lojas. Vem da última conta dela no grupo; se entrou uma recarga ou uma fatura depois, a app soma-as e mostra uma estimativa até ela enviar conta nova. «Por creditar»: recarga que saiu do banco e que ela ainda não somou."
         >
           {pending > 0 && <MiaStatusLine m={s.pendingCreditMia} />}
         </Tile>
@@ -196,6 +215,20 @@ export function MiaSummary({ s }: { s: MiaSummaryData }) {
           tip="Encomendas que saíram em mais de um pacote e pagaram uma taxa por pacote. Evitáveis quando os pacotes vêm do mesmo fornecedor e transportadora (quase sempre por pagar as partes em dias diferentes; regra: pagar todas as partes no mesmo dia). A lista está em «Ver detalhe»."
         />
       </div>
+      {s.balance && estimate && (
+        <details className="mt-3 rounded-xl bg-muted/40 p-3 text-sm">
+          <summary className="cursor-pointer text-xs font-medium">Como se chega ao saldo estimado</summary>
+          <dl className="mt-2 space-y-1">
+            <MoveRow label={`Última conta da Mia, ${when(s.balance.at)}`} value={eur(s.balance.stated)} />
+            {estimate.moves.map((m, n) => (
+              <MoveRow key={n} label={`${m.label} de ${m.date}`} value={`${m.amount > 0 ? "+" : ""}${eur(m.amount)}`} />
+            ))}
+            <div className="border-t border-border pt-1 font-semibold">
+              <MoveRow label="Saldo estimado" value={eur(estimate.value)} strong />
+            </div>
+          </dl>
+        </details>
+      )}
       {p && p.split.length > 0 && (
         <p className="mt-2 text-xs text-muted-foreground">
           {p.split.filter((x) => x.avoidable).length} evitáveis ({eur(p.avoidableExtra)}), as outras saíram de armazéns ou transportadoras diferentes.

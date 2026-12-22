@@ -26,6 +26,7 @@ import { MAX_CHOSEN } from "@/lib/collection-build/constants";
 import { ensureCollectionBuildIndexes } from "@/lib/collection-build/indexes";
 import { resolveOwnCollection } from "@/lib/collection-build/direct-import";
 import { buildImportReport } from "@/lib/collection-build/import-report";
+import { loadPause } from "@/lib/automation-pause";
 import { runImportInBackground } from "@/lib/collection-build/import-runner";
 import { storeProductTemplates, type StoreTemplates } from "@/lib/collection-build/product-templates";
 import { copyImagesToStore } from "@/lib/collection-build/assets";
@@ -733,6 +734,7 @@ export async function confirmImportAction(id: string): Promise<Result> {
     const user = await editor();
     const build = await CollectionBuild.findOne({ _id: id, workspaceId: user.workspaceId, deletedAt: null });
     if (!build || !canAccessStore(user.storeAccess, String(build.storeId))) return { error: "Montagem não encontrada." };
+    if ((await loadPause()).paused) return { error: "Está tudo parado. Retome nas Definições para importar." };
     if (!build.importConfirmedAt) {
       build.importConfirmedAt = new Date();
       await build.save();

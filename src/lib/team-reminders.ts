@@ -49,7 +49,7 @@ async function assignees(wid: Wid): Promise<{ key: string; name: string; userId:
 }
 
 /** Participantes do grupo da equipa (sem o nosso número), pelo que a ponte já leu. */
-async function teamSenders(wid: Wid, chatJid: string): Promise<{ jid: string; name: string }[]> {
+export async function teamSenders(wid: Wid, chatJid: string): Promise<{ jid: string; name: string }[]> {
   const rows = await WhatsAppMessage.aggregate<{ _id: string; name: string }>([
     { $match: { workspaceId: wid, chatJid, fromMe: false, senderJid: { $ne: "" } } },
     { $group: { _id: "$senderJid", name: { $last: "$senderName" } } },

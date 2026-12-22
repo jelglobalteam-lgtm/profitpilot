@@ -10,6 +10,7 @@ import {
   withClient,
   type MailboxCred,
 } from "@/lib/mail/imap-tools";
+import type { CustomerMail } from "@/lib/mail/case-auto-core";
 import type { Composed, SentMessage, SmtpResult, Thread, ThreadMessage } from "@/lib/mail/case-send-core";
 
 /** Parte de IMAP e SMTP do envio das respostas aprovadas. As decisões estão em case-send-core.ts. */
@@ -119,6 +120,38 @@ export async function readThread(cred: MailboxCred, email: string, now = new Dat
     }
     sent.sort((a, b) => a.date.getTime() - b.date.getTime());
     return { received, sent };
+  });
+}
+
+const CUSTOMER_MAIL_LIMIT = 40;
+
+/**
+ * Texto de todos os emails deste cliente na caixa, em todas as pastas (também Lixo e Spam) menos Enviados e Rascunhos.
+ * `complete` é false se algum ficou por ler: quem chama não pode concluir que ele nunca pediu uma coisa.
+ */
+export async function readCustomerMail(cred: MailboxCred, email: string): Promise<CustomerMail> {
+  return withClient(cred, async (c) => {
+    const list = (await c.list()).filter(isSelectable);
+    const sentBox = sentFolder(list);
+    const emails: CustomerMail["emails"] = [];
+    let complete = true;
+    for (const folder of list) {
+      if (folder.path === sentBox?.path || folder.specialUse === "\\Drafts") continue;
+      const lock = await c.getMailboxLock(folder.path, { readOnly: true });
+      try {
+        const found = await searchIn(c, folder, { or: [{ from: email }, { header: { "reply-to": email } }] }, CUSTOMER_MAIL_LIMIT);
+        if (found.length >= CUSTOMER_MAIL_LIMIT) complete = false;
+        for (const m of found) {
+          if (!isFrom(m, email)) continue;
+          const text = await textOf(c, m);
+          if (!text.trim()) complete = false;
+          emails.push({ date: dateOf(m), subject: m.envelope?.subject ?? "", text });
+        }
+      } finally {
+        lock.release();
+      }
+    }
+    return { complete, emails };
   });
 }
 

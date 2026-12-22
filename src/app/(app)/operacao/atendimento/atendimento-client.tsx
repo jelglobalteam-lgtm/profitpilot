@@ -48,6 +48,7 @@ import {
   type CsTemplateView,
 } from "@/lib/cs-types";
 import type { CsData } from "@/lib/cs-data";
+import type { Outreach } from "@/lib/cs-outreach";
 import type { QuoteProductView } from "@/lib/cs-quote-data";
 import { AttentionBang } from "@/components/attention-bang";
 import { PricesTab } from "./prices-tab";
@@ -144,6 +145,38 @@ function AgeSummary({
           Ver todos
         </button>
       )}
+    </div>
+  );
+}
+
+/** Separa os casos em que o cliente espera resposta daqueles em que somos nós a escrever sem email novo dele. */
+function OriginSwitch({ client, us, active, onPick }: { client: number; us: number; active: "cliente" | "nos" | null; onPick: (o: "cliente" | "nos" | null) => void }) {
+  const items = [
+    { key: "cliente" as const, label: "Cliente à espera", count: client, Icon: Inbox },
+    { key: "nos" as const, label: "Escrevemos nós", count: us, Icon: Send },
+  ];
+  return (
+    <div className="flex items-center gap-1.5">
+      {items.map(({ key, label, count, Icon }) => (
+        <button
+          key={key}
+          type="button"
+          onClick={() => onPick(active === key ? null : key)}
+          aria-pressed={active === key}
+          className={cn(
+            "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-colors",
+            FOCUS_RING,
+            active === key ? "border-accent bg-accent/10 text-accent" : "border-border bg-surface hover:bg-muted",
+          )}
+        >
+          <Icon aria-hidden className="h-3.5 w-3.5" />
+          {label}
+          <span className="tabular-nums text-muted-foreground">{count}</span>
+        </button>
+      ))}
+      <HelpTip label="Escrevemos nós" align="end">
+        O último email do cliente já foi respondido. Voltamos a escrever por outro motivo: rastreio prometido, entrega falhada, 2.ª resposta. Cada caso diz qual é.
+      </HelpTip>
     </div>
   );
 }
@@ -383,6 +416,8 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
   });
   const [store, setStore] = useState<CsStoreKey | "all">("all");
   const [ageFilter, setAgeFilter] = useState<number | null>(null);
+  /** Quem escreveu por último: o cliente à espera de resposta, ou nós a escrever sem email novo dele. */
+  const [origin, setOrigin] = useState<"cliente" | "nos" | null>(null);
   const [selected, setSelected] = useState<string | null>(initialCase ?? null);
   const detailRef = useRef<HTMLDivElement>(null);
   // Ao abrir outro caso: o painel volta ao início; no telemóvel salta para o caso.
@@ -397,6 +432,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
   const pick = (g: CaseGroup) => {
     setStatus(g);
     setAgeFilter(null);
+    setOrigin(null);
     setSelected(null);
   };
 
@@ -424,7 +460,11 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
               ? isThreat(c)
               : groupOf(c) === status) && (store === "all" || c.store === store),
   );
-  const list = ageFilter === null ? byStatus : byStatus.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
+  const fromClient = byStatus.filter((c) => !c.outreach);
+  const fromUs = byStatus.filter((c) => c.outreach);
+  const byOrigin = origin === "nos" ? fromUs : origin === "cliente" ? fromClient : byStatus;
+  // Os dias contam desde o último email do cliente: só fazem sentido nos casos em que ele espera resposta.
+  const list = ageFilter === null ? byOrigin : fromClient.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
   const current = cases.find((c) => c.id === selected) ?? null;
 
   // No telemóvel, com um caso aberto, só se vê o caso (com "Voltar à lista"); no computador, lista à esquerda e caso à direita.
@@ -464,6 +504,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
             onChange={(e) => {
               setStore(e.target.value as CsStoreKey | "all");
               setAgeFilter(null);
+              setOrigin(null);
             }}
             className={cn("h-9 max-w-[10.5rem] appearance-none truncate rounded-full border border-border bg-surface pl-8 pr-7 text-[13px] font-medium sm:max-w-none", FOCUS_RING)}
           >
@@ -493,9 +534,21 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
         </button>
       </div>
       {help && <HelpFunnels onClose={() => setHelp(false)} />}
-      {byStatus.length > 0 && status !== "respondido" && status !== "resolvido" && (
+      {fromUs.length > 0 && (
+        <OriginSwitch
+          client={fromClient.length}
+          us={fromUs.length}
+          active={origin}
+          onPick={(o) => {
+            setOrigin(o);
+            setAgeFilter(null);
+            setSelected(null);
+          }}
+        />
+      )}
+      {fromClient.length > 0 && origin !== "nos" && status !== "respondido" && status !== "resolvido" && (
         <AgeSummary
-          days={byStatus.map((c) => daysAgoLisbon(c.lastCustomerAt))}
+          days={fromClient.map((c) => daysAgoLisbon(c.lastCustomerAt))}
           active={ageFilter}
           onPick={(d) => {
             setAgeFilter(d);
@@ -534,9 +587,20 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
                 <span className="mt-1 block truncate text-sm text-muted-foreground">
                   {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
                 </span>
+                {c.outreach && (
+                  <span className="mt-1.5 flex items-start gap-1.5 text-sm font-medium text-accent">
+                    <Send aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span className="min-w-0">Escrevemos nós: {c.outreach.title}</span>
+                  </span>
+                )}
                 <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                   {c.threat && <ThreatBadge at={c.threat.at} text={c.threat.text} />}
-                  <Pill tone={ageTone(c.ageDays)}>{c.ageDays} d em aberto</Pill>
+                  {/* Se escrevemos nós, conta há quanto tempo o email espera aprovação: o cliente já teve resposta. */}
+                  {c.outreach?.at ? (
+                    <Pill tone={ageTone(daysAgoLisbon(c.outreach.at))}>{c.outreach.reopenedAt ? "Reaberto" : "Preparado"} {dayWord(c.outreach.at)}</Pill>
+                  ) : (
+                    <Pill tone={ageTone(c.ageDays)}>{c.ageDays} d em aberto</Pill>
+                  )}
                   {c.decision === "nao_responder" && <NoReplyBadge />}
                   <span className="inline-flex items-center gap-1 text-muted-foreground">
                     <Send aria-hidden className="h-3.5 w-3.5" />
@@ -544,7 +608,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
                   </span>
                   <span className="inline-flex items-center gap-1 text-muted-foreground">
                     <Inbox aria-hidden className="h-3.5 w-3.5" />
-                    {c.customerWrote ? `Cliente escreveu ${fmtDay(c.lastCustomerAt)}` : "Cliente ainda não escreveu"}
+                    {c.customerWrote ? `Cliente escreveu ${fmtDay(c.lastCustomerAt)}${c.outreach?.answeredAt && !c.outreach.courtesy ? ", já respondido" : ""}` : "Cliente ainda não escreveu"}
                   </span>
                 </span>
               </span>
@@ -720,7 +784,7 @@ function DecisionBox({ question, value, onChange, disabled }: { question: string
 function CaseSummary({ c }: { c: CsCaseView }) {
   const rows: [string, string][] = [
     ["Motivo", c.complaintReason],
-    ["Pede agora", c.requests],
+    [c.outreach ? "Tinha pedido" : "Pede agora", c.requests],
     ["Já oferecido", c.offered],
     ["Entrega", c.trackingStatus],
   ];
@@ -788,6 +852,55 @@ function CustomerPhotos({ c }: { c: CsCaseView }) {
   );
 }
 
+function AnsweredTag({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="inline-flex items-center gap-1 rounded-full bg-positive/10 px-2 py-0.5 text-xs font-medium text-positive">
+      <CheckCheck aria-hidden className="h-3.5 w-3.5" />
+      {children}
+    </p>
+  );
+}
+
+/**
+ * Separação entre o que já ficou tratado com o cliente e o email novo que lhe vamos mandar por nossa iniciativa:
+ * a resposta que já seguiu (recolhida) e o motivo do email novo, para se poder aprovar sem conhecer o caso.
+ */
+function OutreachBreak({ o, customerWrote, customerAt }: { o: Outreach; customerWrote: boolean; customerAt: string }) {
+  const text = o.answer ? o.answer.pt || o.answer.original : "";
+  return (
+    <>
+      {o.answer && (
+        <details className="ml-auto w-full max-w-[85%] rounded-lg border border-accent/40 bg-accent/10 p-3 text-sm">
+          <summary className="cursor-pointer text-[13px] font-medium">O nosso último email · {fmtWhen(o.answeredAt)}</summary>
+          <p className="mt-2 whitespace-pre-wrap">{text || o.answer.summary}</p>
+          {!text && <p className="mt-1 text-xs text-muted-foreground">Resumo da rotina: o texto deste email não ficou guardado.</p>}
+        </details>
+      )}
+      <div role="note" aria-label="Porque escrevemos" className="space-y-1.5 rounded-lg border-l-4 border-accent bg-accent/10 p-3 text-sm">
+        <p className="flex items-center gap-1.5 text-[13px] font-semibold text-accent">
+          <Send aria-hidden className="h-4 w-4 shrink-0" />
+          Escrevemos nós, sem email novo do cliente
+        </p>
+        <p className="text-base font-semibold">{o.title}</p>
+        <p>
+          {!customerWrote
+            ? "O cliente ainda não nos escreveu sobre esta encomenda."
+            : o.courtesy
+              ? `O último email do cliente, de ${fmtDay(customerAt)}, era só de cortesia.`
+              : `O último email do cliente, de ${fmtDay(customerAt)}, já foi respondido a ${fmtDay(o.answeredAt ?? customerAt)}.`}
+          {o.promised && " Tínhamos ficado de lhe voltar a escrever."}
+          {o.reopenedAt && ` O caso estava arquivado e reabriu ${dayWord(o.reopenedAt)}.`}
+        </p>
+        {o.note && (
+          <p className="text-xs text-muted-foreground">
+            Nota da rotina{o.at ? `, ${fmtWhen(o.at)}` : ""}: {o.note}
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
 /**
  * O essencial como numa conversa: o último email do cliente em cima, à esquerda, e a resposta que propomos por baixo, à direita.
  * O texto que segue para o cliente (na língua dele) abre-se e edita-se aqui, sem ir ao "Ver mais".
@@ -802,8 +915,14 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
   const lastIn = [...c.timeline].reverse().find((t) => t.role === "cliente");
   return (
     <div className="flex flex-col gap-3">
+      {(!c.outreach || c.customerWrote) && (
       <div className="mr-auto w-full max-w-[85%] space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
         <SectionLabel at={lastIn?.at ?? c.lastCustomerAt}>Último email do cliente</SectionLabel>
+        {c.outreach?.courtesy ? (
+          <AnsweredTag>Só cortesia, não precisava de resposta</AnsweredTag>
+        ) : (
+          c.outreach?.answeredAt && <AnsweredTag>Já respondido a {fmtDay(c.outreach.answeredAt)}</AnsweredTag>
+        )}
         {c.lastCustomerEmailNewerSummary ? (
           <>
             <p className="whitespace-pre-wrap">{c.lastCustomerEmailNewerSummary}</p>
@@ -827,9 +946,11 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
         )}
         <CustomerPhotos c={c} />
       </div>
+      )}
+      {c.outreach && <OutreachBreak o={c.outreach} customerWrote={c.customerWrote} customerAt={lastIn?.at ?? c.lastCustomerAt} />}
       <div className={`ml-auto w-full max-w-[85%] space-y-2 rounded-lg border p-3 text-sm ${open ? "border-dashed border-accent bg-accent/5" : "border-accent/40 bg-accent/10"}`}>
         <div className="flex flex-wrap items-center gap-2">
-          <SectionLabel>{open ? "Resposta proposta (por aprovar)" : "Última resposta guardada (já tratada)"}</SectionLabel>
+          <SectionLabel>{open ? (c.outreach ? "Novo email nosso (por aprovar)" : "Resposta proposta (por aprovar)") : "Última resposta guardada (já tratada)"}</SectionLabel>
           {edited && <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">Editada</span>}
         </div>
         {hasReply ? (
@@ -942,6 +1063,12 @@ function ReplyAttachments({ c, canEdit }: { c: CsCaseView; canEdit: boolean }) {
       {error && <p className="text-negative">{error}</p>}
     </div>
   );
+}
+
+/** "hoje", "ontem" ou "há 3 dias". */
+function dayWord(iso: string): string {
+  const d = daysAgoLisbon(iso);
+  return d === 0 ? "hoje" : d === 1 ? "ontem" : `há ${d} dias`;
 }
 
 function fmtDay(iso: string): string {

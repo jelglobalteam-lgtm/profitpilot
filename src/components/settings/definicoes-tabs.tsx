@@ -16,6 +16,8 @@ const HASH_TO_TAB: Record<string, string> = {
   "capital-negocio": "integracoes",
   acessos: "acessos",
   "acessos-equipa": "acessos",
+  copias: "copias",
+  "repor-copia": "copias",
 };
 
 export function DefinicoesTabs({
@@ -36,6 +38,8 @@ export function DefinicoesTabs({
     lojas: ReactNode;
     acessos: ReactNode;
     integracoes: ReactNode;
+    /** Só para o proprietário da conta. */
+    copias?: ReactNode;
   };
 }) {
   const tabs: PageTab[] = [
@@ -76,6 +80,7 @@ export function DefinicoesTabs({
         ) : undefined,
     },
     { id: "integracoes", label: "Integrações" },
+    ...(panels.copias ? [{ id: "copias", label: "Cópias" } satisfies PageTab] : []),
   ];
 
   const [tab, setTab] = useState("conta");
@@ -136,6 +141,8 @@ export function DefinicoesTabs({
           <div className="space-y-8">{panels.integracoes}</div>
         </PageTabCard>
       )}
+
+      {tab === "copias" && panels.copias && <PageTabCard>{panels.copias}</PageTabCard>}
     </div>
   );
 }
