@@ -62,6 +62,8 @@ import { InviteMemberForm } from "./invite-member-form";
 import { SentInvitations } from "./sent-invitations";
 import { listWorkspaceGoogleLogins } from "@/lib/ad-platform-credentials";
 import { GoogleWorkspaceLoginsPanel } from "@/components/settings/google-workspace-logins-panel";
+import { BackupPanel } from "@/components/settings/backup-panel";
+import { ownsBackups } from "@/lib/db-backup/service";
 import { AccessVaultPanel } from "@/components/settings/access-vault-panel";
 import { listAccessVaultForWorkspace } from "@/lib/workspace-access-vault";
 
@@ -489,6 +491,7 @@ export default async function DefinicoesPage() {
                 })}
               </div>
             ),
+          copias: user && (await ownsBackups(user)) ? <BackupPanel /> : undefined,
           integracoes: (
             <>
               <section id="google-ads">

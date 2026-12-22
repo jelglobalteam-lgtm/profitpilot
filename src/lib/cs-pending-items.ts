@@ -17,9 +17,11 @@ export type PendingItem = {
 /** As mensagens para a Mia aprovam-se no topo da página WhatsApp (Emanuel e Chefe, 21/12/2026). */
 export const MIA_APPROVAL_HREF = "/operacao/whatsapp#mensagens";
 
-/** Para onde leva cada linha do quadro: o separador do Atendimento, ou a página WhatsApp no caso da Mia. */
+/** Para onde leva cada linha do quadro: o separador do Atendimento, a página WhatsApp (Mia) ou as Definições (cópias). */
 export function pendingHref(tab: string): string {
-  return tab === "mia" ? MIA_APPROVAL_HREF : `/operacao/atendimento?tab=${tab}`;
+  if (tab === "mia") return MIA_APPROVAL_HREF;
+  if (tab === "copias") return "/definicoes#copias";
+  return `/operacao/atendimento?tab=${tab}`;
 }
 
 /** Trabalho que existe mas não precisa do Emanuel (aparece só na explicação do quadro). */
@@ -38,6 +40,8 @@ export type PendingInput = {
   counterOffers: { title: string; at: string | null }[];
   /** Mensagens dos avisos de faturas (só as que pedem dinheiro ao Emanuel chegam ao quadro). */
   invoiceMessages: string[];
+  /** Cópias da base de dados ligadas mas sem nenhuma boa há mais de oito dias. */
+  staleBackup?: { at: string | null } | null;
   /** Contagens do trabalho que fica nos separadores, para a explicação do quadro. */
   quotesToRequest?: number;
   priceIncreases?: number;
@@ -87,6 +91,14 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
   add("mia", mia, "mensagem à Mia", "mensagens à Mia", "aprovar antes de seguir pelo WhatsApp", "mia");
   add("contrapropostas", offers, "contraproposta de preço", "contrapropostas de preço", "aceitar ou recusar o preço da Mia", "precos");
   add("pagamentos", payments.map((m) => ({ ref: "Pagar", text: shortText(m), at: null })), "pagamento por fazer", "pagamentos por fazer", "fatura vencida ou saldo da Mia negativo", "faturas");
+  add(
+    "copias",
+    i.staleBackup ? [{ ref: "Cópia", text: "A cópia semanal da base de dados não está a ser feita.", at: i.staleBackup.at }] : [],
+    "cópia de segurança em atraso",
+    "cópias de segurança em atraso",
+    "ver o que falhou e fazer uma cópia agora",
+    "copias",
+  );
 
   const notForYou: NotForYou[] = [];
   const later = (key: string, count: number | undefined, one: string, many: string, tab: string) => {
