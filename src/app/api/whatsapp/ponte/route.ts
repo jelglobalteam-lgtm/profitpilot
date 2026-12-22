@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { githubOidcKeys, jwtKid, verifyGithubOidc } from "@/lib/github-oidc";
 import { WHATSAPP_OIDC_AUDIENCE, WHATSAPP_REPO, bridgeRequest } from "@/lib/whatsapp-bridge-core";
+import { runFailureChecksForBridge } from "@/lib/failure-checks";
 import { handleBridgeRequest } from "@/lib/whatsapp-bridge";
 
 export const dynamic = "force-dynamic";
@@ -28,5 +29,9 @@ export async function POST(request: Request) {
   if (!parsed.success) return NextResponse.json({ error: "Pedido inválido." }, { status: 400 });
 
   const out = await handleBridgeRequest(parsed.data, String(v.claims.run_id ?? ""));
+  // Controlo de falhas: corre no início de cada leitura, depois da resposta. Se não correr, a própria lista o diz.
+  if (parsed.data.acao === "inicio") {
+    after(() => runFailureChecksForBridge().catch((e) => console.error("[controlo de falhas]", e)));
+  }
   return NextResponse.json(out, { headers: { "Cache-Control": "no-store" } });
 }
