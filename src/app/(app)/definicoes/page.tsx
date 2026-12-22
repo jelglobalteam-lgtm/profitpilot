@@ -220,8 +220,6 @@ export default async function DefinicoesPage() {
     }),
   );
 
-  const showBackups = user ? await ownsBackups(user) : false;
-
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <div>
@@ -479,7 +477,7 @@ export default async function DefinicoesPage() {
                 })}
               </div>
             ),
-          copias: showBackups ? <BackupPanel /> : undefined,
+          copias: user && (await ownsBackups(user)) ? <BackupPanel /> : undefined,
           integracoes: (
             <>
               <section id="google-ads">
