@@ -8,6 +8,8 @@ import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { normalizeCompensationKind, type CompensationStatus } from "@/lib/cs-compensation";
 import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 import { addressNoticeWindow } from "@/lib/cs-address";
+import { customerWroteIn, lastCustomerAt, lastSentAt } from "@/lib/cs-contact";
+import { outreachOf } from "@/lib/cs-outreach";
 
 function noticeView(w: { sentAt: Date; deadline: Date } | null): { sentAt: string; deadline: string } | null {
   return w ? { sentAt: w.sentAt.toISOString(), deadline: w.deadline.toISOString() } : null;
@@ -27,12 +29,6 @@ import type {
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 
-/** Entradas da cronologia em que a rotina regista um email enviado ao cliente. */
-const SENT_RE =
-  /message sent successfully|\bresposta (aprovada )?enviada\b|resposta de cancelamento[^.;]{0,40} enviada\b|enviad[ao] automaticamente|pedido de informa[çc][ãa]o enviado|aviso de variante sem stock enviado/i;
-/** Entradas que falam de um envio que não aconteceu ou ainda não aconteceu (retido, bloqueado, "NÃO enviada", "será enviada"). */
-const NOT_SENT_RE = /n[ãa]o (foi )?enviad|retid|bloquead|nada enviado|ser[áa] enviad|por enviar/i;
-
 function toTimeline(d: CsCaseDoc): CsCaseView["timeline"] {
   // Tolera entradas mal gravadas: arrays aninhados (achatam-se) e datas inválidas (ficam sem data).
   return ((d.timeline ?? []) as unknown[])
@@ -49,42 +45,6 @@ function toTimeline(d: CsCaseDoc): CsCaseView["timeline"] {
         emailPt: t.emailPt || "",
       };
     });
-}
-
-/** Data do último email enviado ao cliente, segundo a cronologia (nunca no futuro: a rotina às vezes adianta a hora). */
-function lastSentAt(timeline: CsCaseView["timeline"], now: number): number | null {
-  let best: number | null = null;
-  for (const t of timeline) {
-    if (!t.at || !SENT_RE.test(t.summary) || NOT_SENT_RE.test(t.summary)) continue;
-    const ms = new Date(t.at).getTime();
-    if (best === null || ms > best) best = ms;
-  }
-  return best === null ? null : Math.min(best, now);
-}
-
-/** Entradas da cronologia que registam um email (ou formulário) recebido do cliente. */
-const CUSTOMER_RE =
-  /^\s*(caso reaberto[.:]?\s*)?(\d+\.?\s*[ºª]?\s*(email|contacto|mensagem)|\d+ emails|email\b(?!\s+movido|\s+de\s+morada\s+com\s+erro\s+enviado)|cliente\b|formul[áa]rio|pr[ée]-venda|novo email|nova mensagem)|^rotina[^:]{0,40}:\s*(o )?cliente (responde|volta a escrever|escreve|reenvia|insiste|envia)/i;
-
-/**
- * Data do último email recebido do cliente. Usa o campo gravado pela rotina (lastCustomerEmailAt) e, na falta dele,
- * a cronologia: a hora que o texto da entrada cita ("Cliente (30/11 21:12 UTC") quando existe, senão a hora da entrada.
- */
-function lastCustomerAt(timeline: CsCaseView["timeline"], stored: Date | null | undefined, openedAt: Date, now: number): number {
-  let best = new Date(openedAt).getTime();
-  if (stored) best = Math.max(best, new Date(stored).getTime());
-  for (const t of timeline) {
-    if (!t.at || !CUSTOMER_RE.test(t.summary)) continue;
-    const at = new Date(t.at);
-    let ms = at.getTime();
-    const m = t.summary.slice(0, 80).match(/\b(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/);
-    if (m) {
-      const cited = Date.UTC(at.getUTCFullYear(), Number(m[2]) - 1, Number(m[1]), m[3] ? Number(m[3]) : 12, m[4] ? Number(m[4]) : 0);
-      if (cited <= ms + HOUR_MS * 3 && ms - cited <= 4 * DAY_MS) ms = cited;
-    }
-    if (ms > best) best = ms;
-  }
-  return Math.min(best, now);
 }
 
 /**
@@ -112,11 +72,20 @@ function threatOf(d: CsCaseDoc): CsCaseView["threat"] {
   return d.threatAt ? { at: new Date(d.threatAt).toISOString(), text: d.threatText ?? "" } : null;
 }
 
+/** Quando a rotina propôs o seguimento prometido ao cliente (campo followUp, só das rotinas e fora do modelo: a app lê e nunca grava). */
+function followUpProposedAt(d: CsCaseDoc): string | null {
+  const at = (d as { followUp?: { proposedAt?: Date | null } | null }).followUp?.proposedAt;
+  const ms = at ? new Date(at).getTime() : NaN;
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+
 function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): CsCaseView {
   const now = Date.now();
   const ageDays = Math.floor((now - new Date(d.openedAt).getTime()) / DAY_MS);
   const timeline = toTimeline(d);
   const sentMs = lastSentAt(timeline, now);
+  const customerAt = new Date(lastCustomerAt(timeline, d.lastCustomerEmailAt, d.openedAt, now)).toISOString();
+  const customerWrote = !!d.lastCustomerEmailAt || timeline.some((t) => !!t.at && customerWroteIn(t));
   return {
     id: String(d._id),
     store: d.store as CsStoreKey,
@@ -192,8 +161,17 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
     lastSentAt: sentMs === null ? null : new Date(sentMs).toISOString(),
     lastSentHours: sentMs === null ? null : (now - sentMs) / HOUR_MS,
     threat: threatOf(d),
-    lastCustomerAt: new Date(lastCustomerAt(timeline, d.lastCustomerEmailAt, d.openedAt, now)).toISOString(),
-    customerWrote: !!d.lastCustomerEmailAt || timeline.some((t) => !!t.at && CUSTOMER_RE.test(t.summary)),
+    lastCustomerAt: customerAt,
+    customerWrote,
+    outreach: outreachOf({
+      status: d.status,
+      proposedReply: d.proposedReply ?? "",
+      proposedReplyPt: d.proposedReplyPt ?? "",
+      timeline,
+      customerWrote,
+      lastCustomerAt: customerAt,
+      followUpProposedAt: followUpProposedAt(d),
+    }),
     addressNotice: noticeView(addressNoticeWindow(timeline)),
     openedAt: new Date(d.openedAt).toISOString(),
     createdAt: new Date(d.createdAt ?? d.openedAt).toISOString(),
