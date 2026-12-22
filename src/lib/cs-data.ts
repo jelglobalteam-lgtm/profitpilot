@@ -112,6 +112,13 @@ function threatOf(d: CsCaseDoc): CsCaseView["threat"] {
   return d.threatAt ? { at: new Date(d.threatAt).toISOString(), text: d.threatText ?? "" } : null;
 }
 
+/** Seguimento prometido ao cliente e por cumprir (campo followUp, só das rotinas e fora do modelo: a app lê e nunca grava). */
+function promisedNews(d: CsCaseDoc): string | null {
+  const f = (d as { followUp?: { reason?: string; theme?: string; doneAt?: Date | null } | null }).followUp;
+  if (!f || typeof f !== "object" || f.doneAt) return null;
+  return `Prometemos notícias ao cliente: ${(f.reason || f.theme || "falta o resultado").trim()}`;
+}
+
 function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): CsCaseView {
   const now = Date.now();
   const ageDays = Math.floor((now - new Date(d.openedAt).getTime()) / DAY_MS);
@@ -194,6 +201,7 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
     threat: threatOf(d),
     lastCustomerAt: new Date(lastCustomerAt(timeline, d.lastCustomerEmailAt, d.openedAt, now)).toISOString(),
     customerWrote: !!d.lastCustomerEmailAt || timeline.some((t) => !!t.at && CUSTOMER_RE.test(t.summary)),
+    promisedNews: promisedNews(d),
     addressNotice: noticeView(addressNoticeWindow(timeline)),
     openedAt: new Date(d.openedAt).toISOString(),
     createdAt: new Date(d.createdAt ?? d.openedAt).toISOString(),

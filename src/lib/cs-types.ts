@@ -152,6 +152,8 @@ export type CsCaseView = {
   lastCustomerAt: string;
   /** Há um email do cliente registado (sem isso, lastCustomerAt é só a data de abertura do caso). */
   customerWrote: boolean;
+  /** Dissemos ao cliente que voltávamos a escrever e ainda não o fizemos: o que falta saber (null se nada está prometido). */
+  promisedNews: string | null;
   /** Casos de morada com erro: primeiro aviso enviado por nós e fim do prazo de 3 dias. */
   addressNotice: { sentAt: string; deadline: string } | null;
   /** Ameaça de chargeback ou de contestar o pagamento no banco ou no PayPal (sinal de perigo, distinto do vermelho). */

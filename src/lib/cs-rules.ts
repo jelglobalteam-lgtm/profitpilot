@@ -1,254 +1,167 @@
+import { groupOf, isPending } from "@/lib/cs-case-groups";
+import { shortText } from "@/lib/cs-pending-items";
 import type { CsCaseView, CsMiaMessageView } from "@/lib/cs-types";
 
 /**
- * Regras de prazos do Atendimento. Fonte: SOPs do Blueprint (formacao) e
- * ficheiros 01, 02 e 04 do projeto. Onde ha conflito, prevalecem as regras do
- * Emanuel (ver 03b_resumo_conflitos_a_decidir.md). Valores em horas, salvo indicacao.
+ * Prazos e alertas do Atendimento (revisto a 22/12/2026).
+ * O separador contava 191 alertas, quase todos pela idade do caso: mandava "reembolsar agora" encomendas já entregues e
+ * casos em que só faltava o cliente responder. Regras de agora:
+ * - um reembolso nunca é pedido por contagem de dias: é uma decisão do Emanuel, num caso;
+ * - o que já espera por ele em «Casos» ou na página WhatsApp não se repete aqui;
+ * - o que é trabalho das rotinas mostra-se à parte e não entra no contador;
+ * - um caso à espera do cliente, com a última palavra nossa e nada prometido, não é um alerta.
  */
 export const CS_RULES = {
-  /** Resposta ao cliente: meta ideal e limite. */
+  /** Resposta ao cliente: meta ideal e limite (horas). */
   respostaIdealH: 4,
   respostaLimiteH: 6,
-  /** Reembolso/escalado a espera do Emanuel. */
-  decisaoEmanuelH: 24,
-  /** Seguimento com o cliente (dias desde a abertura do caso): 2o, 3o email, decisao. */
-  recontactoDias: [2, 5, 7] as const,
-  /** Dia em que, sem solucao, se prepara o reembolso (decide o Emanuel). */
-  propostaReembolsoDia: 8,
-  /** Dia do "reembolsar agora" sem resposta (sistema do curso). */
-  reembolsoAgoraDia: 10,
-  /** Risco de disputa/chargeback para encomendas abertas ha mais de N dias. */
-  riscoDisputaDia: 8,
-  /** Pergunta/pedido a Mia sem resposta: seguir passadas N horas; escalar passadas N horas. */
-  miaSeguirH: 18,
-  miaEscalarH: 48,
-  /** Rascunho para a Mia por enviar. */
-  miaRascunhoH: 4,
+  /** Resposta aprovada, rejeitada ou sem proposta há mais de N horas: a rotina está atrasada. */
+  rotinaH: 24,
+  /** Email do cliente sem resposta nem proposta há mais de N horas. */
+  semRespostaH: 24,
+  /** Dissemos ao cliente que voltávamos a escrever e passaram N horas. */
+  promessaH: 48,
+  /** Pedido à Mia sem resposta, ou caso à espera dela sem nenhum pedido em aberto. */
+  miaH: 48,
+  /** Silêncio (dos dois lados) ao fim do qual a rotina arquiva o caso, se nada estiver pendente do nosso lado. */
+  arquivarDias: 10,
 } as const;
 
 /** Fases da encomenda (dias) para referencia e para o texto das regras. */
 export const CS_PHASES: { fase: string; prazo: string; acao: string }[] = [
   {
-    fase: "Confirmacao",
+    fase: "Confirmação",
     prazo: "Imediata",
-    acao: "Email automatico da loja. Cancelamento apenas nas primeiras 24 h e antes de processar (acima de 100 EUR: recusar e escalar).",
+    acao: "Email automático da loja. Os cancelamentos não se aceitam: o cliente pode devolver em 30 dias depois de receber.",
   },
   {
     fase: "Processamento pelo fornecedor",
     prazo: "1 a 5 dias",
-    acao: "Sem tracking ao fim de 3 dias: pedir a Mia. Mais de 7 dias: abrir caso. Alteracao de morada, cor ou variante so antes de processar.",
+    acao: "Sem tracking ao fim de 3 dias: pedir à Mia. Mais de 7 dias: abrir caso. Alteração de morada, cor ou variante só antes de processar.",
   },
   {
     fase: "Tracking criado",
-    prazo: "Info received 1 dia normal; 2 a 3 dias ja e problema",
-    acao: "Sem movimento 5 dias: pedir a Mia nova cotacao ou comprovativo de envio.",
+    prazo: "Info received 1 dia normal; 2 a 3 dias já é problema",
+    acao: "Sem movimento 5 dias: pedir à Mia nova cotação ou comprovativo de envio.",
   },
   {
-    fase: "Transito e entrega",
-    prazo: "7 a 15 dias no total (5 a 10 dias uteis em transito)",
-    acao: "Se em transito, o cliente fala com a transportadora para alterar morada. Entregue sem queixa: enviar prova de entrega.",
+    fase: "Trânsito e entrega",
+    prazo: "7 a 15 dias no total (5 a 10 dias úteis em trânsito)",
+    acao: "Se em trânsito, o cliente fala com a transportadora para alterar morada. Entregue sem queixa: enviar prova de entrega.",
   },
   {
     fase: "Reembolso",
-    prazo: "Dia 8 sem solucao: preparar. Dia 10 sem resposta: reembolsar agora",
-    acao: "Decide e executa sempre o Emanuel. RTS ou recusado: deducao de 15 por cento. Se ao dia 8 o tracking mostra pronto para levantar, nao reembolsar.",
+    prazo: "Sem prazo automático",
+    acao: "Decide sempre o Emanuel, caso a caso. Nunca por contagem de dias.",
   },
   {
     fase: "Disputa PayPal e chargeback",
-    prazo: "Inquerito: no mesmo dia. Reclamacao: cerca de 21 dias. Chargeback: 30 dias. Appeal: cerca de 10 dias apos fechar",
-    acao: "Escalar ao Emanuel no mesmo dia. Pedir a Mia comprovativo de entrega. Nunca reembolsar pelo dashboard durante uma disputa.",
+    prazo: "Inquérito: no mesmo dia. Reclamação: cerca de 21 dias. Chargeback: 30 dias. Appeal: cerca de 10 dias após fechar",
+    acao: "Escalar ao Emanuel no mesmo dia. Pedir à Mia comprovativo de entrega. Nunca reembolsar pelo dashboard durante uma disputa.",
   },
 ];
 
-export type CsAlertLevel = "info" | "aviso" | "critico";
+/** De quem é o próximo passo. Só os do Emanuel contam no separador. */
+export type CsAlertOwner = "emanuel" | "rotina";
+
+export type CsAlertKind = "pergunta" | "promessa" | "sem_resposta" | "rotina_atrasada" | "mia" | "arquivar";
 
 export type CsAlert = {
   id: string;
-  level: CsAlertLevel;
-  kind: "caso" | "mia";
-  refId: string;
+  owner: CsAlertOwner;
+  kind: CsAlertKind;
+  caseId: string | null;
   title: string;
   detail: string;
-  action: string;
+  /** Desde quando está assim (ISO). */
+  since: string;
+};
+
+export type CsAlertSummary = {
+  /** Decisões do Emanuel que não aparecem em «Casos». */
+  yours: CsAlert[];
+  /** Trabalho das rotinas fora de prazo. */
+  routines: CsAlert[];
+  /** Casos em que respondemos e só falta o cliente escrever (não são alertas). */
+  waitingCustomer: number;
 };
 
 const H = 3_600_000;
-const OPEN = new Set(["para_aprovar", "reembolso", "escalar", "a_aguardar_cliente", "a_aguardar_fornecedor"]);
+const orderNums = (s: string) => [...s.matchAll(/#\s?(\d{3,6})\b/g)].map((x) => x[1]);
+/** Email do cliente que a rotina arrumou sem resposta por não pedir nada (regra R6). */
+const NO_REPLY_NEEDED = /\bR6\b|cortesia|sem pergunta/i;
 
-const LEVEL_ORDER: Record<CsAlertLevel, number> = { critico: 0, aviso: 1, info: 2 };
+const caseLabel = (c: CsCaseView) =>
+  [c.orderNumber && (c.orderNumber.startsWith("#") ? c.orderNumber : `#${c.orderNumber}`), c.customerName || c.customerEmail]
+    .filter(Boolean)
+    .join(" ") || "Caso sem encomenda";
 
-export function computeCsAlerts(
-  cases: CsCaseView[],
-  mia: CsMiaMessageView[],
-  now: number = Date.now(),
-): CsAlert[] {
-  const out: CsAlert[] = [];
+function lastEmailNeedsNoReply(c: CsCaseView): boolean {
+  const received = c.timeline.filter((t) => t.at && NO_REPLY_NEEDED.test(t.summary));
+  const last = Date.parse(c.lastCustomerAt);
+  return received.some((t) => Date.parse(t.at as string) >= last - H);
+}
+
+export function computeCsAlerts(cases: CsCaseView[], mia: CsMiaMessageView[], now: number = Date.now()): CsAlertSummary {
   const R = CS_RULES;
+  const yours: CsAlert[] = [];
+  const routines: CsAlert[] = [];
+  let waitingCustomer = 0;
+
+  const openMia = mia.filter((m) => m.status !== "respondida");
+  const askedCases = new Set(openMia.map((m) => m.caseId).filter(Boolean));
+  const askedOrders = new Set(openMia.flatMap((m) => orderNums(`${m.textEn} ${m.textPt}`)));
 
   for (const c of cases) {
-    if (!OPEN.has(c.status)) continue;
-    const label = `${c.orderNumber ? `${c.orderNumber.startsWith("#") ? c.orderNumber : `#${c.orderNumber}`} ` : ""}${c.customerName || c.customerEmail || "Caso"}`;
-    const sinceUpdateH = (now - new Date(c.updatedAt).getTime()) / H;
-    const sinceOpenH = (now - new Date(c.openedAt).getTime()) / H;
+    if (c.status === "respondido" || c.status === "resolvido" || isPending(c)) continue;
+    const hours = (iso: string) => (now - Date.parse(iso)) / H;
+    const add = (owner: CsAlertOwner, kind: CsAlertKind, detail: string, since: string) =>
+      (owner === "emanuel" ? yours : routines).push({ id: `${c.id}:${kind}`, owner, kind, caseId: c.id, title: caseLabel(c), detail, since });
 
-    if (c.issueType === "disputa" && c.status !== "escalar") {
-      out.push({
-        id: `${c.id}:disputa`,
-        level: "critico",
-        kind: "caso",
-        refId: c.id,
-        title: `${label}: disputa aberta`,
-        detail: "Inquerito PayPal tem de ser tratado no mesmo dia.",
-        action: "Escalar ao Emanuel e pedir a Mia comprovativo de entrega.",
-      });
+    if (c.status !== "a_aguardar_cliente" && c.status !== "a_aguardar_fornecedor") {
+      if (hours(c.updatedAt) <= R.rotinaH) continue;
+      const g = groupOf(c);
+      const what = g === "aprovado" ? "A resposta aprovada ainda não saiu." : g === "rejeitado" ? "A proposta rejeitada ainda não foi reescrita." : "Falta a proposta de resposta.";
+      add("rotina", "rotina_atrasada", what, c.updatedAt);
+      continue;
     }
 
-    // Só está à espera do Emanuel se ainda não decidiu; se já aprovou, falta o envio (rotina).
-    if (c.status === "para_aprovar" && !c.decision) {
-      if (sinceUpdateH > R.respostaLimiteH) {
-        out.push({
-          id: `${c.id}:resp`,
-          level: "critico",
-          kind: "caso",
-          refId: c.id,
-          title: `${label}: resposta em atraso`,
-          detail: `A aguardar aprovacao ha ${Math.floor(sinceUpdateH)} h (limite ${R.respostaLimiteH} h).`,
-          action: "Aprovar, editar ou escalar agora.",
-        });
-      } else if (sinceUpdateH > R.respostaIdealH) {
-        out.push({
-          id: `${c.id}:resp`,
-          level: "aviso",
-          kind: "caso",
-          refId: c.id,
-          title: `${label}: perto do limite de resposta`,
-          detail: `A aguardar aprovacao ha ${Math.floor(sinceUpdateH)} h (ideal ${R.respostaIdealH} h).`,
-          action: "Decidir nas proximas horas.",
-        });
-      }
-    }
+    const lastSent = c.lastSentAt ? Date.parse(c.lastSentAt) : -Infinity;
+    const customerLast = c.customerWrote && Date.parse(c.lastCustomerAt) > lastSent && !lastEmailNeedsNoReply(c);
+    const lastWord = new Date(Math.max(lastSent, Date.parse(c.lastCustomerAt))).toISOString();
+    const orders = orderNums(c.orderNumber.startsWith("#") ? c.orderNumber : `#${c.orderNumber}`);
+    const asked = askedCases.has(c.id) || orders.some((n) => askedOrders.has(n));
 
-    if ((c.status === "reembolso" || c.status === "escalar") && sinceUpdateH > R.decisaoEmanuelH) {
-      out.push({
-        id: `${c.id}:decisao`,
-        level: "critico",
-        kind: "caso",
-        refId: c.id,
-        title: `${label}: decisao do Emanuel pendente`,
-        detail: `Parado ha ${Math.floor(sinceUpdateH / 24)} dia(s) em ${c.status === "reembolso" ? "reembolsos" : "escalar"}.`,
-        action: "Emanuel decide. Nada e enviado ao cliente sem aprovacao.",
-      });
-    }
-
-    if (c.status === "a_aguardar_cliente") {
-      const day = Math.floor(sinceOpenH / 24);
-      if (day >= R.reembolsoAgoraDia) {
-        out.push({
-          id: `${c.id}:cliente`,
-          level: "critico",
-          kind: "caso",
-          refId: c.id,
-          title: `${label}: dia ${day} sem resposta`,
-          detail: "Passou o limite do ciclo: reembolsar agora.",
-          action: "Emanuel decide e executa o reembolso.",
-        });
-      } else if (day >= R.propostaReembolsoDia) {
-        out.push({
-          id: `${c.id}:cliente`,
-          level: "aviso",
-          kind: "caso",
-          refId: c.id,
-          title: `${label}: dia ${day} sem solucao`,
-          detail: "Fim do ciclo de 3 emails em 8 dias.",
-          action: "Preparar o reembolso para o Emanuel decidir.",
-        });
-      } else if (R.recontactoDias.some((d) => day >= d) && sinceUpdateH > 24) {
-        out.push({
-          id: `${c.id}:cliente`,
-          level: "aviso",
-          kind: "caso",
-          refId: c.id,
-          title: `${label}: recontactar o cliente`,
-          detail: `Dia ${day}, sem resposta ha ${Math.floor(sinceUpdateH / 24)} dia(s).`,
-          action: "Preparar o proximo email do ciclo para aprovacao.",
-        });
-      }
-    }
-
-    if (c.status === "a_aguardar_fornecedor") {
-      if (sinceUpdateH > R.miaEscalarH) {
-        out.push({
-          id: `${c.id}:forn`,
-          level: "critico",
-          kind: "caso",
-          refId: c.id,
-          title: `${label}: fornecedor sem resposta`,
-          detail: `${Math.floor(sinceUpdateH / 24)} dia(s) sem resposta da Mia.`,
-          action: "Escalar ao Emanuel.",
-        });
-      } else if (sinceUpdateH > R.miaSeguirH) {
-        out.push({
-          id: `${c.id}:forn`,
-          level: "aviso",
-          kind: "caso",
-          refId: c.id,
-          title: `${label}: seguir com a Mia`,
-          detail: `Sem resposta ha ${Math.floor(sinceUpdateH)} h.`,
-          action: "Preparar mensagem de seguimento (agrupar perguntas, hora da China).",
-        });
-      }
-    }
-
-    if (c.status !== "a_aguardar_cliente" && sinceOpenH / 24 >= R.riscoDisputaDia) {
-      out.push({
-        id: `${c.id}:risco`,
-        level: "aviso",
-        kind: "caso",
-        refId: c.id,
-        title: `${label}: risco de disputa`,
-        detail: `Caso aberto ha ${Math.floor(sinceOpenH / 24)} dias sem fecho.`,
-        action: "Fechar ou propor reembolso ao Emanuel.",
-      });
+    if (c.decisionQuestion.trim()) {
+      add("emanuel", "pergunta", shortText(c.decisionQuestion, 260), c.updatedAt);
+    } else if (customerLast && hours(c.lastCustomerAt) > R.semRespostaH) {
+      add("rotina", "sem_resposta", "O último email é do cliente e ainda não teve resposta.", c.lastCustomerAt);
+    } else if (c.promisedNews && c.lastSentAt && hours(c.lastSentAt) > R.promessaH) {
+      add("rotina", "promessa", c.promisedNews, c.lastSentAt);
+    } else if (c.status === "a_aguardar_fornecedor" && !asked && hours(c.updatedAt) > R.miaH) {
+      add("rotina", "mia", "Está à espera da Mia, mas não há nenhum pedido em aberto.", c.updatedAt);
+    } else if (c.status === "a_aguardar_cliente" && hours(lastWord) >= R.arquivarDias * 24) {
+      add("rotina", "arquivar", "Sem mensagens de nenhum dos lados: falta arquivar.", lastWord);
+    } else if (c.status === "a_aguardar_cliente") {
+      waitingCustomer += 1;
     }
   }
 
+  // Os rascunhos e os lembretes aprovam-se na página WhatsApp; aqui só o que já seguiu e continua sem resposta.
   for (const m of mia) {
-    const ageH = (now - new Date(m.createdAt).getTime()) / H;
-    const tag = m.direction === "pergunta" ? "Pergunta" : "Pedido";
-    const preview = m.textPt.slice(0, 60);
-    if (m.status === "rascunho" && ageH > R.miaRascunhoH) {
-      out.push({
-        id: `${m.id}:rasc`,
-        level: "aviso",
-        kind: "mia",
-        refId: m.id,
-        title: `${tag} a Mia por enviar`,
-        detail: `Rascunho ha ${Math.floor(ageH)} h: ${preview}`,
-        action: "Emanuel envia por WhatsApp e marca como enviada.",
-      });
-    }
-    if (m.status === "enviada" && ageH > R.miaEscalarH) {
-      out.push({
-        id: `${m.id}:esc`,
-        level: "critico",
-        kind: "mia",
-        refId: m.id,
-        title: `${tag} sem resposta da Mia`,
-        detail: `Enviada ha ${Math.floor(ageH / 24)} dia(s): ${preview}`,
-        action: "Escalar ao Emanuel.",
-      });
-    } else if (m.status === "enviada" && ageH > R.miaSeguirH) {
-      out.push({
-        id: `${m.id}:seg`,
-        level: "aviso",
-        kind: "mia",
-        refId: m.id,
-        title: `${tag} sem resposta da Mia`,
-        detail: `Enviada ha ${Math.floor(ageH)} h: ${preview}`,
-        action: "Lembrete preparado em «Mensagens por aprovar» da página WhatsApp: aprove para seguir.",
-      });
-    }
+    if (m.status !== "enviada" || (now - Date.parse(m.updatedAt)) / H <= R.miaH) continue;
+    const nums = orderNums(m.textEn || m.textPt);
+    routines.push({
+      id: `${m.id}:mia`,
+      owner: "rotina",
+      kind: "mia",
+      caseId: null,
+      title: nums.length ? `Mia: ${nums.slice(0, 3).map((n) => `#${n}`).join(", ")}${nums.length > 3 ? "…" : ""}` : "Mia",
+      detail: `Sem resposta ao pedido: ${shortText(m.textPt || m.textEn, 110)}`,
+      since: m.updatedAt,
+    });
   }
 
-  return out.sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]);
+  const oldestFirst = (a: CsAlert, b: CsAlert) => a.since.localeCompare(b.since);
+  return { yours: yours.sort(oldestFirst), routines: routines.sort(oldestFirst), waitingCustomer };
 }
