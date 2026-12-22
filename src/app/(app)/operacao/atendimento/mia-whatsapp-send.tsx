@@ -46,7 +46,7 @@ const STATUS: Record<string, { label: string; tone: string }> = {
   falhou: { label: "Falhou", tone: "text-negative" },
   cancelada: { label: "Cancelada", tone: "text-muted-foreground" },
 };
-const KIND: Record<string, string> = { lembrete: "Lembrete de tarefas", tarefa: "Tarefa criada", colecao: "Contagem da coleção" };
+const KIND: Record<string, string> = { lembrete: "Lembrete de tarefas", tarefa: "Tarefa criada", colecao: "Contagem da coleção", envio_junto: "Enviar partes juntas" };
 
 /** Pré-visualização como aparece no WhatsApp: balão verde, menções a azul com o nome, links sublinhados. */
 export function WhatsAppBubble({ text, names }: { text: string; names: Record<string, string> }) {
@@ -135,9 +135,10 @@ export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
         <span className="text-muted-foreground">
           Precisa do seu sim:
           <HelpTip label="Regra de envio para a Mia">
-            &laquo;Todas as mensagens&raquo;: nada sai sem o seu sim. &laquo;Só dinheiro, reembolsos e reclamações&raquo;: as
-            mensagens do dia a dia (por exemplo pedir um rastreio) saem sozinhas, até 3 por dia; o resto e a 1.ª mensagem
-            esperam pelo seu sim.
+            &laquo;Todas as mensagens&raquo;: nada sai sem o seu sim, exceto
+            o pedido para enviar juntas as partes de uma encomenda, que sai sempre sozinho. &laquo;Só dinheiro, reembolsos e reclamações&raquo;: as
+            mensagens do dia a dia (por exemplo pedir um rastreio) saem sozinhas; o resto e a 1.ª mensagem
+            esperam pelo seu sim. No total saem sozinhas até 3 por dia.
           </HelpTip>
         </span>
         <select

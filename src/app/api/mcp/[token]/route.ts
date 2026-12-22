@@ -313,8 +313,15 @@ const BACKUPS: BackupStore = {
 
 async function callTool(name: string, args: Json) {
   if (name.startsWith("mail_")) return callMailTool(name, args);
-  if (name.startsWith("whatsapp_")) return callWhatsAppTool(name, args);
   if (IMPORT_TOOLS.some((t) => t.name === name)) return callImportTool(name, args);
+  if (name.startsWith("whatsapp_")) {
+    // Só o pedido de juntar partes lê o Shopify (para encontrar a encomenda na PrimeFlow).
+    return callWhatsAppTool(name, args, async (shopDomain, query, variables) => {
+      const store = (await loadStores()).find((s) => normalizeShopDomain(s.shopDomain ?? "") === shopDomain);
+      if (!store) throw new Error(`loja ${shopDomain} não está ligada`);
+      return runOnStore(store, query, variables);
+    });
+  }
   const stores = await loadStores();
   if (name.startsWith("case_") || name.startsWith("primeflow_")) {
     const gql = async (shopDomain: string, query: string, variables: Json) => {
