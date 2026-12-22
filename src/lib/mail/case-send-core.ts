@@ -7,6 +7,7 @@
  * nem com a rede: recebe tudo em `SendDeps`, para se poder testar.
  */
 
+import { approvedBeforeResume } from "@/lib/automation-pause-core";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 
 export type TimelineEntry = {
@@ -48,6 +49,8 @@ export type SendCase = {
   addressAdjusted?: { done?: boolean; customerNotifiedAt?: Date | null } | null;
   attachments: CaseAttachment[];
   sendState: SendState | null;
+  /** Última vez que se retomou depois de «Parar tudo». */
+  resumedAt?: Date | null;
 };
 
 /** Verificações que só quem chama pode fazer; sem elas, o envio fica retido com o motivo. */
@@ -205,6 +208,9 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
   const ageHours = (now.getTime() - time(c.decidedAt)) / 3_600_000;
   if (ageHours > STALE_HOURS && !checked.has("shopify")) {
     return `foi aprovada há ${Math.floor(ageHours)} h: ler a encomenda no Shopify, confirmar que o texto ainda é verdade e repetir com checked «shopify».`;
+  }
+  if (approvedBeforeResume(c.decidedAt, c.resumedAt) && !checked.has("shopify")) {
+    return `foi aprovada antes de os automatismos terem estado parados (retomados a ${fmt(c.resumedAt)}): ler a encomenda no Shopify, confirmar que o texto ainda é verdade e repetir com checked «shopify».`;
   }
   if (SHIPPING_DATE.test(body) && !checked.has("shopify")) {
     return "o texto diz em que dia a encomenda foi expedida: confirmar no Shopify que saiu até 3 dias depois da compra e repetir com checked «shopify».";

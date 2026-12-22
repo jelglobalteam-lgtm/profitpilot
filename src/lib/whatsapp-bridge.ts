@@ -14,6 +14,7 @@ import { after } from "next/server";
 import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
 import { DEFAULT_MIA_GROUP_NAME, DEFAULT_TEAM_GROUP_NAME, groupByName } from "@/lib/mia-chat-bridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
+import { loadPause } from "@/lib/automation-pause";
 import { claimForRun, reconcileEchoes, reportSend } from "@/lib/whatsapp-outbox";
 import { queueTeamReminders } from "@/lib/team-reminders";
 import { noteAsks, repliesEnabled, teamConversation } from "@/lib/team-asks";
@@ -31,6 +32,10 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     await WhatsAppBridge.updateOne({ _id: b._id }, { $set: { lastRunAt: now } });
     if (mode === "parado") return { modo: "parado" };
     if (mode === "ligar") return { modo: "ligar", telefone: b.phone };
+    // Com «Parar tudo», a ponte só lê: não cria lembretes, não envia e não responde no grupo.
+    if ((await loadPause()).paused) {
+      return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar: [], respostas: false };
+    }
     // Mensagens aprovadas para enviar nesta execução (só os grupos da Mia e da equipa). Uma falha aqui não trava a leitura.
     // Lembretes da equipa de hoje (tarefas e coleções), uma vez por dia a partir das 09:00 de Lisboa.
     await queueTeamReminders(b, now).catch(() => null);

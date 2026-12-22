@@ -1,5 +1,6 @@
 import "server-only";
 import { connectToDatabase } from "@/lib/db";
+import { assertNotPaused } from "@/lib/automation-pause";
 import { decrypt } from "@/lib/crypto";
 import { WorkspaceAccessCredential } from "@/models/WorkspaceAccessCredential";
 import { fail, ok, type McpResult } from "@/lib/mail/imap-tools";
@@ -371,7 +372,10 @@ async function collectionQuotes(call: PfCall, gql: StoreGql, args: Json): Promis
 export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql): Promise<McpResult> {
   try {
     const call = liveCall(await apiKey());
-    const writer = async () => liveCall(await apiKey(true));
+    const writer = async () => {
+      await assertNotPaused();
+      return liveCall(await apiKey(true));
+    };
     const productIds = (max: number) => {
       const ids = [...new Set((Array.isArray(args.product_ids) ? args.product_ids : []).map((v) => Math.floor(Number(v))).filter((n) => n > 0))];
       if (!ids.length) throw new PrimeFlowError("Indique 'product_ids' (vêm de primeflow_products).");

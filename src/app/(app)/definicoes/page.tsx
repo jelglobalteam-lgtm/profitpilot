@@ -34,6 +34,9 @@ import {
   appliesAutoEuCustomsFees,
   countMissingEuCustomsOrdersWithoutCountry,
 } from "@/lib/eu-category-fees";
+import { AutomationPauseCard } from "@/components/settings/automation-pause-card";
+import { automationsBelongTo, loadPause } from "@/lib/automation-pause";
+import { pauseTime } from "@/lib/automation-pause-core";
 import { DefinicoesTabs } from "@/components/settings/definicoes-tabs";
 import {
   buildFeeScheduleViews,
@@ -218,11 +221,22 @@ export default async function DefinicoesPage() {
     }),
   );
 
+  const pause =
+    user?.role === "owner" && (await automationsBelongTo(user.workspaceId)) ? await loadPause() : null;
+
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Definições</h1>
       </div>
+
+      {pause && (
+        <AutomationPauseCard
+          paused={pause.paused}
+          since={pause.pausedAt ? pauseTime(pause.pausedAt) : ""}
+          byName={pause.pausedByName}
+        />
+      )}
 
       <DefinicoesTabs
         showEquipa={

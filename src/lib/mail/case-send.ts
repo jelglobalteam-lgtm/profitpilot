@@ -1,6 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
+import { assertNotPaused, loadPause } from "@/lib/automation-pause";
 import { resolveMailbox } from "@/lib/mailbox";
 import { MailError, fail, ok, type MailboxCred, type McpResult } from "@/lib/mail/imap-tools";
 import {
@@ -39,7 +40,7 @@ export const SHOP_BY_STORE: Record<string, string> = {
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const date = (v: unknown) => (v instanceof Date ? v : null);
 
-function toSendCase(d: Json): SendCase {
+function toSendCase(d: Json, resumedAt: Date | null): SendCase {
   const comp = d.compensation as { status?: string } | null | undefined;
   return {
     id: String(d._id),
@@ -63,6 +64,7 @@ function toSendCase(d: Json): SendCase {
     addressAdjusted: (d.addressAdjusted as SendCase["addressAdjusted"]) ?? null,
     attachments: Array.isArray(d.attachments) ? (d.attachments as SendCase["attachments"]) : [],
     sendState: (d.sendState as SendCase["sendState"]) ?? null,
+    resumedAt,
   };
 }
 
@@ -100,7 +102,7 @@ function liveDeps(gql: StoreGql): SendDeps {
     async loadCase(id) {
       if (!mongoose.isValidObjectId(id)) return null;
       const d = await (await cases()).findOne({ _id: new mongoose.Types.ObjectId(id) });
-      return d ? toSendCase(d as Json) : null;
+      return d ? toSendCase(d as Json, (await loadPause()).resumedAt) : null;
     },
     readThread: async (mailbox, email) => readThread(await cred(mailbox), email),
     sentByMessageId: async (mailbox, id) => sentByMessageId(await cred(mailbox), id),
@@ -161,7 +163,9 @@ function liveDeps(gql: StoreGql): SendDeps {
       try {
         const files = await loadAttachments(caseId, attachments);
         raw = await buildRaw(mail, files);
-        return await smtpSend(await cred(mail.from.address), raw, mail.to);
+        const box = await cred(mail.from.address);
+        await assertNotPaused();
+        return await smtpSend(box, raw, mail.to);
       } catch (e) {
         // smtpSend nunca lança: um erro aqui é anterior ao envio.
         return { ok: false, certain: true, error: e instanceof Error ? e.message : "erro" };
@@ -243,9 +247,10 @@ async function pending(args: Json): Promise<McpResult> {
     .limit(100)
     .toArray();
   const now = new Date();
+  const { resumedAt } = await loadPause();
   if (!docs.length) return ok("Nenhuma resposta aprovada por enviar.");
   const lines = docs.map((d) => {
-    const c = toSendCase(d as Json);
+    const c = toSendCase(d as Json, resumedAt);
     const hours = c.decidedAt ? Math.floor((now.getTime() - c.decidedAt.getTime()) / 3_600_000) : "?";
     const why = caseBlocker(c, now);
     return `[${c.id}] ${c.orderNumber || "sem encomenda"} · ${c.customerName} · ${c.store} · aprovada há ${hours} h · ${why ? `RETIDA: ${why}` : "pronta a enviar"}`;

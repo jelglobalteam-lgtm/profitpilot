@@ -11,6 +11,7 @@ import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { ensureCollectionBuildIndexes } from "@/lib/collection-build/indexes";
 import { newSourceLink, refreshSources, sourceCollectionTitle } from "@/lib/collection-build/service";
 import { importStep, type ImportItem } from "@/lib/collection-build/direct-import";
+import { loadPause } from "@/lib/automation-pause";
 import { buildImportPlan, buildImportReport } from "@/lib/collection-build/import-report";
 import type { ImportPlan } from "@/lib/collection-build/import-checks";
 import {
@@ -97,6 +98,10 @@ export async function runImportInBackground(buildId: string): Promise<RunState |
     for (;;) {
       const left = RUN_MS - (Date.now() - started);
       if (left < MIN_STEP_MS) break;
+      if ((await loadPause()).paused) {
+        state = { ...state, more: true, message: "Parada a meio: os automatismos estão parados. Depois de os retomar nas Definições, continue a importação." };
+        break;
+      }
       const p = await importStep(buildId, workspaceId, runId, () => true, Math.min(170_000, left - 5_000));
       state = {
         ...state,
