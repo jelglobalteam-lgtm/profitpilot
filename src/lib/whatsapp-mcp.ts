@@ -36,7 +36,7 @@ export const WHATSAPP_TOOLS = [
       "MIA: NÃO aprova; fica 'por_aprovar' até o Emanuel aprovar na app (Operação > WhatsApp) ou por palavras na conversa (whatsapp_mia_approve_spoken). Só se o Emanuel tiver ligado a política 'só o sensível precisa do meu sim', uma mensagem operacional segue sozinha " +
       "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem precisam sempre do sim. Para pedir que segure uma parte e envie a encomenda junta, usar whatsapp_mia_ship_together. A categoria é calculada pelo texto; " +
       "'category' só pode torná-la mais sensível. A ponte envia as aprovadas na leitura seguinte (até 15 min). " +
-      "'text': a mensagem como vai ser lida (inglês para a Mia, português para a equipa). 'text_pt': tradução em português (obrigatória para a Mia), que é o que o Emanuel lê ao aprovar. 'reason': porquê, em português, para o Emanuel. " +
+      "'text': a mensagem como vai ser lida (inglês para a Mia, português para a equipa); à Mia começa logo pelo assunto, sem 'Hi Mia'. 'text_pt': tradução em português (obrigatória para a Mia), que é o que o Emanuel lê ao aprovar. 'reason': porquê, em português, para o Emanuel. " +
       "'mia_message_ids': ids de cs_mia_messages que a mensagem leva (passam a 'enviada' só quando a ponte confirmar o envio).",
     inputSchema: {
       type: "object",

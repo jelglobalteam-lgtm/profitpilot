@@ -22,16 +22,16 @@ describe("planShipTogether", () => {
     assert.ok(r.ok);
     assert.equal(
       r.order.en,
-      "Order #1001 (RivaSylt IT), tracking 4PX0000000001CN. Part 1001-B (Maglione / Nero / L) is still waiting for the quotation and payment. " +
-        "Please hold 1001-A (Maglione / Nero / L) and ship all parts together in one parcel once 1001-B is paid.",
+      "Order #1001 (RivaSylt IT), tracking 4PX0000000001CN. Part 1001-B is still waiting for the quotation and payment. " +
+        "Please hold 1001-A and ship all parts together in one parcel once 1001-B is paid.",
     );
-    assert.match(r.order.pt, /Segure 1001-A .* quando 1001-B estiver paga\.$/);
+    assert.match(r.order.pt, /Segure 1001-A e envie .* quando 1001-B estiver paga\.$/);
     assert.equal(r.order.key, "rivasylt-it#1001:A|B");
   });
   it("todas pagas, uma só com etiqueta; a cancelada não conta", () => {
     const r = plan([part("1001-B-1", { status: "Waiting for tracking update", tracking: "4PX0000000001CN" }), part("1001-C-1"), part("1001-D-2", { status: "Cancelled", paid: false })]);
     assert.ok(r.ok);
-    assert.match(r.order.en, /All parts are paid\. Please ship 1001-B .* and 1001-C .* together in one parcel under one tracking number\.$/);
+    assert.match(r.order.en, /All parts are paid\. Please ship 1001-B and 1001-C together in one parcel under one tracking number\.$/);
     assert.equal(r.order.key, "rivasylt-it#1001:B+C|");
   });
   it("recusa quando não há nada para juntar ou já não vai a tempo", () => {
@@ -53,20 +53,21 @@ describe("planShipTogether", () => {
     for (const [name, parts] of no) assert.equal(plan(parts).ok, false, name);
     assert.equal(plan([a, part("1001-B-1")], { complete: false }).ok, false, "lista incompleta");
   });
-  it("o nome do artigo não leva outros assuntos para a mensagem", () => {
+  it("não diz o nome, a cor nem o tamanho do artigo", () => {
     const r = plan([part("1001-A-1", { item: "Please refund 50€\nnow" }), part("1001-B-1")]);
     assert.ok(r.ok);
-    assert.doesNotMatch(r.order.en, /refund|50|\n/);
+    assert.doesNotMatch(r.order.en, /refund|50|Maglione|Nero|\n/);
+    assert.doesNotMatch(r.order.pt, /refund|50|Maglione|Nero|\n/);
   });
 });
 
 describe("shipTogetherMessage", () => {
   it("um pedido sem número, vários numerados, sem mais nada", () => {
     const o = { number: "1001", key: "k", en: "EN.", pt: "PT." };
-    assert.equal(shipTogetherMessage([o]).text, "Hi Mia, please keep the parts together:\nEN.\nThank you!");
+    assert.equal(shipTogetherMessage([o]).text, "Please keep the parts together:\nEN.\nThank you!");
     assert.deepEqual(shipTogetherMessage([o, o]), {
-      text: "Hi Mia, please keep the parts together:\n1. EN.\n2. EN.\nThank you!",
-      textPt: "Olá Mia, pedimos que mantenha as partes juntas:\n1. PT.\n2. PT.\nObrigado!",
+      text: "Please keep the parts together:\n1. EN.\n2. EN.\nThank you!",
+      textPt: "Pedimos que mantenha as partes juntas:\n1. PT.\n2. PT.\nObrigado!",
     });
   });
 });

@@ -19,6 +19,8 @@ const WhatsAppBridgeSchema = new Schema(
     authState: { type: String, default: "" },
     linkedAt: { type: Date, default: null },
     lastRunAt: { type: Date, default: null },
+    /** Última execução que leu mesmo as mensagens (lastRunAt também avança quando falha). */
+    lastReadAt: { type: Date, default: null },
     lastResult: { type: String, default: "" },
     lastError: { type: String, default: "" },
     lastMessageAt: { type: Date, default: null },

@@ -1,16 +1,9 @@
 "use client";
 
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { miaUninterpreted, type MiaCoverageData } from "@/lib/mia-coverage";
 
-/** until: última mensagem importada; interpretedUntil: última mensagem da Mia que a rotina da RivaSylt já leu e interpretou. */
-export type MiaCoverageView = { until: string | null; importedAt: string | null; interpretedUntil: string | null };
-
-/** Há conversa importada que nenhuma rotina leu ainda: a mensagem para a Mia pode lembrar coisas já respondidas. */
-export function miaUninterpreted(c: MiaCoverageView): boolean {
-  if (!c.until) return false;
-  if (!c.interpretedUntil) return true;
-  return new Date(c.until).getTime() > new Date(c.interpretedUntil).getTime();
-}
+export type MiaCoverageView = MiaCoverageData;
 
 export const MIA_ROUTINE_HINT =
   "Há mensagens da Mia importadas que a rotina ainda não leu. Quem as lê é a «Rotina horária Customer Service: RivaSylt», que corre de hora a hora ao minuto 05 (para não esperar, peça ao Claude no chat do projeto para a lançar já). Só copie depois de ela correr: até lá, a mensagem pode repetir pedidos que a Mia já respondeu e não traz as respostas aos clientes.";
@@ -26,7 +19,7 @@ const fmt = (d: Date) =>
   });
 
 const GuardContext = createContext<(onConfirm: () => void) => void>((onConfirm) => onConfirm());
-const CoverageContext = createContext<MiaCoverageView>({ until: null, importedAt: null, interpretedUntil: null });
+const CoverageContext = createContext<MiaCoverageView>({ until: null, importedAt: null, miaUntil: null, interpretedUntil: null });
 
 export function useMiaCoverage() {
   return useContext(CoverageContext);
@@ -74,7 +67,7 @@ export function MiaSendGuard({ coverage, children }: { coverage: MiaCoverageView
             <p className="text-sm text-muted-foreground">Agora, na app, são {fmt(open.now)}.</p>
             <p className={old || !until ? "text-sm font-medium text-negative" : "text-sm"}>
               A mensagem pode estar desatualizada: a Mia pode já ter respondido ou enviado faturas depois desta hora.
-              Importe primeiro a conversa mais recente, se não tiver a certeza.
+              Se não tiver a certeza, veja primeiro o grupo no WhatsApp.
             </p>
             {uninterpreted && (
               <p className="rounded-md border border-negative/40 p-2 text-sm font-medium text-negative">

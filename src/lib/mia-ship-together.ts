@@ -1,5 +1,4 @@
 import type { Part } from "@/lib/primeflow/core";
-import { classifyOutbox } from "@/lib/whatsapp-outbox-core";
 
 /**
  * Pedido à Mia para segurar uma parte e enviar a encomenda toda junta: a única mensagem à Mia que sai sem o sim
@@ -25,15 +24,9 @@ export type ShipTogetherOrder = {
   pt: string;
 };
 
-type Group = { letter: string; paid: boolean; quoted: boolean; tracking: string[]; item: string };
+type Group = { letter: string; paid: boolean; quoted: boolean; tracking: string[] };
 
 const join = (xs: string[], and: string) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} ${and} ${xs[xs.length - 1]}`);
-
-/** Nome do artigo numa linha, sem sinais estranhos; vazio se tiver palavras sensíveis. */
-function cleanItem(item: string): string {
-  const t = item.replace(/[^\p{L}\p{N} |/,.'’-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 100).trim();
-  return classifyOutbox(t) === "operacional" ? t : "";
-}
 
 /** Confirma pelas partes da PrimeFlow que o pedido faz sentido e escreve-o. Na dúvida, recusa. */
 export function planShipTogether(
@@ -50,7 +43,7 @@ export function planShipTogether(
     if (!m || m[1] !== n) return no(`parte com número inesperado (${p.number}).`);
     if (!NOT_SHIPPED.has(p.status.toLowerCase()) || p.shippedOn) return no(`a parte ${n}-${m[2]} já saiu ou não se pode segurar (estado ${p.status || "desconhecido"}).`);
     if (p.refunded) return no(`a parte ${n}-${m[2]} tem um estorno.`);
-    const g = by.get(m[2]) ?? { letter: m[2], paid: true, quoted: true, tracking: [], item: cleanItem(p.item) };
+    const g = by.get(m[2]) ?? { letter: m[2], paid: true, quoted: true, tracking: [] };
     g.paid &&= p.paid;
     g.quoted &&= p.quote > 0;
     if (p.tracking && !g.tracking.includes(p.tracking)) g.tracking.push(p.tracking);
@@ -64,8 +57,8 @@ export function planShipTogether(
   const labels = [...new Set(groups.flatMap((g) => g.tracking))];
   if (!waiting.length && labels.length === 1 && groups.every((g) => g.tracking.length)) return no("as partes já têm o mesmo rastreio.");
 
+  // Só a encomenda e a parte: o nome do produto só se diz em trocas de tamanho, cor ou variante (Emanuel, 22/12/2026).
   const id = (g: Group) => `${n}-${g.letter}`;
-  const named = (g: Group) => `${id(g)}${g.item ? ` (${g.item})` : ""}`;
   const tracking = labels.length && labels.every((t) => /^[A-Z0-9]{6,40}$/i.test(t)) ? labels.join(", ") : "";
   const headEn = `Order #${n} (${input.storeLabel})${tracking ? `, tracking ${tracking}` : ""}.`;
   const headPt = `Encomenda #${n} (${input.storeLabel})${tracking ? `, rastreio ${tracking}` : ""}.`;
@@ -75,14 +68,14 @@ export function planShipTogether(
     const quoted = waiting.every((g) => g.quoted);
     const one = waiting.length === 1;
     en =
-      `${one ? "Part" : "Parts"} ${join(waiting.map(named), "and")} ${one ? "is" : "are"} still waiting for ${quoted ? "payment" : "the quotation and payment"}. ` +
-      `Please hold ${join(paid.map(named), "and")} and ship all parts together in one parcel once ${join(waiting.map(id), "and")} ${one ? "is" : "are"} paid.`;
+      `${one ? "Part" : "Parts"} ${join(waiting.map(id), "and")} ${one ? "is" : "are"} still waiting for ${quoted ? "payment" : "the quotation and payment"}. ` +
+      `Please hold ${join(paid.map(id), "and")} and ship all parts together in one parcel once ${join(waiting.map(id), "and")} ${one ? "is" : "are"} paid.`;
     pt =
-      `${one ? "A parte" : "As partes"} ${join(waiting.map(named), "e")} ainda ${one ? "espera" : "esperam"} ${quoted ? "o pagamento" : "a cotação e o pagamento"}. ` +
-      `Segure ${join(paid.map(named), "e")} e envie todas as partes juntas num só pacote quando ${join(waiting.map(id), "e")} ${one ? "estiver paga" : "estiverem pagas"}.`;
+      `${one ? "A parte" : "As partes"} ${join(waiting.map(id), "e")} ainda ${one ? "espera" : "esperam"} ${quoted ? "o pagamento" : "a cotação e o pagamento"}. ` +
+      `Segure ${join(paid.map(id), "e")} e envie todas as partes juntas num só pacote quando ${join(waiting.map(id), "e")} ${one ? "estiver paga" : "estiverem pagas"}.`;
   } else {
-    en = `All parts are paid. Please ship ${join(groups.map(named), "and")} together in one parcel under one tracking number.`;
-    pt = `Todas as partes estão pagas. Envie ${join(groups.map(named), "e")} juntas num só pacote, com um só número de rastreio.`;
+    en = `All parts are paid. Please ship ${join(groups.map(id), "and")} together in one parcel under one tracking number.`;
+    pt = `Todas as partes estão pagas. Envie ${join(groups.map(id), "e")} juntas num só pacote, com um só número de rastreio.`;
   }
   const key = `${input.store}#${n}:${paid.map((g) => g.letter).join("+")}|${waiting.map((g) => g.letter).join("+")}`;
   return { ok: true, order: { number: n, key, en: `${headEn} ${en}`, pt: `${headPt} ${pt}` } };
@@ -92,8 +85,8 @@ export function planShipTogether(
 export function shipTogetherMessage(orders: ShipTogetherOrder[]): { text: string; textPt: string } {
   const list = (lines: string[]) => (lines.length === 1 ? lines[0] : lines.map((l, i) => `${i + 1}. ${l}`).join("\n"));
   return {
-    text: `Hi Mia, please keep the parts together:\n${list(orders.map((o) => o.en))}\nThank you!`,
-    textPt: `Olá Mia, pedimos que mantenha as partes juntas:\n${list(orders.map((o) => o.pt))}\nObrigado!`,
+    text: `Please keep the parts together:\n${list(orders.map((o) => o.en))}\nThank you!`,
+    textPt: `Pedimos que mantenha as partes juntas:\n${list(orders.map((o) => o.pt))}\nObrigado!`,
   };
 }
 

@@ -1,5 +1,6 @@
 import "server-only";
 import mongoose from "mongoose";
+import { MIA_ASKS, isMiaAsk } from "@/lib/cs-mia-batch";
 import { connectToDatabase } from "@/lib/db";
 import { CsCase, type CsCaseDoc } from "@/models/CsCase";
 import { CsTemplate, type CsTemplateDoc } from "@/models/CsTemplate";
@@ -206,7 +207,7 @@ function toTemplateView(d: CsTemplateDoc): CsTemplateView {
 export function toMiaView(d: CsMiaMessageDoc): CsMiaMessageView {
   return {
     id: String(d._id),
-    direction: d.direction as CsMiaMessageView["direction"],
+    direction: isMiaAsk(d) ? "pergunta" : "pedido",
     status: d.status as CsMiaMessageView["status"],
     caseId: d.caseId ? String(d.caseId) : null,
     textPt: d.textPt ?? "",
@@ -251,7 +252,7 @@ export async function loadCsData(workspaceId: string) {
       .sort({ number: 1 })
       .lean<CsTemplateDoc[]>(),
     // As respostas importadas da conversa já não se mostram; só interessam as perguntas.
-    CsMiaMessage.find({ workspaceId: wid, deletedAt: null, direction: "pergunta" })
+    CsMiaMessage.find({ workspaceId: wid, deletedAt: null, ...MIA_ASKS })
       .sort({ createdAt: -1 })
       .limit(200)
       .lean<CsMiaMessageDoc[]>(),

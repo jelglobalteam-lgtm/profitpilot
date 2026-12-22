@@ -68,3 +68,66 @@ export function groupByName(chats: { jid: string; name: string; isGroup?: boolea
   const found = chats.filter((c) => c.jid.endsWith("@g.us") && ` ${norm(c.name)} `.includes(` ${w} `));
   return found.length === 1 ? found[0].jid : "";
 }
+
+type ChatRow = { at: Date; from: string; text: string };
+
+/** Diferença máxima de hora entre a mesma mensagem lida pela ponte (com segundos) e exportada (ao minuto). */
+const SAME_MESSAGE_MS = 2 * 60_000;
+
+const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** O mesmo texto, com ou sem o nome de quem escreveu à frente ("Nome: texto", como a ponte guarda)? */
+function sameChatText(a: string, b: string): boolean {
+  const [x, y] = [flat(a), flat(b)];
+  if (x === y) return true;
+  const [short, long] = x.length < y.length ? [x, y] : [y, x];
+  if (!short) return false;
+  const named = /^[^:]{1,60}: /.exec(long);
+  // Dois nomes diferentes para a mesma pessoa (o do WhatsApp e o da lista de contactos).
+  const other = /^[^:]{1,60}: /.exec(short);
+  return Boolean(named) && (long.slice(named![0].length) === short || (Boolean(other) && long.slice(named![0].length) === short.slice(other![0].length)));
+}
+
+/**
+ * Mensagens que já estão guardadas com outra chave, porque chegaram pela outra via (ponte ou ficheiro exportado).
+ * Cada mensagem guardada só serve para uma: dois "ok" seguidos continuam a ser dois. Devolve os índices das repetidas.
+ */
+export function repeatedMessages(incoming: ChatRow[], stored: ChatRow[]): Set<number> {
+  const out = new Set<number>();
+  const used = new Set<number>();
+  const key = (m: ChatRow) => miaChatKey(m.at, m.from as "mia" | "emanuel", m.text);
+  const exact = new Set(incoming.map(key));
+  // As que têm a mesma chave já não duplicam (índice único): ficam fora das contas.
+  stored.forEach((s, i) => exact.has(key(s)) && used.add(i));
+  const storedKeys = new Set(stored.map(key));
+  incoming.forEach((m, i) => {
+    if (storedKeys.has(key(m))) return;
+    let best = -1;
+    stored.forEach((s, j) => {
+      const gap = Math.abs(s.at.getTime() - m.at.getTime());
+      if (used.has(j) || s.from !== m.from || gap > SAME_MESSAGE_MS || !sameChatText(s.text, m.text)) return;
+      if (best < 0 || gap < Math.abs(stored[best].at.getTime() - m.at.getTime())) best = j;
+    });
+    if (best >= 0) {
+      used.add(best);
+      out.add(i);
+    }
+  });
+  return out;
+}
+
+/** Linhas da exportação que não dizem nada (anexo sem legenda, mensagem apagada). */
+const EMPTY_LINE = /^(?:<[^>]*(?:omitid|omitted)[^>]*>|\S+ (?:omitid[oa]|omitted)|esta mensagem foi eliminada\.?|this message was deleted\.?)$/i;
+
+/**
+ * Conversa exportada à mão, na forma da ponte: só o que chegou depois do que a app já tem, com o nome de quem escreveu,
+ * e o lado do fornecedor junto. `ours`: remetentes da JEL. As horas do ficheiro são as de Lisboa (`toUtc`).
+ */
+export function miaChatFromExport(messages: WhatsAppMessage[], opts: { ours: string[]; readUntil: Date | null; toUtc: (d: Date) => Date }): WhatsAppMessage[] {
+  const ours = new Set(opts.ours);
+  const from = opts.readUntil ? opts.readUntil.getTime() - SAME_MESSAGE_MS : 0;
+  return messages
+    .map((m) => ({ ...m, at: opts.toUtc(m.at), text: m.text.trim() }))
+    .filter((m) => m.text && !EMPTY_LINE.test(m.text) && m.at.getTime() >= from)
+    .map((m) => ({ at: m.at, sender: ours.has(m.sender) ? m.sender : BRIDGE_MIA_SENDER, text: `${m.sender}: ${m.text}` }));
+}

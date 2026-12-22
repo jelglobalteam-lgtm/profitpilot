@@ -39,7 +39,7 @@ export function dateKeyInTimezone(date: Date, timeZone: string): string {
   }).format(date);
 }
 
-function tzOffsetMs(utc: Date, timeZone: string): number {
+export function tzOffsetMs(utc: Date, timeZone: string): number {
   const dtf = new Intl.DateTimeFormat("en-US", {
     timeZone,
     hour12: false,

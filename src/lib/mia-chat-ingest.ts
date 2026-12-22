@@ -2,7 +2,7 @@ import "server-only";
 import mongoose from "mongoose";
 import { linkMiaReplies, parseMiaInvoiceNotes, type WhatsAppMessage as ChatMessage } from "@/lib/cs-whatsapp";
 import { isInvoiceInScope } from "@/lib/cs-invoices";
-import { BRIDGE_MIA_SENDER, miaChatFromBridge, miaChatKey, type BridgeChatRow } from "@/lib/mia-chat-bridge";
+import { BRIDGE_MIA_SENDER, miaChatFromBridge, miaChatKey, repeatedMessages, type BridgeChatRow } from "@/lib/mia-chat-bridge";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { CsCase } from "@/models/CsCase";
 import { CsInvoice } from "@/models/CsInvoice";
@@ -30,10 +30,23 @@ export async function ingestMiaChat(
   const isMia = (m: ChatMessage) => m.sender.toLowerCase() === name;
   const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).lean<{ coveredUntil: Date | null } | null>();
   const since = cov?.coveredUntil ? cov.coveredUntil.getTime() : 0;
-  const fresh = messages.filter((m) => m.at.getTime() > since);
+  // A mesma mensagem pode chegar pela ponte e por um ficheiro exportado, com horas e nomes um pouco diferentes: não se repete.
+  const times = messages.map((m) => m.at.getTime());
+  const near = await CsMiaChat.find({
+    workspaceId: wid,
+    at: { $gte: new Date(times.reduce((a, t) => Math.min(a, t)) - 5 * 60_000), $lte: new Date(times.reduce((a, t) => Math.max(a, t)) + 5 * 60_000) },
+  })
+    .select("at from text")
+    .lean<{ at: Date; from: string; text: string }[]>();
+  const repeated = repeatedMessages(
+    messages.map((m) => ({ at: m.at, from: isMia(m) ? "mia" : "emanuel", text: m.text.trim().slice(0, 4000) })),
+    near,
+  );
+  const unseen = messages.filter((_, i) => !repeated.has(i));
+  const fresh = unseen.filter((m) => m.at.getTime() > since);
   const fromMia = fresh.filter(isMia);
   // Guarda a conversa toda, as mensagens da Mia e as nossas, para dar contexto à rotina (sem duplicar se chegar outra vez).
-  const chatOps = messages.map((m) => {
+  const chatOps = unseen.map((m) => {
     const from: "mia" | "emanuel" = isMia(m) ? "mia" : "emanuel";
     const text = m.text.trim().slice(0, 4000);
     const key = miaChatKey(m.at, from, m.text);
@@ -54,7 +67,7 @@ export async function ingestMiaChat(
   const via = opts.source === "ponte" ? "lida pela ponte WhatsApp" : "importada";
   let markedSent = 0;
   if (fromMe.length) {
-    const drafts = await CsMiaMessage.find({ workspaceId: wid, direction: "pergunta", status: "rascunho", deletedAt: null })
+    const drafts = await CsMiaMessage.find({ workspaceId: wid, status: "rascunho", deletedAt: null })
       .select("textEn textPt createdAt caseId")
       .lean();
     const sent = linkMiaReplies(
@@ -85,7 +98,7 @@ export async function ingestMiaChat(
   let linked = 0;
   if (fromMia.length) {
     // Inclui os rascunhos ainda não enviados: se a Mia já respondeu sobre a encomenda depois de o rascunho ser criado, o pedido fica respondido e sai da mensagem junta.
-    const open = await CsMiaMessage.find({ workspaceId: wid, direction: "pergunta", status: { $in: ["enviada", "rascunho"] }, deletedAt: null })
+    const open = await CsMiaMessage.find({ workspaceId: wid, status: { $in: ["enviada", "rascunho"] }, deletedAt: null })
       .select("textEn textPt updatedAt createdAt status")
       .lean();
     const links = linkMiaReplies(

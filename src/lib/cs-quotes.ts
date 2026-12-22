@@ -1,4 +1,4 @@
-import { formatMiaList } from "@/lib/mia-message-format";
+import { formatMiaList, withoutGreeting } from "@/lib/mia-message-format";
 /** Patamares de unidades vendidas em que se pode pedir nova cotação (curso: 30, 60, 90 e depois a cada 100). */
 export function nextQuoteThreshold(lastRoundUnits: number): number {
   if (lastRoundUnits < 30) return 30;
@@ -66,7 +66,7 @@ export function miaQuoteMessage(opts: {
   qualityCheck: boolean;
 }): string {
   const product = opts.link ? `${opts.title} (${opts.link})` : opts.title;
-  const base = `Hi Mia, the product ${product} has reached ${opts.units} units sold. Would it be possible to review the quote for it?`;
+  const base = `The product ${product} has reached ${opts.units} units sold. Would it be possible to review the quote for it?`;
   if (!opts.qualityCheck) return `${base} Thank you.`;
   return `${base} Along with this, could you please send photos of the latest batch, the size chart and a confirmation of material, colours and sizes available? Thank you.`;
 }
@@ -76,18 +76,17 @@ export function miaPriceIncreaseMessage(i: { title: string; link: string; from: 
   const fmt = (n: number) => `${n.toFixed(2)} ${i.currency}`;
   const d = new Date(i.at).toLocaleDateString("en-GB", { timeZone: "Europe/Lisbon" });
   return [
-    "Hi Mia,",
     `I noticed that the price of "${i.title}"${i.link ? ` (${i.link})` : ""} changed from ${fmt(i.from)} to ${fmt(i.to)} (seen on ${d}).`,
     "Could you please explain the change? We had agreed on the previous price and would like to keep it.",
     "Thank you.",
   ].join("\n\n");
 }
 
-/** Junta perguntas novas e lembretes à Mia numa só mensagem, com uma única saudação e um único agradecimento. */
+/** Junta perguntas novas e lembretes à Mia numa só mensagem, sem saudação e com um único agradecimento. */
 export function miaBatchMessage(texts: string[], reminders: string[] = []): string {
   const clean = (list: string[]) =>
     list
-      .map((t) => t.trim().replace(/^Hi( Mia)?,?\s*/i, "").replace(/\s*Thank you\.?\s*$/i, "").trim())
+      .map((t) => withoutGreeting(t).replace(/\s*Thank you\.?\s*$/i, "").trim())
       .filter(Boolean)
       .map((b) => b.charAt(0).toUpperCase() + b.slice(1));
   const news = clean(texts);
@@ -97,7 +96,7 @@ export function miaBatchMessage(texts: string[], reminders: string[] = []): stri
   const parts: string[] = [];
   if (news.length) parts.push(news.length === 1 ? list(news) : `A few questions:\n\n${list(news)}`);
   if (old.length) parts.push(`${news.length ? "Also, a" : "A"} gentle reminder, I'm still waiting for your answer on ${old.length === 1 ? "my earlier question" : "my earlier questions"}:\n\n${list(old)}`);
-  return `Hi Mia,\n\n${parts.join("\n\n")}\n\nThank you.`;
+  return `${parts.join("\n\n")}\n\nThank you.`;
 }
 
 /**
@@ -107,7 +106,7 @@ export function miaBatchMessage(texts: string[], reminders: string[] = []): stri
 export function miaBatchMessagePt(texts: string[], reminders: string[] = []): string {
   const clean = (list: string[]) =>
     list
-      .map((t) => t.trim().replace(/^Ol[áa]( Mia)?,?\s*/i, "").replace(/\s*Obrigad[oa]\.?\s*$/i, "").trim())
+      .map((t) => withoutGreeting(t).replace(/\s*Obrigad[oa]\.?\s*$/i, "").trim())
       .filter(Boolean)
       .map((b) => b.charAt(0).toUpperCase() + b.slice(1));
   const news = clean(texts);
@@ -117,5 +116,5 @@ export function miaBatchMessagePt(texts: string[], reminders: string[] = []): st
   const parts: string[] = [];
   if (news.length) parts.push(news.length === 1 ? list(news) : `Algumas perguntas:\n\n${list(news)}`);
   if (old.length) parts.push(`${news.length ? "E um" : "Um"} lembrete: ainda aguardo a sua resposta ${old.length === 1 ? "à pergunta anterior" : "às perguntas anteriores"}:\n\n${list(old)}`);
-  return `Olá Mia,\n\n${parts.join("\n\n")}\n\nObrigado.`;
+  return `${parts.join("\n\n")}\n\nObrigado.`;
 }
