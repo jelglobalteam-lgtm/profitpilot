@@ -455,8 +455,10 @@ export function AccessVaultPanel({
         />
       )}
 
+      {/* A chave recria o formulário ao mudar de acesso: sem ela, o que já estava escrito ia parar ao acesso seguinte. */}
       {editing && (
         <AccessVaultForm
+          key={editing.id}
           stores={stores}
           initial={editing}
           onCancel={() => setEditingId(null)}

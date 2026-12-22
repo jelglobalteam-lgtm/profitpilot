@@ -17,9 +17,11 @@ export type PendingItem = {
 /** As mensagens para a Mia aprovam-se no topo da página WhatsApp (Emanuel e Chefe, 21/12/2026). */
 export const MIA_APPROVAL_HREF = "/operacao/whatsapp#mensagens";
 
-/** Para onde leva cada linha do quadro: o separador do Atendimento, ou a página WhatsApp no caso da Mia. */
+/** Para onde leva cada linha do quadro: o separador do Atendimento, a página WhatsApp (Mia) ou as Definições (cópias). */
 export function pendingHref(tab: string): string {
-  return tab === "mia" ? MIA_APPROVAL_HREF : `/operacao/atendimento?tab=${tab}`;
+  if (tab === "mia") return MIA_APPROVAL_HREF;
+  if (tab === "copias") return "/definicoes#copias";
+  return `/operacao/atendimento?tab=${tab}`;
 }
 
 /** Trabalho que existe mas não precisa do Emanuel (aparece só na explicação do quadro). */
@@ -30,6 +32,8 @@ export type PendingBoardData = { items: PendingItem[]; notForYou: NotForYou[] };
 export type PendingInput = {
   /** Casos de clientes à espera de aprovação ou de escolha. */
   cases: { ref: string; question: string; at: string | null }[];
+  /** Clientes a quem prometemos notícias, com o prazo passado e sem resposta preparada a tempo. */
+  lateNews?: { ref: string; text: string; at: string | null }[];
   /** Pedidos à Mia em rascunho (cs_mia_messages). */
   miaDrafts: { id: string; ref: string; text: string; at: string | null }[];
   /** Fila de envio do WhatsApp ainda não enviada nem cancelada. */
@@ -38,6 +42,8 @@ export type PendingInput = {
   counterOffers: { title: string; at: string | null }[];
   /** Mensagens dos avisos de faturas (só as que pedem dinheiro ao Emanuel chegam ao quadro). */
   invoiceMessages: string[];
+  /** Cópias da base de dados ligadas mas sem nenhuma boa há mais de oito dias. */
+  staleBackup?: { at: string | null } | null;
   /** Contagens do trabalho que fica nos separadores, para a explicação do quadro. */
   quotesToRequest?: number;
   priceIncreases?: number;
@@ -60,6 +66,11 @@ export function isPaymentIssue(message: string): boolean {
   return /^O saldo pré-pago de impostos da Mia está negativo/.test(message) || /\bvenceu há \d+ dia/.test(message);
 }
 
+/** Fatura da agência vencida cujo pagamento o extrato ainda não pode confirmar: pode já estar paga. */
+export function isAwaitingProof(message: string): boolean {
+  return /à espera de confirmação do pagamento/.test(message);
+}
+
 const byAt = <T extends { at: string | null }>(a: T, b: T) => (a.at ?? "").localeCompare(b.at ?? "");
 const oldest = (list: { at: string | null }[]) => list.map((x) => x.at).filter((x): x is string => !!x).sort()[0] ?? null;
 
@@ -74,7 +85,8 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
     ...i.miaDrafts.filter((d) => !queued.has(d.id)).map((d) => ({ ref: d.ref || "Mia", text: shortText(d.text), at: d.at })),
   ].sort(byAt);
   const payments = i.invoiceMessages.filter(isPaymentIssue);
-  const otherInvoices = i.invoiceMessages.length - payments.length;
+  const unproven = i.invoiceMessages.filter(isAwaitingProof);
+  const otherInvoices = i.invoiceMessages.length - payments.length - unproven.length;
   const cases = [...i.cases].sort(byAt).map((c) => ({ ref: c.ref, text: c.question ? shortText(c.question) : "Aprovar a resposta proposta.", at: c.at }));
   const offers = [...i.counterOffers].sort(byAt).map((o) => ({ ref: "Preço", text: o.title, at: o.at }));
 
@@ -84,9 +96,19 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
     items.push({ key, count: list.length, label: word(list.length, one, many), hint, tab, oldestAt: oldest(list), details: list.slice(0, 5) });
   };
   add("casos", cases, "caso de cliente", "casos de clientes", "aprovar a resposta ou escolher a opção", "casos");
+  add("noticias", [...(i.lateNews ?? [])].sort(byAt), "cliente à espera de notícias nossas", "clientes à espera de notícias nossas", "prometemos voltar a escrever e o prazo passou", "casos");
   add("mia", mia, "mensagem à Mia", "mensagens à Mia", "aprovar antes de seguir pelo WhatsApp", "mia");
   add("contrapropostas", offers, "contraproposta de preço", "contrapropostas de preço", "aceitar ou recusar o preço da Mia", "precos");
+  add("confirmar", unproven.map((m) => ({ ref: "Agência", text: shortText(m), at: null })), "pagamento por confirmar", "pagamentos por confirmar", "dizer se já pagou a fatura da agência", "faturas");
   add("pagamentos", payments.map((m) => ({ ref: "Pagar", text: shortText(m), at: null })), "pagamento por fazer", "pagamentos por fazer", "fatura vencida ou saldo da Mia negativo", "faturas");
+  add(
+    "copias",
+    i.staleBackup ? [{ ref: "Cópia", text: "A cópia semanal da base de dados não está a ser feita.", at: i.staleBackup.at }] : [],
+    "cópia de segurança em atraso",
+    "cópias de segurança em atraso",
+    "ver o que falhou e fazer uma cópia agora",
+    "copias",
+  );
 
   const notForYou: NotForYou[] = [];
   const later = (key: string, count: number | undefined, one: string, many: string, tab: string) => {

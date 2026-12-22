@@ -65,6 +65,8 @@ export async function photoToJpeg(
   const sharp = (await import("sharp")).default;
   const finish = async (img: import("sharp").Sharp) => {
     const { data, info } = await img
+      // PNG transparente: fundo branco, senão o JPEG fica preto e o texto escuro não se lê.
+      .flatten({ background: "#ffffff" })
       .resize({ width: maxPx, height: maxPx, fit: "inside", withoutEnlargement: true })
       .jpeg({ quality, mozjpeg: true })
       .toBuffer({ resolveWithObject: true });

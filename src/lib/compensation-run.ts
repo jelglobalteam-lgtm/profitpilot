@@ -1,6 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
+import { assertNotPaused } from "@/lib/automation-pause";
 import { runCompensation, type CompCase, type CompDeps, type CompOrder, type ShopResult } from "@/lib/compensation-run-core";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
 import { compensationKindAliases, normalizeCompensationKind } from "@/lib/cs-compensation";
@@ -130,6 +131,7 @@ function deps(gql: StoreGql): CompDeps {
         .map((t) => ({ id: t.id ?? "crédito", amount: Number(t.amount.amount) }));
     },
     async reserve(c, now) {
+      await assertNotPaused();
       const k = c.compensation!;
       const r = await col().updateOne(
         { _id: oid(c.id), "compensation.status": "confirmada", "compensation.amount": k.amount, "compensation.kind": { $in: compensationKindAliases(k.kind) } },

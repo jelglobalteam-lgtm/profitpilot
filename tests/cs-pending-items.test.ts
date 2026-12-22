@@ -19,6 +19,15 @@ test("avisos de faturas: só os pagamentos chegam ao quadro", () => {
   assert.deepEqual(notForYou.map((n) => [n.key, n.count]), [["faturas", 1]]);
 });
 
+test("faturas à espera do extrato ficam numa linha própria, fora dos pagamentos por fazer", () => {
+  const { items, notForYou } = pendingDecisions({
+    ...base,
+    invoiceMessages: ["INF-1 venceu há 30 dia(s) e não está paga", "INF-2 (10.00 USD) à espera de confirmação do pagamento: o extrato do banco ainda não chegou a estas datas."],
+  });
+  assert.deepEqual(items.map((i) => [i.key, i.count, i.label]), [["confirmar", 1, "pagamento por confirmar"], ["pagamentos", 1, "pagamento por fazer"]]);
+  assert.deepEqual(notForYou, []);
+});
+
 test("mensagens à Mia: fila por aprovar mais rascunhos fora da fila, sem contar duas vezes; casos do mais antigo", () => {
   const { items } = pendingDecisions({
     ...base,

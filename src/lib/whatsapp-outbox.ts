@@ -2,6 +2,7 @@ import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import {
+  canApproveSpoken,
   canAutoApprove,
   canAutoSendTeam,
   canWithdraw,
@@ -10,12 +11,14 @@ import {
   effectiveCategory,
   lisbonDay,
   matchSentEcho,
+  outboxFingerprint,
   pickForRun,
   staleClaims,
   textHash,
   type OutboxCategory,
   type OutboxRow,
   type OutboxStatus,
+  type SpokenApproval,
 } from "@/lib/whatsapp-outbox-core";
 import type { ReplyType } from "@/lib/team-asks-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
@@ -177,6 +180,57 @@ export async function decideOutbox(workspaceId: Wid, id: string, userId: string,
 }
 
 /**
+ * Aprova uma mensagem para a Mia com o sim que o Emanuel escreveu na conversa do projeto. Guarda a citação, a hora e o
+ * id da mensagem dele, que a app mostra. As regras estão em canApproveSpoken.
+ */
+export async function approveSpoken(
+  workspaceId: Wid,
+  id: string,
+  approval: SpokenApproval,
+  by: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!mongoose.isValidObjectId(id)) return { ok: false, error: "Id inválido: usar o id que whatsapp_outbox mostra." };
+  await connectToDatabase();
+  const [row, b] = await Promise.all([
+    WhatsAppOutbox.findOne({ _id: id, workspaceId }).select("status chatJid text textPt createdAt").lean(),
+    WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>(),
+  ]);
+  if (!row) return { ok: false, error: "Mensagem não encontrada na fila." };
+  const now = new Date();
+  const day = lisbonDay(now);
+  const [spokenToday, used] = await Promise.all([
+    WhatsAppOutbox.countDocuments({ workspaceId, approvedHow: "conversa", autoDay: day }),
+    WhatsAppOutbox.exists({ workspaceId, approvalMessageId: approval.messageId }),
+  ]);
+  const can = canApproveSpoken({
+    row: { ...row, destino: b?.miaChatJid && row.chatJid === b.miaChatJid ? "mia" : "equipa" },
+    approval,
+    spokenToday,
+    messageUsed: Boolean(used),
+    now,
+  });
+  if (!can.ok) return can;
+  // O texto entra no filtro: se mudar entre a leitura e a gravação, não aprova.
+  const r = await WhatsAppOutbox.updateOne(
+    { _id: id, workspaceId, status: "por_aprovar", text: row.text, textPt: row.textPt },
+    {
+      $set: {
+        status: "aprovada",
+        approvedHow: "conversa",
+        approvedAt: now,
+        autoDay: day,
+        error: "",
+        approvalQuote: approval.quote.trim().slice(0, 500),
+        approvalSaidAt: can.saidAt,
+        approvalMessageId: approval.messageId,
+        approvalBy: by.slice(0, 60),
+      },
+    },
+  );
+  return r.modifiedCount ? { ok: true } : { ok: false, error: "A mensagem mudou entretanto: não foi aprovada." };
+}
+
+/**
  * O Chefe ou uma rotina retira da fila uma mensagem sua ainda por aprovar (por exemplo repetida). Fica "cancelada",
  * com o motivo à vista na app. Nunca aprova nem toca numa mensagem já aprovada.
  */
@@ -192,6 +246,26 @@ export async function withdrawOutbox(workspaceId: Wid, id: string, by: string, r
     { $set: { status: "cancelada", error: `Retirada da fila por ${by.slice(0, 60)}: ${reason.slice(0, 200)}` } },
   );
   return r.modifiedCount ? { ok: true } : { ok: false, error: "A mensagem mudou de estado entretanto: não foi retirada." };
+}
+
+/**
+ * Ao retomar depois de «Parar tudo», as aprovadas que não saíram não seguem de seguida. As da Mia voltam a pedir o sim;
+ * as do grupo da equipa são canceladas (os lembretes já passaram, e um pedido por responder volta a ser avaliado).
+ */
+export async function releaseHeldMessages(workspaceId: Wid): Promise<{ toApprove: number; dropped: number }> {
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>();
+  const team = b?.teamChatJid || null;
+  const dropped = team
+    ? await WhatsAppOutbox.updateMany(
+        { workspaceId, chatJid: team, status: "aprovada" },
+        { $set: { status: "cancelada", error: "Ficou na fila enquanto tudo esteve parado: não saiu." } },
+      )
+    : null;
+  const back = await WhatsAppOutbox.updateMany(
+    { workspaceId, status: "aprovada" },
+    { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, autoDay: "", why: "esteve parada: confirme que ainda faz sentido" } },
+  );
+  return { toApprove: back.modifiedCount, dropped: dropped?.modifiedCount ?? 0 };
 }
 
 /** Início de uma execução da ponte: marca as levadas sem notícias e entrega as aprovadas a enviar. */
@@ -300,6 +374,12 @@ export type OutboxView = {
   requestedBy: string;
   reason: string;
   approvedHow: string;
+  /** Aprovada por palavras na conversa: o que ele escreveu e quando. */
+  approvalQuote: string;
+  approvalSaidAt: string | null;
+  approvalMessageId: string;
+  /** Impressão do texto, a devolver em whatsapp_mia_approve_spoken. */
+  impressao: string;
   createdAt: string;
   sentAt: string | null;
   error: string;
@@ -344,6 +424,10 @@ export async function listOutbox(workspaceId: Wid, limit = 30, destino?: OutboxD
     requestedBy: r.requestedBy ?? "",
     reason: r.reason ?? "",
     approvedHow: r.approvedHow ?? "",
+    approvalQuote: r.approvedHow === "conversa" ? (r.approvalQuote ?? "") : "",
+    approvalSaidAt: r.approvedHow === "conversa" && r.approvalSaidAt ? r.approvalSaidAt.toISOString() : null,
+    approvalMessageId: r.approvedHow === "conversa" ? (r.approvalMessageId ?? "") : "",
+    impressao: outboxFingerprint(r),
     createdAt: r.createdAt.toISOString(),
     sentAt: r.sentAt ? r.sentAt.toISOString() : null,
     error: r.error ?? "",

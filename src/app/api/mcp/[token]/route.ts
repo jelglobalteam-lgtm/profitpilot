@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { assertNotPaused, loadPause } from "@/lib/automation-pause";
+import { pauseNotice, toolRunsWhilePaused } from "@/lib/automation-pause-core";
 import { connectToDatabase } from "@/lib/db";
 import { getStoreCredentials } from "@/lib/shopify-sync";
 import {
@@ -50,7 +52,8 @@ const TOOLS = [
   {
     name: "list_stores",
     description:
-      "Lista as lojas Shopify ligadas ao ProfitPilot (nome, domínio, moeda).",
+      "Lista as lojas Shopify ligadas ao ProfitPilot (nome, domínio, moeda). " +
+      "Se a resposta começar por «AUTOMATISMOS PARADOS», alguém carregou em «Parar tudo» na app: uma tarefa agendada termina logo.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -311,7 +314,16 @@ const BACKUPS: BackupStore = {
   },
 };
 
+/** Porta única das ferramentas: com «Parar tudo» só passam as leituras, e todas levam o aviso para a rotina terminar. */
 async function callTool(name: string, args: Json) {
+  const pause = await loadPause();
+  if (!pause.paused) return runTool(name, args);
+  if (!toolRunsWhilePaused(name, args)) return text(pauseNotice(pause), true);
+  const out = await runTool(name, args);
+  return { ...out, content: [{ type: "text", text: pauseNotice(pause) }, ...out.content] };
+}
+
+async function runTool(name: string, args: Json) {
   if (name.startsWith("mail_")) return callMailTool(name, args);
   if (IMPORT_TOOLS.some((t) => t.name === name)) return callImportTool(name, args);
   if (name.startsWith("whatsapp_")) {
@@ -421,6 +433,7 @@ async function callTool(name: string, args: Json) {
     const out: Json = {};
     for (const s of targets) {
       try {
+        if (isMutation) await assertNotPaused();
         out[s.shopDomain ?? s.name] = await runOnStore(s, query, variables);
       } catch (e) {
         out[s.shopDomain ?? s.name] = {
