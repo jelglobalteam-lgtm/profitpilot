@@ -56,6 +56,10 @@ const message = z.object({
   fileLength: z.number().nonnegative().optional(),
   /** Anexos: referência para voltar a descarregar (gzip + base64), opaca para a app. */
   media: z.string().max(60000).optional(),
+  /** Menciona o número da JEL ou cita uma mensagem dele. */
+  aoChefe: z.boolean().optional(),
+  /** Endereço de quem escreveu tal como veio, para citar a mensagem. */
+  participante: z.string().max(200).optional(),
 });
 
 /** Documento até 3 MB (em base64 cabe no limite de 4,5 MB de um pedido na Vercel). */
@@ -68,6 +72,8 @@ export const bridgeRequest = z.discriminatedUnion("acao", [
     acao: z.literal("guardar"),
     mensagens: z.array(message).max(500),
     grupos: z.array(z.object({ jid: z.string().min(3).max(200), nome: z.string().max(300) })).max(1000),
+    /** Mensagens que quem as escreveu apagou para todos. */
+    apagadas: z.array(z.object({ chatJid: z.string().min(3).max(200), msgId: z.string().min(1).max(200) })).max(200).default([]),
     /** Sessão do WhatsApp (gzip + base64), opaca para a app. Até ~3 MB. */
     estado: z.string().max(3_000_000).optional(),
   }),
@@ -85,6 +91,10 @@ export const bridgeRequest = z.discriminatedUnion("acao", [
     acao: z.literal("total"),
     mensagem: message,
     total: z.number().int().nonnegative().max(1000),
+  }),
+  z.object({
+    /** Grupo lido e entregue: a app dá as respostas prontas e diz se a ponte deve ficar ligada. */
+    acao: z.literal("conversa"),
   }),
   z.object({
     /** Resultado do envio de uma mensagem da fila (whatsapp_outbox). */

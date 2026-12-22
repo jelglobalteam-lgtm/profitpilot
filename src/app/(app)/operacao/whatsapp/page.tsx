@@ -9,8 +9,9 @@ import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
+import { openAsks, repliesEnabled } from "@/lib/team-asks";
 import { loadMiaPanel } from "@/lib/mia-panel-data";
-import { WhatsAppClient, type WaChatView, type WaSentView } from "./whatsapp-client";
+import { WhatsAppClient, type WaAskView, type WaChatView, type WaSentView } from "./whatsapp-client";
 import { MiaPanel } from "./mia-panel";
 
 export const metadata: Metadata = { title: "WhatsApp · Operação" };
@@ -63,6 +64,10 @@ export default async function WhatsAppPage() {
     at: m.sentAt ? m.sentAt.toISOString() : null,
   }));
   const code = pairingCodeVisible(bridge, now);
+  // Pedidos da equipa ao Chefe, no grupo, ainda sem fim.
+  const asks: WaAskView[] = bridge
+    ? (await openAsks(wid, now)).map((a) => ({ id: a.id, who: a.quem, status: a.estado, since: a.neste_estado_desde, late: a.atrasado, note: a.nota, text: a.mensagens.join("\n") }))
+    : [];
   const mia = await loadMiaPanel({ workspaceId: user.workspaceId, role: user.role });
 
   return (
@@ -76,6 +81,8 @@ export default async function WhatsAppPage() {
       lastError={bridge?.lastError ?? ""}
       groups={groups}
       sent={sent}
+      asks={asks}
+      replies={bridge && (await repliesEnabled(bridge)) ? { on: true, error: bridge.teamWakeError ?? "" } : { on: false, error: "" }}
       mia={<MiaPanel messages={mia.messages} whatsapp={mia.whatsapp} coverage={mia.coverage} now={now.toISOString()} />}
     />
   );

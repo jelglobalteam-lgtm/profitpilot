@@ -17,6 +17,7 @@ import {
   type OutboxRow,
   type OutboxStatus,
 } from "@/lib/whatsapp-outbox-core";
+import type { ReplyType } from "@/lib/team-asks-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
@@ -62,7 +63,9 @@ export async function requestOutbox(input: {
   /** Aprovada já pelo Emanuel na app (o botão "Aprovar e enviar"). */
   approvedByUser?: string | null;
   /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
-  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto";
+  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "resposta";
+  /** Só com kind "resposta": o tipo, até onde o grupo foi lido e a mensagem a citar. */
+  reply?: { type: ReplyType; seenAt: Date; quote: { msgId: string; participant: string; text: string } };
   /**
    * Só para requestShipTogether, que escreve o texto e o confirma na PrimeFlow: a mensagem sai sem o sim.
    * Nunca passar aqui nada que venha de quem pede.
@@ -150,6 +153,7 @@ export async function requestOutbox(input: {
     orderKeys: input.verifiedOrderKeys ?? [],
     mentions: (input.mentions ?? []).filter(Boolean).slice(0, 10),
     why: why.slice(0, 200),
+    ...(input.reply ? { replyType: input.reply.type, seenAt: input.reply.seenAt, quote: input.reply.quote } : {}),
     ...set,
   });
   return { ok: true, id: String(doc._id), status, category, why };
@@ -194,9 +198,10 @@ export async function withdrawOutbox(workspaceId: Wid, id: string, by: string, r
 export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, runId: string, now: Date) {
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
   const open = await WhatsAppOutbox.find({ workspaceId: wid, status: { $in: ["aprovada", "a_enviar"] } })
-    .select("status chatJid text approvedAt claimedAt mentions")
+    .select("status chatJid text approvedAt claimedAt mentions kind")
     .lean();
   const mentionsById = new Map(open.map((o) => [String(o._id), (o.mentions ?? []) as string[]]));
+  const replies = new Set(open.filter((o) => o.kind === "resposta").map((o) => String(o._id)));
   const rows: OutboxRow[] = open.map((o) => ({
     id: String(o._id),
     status: o.status as OutboxStatus,
@@ -212,7 +217,8 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
       { $set: { status: "por_confirmar", error: "A ponte levou a mensagem e não confirmou o envio. Veja o grupo antes de reenviar." } },
     );
   }
-  const picked = pickForRun(rows, allowedSendChats(b));
+  // As respostas no grupo da equipa só saem depois de o grupo ser lido (team-asks.ts), nunca no início.
+  const picked = pickForRun(rows.filter((r) => !replies.has(r.id)), allowedSendChats(b));
   const out: { id: string; chatJid: string; texto: string; mencoes: string[] }[] = [];
   for (const p of picked) {
     // Só leva o que ainda está "aprovada" (outra execução não a pode levar duas vezes).

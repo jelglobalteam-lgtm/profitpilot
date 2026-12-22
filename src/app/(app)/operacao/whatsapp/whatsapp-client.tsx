@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import type { AskStatus } from "@/lib/team-asks-core";
 import type { BridgeStatus } from "@/lib/whatsapp-bridge-core";
 import { HelpTip } from "@/components/help-tip";
 import { WaText } from "../atendimento/mia-whatsapp-send";
@@ -10,6 +11,17 @@ import { requestWhatsAppPairingAction, stopWhatsAppBridgeAction } from "./action
 
 export type WaChatView = { jid: string; name: string; messages: number; role: "" | "mia" | "equipa" };
 export type WaSentView = { id: string; text: string; at: string | null };
+
+export type WaAskView = { id: string; who: string; status: AskStatus; since: string; late: boolean; note: string; text: string };
+
+const ASK_LABEL: Record<AskStatus, string> = {
+  aberto: "Ainda sem resposta",
+  a_avaliar: "A avaliar",
+  espera_emanuel: "Depende do Emanuel",
+  espera_pessoa: "À espera de quem pediu",
+  respondido: "Respondido",
+  fechado: "Fechado",
+};
 
 const STATUS: Record<BridgeStatus, { label: string; tone: string; dot: string }> = {
   desligado: { label: "Desligado", tone: "text-muted-foreground", dot: "bg-muted-foreground" },
@@ -41,6 +53,9 @@ export function WhatsAppClient(props: {
   lastError: string;
   groups: WaChatView[];
   sent: WaSentView[];
+  asks: WaAskView[];
+  /** Respostas a quem escreve no grupo da equipa: ligadas quando a chave está no cofre de acessos. */
+  replies: { on: boolean; error: string };
   mia?: ReactNode;
 }) {
   const router = useRouter();
@@ -211,6 +226,36 @@ export function WhatsAppClient(props: {
                   <span className="shrink-0 tabular-nums text-muted-foreground">
                     {g.messages} {g.messages === 1 ? "mensagem" : "mensagens"}
                   </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {connected && (props.replies.on || props.asks.length > 0) && (
+        <section className="space-y-2 rounded-lg border border-border bg-surface p-4">
+          <h2 className="text-sm font-medium">
+            Pedidos da equipa em aberto
+            <HelpTip label="Pedidos da equipa em aberto">
+              O que a equipa pediu ao Chefe no grupo e ainda não tem resposta final. Sai desta lista quando a resposta
+              seguir no grupo, ou quando já não for preciso.
+            </HelpTip>
+          </h2>
+          {props.replies.error && <p className="text-sm text-negative">{props.replies.error}</p>}
+          {!props.replies.on && <p className="text-sm text-muted-foreground">As respostas no grupo estão desligadas.</p>}
+          {props.asks.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nenhum pedido em aberto.</p>
+          ) : (
+            <ul className="space-y-3">
+              {props.asks.map((a) => (
+                <li key={a.id} className="space-y-1">
+                  <p className="text-xs text-muted-foreground">
+                    {a.who} · {ASK_LABEL[a.status]} desde {fmt(a.since)}
+                    {a.late && <span className="text-negative"> · há tempo demais</span>}
+                  </p>
+                  <p className="line-clamp-4 whitespace-pre-wrap break-words text-sm">{a.text}</p>
+                  {a.note && <p className="break-words text-xs text-muted-foreground">{a.note}</p>}
                 </li>
               ))}
             </ul>

@@ -39,6 +39,11 @@ const WhatsAppBridgeSchema = new Schema(
     invoiceSyncDocId: { type: Schema.Types.ObjectId, default: null },
     invoiceSyncMsgId: { type: Schema.Types.ObjectId, default: null },
     invoiceSyncAt: { type: Date, default: null },
+    /** Avisos ao Chefe por mensagens no grupo da equipa: último, quantos nesse dia (Lisboa) e o erro do último. */
+    teamWakeAt: { type: Date, default: null },
+    teamWakeDay: { type: String, default: "" },
+    teamWakes: { type: Number, default: 0 },
+    teamWakeError: { type: String, default: "" },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true, collection: "whatsapp_bridge" },

@@ -30,6 +30,10 @@ No iPhone: Dispositivos associados, "JEL ProfitPilot", Terminar sessão. Na app:
 - Quem aprova é o Emanuel na app. Com a política "Só o sensível precisa do meu sim" (ligada por ele),
   mensagens operacionais do Chefe seguem sozinhas (máx. 3 por dia); dinheiro, reembolsos, reclamações
   e a 1.ª mensagem num grupo precisam sempre do sim.
+- Respostas no grupo da equipa: a ponte diz à app que mensagens mencionam ou citam o número da JEL. A app regista o
+  pedido (`whatsapp_asks`), avisa a tarefa do Claude (sem o texto da mensagem) e a ponte fica ligada até 8 min à espera.
+  A resposta só sai com o grupo relido; se chegou uma mensagem nova, não sai e o pedido volta ao Chefe. Só funciona com
+  uma credencial no cofre de acessos cuja ligação seja o endereço `/fire` da tarefa. Regras em `src/lib/team-asks-core.ts`.
 - Uma mensagem levada e sem confirmação passa a "por confirmar" e nunca se reenvia sozinha; se a ponte
   a ler de volta no grupo, passa a "enviada".
 - Não escreve conteúdo de mensagens nos registos do GitHub (são públicos).

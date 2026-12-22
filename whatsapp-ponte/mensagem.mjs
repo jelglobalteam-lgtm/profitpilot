@@ -61,11 +61,30 @@ function numero(ts) {
 
 const corta = (s, max) => (typeof s === "string" ? s.slice(0, max) : "");
 
+const semDispositivo = (jid) => String(jid ?? "").replace(/:\d+@/, "@");
+
+/** Menciona o nosso número ou cita uma mensagem nossa? `eu` são os nossos endereços (número e lid). */
+function dirigidaA(eu, contexto) {
+  const nossos = new Set(eu.filter(Boolean).map(semDispositivo));
+  if (!nossos.size || !contexto) return false;
+  if (contexto.stanzaId && nossos.has(semDispositivo(contexto.participant))) return true;
+  return (contexto.mentionedJid ?? []).some((j) => nossos.has(semDispositivo(j)));
+}
+
+/** Mensagem que apaga outra para todos: devolve a que foi apagada pelo próprio autor. */
+export function mensagemApagada(m) {
+  const p = m?.message?.protocolMessage;
+  // 0 = REVOKE (o valor por defeito pode vir omisso quando há key).
+  if (!p?.key?.id || (p.type ?? 0) !== 0 || !m.key?.remoteJid) return null;
+  return { chatJid: m.key.remoteJid, msgId: String(p.key.id) };
+}
+
 /**
  * @param {any} m mensagem Baileys (WAMessage)
+ * @param {string[]} eu os nossos endereços, para saber se a mensagem nos é dirigida
  * @returns {null | {chatJid:string,msgId:string,isGroup:boolean,fromMe:boolean,senderJid:string,senderName:string,at:string,kind:string,text:string,fileName:string,mimetype:string}}
  */
-export function linhaDaMensagem(m) {
+export function linhaDaMensagem(m, eu = []) {
   const key = m?.key;
   const chatJid = key?.remoteJid;
   if (!chatJid || !key.id) return null;
@@ -86,6 +105,7 @@ export function linhaDaMensagem(m) {
     : isGroup
       ? key.participantAlt || key.participant || m.participant || ""
       : key.remoteJidAlt || chatJid;
+  const aoChefe = !key.fromMe && dirigidaA(eu, c?.contextInfo);
   return {
     chatJid,
     msgId: String(key.id),
@@ -99,6 +119,8 @@ export function linhaDaMensagem(m) {
     fileName: corta(c?.fileName ?? "", 300),
     mimetype: corta(c?.mimetype ?? "", 100),
     fileLength: tipo === "documentMessage" || tipo === "imageMessage" ? numero(c?.fileLength) ?? 0 : 0,
+    ...(aoChefe ? { aoChefe } : {}),
+    ...(isGroup && !key.fromMe && (key.participant || m.participant) ? { participante: corta(key.participant || m.participant, 200) } : {}),
   };
 }
 

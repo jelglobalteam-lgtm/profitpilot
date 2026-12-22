@@ -25,8 +25,8 @@ jobs:
   ponte:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Até ~18 min de OCR quando chega um zip grande com fotografias.
-    timeout-minutes: 35
+    # Até ~18 min de OCR quando chega um zip grande com fotografias, e até 25 min a responder no grupo da equipa.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
