@@ -1,5 +1,6 @@
 "use client";
 
+import { useUnsavedText } from "@/components/unsaved-text";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { cn } from "@/lib/utils";
@@ -90,6 +91,7 @@ function ChangeItem({ ch, caseName, canEdit }: { ch: ChangeView; caseName?: stri
   const [note, setNote] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [showSteps, setShowSteps] = useState(false);
+  useUnsavedText(!!note.trim());
 
   function run(status: "resolvida" | "por_validar") {
     start(async () => {

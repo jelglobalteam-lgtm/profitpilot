@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { PageTabs } from "@/components/page-tabs";
+import { leaveUnsaved, useUnsavedText } from "@/components/unsaved-text";
 import { REOPEN_TAB_EVENT, showArrival } from "@/lib/reopen-tab";
 import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
@@ -188,12 +189,15 @@ function useRun() {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  function run(fn: () => Promise<{ error?: string }>) {
+  function run(fn: () => Promise<{ error?: string }>, onSaved?: () => void) {
     setError(null);
     start(async () => {
       const r = await fn();
       if (r.error) setError(r.error);
-      else router.refresh();
+      else {
+        onSaved?.();
+        router.refresh();
+      }
     });
   }
   return { run, pending, error };
@@ -252,7 +256,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
       <PageTabs
         active={tab}
         // A Mia aprova-se na página WhatsApp: o separador continua aqui, com o contador, mas leva para lá.
-        onChange={(id) => (id === "mia" ? router.push(MIA_APPROVAL_HREF) : setTab(id))}
+        onChange={(id) => id !== tab && leaveUnsaved(() => (id === "mia" ? router.push(MIA_APPROVAL_HREF) : setTab(id)))}
         mobilePrimary={["casos", "mia"]}
         tabs={[
           { id: "casos", label: "Casos", badge: withBang("casos", pill(pendingCount)) },
@@ -458,7 +462,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
             {/* Telemóvel: uma linha por grupo, a deslizar, com a ponta esbatida a mostrar que há mais (decisão de 20/12: lista no 1.º ecrã). */}
             <div className="-my-0.5 flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-0.5 pr-6 [mask-image:linear-gradient(to_right,black_85%,transparent)] [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pr-0 sm:[mask-image:none]">
               {sec.keys.map((g) => (
-                <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={status === g} onClick={() => pick(g)} />
+                <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={status === g} onClick={() => leaveUnsaved(() => pick(g))} />
               ))}
             </div>
           </section>
@@ -512,10 +516,12 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
         <AgeSummary
           days={byStatus.map((c) => daysAgoLisbon(c.lastCustomerAt))}
           active={ageFilter}
-          onPick={(d) => {
-            setAgeFilter(d);
-            setSelected(null);
-          }}
+          onPick={(d) =>
+            leaveUnsaved(() => {
+              setAgeFilter(d);
+              setSelected(null);
+            })
+          }
         />
       )}
       </div>
@@ -531,7 +537,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
             <button
               key={c.id}
               type="button"
-              onClick={() => setSelected(c.id)}
+              onClick={() => c.id !== selected && leaveUnsaved(() => setSelected(c.id))}
               aria-current={selected === c.id ? "true" : undefined}
               className={cn(
                 "group flex w-full items-center gap-3 rounded-xl border bg-surface p-3 text-left transition-colors sm:p-4",
@@ -575,7 +581,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           {current && (
             <button
               type="button"
-              onClick={() => setSelected(null)}
+              onClick={() => leaveUnsaved(() => setSelected(null))}
               className={cn("mb-3 inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted lg:hidden", FOCUS_RING)}
             >
               <ChevronLeft aria-hidden className="h-4 w-4" />
@@ -1196,26 +1202,34 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
   const { run, pending, error } = useRun();
   const [dialog, setDialog] = useState<"rejeitado" | "escalado" | null>(null);
   const [reason, setReason] = useState("");
-  const [reply, setReply] = useState(c.proposedReply);
-  const [decisionText, setDecisionText] = useState("");
+  const [reply, setReplyText] = useState(c.proposedReply);
+  const [decisionText, setDecisionNote] = useState("");
+  // Depois de uma decisão gravada, o que está escrito já não conta como «por guardar», até se voltar a escrever.
+  const [saved, setSaved] = useState(false);
+  const typing = (set: (v: string) => void) => (v: string) => {
+    setSaved(false);
+    set(v);
+  };
+  const setReply = typing(setReplyText);
+  const setDecisionText = typing(setDecisionNote);
   const [confirming, setConfirming] = useState(false);
   const [negotiated, setNegotiated] = useState(false);
   const [skipping, setSkipping] = useState(false);
   const comp = c.compensation;
   const needsConfirm = comp?.status === "proposta";
   const edited = reply !== c.proposedReply;
+  useUnsavedText(canEdit && !saved && (edited || !!decisionText.trim() || !!reason.trim()));
+  const decide = (input: Parameters<typeof decideCsCaseAction>[0]) => run(() => decideCsCaseAction(input), () => setSaved(true));
   const approve = (confirmCompensation: boolean) =>
-    run(() =>
-      decideCsCaseAction({
-        caseId: c.id,
-        decision: edited ? "aprovado_com_edicao" : "aprovado",
-        // Só a nota escrita nesta decisão: reaproveitar a nota antiga fazia a rotina reter o envio por "não bater com a nota".
-        note: decisionText.trim(),
-        editedReply: edited ? reply : undefined,
-        confirmCompensation,
-        negotiatedCompensation: confirmCompensation && negotiated,
-      }),
-    );
+    decide({
+      caseId: c.id,
+      decision: edited ? "aprovado_com_edicao" : "aprovado",
+      // Só a nota escrita nesta decisão: reaproveitar a nota antiga fazia a rotina reter o envio por "não bater com a nota".
+      note: decisionText.trim(),
+      editedReply: edited ? reply : undefined,
+      confirmCompensation,
+      negotiatedCompensation: confirmCompensation && negotiated,
+    });
   const mustNegotiate = !!comp && needsNegotiation(comp);
   const refundLocked = c.status === "reembolso" || c.classification === "vermelho";
   const canDecide = (c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar") && groupOf(c) !== "aprovado";
@@ -1401,7 +1415,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
                 disabled={pending}
                 onClick={() => {
                   setSkipping(false);
-                  run(() => decideCsCaseAction({ caseId: c.id, decision: "nao_responder", note: decisionText.trim() }));
+                  decide({ caseId: c.id, decision: "nao_responder", note: decisionText.trim() });
                 }}
                 className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
               >
@@ -1484,7 +1498,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
                   const note = reason.trim();
                   setDialog(null);
                   setReason("");
-                  run(() => decideCsCaseAction({ caseId: c.id, decision, note }));
+                  decide({ caseId: c.id, decision, note });
                 }}
                 className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
               >
@@ -1541,6 +1555,7 @@ function TemplateRow({ t, canEdit }: { t: CsTemplateView; canEdit: boolean }) {
   const [body, setBody] = useState(t.body);
   const eligible = t.approvedClean >= AUTONOMY_THRESHOLD && !t.autoSend && !t.alwaysManual;
   const dirty = label !== t.label || body !== t.body;
+  useUnsavedText(canEdit && dirty);
 
   return (
     <div className="space-y-2 rounded-lg border border-border bg-surface p-3">

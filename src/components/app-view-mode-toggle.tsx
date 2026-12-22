@@ -9,6 +9,7 @@ import {
   targetPathAfterModeSwitch,
   type AppViewMode,
 } from "@/lib/app-view-mode";
+import { leaveUnsaved } from "@/components/unsaved-text";
 import { hrefWithScope } from "@/lib/scope-query";
 import { useAppViewModeContext } from "@/components/app-view-mode-provider";
 
@@ -55,7 +56,7 @@ export function AppViewModeToggle({
           key={key}
           type="button"
           disabled={!ready || pending}
-          onClick={() => switchTo(key)}
+          onClick={() => key !== mode && leaveUnsaved(() => switchTo(key))}
           className={cn(
             "rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors lg:px-2.5",
             mode === key
