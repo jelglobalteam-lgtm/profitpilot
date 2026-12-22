@@ -125,7 +125,8 @@ export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
       <p className="font-medium">
         Mensagens para a Mia pelo WhatsApp
         <HelpTip label="Mensagens para a Mia">
-          Tudo o que a app vai escrever no grupo da Mia passa por aqui e é o único sítio onde se aprova. Lê em português o que
+          Tudo o que a app vai escrever no grupo da Mia passa por aqui. Aprova-se aqui ou por palavras, na
+          conversa com o Chefe; nesse caso a mensagem mostra o que escreveu e quando. Lê em português o que
           vai sair e porque precisa do seu sim; em &laquo;Texto original&raquo; vê a mensagem em inglês tal como o grupo a vai
           ver. Depois do sim, sai na leitura seguinte (até 15 minutos). As mensagens para o grupo da equipa não precisam
           de aprovação e aparecem em Operação &gt; WhatsApp.
@@ -174,6 +175,12 @@ export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
             {o.status === "por_aprovar" && o.why && (
               <p className="rounded-md bg-warning/10 px-2 py-1 text-xs">
                 <span className="font-medium">Precisa do seu sim porque</span> {o.why}.
+              </p>
+            )}
+            {o.approvalQuote && (
+              <p className="rounded-md bg-accent/10 px-2 py-1 text-xs break-words">
+                <span className="font-medium">Aprovada por palavras na conversa:</span> &laquo;{o.approvalQuote}&raquo;
+                {o.approvalSaidAt ? ` · ${when(o.approvalSaidAt)}` : ""}
               </p>
             )}
             {o.reason && <p className="text-xs text-muted-foreground">Para quê: {o.reason}</p>}

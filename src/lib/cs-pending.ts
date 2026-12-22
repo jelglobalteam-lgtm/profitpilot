@@ -8,6 +8,7 @@ import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { loadQuotes } from "@/lib/cs-quote-data";
 import { loadInvoices } from "@/lib/cs-invoice-data";
 import { loadCogsChanges } from "@/lib/cs-cogs-data";
+import { backupIsStale, ownsBackups } from "@/lib/db-backup/service";
 import { openPromise, promiseQuery, type PromiseCase } from "@/lib/cs-promise";
 import { pendingDecisions, type PendingBoardData, type PendingItem } from "@/lib/cs-pending-items";
 
@@ -28,11 +29,11 @@ const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : nul
  * Só o que precisa de uma decisão do Emanuel (quadro "Para decidir", em todas as páginas), com os primeiros
  * casos de cada linha. O resto (cotações, preços a esclarecer, faturas por importar) só aparece na explicação.
  */
-export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "storeAccess">): Promise<PendingBoardData> {
+export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId" | "storeAccess">): Promise<PendingBoardData> {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const now = new Date();
-  const [cases, promised, miaDrafts, outbox, quotes, cogs, invoices] = await Promise.all([
+  const [cases, promised, miaDrafts, outbox, quotes, cogs, invoices, backup] = await Promise.all([
     CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } })
       .select("orderNumber decisionQuestion updatedAt")
       .lean<{ orderNumber?: string; decisionQuestion?: string; updatedAt?: Date }[]>(),
@@ -48,8 +49,11 @@ export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "sto
     loadQuotes(user),
     loadCogsChanges(user),
     loadInvoices(user.workspaceId),
+    backupIsStale(),
   ]);
+  const staleBackup = backup.stale && (await ownsBackups(user)) ? { at: backup.since } : null;
   return pendingDecisions({
+    staleBackup,
     cases: cases.map((c) => ({ ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
     lateNews: promised.flatMap((c) => {
       const p = openPromise(c, now);

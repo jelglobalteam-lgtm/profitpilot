@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  QUIET_HEARD_MS,
   WAIT_REPLY_MS,
   WAIT_TALK_MS,
   WAKES_PER_DAY,
@@ -8,6 +9,7 @@ import {
   WAKE_URL,
   dueAsks,
   isAddressed,
+  isHeard,
   isOverdue,
   nextWakeAt,
   replyProblem,
@@ -43,6 +45,17 @@ describe("a mensagem é para o Chefe?", () => {
   });
 });
 
+describe("pessoas a quem o Chefe está sempre atento", () => {
+  const h = (text: string, fromMe = false) => isHeard({ text, fromMe });
+  it("qualquer mensagem conta, mesmo sem o chamar, incluindo uma imagem sem texto", () => {
+    for (const t of ["Revê a mensagem anterior", "Segue o ponto 5", "Ok, então avança com a #1001", "Obrigada. E a #1002?", "Certo, mas falta uma imagem", "sim", "1", ""]) assert.equal(h(t), true, t);
+  });
+  it("um agradecimento ou uma saudação não gasta um aviso, nem as nossas mensagens", () => {
+    for (const t of ["Obrigada!", "Ok, obrigada 🙏", "👍🏼", "Perfeito, muito obrigada", "Bom dia a todos"]) assert.equal(h(t), false, t);
+    assert.equal(h("Segue o ponto 5", true), false);
+  });
+});
+
 describe("avisar o Chefe", () => {
   const ask = (x: Partial<AskRow> = {}): AskRow => ({ status: "aberto", wakeAt: NOW, lastWakeAt: null, replyPending: false, ...x });
   const gate = (x = {}) => wakeGate({ lastHumanAt: ago(MIN), lastWakeAt: null, wakeDay: "2026-12-22", wakesToday: 0, ...x }, NOW);
@@ -52,6 +65,9 @@ describe("avisar o Chefe", () => {
     assert.equal(gate({ lastWakeAt: ago(WAKE_COOLDOWN_MS - 1) }), "esperar");
     assert.equal(gate({ wakesToday: WAKES_PER_DAY }), "limite");
     assert.equal(gate({ wakesToday: WAKES_PER_DAY, wakeDay: "2026-12-21" }), "sim");
+    // Mensagens seguidas de quem não o chamou: espera mais, para dar um só aviso.
+    assert.equal(gate({ lastHumanAt: ago(35_000), quietMs: QUIET_HEARD_MS }), "esperar");
+    assert.equal(gate({ lastHumanAt: ago(35_000) }), "sim");
   });
   it("um pedido em avaliação volta a ser lembrado, mas só de dia; um novo conta a qualquer hora", () => {
     const night = new Date("2026-12-22T23:00:00Z");
