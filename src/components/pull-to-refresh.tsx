@@ -186,12 +186,12 @@ export function PullToRefresh({ children }: { children: React.ReactNode }) {
           />
           <span className="text-[11px] font-medium tracking-wide">
             {phase === "refreshing" || refreshing
-              ? "A actualizar…"
+              ? "A atualizar…"
               : phase === "holding"
                 ? "Segura…"
                 : progress >= 1
-                  ? "Segura para actualizar"
-                  : "Puxa para actualizar"}
+                  ? "Solte para atualizar"
+                  : "Puxe para atualizar"}
           </span>
         </div>
       </div>

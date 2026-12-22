@@ -132,7 +132,7 @@ function AccessVaultForm({
       )}
       {state.ok && (
         <p className="rounded-lg border border-positive/30 bg-positive/10 px-3 py-2 text-sm text-positive">
-          {initial ? "Acesso actualizado." : "Acesso guardado."}
+          {initial ? "Acesso atualizado." : "Acesso guardado."}
         </p>
       )}
 

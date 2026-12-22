@@ -166,7 +166,7 @@ export function StoreDataPanel({
               <p className="text-sm font-medium">Reconfigurar importação</p>
               <p className="mt-1 text-xs text-muted-foreground">
                 Corrige a data de início ou as taxas iniciais sem apagar
-                encomendas. Usa «Recalcular taxas» para actualizar o lucro nas
+                encomendas. Usa «Recalcular taxas» para atualizar o lucro nas
                 orders já importadas.
               </p>
             </div>
@@ -198,7 +198,7 @@ export function StoreDataPanel({
                 className={inputCls}
               />
               <p className="mt-1 text-xs text-muted-foreground">
-                Taxa inicial aplicável desde {importFloorKey} (actualiza ao
+                Taxa inicial aplicável desde {importFloorKey} (atualiza ao
                 guardar).
               </p>
             </div>
@@ -282,7 +282,7 @@ export function StoreDataPanel({
               <p className="text-sm font-medium">Reimportar encomendas</p>
               <p className="mt-1 text-xs text-muted-foreground">
                 Apaga todas as encomendas desde {importFloorKey} e volta a
-                buscá-las à Shopify com estados financeiros actualizados
+                buscá-las à Shopify com estados financeiros atualizados
                 (pendentes expiradas, pagamentos Multibanco, etc.). Mantém
                 custos COGS por variante, ad spend, sessões, notas e
                 configurações da loja. COGS manuais por encomenda são

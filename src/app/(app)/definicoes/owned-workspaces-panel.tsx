@@ -54,7 +54,7 @@ function RenameRow({
       </div>
       {state.error && <p className="text-xs text-negative">{state.error}</p>}
       {state.ok && (
-        <p className="text-xs text-positive">Nome actualizado.</p>
+        <p className="text-xs text-positive">Nome atualizado.</p>
       )}
     </form>
   );

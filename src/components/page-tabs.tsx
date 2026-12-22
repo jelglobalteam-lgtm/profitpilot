@@ -32,7 +32,9 @@ export function PageTabs({
 }) {
   const [open, setOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
-  const isPrimary = (t: PageTab) => !mobilePrimary || mobilePrimary.includes(t.id) || t.id === active;
+  const isPrimary = (t: PageTab) => !mobilePrimary || mobilePrimary.includes(t.id);
+  // Separador aberto que está dentro de «Mais»: o botão mostra o nome dele, sublinhado, para a linha não transbordar.
+  const activeHidden = mobilePrimary && !mobilePrimary.includes(active) ? tabs.find((t) => t.id === active) : undefined;
   const hidden = mobilePrimary ? tabs.filter((t) => !isPrimary(t)) : [];
 
   useEffect(() => {
@@ -53,7 +55,7 @@ export function PageTabs({
 
   const tabClass = (on: boolean) =>
     cn(
-      "inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors",
+      "inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2 text-sm font-medium transition-colors sm:px-3",
       on ? "border-accent text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
     );
 
@@ -71,16 +73,16 @@ export function PageTabs({
         </button>
       ))}
       {hidden.length > 0 && (
-        <div ref={moreRef} className="ml-auto sm:hidden">
+        <div ref={moreRef} className="ml-auto flex min-w-0 sm:hidden">
           <button
             type="button"
             aria-expanded={open}
             aria-haspopup="menu"
             onClick={() => setOpen((o) => !o)}
-            className={tabClass(false)}
+            className={cn(tabClass(Boolean(activeHidden)), "min-w-0 shrink")}
           >
-            Mais
-            {hidden.some((t) => t.attention) && <AttentionBang />}
+            <span className="min-w-0 truncate">{activeHidden ? activeHidden.label : "Mais"}</span>
+            {hidden.some((t) => t.attention && t.id !== active) && <AttentionBang />}
             <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
           </button>
           {open && (

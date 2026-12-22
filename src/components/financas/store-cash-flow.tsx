@@ -59,7 +59,7 @@ export function StoreCashFlowSection({
         ]
       : []),
     { label: "COGS", value: `−${cash.outflowsCogsFmt}`, tone: "text-negative" },
-    { label: "Ad Spend", value: `−${cash.outflowsAdSpendFmt}`, tone: "text-negative" },
+    { label: "Gasto em anúncios", value: `−${cash.outflowsAdSpendFmt}`, tone: "text-negative" },
     ...(cash.outflowsOpEx > 0
       ? [
           {
@@ -151,7 +151,7 @@ export function StoreCashFlowSection({
 
       {cash.payoutsError && (
         <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
-          Payouts incompletos — sincroniza a loja para actualizar entradas.
+          Payouts incompletos — sincroniza a loja para atualizar entradas.
         </p>
       )}
 

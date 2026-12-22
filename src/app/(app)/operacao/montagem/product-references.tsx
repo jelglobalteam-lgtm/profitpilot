@@ -174,7 +174,9 @@ export function ProductReferences({
             <ImagePlus className="h-4 w-4 text-muted-foreground" /> Referências de produtos
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Cole aqui (Ctrl+V) ou arraste imagens de produtos. Marque-as como utilizadas quando as usar, ou descarte-as.
+            <span className="hidden lg:inline">Cole aqui (Ctrl+V) ou arraste imagens de produtos. </span>
+            <span className="lg:hidden">Escolha fotografias de produtos. </span>
+            Marque-as como utilizadas quando as usar, ou descarte-as.
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -217,14 +219,17 @@ export function ProductReferences({
             )}
           >
             <ImagePlus className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 text-muted-foreground">
+            <span className="min-w-[10rem] flex-1 text-muted-foreground">
               {uploading ? (
                 <span className="inline-flex items-center gap-2 text-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" /> A guardar {uploading.done}/{uploading.total}
                 </span>
               ) : (
                 <>
-                  <b className="text-foreground">Ctrl+V</b> em qualquer ponto da página, ou largue aqui as imagens.
+                  <span className="hidden lg:inline">
+                    <b className="text-foreground">Ctrl+V</b> em qualquer ponto da página, ou largue aqui as imagens.
+                  </span>
+                  <span className="lg:hidden">Escolha as fotografias no botão.</span>
                 </>
               )}
             </span>

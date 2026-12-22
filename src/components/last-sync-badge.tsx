@@ -5,7 +5,7 @@ import { formatLastSyncLabel } from "@/lib/format-last-sync-label";
 export function LastSyncBadge({
   lastSyncedAt,
   fetching = false,
-  emptyLabel = "Sem sync registado",
+  emptyLabel = "Ainda sem atualização",
 }: {
   lastSyncedAt?: string | null;
   fetching?: boolean;

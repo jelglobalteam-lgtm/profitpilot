@@ -131,7 +131,7 @@ export function InviteMemberForm({
               <span>
                 <span className="font-medium">Todas as lojas</span>
                 <span className="block text-xs text-muted-foreground">
-                  Inclui lojas que adicionares no futuro — acesso actualiza-se
+                  Inclui lojas que adicionares no futuro — acesso atualiza-se
                   automaticamente.
                 </span>
               </span>

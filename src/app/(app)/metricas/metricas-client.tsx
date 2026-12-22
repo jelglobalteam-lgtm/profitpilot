@@ -77,7 +77,7 @@ export function MetricasClient({
 
   const headerTitle =
     clientReady && data
-      ? (data.scopeDomain ?? data.scopeName ?? "Métricas")
+      ? (data.scopeName ?? data.scopeDomain ?? "Métricas")
       : "Métricas";
 
   const showLoadedContent = clientReady && Boolean(data);

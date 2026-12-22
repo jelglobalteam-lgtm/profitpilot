@@ -170,7 +170,7 @@ export function ColecoesVendasClient({ storeId }: { storeId: string }) {
           {data.unmappedProductCount === 1
             ? "produto vendido ainda sem coleção mapeada"
             : "produtos vendidos ainda sem coleção mapeada"}
-          — corre um sync da loja para actualizar o catálogo.
+          — corre um sync da loja para atualizar o catálogo.
         </p>
       )}
 

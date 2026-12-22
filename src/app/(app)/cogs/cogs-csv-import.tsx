@@ -81,7 +81,7 @@ export function CogsCsvImport({
           )}
           {state.ok && (
             <p className="mt-3 text-sm text-positive">
-              {state.imported} variante(s) actualizada(s).
+              {state.imported} variante(s) atualizada(s).
               {state.skipped ? ` ${state.skipped} ignorada(s).` : ""}
             </p>
           )}

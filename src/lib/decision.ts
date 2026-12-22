@@ -163,7 +163,7 @@ function buildTodayActions(input: {
   if (input.missingAdSpendDays > 0) {
     actions.push({
       level: "warning",
-      text: `Ad spend em falta em ${input.missingAdSpendDays} dia(s) — preenche em Anúncios para decisões fiáveis.`,
+      text: `Gasto em anúncios em falta em ${input.missingAdSpendDays} ${input.missingAdSpendDays === 1 ? "dia" : "dias"}: preencha em Anúncios para as decisões serem fiáveis.`,
     });
   }
 

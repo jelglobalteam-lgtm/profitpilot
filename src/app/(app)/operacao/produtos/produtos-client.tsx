@@ -161,7 +161,7 @@ export function ProdutosTesteClient({
       <div className="space-y-3 lg:hidden">
         {rows.length === 0 ? (
           <p className="rounded-lg border border-border bg-surface px-4 py-8 text-center text-sm text-muted-foreground">
-            Sem produtos. Adiciona o primeiro acima.
+            Sem produtos. Adicione o primeiro acima.
           </p>
         ) : (
           rows.map((row) => (
@@ -255,7 +255,7 @@ export function ProdutosTesteClient({
                   colSpan={canEdit ? 6 : 5}
                   className="px-3 py-8 text-center text-muted-foreground"
                 >
-                  Sem produtos. Adiciona o primeiro acima.
+                  Sem produtos. Adicione o primeiro acima.
                 </td>
               </tr>
             ) : (

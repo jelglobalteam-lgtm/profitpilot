@@ -166,7 +166,7 @@ export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
             <p className="text-xs">
               <span className={`font-medium ${st.tone}`}>{st.label}</span>
               <span className="text-muted-foreground">
-                {o.destino === "equipa" ? " · Grupo da equipa" : ""} · {KIND[o.kind] ?? CATEGORY[o.category] ?? o.category} · pedida por {o.requestedBy || "?"} a {when(o.createdAt)}
+                {o.destino === "equipa" ? " · Grupo da equipa" : ""} · {KIND[o.kind] ?? CATEGORY[o.category] ?? o.category}{o.requestedBy ? ` · pedida por ${o.requestedBy}` : ""} · {when(o.createdAt)}
                 {o.approvedHow === "politica" ? " · seguiu sem sim (regra)" : ""}
                 {o.sentAt ? ` · enviada a ${when(o.sentAt)}` : ""}
               </span>

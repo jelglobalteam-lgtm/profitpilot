@@ -30,6 +30,7 @@ import { fetchStoreDayFinancials } from "@/lib/metrics";
 import { mergePaidOrderFilter } from "@/lib/order-financial-status";
 import { scopeQueryFromInput } from "@/lib/scope-query";
 import { formatCurrency } from "@/lib/utils";
+import { outcomeSentence, outcomeTotals } from "@/lib/chargeback-outcome";
 import {
   netRevenueSumBaseExpr,
   shippingSumBaseExpr,
@@ -140,7 +141,7 @@ export async function buildWorkspaceAlerts(
       alerts.push({
         id: `adspend-${summary.storeId}`,
         severity: "warning",
-        title: "Ad spend em falta",
+        title: "Gasto em anúncios em falta",
         description: `${summary.missingCount} ${summary.missingCount === 1 ? "dia sem valor" : "dias sem valor"} registado${summary.missingCount === 1 ? "" : "s"}.`,
         href: `/anuncios?${qs}`,
         storeId: summary.storeId,
@@ -209,11 +210,15 @@ export async function buildWorkspaceAlerts(
         orderDate: { $gte: period30.start, $lte: period30.end },
       }),
     );
-    const disputes30 = await Dispute.countDocuments({
-      workspaceId: wsId,
-      storeId: storeOid,
-      initiatedAt: { $gte: period30.start, $lte: period30.end },
-    });
+    const disputeDocs30 = await Dispute.find(
+      {
+        workspaceId: wsId,
+        storeId: storeOid,
+        initiatedAt: { $gte: period30.start, $lte: period30.end },
+      },
+      { status: 1 },
+    ).lean();
+    const disputes30 = disputeDocs30.length;
     if (orders30 === 0) continue;
     const rate = (disputes30 / orders30) * 100;
     if (rate >= chargebackRateMax * 0.75) {
@@ -225,9 +230,9 @@ export async function buildWorkspaceAlerts(
         severity,
         title:
           rate >= chargebackRateMax
-            ? "Chargeback rate acima do limite"
-            : "Chargeback rate elevado",
-        description: `${rate.toFixed(2).replace(".", ",")}% nos últimos 30 dias (meta: ≤ ${chargebackRateMax.toFixed(2).replace(".", ",")}%). ${disputes30} disputa${disputes30 === 1 ? "" : "s"} em ${orders30} encomendas.`,
+            ? "Taxa de disputas acima do limite"
+            : "Taxa de disputas elevada",
+        description: `${rate.toFixed(2).replace(".", ",")}% nos últimos 30 dias (meta: ≤ ${chargebackRateMax.toFixed(2).replace(".", ",")}%). ${outcomeSentence(outcomeTotals(disputeDocs30.map((d) => ({ status: d.status, amount: 0 })))).replace(" no período", "")} Em ${orders30} encomendas. Os bancos contam também as disputas ganhas.`,
         href: `/chargebacks?${qs}`,
         storeId: sid,
         storeName: store.name,

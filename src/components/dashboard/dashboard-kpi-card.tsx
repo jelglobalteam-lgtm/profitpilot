@@ -3,6 +3,8 @@ import { cn } from "@/lib/utils";
 import { Sensitive } from "@/components/privacy-mode";
 import { Sparkline } from "@/components/ui/sparkline";
 import type { SummaryKpi } from "@/lib/metrics";
+import { HelpTip } from "@/components/help-tip";
+import { metricHelp, metricLabel } from "@/lib/metric-labels";
 
 /** Labels onde a cor do delta importa mesmo com variação pequena. */
 const CRITICAL_DELTA_LABELS = new Set([
@@ -133,11 +135,12 @@ export function DashboardKpiCard({
     >
       <p
         className={cn(
-          "truncate font-medium text-muted-foreground",
+          "flex min-w-0 items-center gap-1 font-medium text-muted-foreground",
           isSecondary ? "text-xs" : "text-xs sm:text-[13px]",
         )}
       >
-        {label}
+        <span className="truncate">{metricLabel(label)}</span>
+        {metricHelp(label) && <HelpTip label={metricLabel(label)}>{metricHelp(label)}</HelpTip>}
       </p>
       <Sensitive title={title ?? value} className={valueClassName}>
         {value}
