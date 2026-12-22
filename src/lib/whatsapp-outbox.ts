@@ -32,6 +32,9 @@ import { CsCase } from "@/models/CsCase";
 
 type Wid = mongoose.Types.ObjectId;
 
+/** Ainda não saíram nem foram canceladas: esperam o sim, a ponte ou uma verificação. */
+const OPEN_STATUSES: OutboxStatus[] = ["por_aprovar", "aprovada", "a_enviar", "por_confirmar", "falhou"];
+
 export type OutboxDestino = "mia" | "equipa";
 
 type BridgeChats = { miaChatJid?: string | null; teamChatJid?: string | null };
@@ -110,6 +113,14 @@ export async function requestOutbox(input: {
 
   const now = new Date();
   const miaIds = (input.miaMessageIds ?? []).filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id));
+  if (miaIds.length) {
+    // O mesmo pedido não pode ir em duas mensagens, mesmo com textos diferentes.
+    const carried = await WhatsAppOutbox.findOne({ workspaceId: input.workspaceId, chatJid, miaMessageIds: { $in: miaIds }, status: { $in: OPEN_STATUSES } })
+      .select("_id status")
+      .lean();
+    if (carried)
+      return { ok: false, error: `Um destes pedidos já vai noutra mensagem da fila (${String(carried._id)}, ${carried.status}). Para a substituir, retire primeiro essa mensagem.` };
+  }
   let status: OutboxStatus = "por_aprovar";
   let why = "à espera do sim";
   const set: Record<string, unknown> = {};
@@ -369,15 +380,17 @@ export type OutboxView = {
   why: string;
   /** Nome de cada pessoa mencionada, por número ("351..." -> "Ana"). */
   mentionNames: Record<string, string>;
+  /** Pedidos à Mia (cs_mia_messages) que a mensagem leva. */
+  miaMessageIds: string[];
 };
 
 /** Últimas mensagens da fila, para a app e para o conector. */
-export async function listOutbox(workspaceId: Wid, limit = 30, destino?: OutboxDestino): Promise<OutboxView[]> {
+export async function listOutbox(workspaceId: Wid, limit = 30, destino?: OutboxDestino, which: "todas" | "abertas" | "fechadas" = "todas"): Promise<OutboxView[]> {
   await connectToDatabase();
   const b = await WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>();
   const only = destino ? chatFor(b, destino) : null;
   if (destino && !only) return [];
-  const rows = await WhatsAppOutbox.find({ workspaceId, ...(only ? { chatJid: only } : {}) })
+  const rows = await WhatsAppOutbox.find({ workspaceId, ...(only ? { chatJid: only } : {}), ...(which === "todas" ? {} : { status: { [which === "abertas" ? "$in" : "$nin"]: OPEN_STATUSES } }) })
     .sort({ createdAt: -1 })
     .limit(limit)
     .lean();
@@ -395,6 +408,7 @@ export async function listOutbox(workspaceId: Wid, limit = 30, destino?: OutboxD
     mentionNames: Object.fromEntries(
       ((r.mentions ?? []) as string[]).filter((j) => nameBy.has(j)).map((j) => [j.split("@")[0], nameBy.get(j) as string]),
     ),
+    miaMessageIds: (r.miaMessageIds ?? []).map(String),
     id: String(r._id),
     destino: b?.teamChatJid && r.chatJid === b.teamChatJid ? ("equipa" as const) : ("mia" as const),
     textPt: r.textPt ?? "",

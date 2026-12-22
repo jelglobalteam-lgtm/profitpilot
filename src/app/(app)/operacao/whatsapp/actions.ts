@@ -9,7 +9,12 @@ import { roleRank } from "@/lib/rbac";
 import { normalizePhone } from "@/lib/whatsapp-bridge-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { SEND_POLICIES, type SendPolicy } from "@/lib/whatsapp-outbox-core";
-import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
+import { ingestMiaBridge, ingestMiaChat } from "@/lib/mia-chat-ingest";
+import { BRIDGE_MIA_SENDER, miaChatFromExport } from "@/lib/mia-chat-bridge";
+import { parseWhatsAppExport } from "@/lib/cs-whatsapp";
+import { tzOffsetMs } from "@/lib/store-timezone";
+import { CsMiaCoverage } from "@/models/CsMiaCoverage";
+import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 
 type Result = { ok?: boolean; error?: string };
 
@@ -75,7 +80,7 @@ export async function stopWhatsAppBridgeAction(): Promise<Result> {
 /**
  * Escolhe o grupo do agente (lido inteiro e passado sozinho para a conversa do Atendimento) e o grupo interno
  * da equipa (quem lá escreve conta como o nosso lado). As mensagens já lidas pela ponte entram logo.
- * Sem grupo do agente volta à importação manual.
+ * Sem grupo do agente, a conversa só entra pela importação manual (contingência).
  */
 export async function setMiaChatAction(input: { chatJid: string; teamChatJid: string }): Promise<Result & { added?: number }> {
   const { user, error } = await admin();
@@ -117,3 +122,43 @@ export async function setSendPolicyAction(policy: string): Promise<Result> {
   return { ok: true };
 }
 
+
+/** Hora de Lisboa escrita no ficheiro (lida como se fosse UTC) para o instante certo. */
+const lisbonToUtc = (wall: Date) => new Date(wall.getTime() - tzOffsetMs(wall, "Europe/Lisbon"));
+
+export type MiaImportSender = { name: string; count: number; ours: boolean };
+
+/**
+ * Contingência, para quando a ponte deixa de ler: conversa da Mia exportada do WhatsApp (.txt).
+ * Sem `ours`, só diz quem escreveu, para se confirmar quem é da JEL. Com `ours`, grava só o que a app ainda não tem.
+ */
+export async function importMiaExportAction(input: { text: string; ours?: string[] }): Promise<Result & { senders?: MiaImportSender[]; saved?: number; until?: string }> {
+  const { user, error } = await admin();
+  if (error) return { error: "Só o proprietário ou um administrador pode importar a conversa." };
+  if (typeof input?.text !== "string" || !input.text || input.text.length > 5_000_000) return { error: "Ficheiro inválido." };
+  const all = parseWhatsAppExport(input.text);
+  if (all.length === 0) return { error: "Não encontrei mensagens. Exporte a conversa sem multimédia, em .txt ou .zip." };
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(user.workspaceId);
+  const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("coveredUntil").lean<{ coveredUntil: Date | null } | null>();
+  const readUntil = cov?.coveredUntil ? new Date(cov.coveredUntil) : null;
+  const pick = (ours: string[]) => miaChatFromExport(all, { ours, readUntil, toUtc: lisbonToUtc });
+
+  if (!Array.isArray(input.ours)) {
+    // Com todos do nosso lado, cada mensagem fica com o nome de quem a escreveu.
+    const names = [...new Set(all.map((m) => m.sender))];
+    const counts = new Map<string, number>();
+    for (const m of pick(names)) counts.set(m.sender, (counts.get(m.sender) ?? 0) + 1);
+    if (counts.size === 0) return { ok: true, saved: 0, until: readUntil?.toISOString() };
+    const bridge = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("teamChatJid").lean();
+    const team = bridge?.teamChatJid ? ((await WhatsAppMessage.distinct("senderName", { workspaceId: wid, chatJid: bridge.teamChatJid })) as string[]) : [];
+    const norm = (s: string) => s.replace(/^[~\s]+/, "").trim().toLowerCase();
+    const known = new Set(team.map(norm).filter(Boolean));
+    return { senders: [...counts].map(([name, count]) => ({ name, count, ours: known.has(norm(name)) || /\bjel\b/i.test(name) })) };
+  }
+
+  const r = await ingestMiaChat(wid, pick(input.ours.map(String)), BRIDGE_MIA_SENDER, { source: "importacao" });
+  revalidatePath("/operacao/whatsapp");
+  revalidatePath("/operacao/atendimento");
+  return { ok: true, saved: r?.saved ?? 0, until: r?.until ?? readUntil?.toISOString() };
+}

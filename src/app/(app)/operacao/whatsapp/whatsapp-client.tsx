@@ -7,6 +7,7 @@ import type { AskStatus } from "@/lib/team-asks-core";
 import type { BridgeStatus } from "@/lib/whatsapp-bridge-core";
 import { HelpTip } from "@/components/help-tip";
 import { WaText } from "../atendimento/mia-whatsapp-send";
+import { MiaImport } from "./mia-import";
 import { requestWhatsAppPairingAction, stopWhatsAppBridgeAction } from "./actions";
 
 export type WaChatView = { jid: string; name: string; messages: number; role: "" | "mia" | "equipa" };
@@ -56,6 +57,8 @@ export function WhatsAppClient(props: {
   asks: WaAskView[];
   /** Respostas a quem escreve no grupo da equipa: ligadas quando a chave está no cofre de acessos. */
   replies: { on: boolean; error: string };
+  /** A leitura automática parou (desligada ou há mais de 2 horas sem ler): mostra a importação manual. */
+  readingStopped: boolean;
   mia?: ReactNode;
 }) {
   const router = useRouter();
@@ -99,6 +102,17 @@ export function WhatsAppClient(props: {
       </div>
 
       {props.mia}
+
+      {props.canEdit && props.readingStopped && (
+        <section className="space-y-2 rounded-lg border border-warning/60 bg-surface p-4">
+          <h2 className="text-sm font-medium">A app não está a ler o grupo da Mia</h2>
+          <p className="text-sm text-muted-foreground">
+            {props.status === "desligado" ? "O WhatsApp está desligado." : "Há mais de 2 horas que não entra nenhuma leitura."} Até voltar, pode importar a
+            conversa à mão.
+          </p>
+          <MiaImport />
+        </section>
+      )}
 
       <h2 className="pt-2 text-lg font-semibold">Estado da ligação</h2>
       <section className="space-y-3 rounded-lg border border-border bg-surface p-4">
@@ -184,6 +198,14 @@ export function WhatsAppClient(props: {
                 Para cortar o acesso no telemóvel: Dispositivos associados, toque em &laquo;JEL ProfitPilot&raquo;, Terminar
                 sessão.
               </p>
+              {props.canEdit && !props.readingStopped && (
+                <details>
+                  <summary className="cursor-pointer text-xs">Importar a conversa da Mia à mão (só se a leitura automática falhar)</summary>
+                  <div className="mt-2 text-foreground">
+                    <MiaImport />
+                  </div>
+                </details>
+              )}
               {props.canEdit && (
                 <button
                   type="button"

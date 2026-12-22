@@ -4,7 +4,7 @@ import mongoose from "mongoose";
 import { getCurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { roleRank } from "@/lib/rbac";
-import { bridgeStatus, formatPairingCode, pairingCodeVisible } from "@/lib/whatsapp-bridge-core";
+import { bridgeStatus, formatPairingCode, pairingCodeVisible, readingStopped } from "@/lib/whatsapp-bridge-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
@@ -79,6 +79,7 @@ export default async function WhatsAppPage() {
       lastRunAt={bridge?.lastRunAt ? bridge.lastRunAt.toISOString() : null}
       now={now.toISOString()}
       lastError={bridge?.lastError ?? ""}
+      readingStopped={readingStopped(bridge, now)}
       groups={groups}
       sent={sent}
       asks={asks}

@@ -74,7 +74,7 @@ export function MiaSendGuard({ coverage, children }: { coverage: MiaCoverageView
             <p className="text-sm text-muted-foreground">Agora, na app, são {fmt(open.now)}.</p>
             <p className={old || !until ? "text-sm font-medium text-negative" : "text-sm"}>
               A mensagem pode estar desatualizada: a Mia pode já ter respondido ou enviado faturas depois desta hora.
-              Importe primeiro a conversa mais recente, se não tiver a certeza.
+              Se não tiver a certeza, veja primeiro o grupo no WhatsApp.
             </p>
             {uninterpreted && (
               <p className="rounded-md border border-negative/40 p-2 text-sm font-medium text-negative">

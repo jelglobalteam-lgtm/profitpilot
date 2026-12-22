@@ -173,6 +173,7 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     lastError: req.resultado === "erro" ? (req.erro ?? "").slice(0, 300) : "",
     mode: next,
   };
+  if (req.resultado === "lido" || req.resultado === "ligado") set.lastReadAt = now;
   if (req.resultado === "ligado") {
     set.linkedAt = now;
     set.pairingCode = "";

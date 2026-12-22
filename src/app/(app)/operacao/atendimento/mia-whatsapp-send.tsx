@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { OutboxView } from "@/lib/whatsapp-outbox";
+import { buildMiaBatch, sharedOrders, type MiaBatchPlan } from "@/lib/cs-mia-batch";
 import { HelpTip } from "@/components/help-tip";
-import { previewParts } from "@/lib/whatsapp-preview";
 import { approveMiaBatchWhatsAppAction, decideOutboxAction } from "./whatsapp-send-actions";
 import { setSendPolicyAction } from "../whatsapp/actions";
 
@@ -48,91 +48,163 @@ const STATUS: Record<string, { label: string; tone: string }> = {
 };
 const KIND: Record<string, string> = { lembrete: "Lembrete de tarefas", tarefa: "Tarefa criada", colecao: "Contagem da coleção", envio_junto: "Enviar partes juntas" };
 
-/** Pré-visualização como aparece no WhatsApp: balão verde, menções a azul com o nome, links sublinhados. */
-export function WhatsAppBubble({ text, names }: { text: string; names: Record<string, string> }) {
-  return (
-    <div className="flex justify-end">
-      <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-[#d9fdd3] px-3 py-2 text-[13px] leading-snug text-[#111b21] shadow-sm dark:bg-[#005c4b] dark:text-[#e9edef]">
-        {previewParts(text, names).map((p, i) =>
-          p.kind === "mention" ? (
-            <span key={i} className="font-medium text-[#027eb5] dark:text-[#53bdeb]">
-              {p.text}
-            </span>
-          ) : p.kind === "link" ? (
-            <span key={i} className="break-all text-[#027eb5] underline dark:text-[#53bdeb]">
-              {p.text}
-            </span>
-          ) : (
-            <span key={i}>{p.text}</span>
-          ),
-        )}
-      </div>
-    </div>
-  );
-}
-
 const CATEGORY: Record<string, string> = { dinheiro: "Dinheiro", reembolso: "Reembolso", reclamacao: "Reclamação", operacional: "Operacional" };
 const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", dateStyle: "short", timeStyle: "short" });
 
-/** Botão "Aprovar e enviar pelo WhatsApp" da mensagem junta. */
-export function MiaWhatsAppApprove({ send, ids, text, textPt }: { send: MiaWhatsAppSend; ids: string[]; text: string; textPt: string }) {
-  const [pending, start] = useTransition();
-  const [msg, setMsg] = useState<string | null>(null);
+type ActionResult = { ok?: boolean; error?: string };
+
+/**
+ * Corre uma ação e confirma-a logo no próprio cartão. Sem useTransition: a página nova chega com a resposta, mas às
+ * vezes o navegador só a mostra na interação seguinte, e o botão ficava preso com a aprovação já gravada.
+ * `key` muda quando o cartão passa a mostrar outra coisa: a confirmação antiga deixa de contar.
+ */
+function useDecision(key: string) {
   const router = useRouter();
-  if (!send.available || !send.canApprove || !text) return null;
-  const queued = send.outbox.some((o) => o.text === text.trim() && ["aprovada", "a_enviar", "por_aprovar"].includes(o.status));
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ key: string; error?: string; done?: string } | null>(null);
+  const run = async (action: () => Promise<ActionResult>, done: string) => {
+    setBusy(true);
+    let r: ActionResult;
+    try {
+      r = await action();
+    } catch {
+      r = { error: "Sem resposta da app. Atualize a página para ver se ficou gravado, antes de tentar outra vez." };
+    }
+    setResult(r.error ? { key, error: r.error } : { key, done });
+    setBusy(false);
+    router.refresh();
+    // O segundo pedido faz aparecer a página nova quando o primeiro fica à espera de uma interação.
+    setTimeout(() => router.refresh(), 700);
+  };
+  // O erro fica à vista mesmo depois de o texto mudar: é ele que explica porque não seguiu.
+  return { busy, run, error: result?.error ?? null, done: result?.key === key ? (result.done ?? null) : null };
+}
+
+const APPROVED = "Aprovada. Sai na próxima leitura (até 15 minutos).";
+
+function Done({ text }: { text: string }) {
+  return <p role="status" className="rounded-md bg-accent/10 px-2 py-2 text-sm font-medium">{text}</p>;
+}
+
+const PRIMARY = "min-h-11 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50";
+const SECONDARY = "min-h-11 rounded-lg border border-border px-4 py-2 text-sm font-medium disabled:opacity-50";
+
+/** Aviso de que a mesma encomenda está noutra mensagem ainda por enviar. */
+function SharedOrdersNote({ orders }: { orders: string[] }) {
+  if (orders.length === 0) return null;
   return (
-    <div className="space-y-1">
-      <button
-        type="button"
-        disabled={pending || queued}
-        onClick={() =>
-          start(async () => {
-            const r = await approveMiaBatchWhatsAppAction({ ids, text, textPt: textPt || text });
-            setMsg(r.error ?? "Aprovada. Sai pelo WhatsApp na próxima leitura (até 15 min).");
-            router.refresh();
-          })
-        }
-        className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
-      >
-        {queued ? "Já está na fila do WhatsApp" : "Aprovar e enviar pelo WhatsApp"}
-      </button>
-      {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
-    </div>
+    <p className="rounded-md bg-warning/10 px-2 py-1 text-xs">
+      <span className="font-medium">Atenção:</span> {orders.map((n) => `#${n}`).join(", ")} também {orders.length === 1 ? "está" : "estão"} noutra
+      mensagem por enviar. Confirme que não pede o mesmo duas vezes.
+    </p>
   );
 }
 
-/** Fila de mensagens do WhatsApp para o grupo da Mia: o que espera o sim, o que saiu e o que falhou. */
-export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
-  const [pending, start] = useTransition();
-  const [error, setError] = useState<string | null>(null);
-  const router = useRouter();
-  if (!send.available) {
-    return (
-      <p className="rounded-lg border border-border bg-surface p-3 text-sm text-muted-foreground">
-        Envio pelo WhatsApp desligado: escolha o grupo da Mia em Operação, WhatsApp.
-      </p>
-    );
-  }
-  const decide = (id: string, approve: boolean) =>
-    start(async () => {
-      const r = await decideOutboxAction({ id, approve });
-      setError(r.error ?? null);
-      router.refresh();
-    });
+/** Cartão da mensagem que junta os pedidos preparados pelas rotinas (ainda fora da fila do WhatsApp). */
+export function MiaBatchCard({ send, plan, unsent }: { send: MiaWhatsAppSend; plan: Pick<MiaBatchPlan, "fresh" | "reminders">; unsent: string[] }) {
+  const all = [...plan.fresh, ...plan.reminders];
+  const [out, setOut] = useState<ReadonlySet<string>>(new Set());
+  const { ids, text, textPt, left } = buildMiaBatch(plan, new Set(all.filter((m) => !out.has(m.id)).map((m) => m.id)));
+  const { busy, run, error, done } = useDecision(text);
+  const toggle = (id: string) => setOut((o) => new Set(o.has(id) ? [...o].filter((x) => x !== id) : [...o, id]));
   return (
-    <div className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
-      <p className="font-medium">
-        Mensagens para a Mia pelo WhatsApp
-        <HelpTip label="Mensagens para a Mia">
-          Tudo o que a app vai escrever no grupo da Mia passa por aqui. Aprova-se aqui ou por palavras, na
-          conversa com o Chefe; nesse caso a mensagem mostra o que escreveu e quando. Lê em português o que
-          vai sair e porque precisa do seu sim; em &laquo;Texto original&raquo; vê a mensagem em inglês tal como o grupo a vai
-          ver. Depois do sim, sai na leitura seguinte (até 15 minutos). As mensagens para o grupo da equipa não precisam
-          de aprovação e aparecem em Operação &gt; WhatsApp.
-        </HelpTip>
+    <li className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
+      <p className="text-xs text-muted-foreground">
+        {ids.length === 1 ? "1 pedido preparado" : `${ids.length} pedidos preparados, numa só mensagem`} · pelas rotinas
       </p>
-      <label className="flex flex-col gap-1 text-xs sm:flex-row sm:items-center sm:gap-2">
+      {all.length > 1 && !done && (
+        <details className="rounded-md border border-border p-2 text-xs">
+          <summary className="cursor-pointer font-medium text-muted-foreground">Deixar algum pedido de fora</summary>
+          <div className="mt-1">
+            {all.map((m) => (
+              <label key={m.id} className="flex min-h-11 items-center gap-2">
+                <input type="checkbox" className="h-5 w-5 shrink-0" checked={!out.has(m.id)} disabled={busy} onChange={() => toggle(m.id)} />
+                <span className="line-clamp-2">{m.textPt || m.textEn}</span>
+              </label>
+            ))}
+            <p className="text-muted-foreground">Os que tirar não seguem agora e continuam nesta lista.</p>
+          </div>
+        </details>
+      )}
+      <SharedOrdersNote orders={sharedOrders(text, unsent)} />
+      {text ? <WaText text={textPt || text} /> : <p className="text-muted-foreground">Nenhum pedido escolhido.</p>}
+      {textPt && <OriginalText text={text} />}
+      {left > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {left === 1 ? "Mais 1 pedido não cabe" : `Mais ${left} pedidos não cabem`} nesta mensagem. {left === 1 ? "Aparece" : "Aparecem"} aqui a seguir, para aprovar à parte.
+        </p>
+      )}
+      {done && <Done text={done} />}
+      {!done && text && send.available && send.canApprove && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => run(() => approveMiaBatchWhatsAppAction({ ids, text, textPt: textPt || text }), APPROVED)}
+          className={PRIMARY}
+        >
+          {busy ? "A aprovar..." : "Aprovar e enviar"}
+        </button>
+      )}
+      {error && <p role="alert" className="text-sm text-negative">{error}</p>}
+    </li>
+  );
+}
+
+/** Uma mensagem da fila do WhatsApp para a Mia, com os botões que o estado permite. */
+export function MiaOutboxCard({ send, message: o, shared = [] }: { send: MiaWhatsAppSend; message: OutboxView; shared?: string[] }) {
+  const { busy, run, error, done } = useDecision(o.status);
+  const st = STATUS[o.status] ?? { label: o.status, tone: "" };
+  const decide = (approve: boolean) => run(() => decideOutboxAction({ id: o.id, approve }), approve ? APPROVED : "Cancelada. Não segue para a Mia.");
+  return (
+    <li className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
+      <p className="text-xs text-muted-foreground">
+        {o.status !== "por_aprovar" && <span className={`font-medium ${st.tone}`}>{st.label} · </span>}
+        {KIND[o.kind] ?? CATEGORY[o.category] ?? o.category}
+        {o.requestedBy ? ` · pedida por ${o.requestedBy}` : ""} · {when(o.createdAt)}
+        {o.approvedHow === "politica" ? " · seguiu sem sim (regra)" : ""}
+        {o.sentAt ? ` · enviada a ${when(o.sentAt)}` : ""}
+      </p>
+      {o.approvalQuote && (
+        <p className="rounded-md bg-accent/10 px-2 py-1 text-xs break-words">
+          <span className="font-medium">Aprovada por palavras na conversa:</span> &laquo;{o.approvalQuote}&raquo;
+          {o.approvalSaidAt ? ` · ${when(o.approvalSaidAt)}` : ""}
+        </p>
+      )}
+      <SharedOrdersNote orders={shared} />
+      <WaText text={o.textPt || o.text} />
+      {o.textPt && <OriginalText text={o.text} />}
+      {(o.reason || (o.status === "por_aprovar" && o.why)) && (
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer font-medium">Porquê esta mensagem</summary>
+          {o.reason && <p className="mt-1">{o.reason}</p>}
+          {o.status === "por_aprovar" && o.why && <p className="mt-1">Precisa do seu sim porque {o.why}.</p>}
+        </details>
+      )}
+      {o.error && <p className="text-xs text-negative">{o.error}</p>}
+      {done && <Done text={done} />}
+      {!done && send.canApprove && ["por_aprovar", "falhou", "por_confirmar", "aprovada"].includes(o.status) && (
+        <div className="flex flex-wrap gap-2">
+          {(o.status === "por_aprovar" || o.status === "falhou") && (
+            <button type="button" disabled={busy} onClick={() => decide(true)} className={PRIMARY}>
+              {o.status === "falhou" ? "Tentar outra vez" : "Aprovar e enviar"}
+            </button>
+          )}
+          <button type="button" disabled={busy} onClick={() => decide(false)} className={SECONDARY}>
+            Cancelar
+          </button>
+        </div>
+      )}
+      {error && <p role="alert" className="text-sm text-negative">{error}</p>}
+    </li>
+  );
+}
+
+/** Que mensagens para a Mia precisam do sim do Emanuel. */
+export function MiaPolicySelect({ send }: { send: MiaWhatsAppSend }) {
+  const { busy, run, error } = useDecision(send.policy);
+  return (
+    <div className="space-y-1 text-sm">
+      <label className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
         <span className="text-muted-foreground">
           Precisa do seu sim:
           <HelpTip label="Regra de envio para a Mia">
@@ -144,14 +216,8 @@ export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
         </span>
         <select
           value={send.policy}
-          disabled={!send.canApprove || pending}
-          onChange={(e) =>
-            start(async () => {
-              const r = await setSendPolicyAction(e.target.value);
-              setError(r.error ?? null);
-              router.refresh();
-            })
-          }
+          disabled={!send.canApprove || busy}
+          onChange={(e) => run(() => setSendPolicyAction(e.target.value), "")}
           className="rounded-lg border border-border bg-background px-2 py-1.5 text-sm disabled:opacity-60"
           aria-label="Regra de envio para a Mia"
         >
@@ -159,65 +225,7 @@ export function MiaWhatsAppQueue({ send }: { send: MiaWhatsAppSend }) {
           <option value="sensiveis_com_sim">Só dinheiro, reembolsos e reclamações</option>
         </select>
       </label>
-      {send.outbox.length === 0 && <p className="text-muted-foreground">Ainda nada pedido.</p>}
-      {send.outbox.map((o) => {
-        const st = STATUS[o.status] ?? { label: o.status, tone: "" };
-        return (
-          <div key={o.id} className="space-y-1 border-t border-border pt-2 first:border-t-0 first:pt-0">
-            <p className="text-xs">
-              <span className={`font-medium ${st.tone}`}>{st.label}</span>
-              <span className="text-muted-foreground">
-                {o.destino === "equipa" ? " · Grupo da equipa" : ""} · {KIND[o.kind] ?? CATEGORY[o.category] ?? o.category}{o.requestedBy ? ` · pedida por ${o.requestedBy}` : ""} · {when(o.createdAt)}
-                {o.approvedHow === "politica" ? " · seguiu sem sim (regra)" : ""}
-                {o.sentAt ? ` · enviada a ${when(o.sentAt)}` : ""}
-              </span>
-            </p>
-            {o.status === "por_aprovar" && o.why && (
-              <p className="rounded-md bg-warning/10 px-2 py-1 text-xs">
-                <span className="font-medium">Precisa do seu sim porque</span> {o.why}.
-              </p>
-            )}
-            {o.approvalQuote && (
-              <p className="rounded-md bg-accent/10 px-2 py-1 text-xs break-words">
-                <span className="font-medium">Aprovada por palavras na conversa:</span> &laquo;{o.approvalQuote}&raquo;
-                {o.approvalSaidAt ? ` · ${when(o.approvalSaidAt)}` : ""}
-              </p>
-            )}
-            {o.reason && <p className="text-xs text-muted-foreground">Para quê: {o.reason}</p>}
-            {o.destino === "equipa" ? (
-              // Mensagens para a equipa já estão em português: mostra-se logo como saem no WhatsApp.
-              <div className="rounded-md bg-[#efeae2] p-2 dark:bg-[#0b141a]">
-                <WhatsAppBubble text={o.text} names={o.mentionNames} />
-              </div>
-            ) : (
-              <>
-                <p className="whitespace-pre-wrap">{o.textPt || o.text}</p>
-                {/* Um só bloco para o original: o texto em inglês tal como sai no WhatsApp. */}
-                <details className="text-xs">
-                  <summary className="cursor-pointer font-medium text-muted-foreground">Texto original (inglês), como sai no WhatsApp</summary>
-                  <div className="mt-1 rounded-md bg-[#efeae2] p-2 dark:bg-[#0b141a]">
-                    <WhatsAppBubble text={o.text} names={o.mentionNames} />
-                  </div>
-                </details>
-              </>
-            )}
-            {o.error && <p className="text-xs text-negative">{o.error}</p>}
-            {send.canApprove && ["por_aprovar", "falhou", "por_confirmar", "aprovada"].includes(o.status) && (
-              <div className="flex gap-2">
-                {(o.status === "por_aprovar" || o.status === "falhou") && (
-                  <button type="button" disabled={pending} onClick={() => decide(o.id, true)} className="rounded-lg bg-accent px-3 py-1 text-xs font-medium text-accent-foreground disabled:opacity-50">
-                    {o.status === "falhou" ? "Tentar outra vez" : "Aprovar e enviar"}
-                  </button>
-                )}
-                <button type="button" disabled={pending} onClick={() => decide(o.id, false)} className="rounded-lg border border-border px-3 py-1 text-xs font-medium disabled:opacity-50">
-                  Cancelar
-                </button>
-              </div>
-            )}
-          </div>
-        );
-      })}
-      {error && <p className="text-xs text-negative">{error}</p>}
+      {error && <p role="alert" className="text-sm text-negative">{error}</p>}
     </div>
   );
 }
