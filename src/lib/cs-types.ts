@@ -1,4 +1,5 @@
 import type { CompensationView } from "@/lib/cs-compensation";
+import type { Outreach } from "@/lib/cs-outreach";
 export const CS_STORES = ["rivasylt-de", "rivasylt-it", "essenza-vera", "monique-amsterdam", "marlow-and-co", "alma-vicentina"] as const;
 export type CsStoreKey = (typeof CS_STORES)[number];
 
@@ -152,6 +153,8 @@ export type CsCaseView = {
   lastCustomerAt: string;
   /** Há um email do cliente registado (sem isso, lastCustomerAt é só a data de abertura do caso). */
   customerWrote: boolean;
+  /** Porque escrevemos sem o cliente ter escrito nada de novo (null quando a proposta responde a um email dele). */
+  outreach: Outreach | null;
   /** Casos de morada com erro: primeiro aviso enviado por nós e fim do prazo de 3 dias. */
   addressNotice: { sentAt: string; deadline: string } | null;
   /** Ameaça de chargeback ou de contestar o pagamento no banco ou no PayPal (sinal de perigo, distinto do vermelho). */
