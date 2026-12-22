@@ -1,6 +1,7 @@
 "use client";
 
 import { addressProven } from "@/lib/cs-address";
+import { ReplyText, TablePreview } from "./reply-text";
 import { HelpTip } from "@/components/help-tip";
 import { MailReadLine } from "./mail-read-line";
 import type { MailboxReadSummary } from "@/lib/mailbox-read-summary";
@@ -699,11 +700,11 @@ function EmailBubble({ role, at, pt, original }: { role: "cliente" | "nos"; at: 
         {role === "cliente" ? "Email do cliente" : "Email enviado por nós"}
         {when ? ` · ${when}` : ""}
       </p>
-      <p className="mt-1 whitespace-pre-wrap">{main}</p>
+      <div className="mt-1">{role === "nos" ? <ReplyText text={main} /> : <p className="whitespace-pre-wrap">{main}</p>}</div>
       {pt && original && pt !== original ? (
         <details className="mt-2 text-xs opacity-80">
           <summary className="cursor-pointer">Texto original</summary>
-          <p className="mt-1 whitespace-pre-wrap">{original}</p>
+          <div className="mt-1">{role === "nos" ? <ReplyText text={original} /> : <p className="whitespace-pre-wrap">{original}</p>}</div>
         </details>
       ) : null}
     </div>
@@ -988,7 +989,7 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
           {edited && <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">Editada</span>}
         </div>
         {hasReply ? (
-          <p className="whitespace-pre-wrap">{c.proposedReplyPt || c.proposedReply}</p>
+          <ReplyText text={c.proposedReplyPt || c.proposedReply} />
         ) : (
           <p className="text-muted-foreground">Sem resposta proposta.</p>
         )}
@@ -1009,6 +1010,7 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
                 Repor o texto proposto
               </button>
             )}
+            <TablePreview text={reply} />
           </details>
         )}
         <ReplyAttachments c={c} canEdit={canEdit && open} />
