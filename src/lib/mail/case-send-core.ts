@@ -48,6 +48,9 @@ export type SendCase = {
   addressAdjusted?: { done?: boolean; customerNotifiedAt?: Date | null } | null;
   attachments: CaseAttachment[];
   sendState: SendState | null;
+  updatedAt?: Date | null;
+  /** Envio sem aprovação (case-auto-core.ts): a base de dados tem de continuar sem decisão e sem alterações. */
+  auto?: boolean;
 };
 
 /** Verificações que só quem chama pode fazer; sem elas, o envio fica retido com o motivo. */
@@ -442,7 +445,16 @@ export type SmtpResult = { ok: true } | { ok: false; certain: boolean; error: st
 /** `email`: o email da encomenda no Shopify, para conferir o destinatário de um email novo. */
 export type OrderCheck = { openDispute: boolean; note?: string; email?: string | null };
 
+/** Verificações do envio sem aprovação; cada uma devolve o motivo para reter, ou null. */
+export type AutoGate = {
+  templateNumber: number;
+  beforeMailbox(): Promise<string | null>;
+  withThread(t: Thread): Promise<string | null>;
+};
+
 export interface SendDeps {
+  /** Só existe para quem sabe enviar sem aprovação. Sem isto, `auto` fica sempre retido. */
+  autoGate?(c: SendCase, now: Date): Promise<AutoGate>;
   loadCase(id: string): Promise<SendCase | null>;
   readThread(mailbox: string, customerEmail: string): Promise<Thread>;
   sentByMessageId(mailbox: string, messageId: string): Promise<boolean>;
@@ -461,19 +473,28 @@ export type SendOutcome = { sent: boolean; preview?: boolean; message: string };
 
 export async function sendCaseReply(
   deps: SendDeps,
-  input: { caseId: string; after?: string; checked?: string[]; confirm?: boolean; now?: Date },
+  input: { caseId: string; after?: string; checked?: string[]; confirm?: boolean; auto?: boolean; now?: Date },
 ): Promise<SendOutcome> {
   const now = input.now ?? new Date();
   const after = (input.after || "a_aguardar_cliente") as AfterSend;
   if (!(after in AFTER_SEND)) {
     return { sent: false, message: `'after' inválido: usar ${Object.keys(AFTER_SEND).join(", ")}.` };
   }
-  const checked = new Set(input.checked ?? []);
-  const c = await deps.loadCase(input.caseId);
-  if (!c) return { sent: false, message: "Caso não encontrado." };
+  const loaded = await deps.loadCase(input.caseId);
+  if (!loaded) return { sent: false, message: "Caso não encontrado." };
+  // Sem aprovação, as confirmações de quem chama não contam: é o código que lê o Shopify e a caixa.
+  const checked = new Set(input.auto ? ["shopify"] : (input.checked ?? []));
+  const c: SendCase = input.auto ? { ...loaded, auto: true, decision: "aprovado", decidedAt: loaded.updatedAt ?? null } : loaded;
   const label = `${c.orderNumber || "sem encomenda"} ${c.customerName || c.customerEmail}`.trim();
   const held = (why: string): SendOutcome => ({ sent: false, message: `RETIDO ${label}: ${why}` });
 
+  let gate: AutoGate | null = null;
+  if (input.auto) {
+    if (!deps.autoGate) return held("o envio sem aprovação não está disponível.");
+    gate = await deps.autoGate(loaded, now);
+    const why = await gate.beforeMailbox();
+    if (why) return held(`fica para aprovação: ${why}`);
+  }
   const blocked = caseBlocker(c, now, checked);
   if (blocked) return held(blocked);
   const sender = senderOf(c.store)!;
@@ -485,7 +506,7 @@ export async function sendCaseReply(
     if (now.getTime() - time(c.sendState!.at) < 10 * 60_000) return held("há um envio a decorrer neste momento.");
     if (await deps.sentByMessageId(sender.mailbox, messageId)) {
       if (input.confirm !== true) return { sent: false, preview: true, message: `${label}: já saiu; falta só registar. Repetir com confirm=true.` };
-      await deps.finish(c, messageId, after, "Resposta aprovada enviada; registada depois de uma falha (confirmada em Enviados).", now);
+      await deps.finish(c, messageId, after, `Resposta ${gate ? "automática" : "aprovada"} enviada; registada depois de uma falha (confirmada em Enviados).`, now);
       const t = await deps.readThread(sender.mailbox, c.customerEmail.trim());
       const notes = await deps.tidy(c, null, t.received, AFTER_SEND[after].folder);
       return { sent: true, message: [`REGISTADO ${label}: o email já tinha saído.`, ...notes].join(" ") };
@@ -500,6 +521,10 @@ export async function sendCaseReply(
   const thread = await deps.readThread(sender.mailbox, c.customerEmail.trim());
   const blockedThread = threadBlocker(c, thread, checked);
   if (blockedThread) return held(blockedThread);
+  if (gate) {
+    const why = await gate.withThread(thread);
+    if (why) return held(`fica para aprovação: ${why}`);
+  }
 
   let orderNote = "";
   let orderEmail = "";
@@ -565,7 +590,8 @@ export async function sendCaseReply(
     );
   }
 
-  const summary = `Resposta aprovada enviada pela ligação de email${c.attachments.length ? ` com ${c.attachments.length} anexo(s)` : ""}, ${target ? "no mesmo fio" : "num email novo (o cliente nunca tinha escrito)"}${firstContact ? "" : `; email para ${dest.folder}`}.`;
+  const what = gate ? `Resposta enviada automaticamente, sem aprovação (template #${gate.templateNumber})` : "Resposta aprovada enviada pela ligação de email";
+  const summary = `${what}${c.attachments.length ? ` com ${c.attachments.length} anexo(s)` : ""}, ${target ? "no mesmo fio" : "num email novo (o cliente nunca tinha escrito)"}${firstContact ? "" : `; email para ${dest.folder}`}.`;
   await deps.finish(c, messageId, after, summary, now);
   const notes = await deps.tidy(c, mail, thread.received, dest.folder);
   if (FOLLOW_UP.test(c.proposedReply)) notes.push("O texto diz que estamos a verificar: gravar followUp.dueAt (ficheiro 22, 3e).");

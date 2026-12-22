@@ -5,12 +5,23 @@ import { resolveMailbox } from "@/lib/mailbox";
 import { MailError, fail, ok, type MailboxCred, type McpResult } from "@/lib/mail/imap-tools";
 import {
   buildRaw,
+  readCustomerMail,
   readThread,
   sentByMessageId,
   smtpSend,
   tidyMailbox,
   type FileAttachment,
 } from "@/lib/mail/case-mail";
+import {
+  AUTO_TEMPLATE_NUMBERS,
+  autoCaseBlocker,
+  autoMailBlocker,
+  autoOrderBlocker,
+  autoTextBlocker,
+  type AutoCaseText,
+  type AutoContext,
+  type AutoOrder,
+} from "@/lib/mail/case-auto-core";
 import {
   AFTER_SEND,
   SENDABLE_STATUSES,
@@ -63,12 +74,131 @@ function toSendCase(d: Json): SendCase {
     addressAdjusted: (d.addressAdjusted as SendCase["addressAdjusted"]) ?? null,
     attachments: Array.isArray(d.attachments) ? (d.attachments as SendCase["attachments"]) : [],
     sendState: (d.sendState as SendCase["sendState"]) ?? null,
+    updatedAt: date(d.updatedAt),
   };
 }
 
 async function cases() {
   await connectToDatabase();
   return mongoose.connection.db!.collection("cs_cases");
+}
+
+function toAutoText(d: Json): AutoCaseText {
+  const timeline = Array.isArray(d.timeline) ? (d.timeline as Json[]) : [];
+  const words = (e: Json) => `${str(e.emailOriginal)}\n${str(e.emailPt)}`;
+  const last = `${str(d.lastCustomerEmailOriginal)}\n${str(d.lastCustomerEmailPt)}`;
+  return {
+    id: String(d._id),
+    orderNumber: str(d.orderNumber),
+    issueType: str(d.issueType),
+    templateLabel: str(d.templateLabel),
+    threat: Boolean(d.threatAt) || Boolean(str(d.threatText)) || d.classification === "vermelho",
+    customerText: [last, ...timeline.filter((e) => e.role === "cliente").map(words)].join("\n"),
+    allText: [
+      ...["complaintReason", "requests", "offered", "decisionQuestion", "managerNote", "proposedReply", "proposedReplyPt"].map((k) => str(d[k])),
+      ...timeline.map((e) => `${str(e.summary)}\n${str(e.text)}\n${words(e)}`),
+    ].join("\n"),
+  };
+}
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Este caso, o template e todos os outros casos do mesmo email ou da mesma encomenda, também apagados. */
+async function loadAutoContext(id: string): Promise<AutoContext | null> {
+  const col = await cases();
+  const d = (await col.findOne({ _id: new mongoose.Types.ObjectId(id) })) as Json | null;
+  if (!d) return null;
+  const templateId = str(d.templateId);
+  const t = mongoose.isValidObjectId(templateId)
+    ? await mongoose.connection.db!.collection("cs_templates").findOne({
+        _id: new mongoose.Types.ObjectId(templateId),
+        workspaceId: d.workspaceId as mongoose.Types.ObjectId,
+      })
+    : null;
+  const same: Json[] = [];
+  const email = str(d.customerEmail).trim();
+  if (email) same.push({ customerEmail: { $regex: `^\\s*${escapeRegex(email)}\\s*$`, $options: "i" } });
+  // A numeração repete-se entre lojas: a mesma encomenda só conta na mesma loja Shopify.
+  const stores = Object.keys(SHOP_BY_STORE).filter((s) => SHOP_BY_STORE[s] === SHOP_BY_STORE[str(d.store)]);
+  for (const n of str(d.orderNumber).match(/\d{3,}/g) ?? []) {
+    same.push({ store: { $in: stores }, orderNumber: { $regex: `(^|\\D)${n}(\\D|$)` } });
+  }
+  const related = same.length
+    ? await col.find({ workspaceId: d.workspaceId as mongoose.Types.ObjectId, _id: { $ne: d._id as mongoose.Types.ObjectId }, $or: same }).toArray()
+    : [];
+  const followUp = d.followUp as { doneAt?: unknown } | null | undefined;
+  return {
+    template: t
+      ? {
+          number: Number(t.number),
+          autoSend: t.autoSend === true,
+          alwaysManual: t.alwaysManual === true,
+          deleted: Boolean(t.deletedAt),
+          approvedClean: Number(t.approvedClean) || 0,
+        }
+      : null,
+    classification: str(d.classification),
+    decisionQuestion: str(d.decisionQuestion),
+    managerNote: str(d.managerNote),
+    hasCompensation: Boolean(d.compensation),
+    hasPfDispute: Boolean(d.pfDispute),
+    followUpOpen: Boolean(followUp) && !followUp!.doneAt,
+    lastEmail: `${str(d.lastCustomerEmailOriginal)}\n${str(d.lastCustomerEmailPt)}`,
+    own: toAutoText(d),
+    related: related.map((x) => toAutoText(x as Json)),
+  };
+}
+
+const AUTO_ORDER_QUERY = `query($q: String!) { orders(first: 5, query: $q) { nodes {
+  name email createdAt cancelledAt displayFulfillmentStatus
+  refunds(first: 1) { id }
+  disputes { status }
+  fulfillments(first: 20) { createdAt status displayStatus trackingInfo { number } }
+} } }`;
+
+/** A encomenda para o envio sem aprovação; null se algo falhar, e então nada sai. */
+async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string): Promise<AutoOrder | null> {
+  const n = /\d{3,}/.exec(orderNumber)?.[0];
+  if (!n || !SHOP_BY_STORE[store]) return null;
+  try {
+    const res = (await gql(SHOP_BY_STORE[store], AUTO_ORDER_QUERY, { q: `name:#${n}` })) as {
+      errors?: unknown[];
+      data?: {
+        orders?: {
+          nodes?: Array<{
+            name: string;
+            email: string | null;
+            createdAt: string;
+            cancelledAt: string | null;
+            displayFulfillmentStatus: string;
+            refunds: unknown[];
+            disputes: unknown[];
+            fulfillments: Array<{ createdAt: string; status: string; displayStatus: string | null; trackingInfo: Array<{ number: string | null }> }>;
+          }>;
+        };
+      };
+    };
+    const o = res.errors?.length ? null : res.data?.orders?.nodes?.find((x) => x.name === `#${n}`);
+    if (!o) return null;
+    return {
+      name: o.name,
+      email: o.email ?? "",
+      createdAt: new Date(o.createdAt),
+      cancelled: Boolean(o.cancelledAt),
+      refunded: o.refunds.length > 0,
+      anyDispute: o.disputes.length > 0,
+      fulfillmentStatus: o.displayFulfillmentStatus,
+      fulfillments: o.fulfillments
+        .filter((f) => f.status !== "CANCELLED")
+        .map((f) => ({
+          createdAt: new Date(f.createdAt),
+          displayStatus: f.displayStatus ?? "",
+          tracking: f.trackingInfo.map((x) => (x.number ?? "").trim()).filter(Boolean),
+        })),
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function loadAttachments(caseId: string, list: SendCase["attachments"]): Promise<FileAttachment[]> {
@@ -101,6 +231,24 @@ function liveDeps(gql: StoreGql): SendDeps {
       if (!mongoose.isValidObjectId(id)) return null;
       const d = await (await cases()).findOne({ _id: new mongoose.Types.ObjectId(id) });
       return d ? toSendCase(d as Json) : null;
+    },
+    async autoGate(c, now) {
+      const ctx = await loadAutoContext(c.id);
+      let order: AutoOrder | null = null;
+      return {
+        templateNumber: ctx?.template?.number ?? 0,
+        async beforeMailbox() {
+          if (!ctx) return "não foi possível ler o caso.";
+          const why = autoCaseBlocker(c, ctx);
+          if (why) return why;
+          order = await readAutoOrder(gql, c.store, c.orderNumber);
+          return autoOrderBlocker(c, order, now) ?? autoTextBlocker(c, order!);
+        },
+        async withThread(t) {
+          const mail = await readCustomerMail(await cred(senderOf(c.store)!.mailbox), c.customerEmail.trim());
+          return autoMailBlocker(c, ctx!, t, mail, order!);
+        },
+      };
     },
     readThread: async (mailbox, email) => readThread(await cred(mailbox), email),
     sentByMessageId: async (mailbox, id) => sentByMessageId(await cred(mailbox), id),
@@ -141,8 +289,8 @@ function liveDeps(gql: StoreGql): SendDeps {
       const r = await (await cases()).updateOne(
         {
           _id: new mongoose.Types.ObjectId(c.id),
-          decision: c.decision,
-          decidedAt: c.decidedAt,
+          // Sem aprovação, o caso tem de estar tal como foi lido e o template ainda ligado (visto há instantes).
+          ...(c.auto ? { decision: null, updatedAt: c.updatedAt ?? null, deletedAt: null } : { decision: c.decision, decidedAt: c.decidedAt }),
           status: c.status,
           proposedReply: c.proposedReply,
           $or: free,
@@ -194,6 +342,10 @@ function liveDeps(gql: StoreGql): SendDeps {
       if (c.addressAdjusted?.done && !c.addressAdjusted.customerNotifiedAt && /morada/i.test(c.templateLabel)) {
         set["addressAdjusted.customerNotifiedAt"] = now;
       }
+      if (c.auto) {
+        // O seguimento prometido fica feito; sem isto a rotina voltava a propor o mesmo.
+        set.followUp = { $cond: [{ $eq: [{ $type: "$followUp" }, "object"] }, { $mergeObjects: ["$followUp", { doneAt: now }] }, "$$REMOVE"] };
+      }
       const col = await cases();
       let last: unknown;
       for (let i = 0; i < 3; i++) {
@@ -228,6 +380,35 @@ function liveDeps(gql: StoreGql): SendDeps {
   };
 }
 
+/** Propostas por aprovar de um template com envio automático ligado: as que podem sair e as que ficam, com o motivo. */
+async function autoPending(stores: string[]): Promise<string> {
+  const templates = await mongoose.connection.db!
+    .collection("cs_templates")
+    .find({ number: { $in: [...AUTO_TEMPLATE_NUMBERS] }, autoSend: true, alwaysManual: { $ne: true }, deletedAt: null })
+    .toArray();
+  if (!templates.length) return "";
+  const docs = await (await cases())
+    .find({
+      store: { $in: stores },
+      templateId: { $in: templates.map((t) => String(t._id)) },
+      decision: null,
+      status: "para_aprovar",
+      deletedAt: null,
+    })
+    .sort({ updatedAt: 1 })
+    .limit(30)
+    .toArray();
+  if (!docs.length) return "";
+  const lines: string[] = [];
+  for (const d of docs) {
+    const c = toSendCase(d as Json);
+    const ctx = await loadAutoContext(c.id);
+    const why = ctx ? autoCaseBlocker(c, ctx) : "não foi possível ler o caso.";
+    lines.push(`[${c.id}] ${c.orderNumber || "sem encomenda"} · ${c.customerName} · ${c.store} · ${why ? `FICA PARA APROVAÇÃO: ${why}` : "pode sair sozinha: case_reply_send com auto=true"}`);
+  }
+  return `\n\nSem aprovação (template com envio automático ligado):\n${lines.join("\n")}`;
+}
+
 async function pending(args: Json): Promise<McpResult> {
   const mailbox = str(args.mailbox).trim();
   const stores = mailbox.includes("@") ? storesOfMailbox(mailbox) : mailbox ? [mailbox] : Object.keys(SHOP_BY_STORE);
@@ -243,14 +424,15 @@ async function pending(args: Json): Promise<McpResult> {
     .limit(100)
     .toArray();
   const now = new Date();
-  if (!docs.length) return ok("Nenhuma resposta aprovada por enviar.");
+  const auto = await autoPending(stores);
+  if (!docs.length) return ok(`Nenhuma resposta aprovada por enviar.${auto}`);
   const lines = docs.map((d) => {
     const c = toSendCase(d as Json);
     const hours = c.decidedAt ? Math.floor((now.getTime() - c.decidedAt.getTime()) / 3_600_000) : "?";
     const why = caseBlocker(c, now);
     return `[${c.id}] ${c.orderNumber || "sem encomenda"} · ${c.customerName} · ${c.store} · aprovada há ${hours} h · ${why ? `RETIDA: ${why}` : "pronta a enviar"}`;
   });
-  return ok(`${docs.length} resposta(s) aprovada(s) por enviar, mais antigas primeiro:\n${lines.join("\n")}`);
+  return ok(`${docs.length} resposta(s) aprovada(s) por enviar, mais antigas primeiro:\n${lines.join("\n")}${auto}`);
 }
 
 export const CASE_TOOLS = [
@@ -258,7 +440,8 @@ export const CASE_TOOLS = [
     name: "case_replies_pending",
     description:
       "Respostas a clientes já aprovadas pelo Emanuel na app e ainda por enviar, mais antigas primeiro, com o motivo das que estão retidas. " +
-      "'mailbox' opcional: endereço da caixa (ex. info@rivasylt.it) ou chave da loja (ex. essenza-vera). Só leitura.",
+      "'mailbox' opcional: endereço da caixa (ex. info@rivasylt.it) ou chave da loja (ex. essenza-vera). " +
+      "No fim lista à parte as que podem sair sem aprovação (auto=true), por o template ter o envio automático ligado. Só leitura.",
     inputSchema: { type: "object", properties: { mailbox: { type: "string" } } },
   },
   {
@@ -273,6 +456,8 @@ export const CASE_TOOLS = [
       "'checked': confirmações feitas por quem chama, só depois de as fazer: «shopify» (aprovação com mais de 48 h ou texto com data de expedição), " +
       "«anexo» (o texto fala de um anexo do cliente), «emails» (o email por ler está coberto pela resposta), «enviados» (o outro email enviado não substitui esta resposta), " +
       "«endereco» (o cliente nunca escreveu e o endereço do caso, diferente do da encomenda, foi conferido). " +
+      "'auto' true: resposta sem aprovação de um template com envio automático ligado na app; o código confere tudo (nunca sai a quem pediu cancelamento, " +
+      "com ameaça, reembolso, disputa, compensação ou texto fora do template) e, na dúvida, fica para aprovação; 'checked' não conta. " +
       "Sem confirm=true só mostra o que sairia.",
     inputSchema: {
       type: "object",
@@ -280,6 +465,7 @@ export const CASE_TOOLS = [
         case_id: { type: "string" },
         after: { type: "string", enum: Object.keys(AFTER_SEND) },
         checked: { type: "array", items: { type: "string", enum: [...SEND_CHECKS] } },
+        auto: { type: "boolean" },
         confirm: { type: "boolean" },
       },
       required: ["case_id"],
@@ -295,6 +481,7 @@ export async function callCaseTool(name: string, args: Json, gql: StoreGql): Pro
         caseId: str(args.case_id),
         after: str(args.after) || undefined,
         checked: Array.isArray(args.checked) ? args.checked.map(String) : [],
+        auto: args.auto === true,
         confirm: args.confirm === true,
       });
       return r.sent || r.preview ? ok(r.message) : fail(r.message);
