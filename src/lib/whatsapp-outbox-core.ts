@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
  *
  * Princípio: nada sai sem aprovação. Quem aprova é o Emanuel na app (papel "owner"). A única exceção
  * é a política "sensiveis_com_sim", que ele tem de ligar na app: aí os pedidos operacionais do Chefe
- * (sem dinheiro, reembolsos nem reclamações) seguem sozinhos, com limite por dia.
+ * (sem dinheiro, reembolsos nem reclamações) seguem sozinhos, com limite por dia. Com qualquer política,
+ * também sai sozinho o pedido de juntar partes escrito pelo servidor (mia-ship-together.ts), no mesmo limite.
  */
 
 /** tudo_com_sim = cada mensagem precisa do sim do Emanuel (por defeito). sensiveis_com_sim = só dinheiro, reembolsos e reclamações. */
@@ -26,7 +27,7 @@ export type OutboxStatus =
 
 /** Tamanho máximo de uma mensagem enviada pela ponte. */
 export const OUTBOX_MAX_CHARS = 3000;
-/** Mensagens que seguem sem o sim do Emanuel, por dia (só com a política sensiveis_com_sim). */
+/** Mensagens para a Mia que seguem sem o sim do Emanuel, por dia. */
 export const AUTO_SEND_DAILY_CAP = 3;
 /** Mensagens enviadas por execução da ponte (volume baixo, para não parecer envio em massa). */
 export const SENDS_PER_RUN = 3;
@@ -64,12 +65,15 @@ export function canAutoApprove(input: {
   autoApprovedToday: number;
   /** Primeira mensagem num grupo (apresentação) precisa sempre do sim. */
   firstInChat: boolean;
+  /** Pedido de juntar partes escrito e verificado pelo servidor: não depende da política (Emanuel, 22/12/2026 09:54). */
+  shipTogether?: boolean;
 }): { ok: boolean; why: string } {
-  if (input.policy !== "sensiveis_com_sim") return { ok: false, why: "a regra em vigor pede o sim para todas as mensagens" };
+  if (!input.shipTogether && input.policy !== "sensiveis_com_sim") return { ok: false, why: "a regra em vigor pede o sim para todas as mensagens" };
   if (input.firstInChat) return { ok: false, why: "é a primeira mensagem neste grupo" };
-  if (input.category !== "operacional") return { ok: false, why: `fala de ${categoryLabel(input.category)}` };
+  if (!input.shipTogether && input.category !== "operacional") return { ok: false, why: `fala de ${categoryLabel(input.category)}` };
   if (input.autoApprovedToday >= AUTO_SEND_DAILY_CAP)
     return { ok: false, why: `já seguiram hoje ${input.autoApprovedToday} mensagens sem sim (limite ${AUTO_SEND_DAILY_CAP})` };
+  if (input.shipTogether) return { ok: true, why: "pedido para enviar as partes juntas: sai sem aprovação" };
   return { ok: true, why: "operacional, segue sem sim (política do Emanuel)" };
 }
 
@@ -85,6 +89,17 @@ export function canAutoSendTeam(input: { destino: string; sentToday: number }): 
   if (input.sentToday >= TEAM_DAILY_CAP)
     return { ok: false, why: `já seguiram hoje ${input.sentToday} mensagens para o grupo da equipa (travão de ${TEAM_DAILY_CAP})` };
   return { ok: true, why: "grupo da equipa: sai sem aprovação" };
+}
+
+/** Mensagens feitas pela própria app: retirá-las perdia o pedido, porque a app não o volta a fazer. */
+const APP_REQUESTERS = new Set(["emanuel", "conferência de faturas", "lembretes", "tarefas"]);
+
+/** O conector pode retirar esta mensagem da fila? Só as pedidas pelo conector e ainda por aprovar. Nunca aprova. */
+export function canWithdraw(row: { status: string; requestedBy?: string | null }): { ok: true } | { ok: false; error: string } {
+  if (row.status !== "por_aprovar") return { ok: false, error: `Só se retira uma mensagem por aprovar (esta está ${row.status}).` };
+  if (APP_REQUESTERS.has((row.requestedBy ?? "").trim().toLowerCase()))
+    return { ok: false, error: "Esta mensagem foi feita pela app: só o Emanuel a cancela, na app." };
+  return { ok: true };
 }
 
 export function categoryLabel(c: OutboxCategory): string {

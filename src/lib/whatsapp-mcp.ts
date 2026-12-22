@@ -5,7 +5,9 @@ import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { documentTexts } from "@/lib/whatsapp-bridge";
-import { listOutbox, requestOutbox } from "@/lib/whatsapp-outbox";
+import { listOutbox, requestOutbox, withdrawOutbox } from "@/lib/whatsapp-outbox";
+import { requestShipTogether } from "@/lib/mia-ship-together-send";
+import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
 import { createTaskFromWhatsApp, setTaskMention } from "@/lib/team-reminders";
 import mongoose from "mongoose";
 import { CsMiaChat } from "@/models/CsMiaChat";
@@ -32,7 +34,7 @@ export const WHATSAPP_TOOLS = [
       "Pede uma mensagem para um grupo do WhatsApp: 'destino' = 'mia' (grupo PF x Win Win, agente do fornecedor; por defeito) ou 'equipa' (grupo interno Chefe JEL). " +
       "EQUIPA: sai SEM aprovação na leitura seguinte (decisão do Emanuel 20/12/2026; travão de 30 por dia), por isso só peça o que é para sair já. " +
       "MIA: NÃO aprova; fica 'por_aprovar' até o Emanuel aprovar na app (Atendimento > Mia). Só se o Emanuel tiver ligado a política 'só o sensível precisa do meu sim', uma mensagem operacional segue sozinha " +
-      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem precisam sempre do sim. A categoria é calculada pelo texto; " +
+      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem precisam sempre do sim. Para pedir que segure uma parte e envie a encomenda junta, usar whatsapp_mia_ship_together. A categoria é calculada pelo texto; " +
       "'category' só pode torná-la mais sensível. A ponte envia as aprovadas na leitura seguinte (até 15 min). " +
       "'text': a mensagem como vai ser lida (inglês para a Mia, português para a equipa). 'text_pt': tradução em português (obrigatória para a Mia), que é o que o Emanuel lê ao aprovar. 'reason': porquê, em português, para o Emanuel. " +
       "'mia_message_ids': ids de cs_mia_messages que a mensagem leva (passam a 'enviada' só quando a ponte confirmar o envio).",
@@ -109,6 +111,47 @@ export const WHATSAPP_TOOLS = [
     },
   },
   {
+    name: "whatsapp_mia_ship_together",
+    description:
+      "Pede à Mia que segure uma parte e envie todas as partes de uma encomenda juntas. É a única mensagem à Mia que sai SEM aprovação (decisão do Emanuel 22/12/2026). " +
+      "Não aceita texto: indicam-se as encomendas ('orders', até 6) e o servidor lê as partes na PrimeFlow, confirma que há pelo menos duas por enviar, que nenhuma saiu e que uma está paga, " +
+      "e escreve a mensagem em inglês e português. Se uma encomenda não cumprir, ou se o pedido já foi feito, nada segue e diz porquê. " +
+      "'general_rule': junta o lembrete geral de só enviar com todas as partes pagas. Conta para o limite de 3 mensagens por dia sem sim; acima disso fica por aprovar. " +
+      "Sem confirm=true só mostra o texto.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        orders: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { store: { type: "string", enum: Object.keys(SHOP_BY_STORE) }, order: { type: "string", description: "Número da Shopify, ex. #1433" } },
+            required: ["store", "order"],
+            additionalProperties: false,
+          },
+        },
+        general_rule: { type: "boolean" },
+        reason: { type: "string" },
+        requested_by: { type: "string" },
+        confirm: { type: "boolean" },
+      },
+      required: ["orders", "reason"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "whatsapp_outbox_withdraw",
+    description:
+      "Retira da fila do WhatsApp uma mensagem pedida pelo conector e ainda 'por_aprovar' (por exemplo repetida ou desatualizada). Fica cancelada, com o motivo à vista na app. " +
+      "Nunca aprova, e não mexe em mensagens já aprovadas nem nas feitas pela app (conferência de faturas, lembretes). 'id' vem de whatsapp_outbox.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, reason: { type: "string" }, requested_by: { type: "string" } },
+      required: ["id", "reason"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "whatsapp_outbox",
     description: "Fila de mensagens a enviar pela ponte WhatsApp (últimas 30): estado (por_aprovar, aprovada, a_enviar, enviada, por_confirmar, falhou, cancelada), categoria, quem pediu e porquê. Só leitura.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -118,8 +161,23 @@ export const WHATSAPP_TOOLS = [
 type Json = Record<string, unknown>;
 const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], isError });
 
-export async function callWhatsAppTool(name: string, args: Json) {
-  if (name === "whatsapp_send_request" || name === "whatsapp_outbox") return callOutboxTool(name, args);
+export async function callWhatsAppTool(name: string, args: Json, gql: StoreGql) {
+  if (name === "whatsapp_mia_ship_together") {
+    const reason = String(args.reason ?? "").trim();
+    if (!reason) return text("Falta 'reason' (porquê, para o Emanuel).", true);
+    const r = await requestShipTogether(
+      {
+        orders: (Array.isArray(args.orders) ? (args.orders as Json[]) : []).map((o) => ({ store: String(o?.store ?? ""), order: String(o?.order ?? "") })),
+        withRule: args.general_rule === true,
+        reason,
+        requestedBy: String(args.requested_by ?? "chefe") || "chefe",
+        confirm: args.confirm === true,
+      },
+      gql,
+    );
+    return text(r.message, !r.ok);
+  }
+  if (["whatsapp_send_request", "whatsapp_outbox", "whatsapp_outbox_withdraw"].includes(name)) return callOutboxTool(name, args);
   if (name === "whatsapp_task_create") {
     const r = await createTaskFromWhatsApp({
       title: String(args.title ?? ""),
@@ -190,6 +248,10 @@ async function callOutboxTool(name: string, args: Json) {
   if (name === "whatsapp_outbox") return text(JSON.stringify(await listOutbox(wid), null, 2));
   const reason = String(args.reason ?? "").trim();
   if (!reason) return text("Falta 'reason' (porquê, para o Emanuel).", true);
+  if (name === "whatsapp_outbox_withdraw") {
+    const w = await withdrawOutbox(wid, String(args.id ?? ""), String(args.requested_by ?? "chefe") || "chefe", reason);
+    return w.ok ? text("Retirada da fila. Não foi enviada.") : text(w.error, true);
+  }
   const r = await requestOutbox({
     workspaceId: wid,
     text: String(args.text ?? ""),

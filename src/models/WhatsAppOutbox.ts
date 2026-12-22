@@ -3,7 +3,7 @@ import mongoose, { Schema } from "mongoose";
 /**
  * Mensagens a enviar pela ponte WhatsApp (v1: só para o grupo da Mia).
  * Nada sai sem estar "aprovada": aprova o Emanuel na app, ou a política "sensiveis_com_sim"
- * (ligada por ele) para mensagens operacionais. A ponte leva as aprovadas na execução seguinte (até 15 min).
+ * (ligada por ele) para mensagens operacionais, ou o servidor nos pedidos "envio_junto" (Emanuel, 22/12/2026). A ponte leva as aprovadas na execução seguinte (até 15 min).
  */
 const WhatsAppOutboxSchema = new Schema(
   {
@@ -16,10 +16,12 @@ const WhatsAppOutboxSchema = new Schema(
     /** Impressão digital do texto (textHash), para reconhecer a mensagem quando a ponte a lê de volta. */
     hash: { type: String, required: true },
     category: { type: String, enum: ["dinheiro", "reembolso", "reclamacao", "operacional"], required: true },
-    /** "" = mensagem normal; "lembrete" = lembrete de tarefas; "tarefa" = confirmação de tarefa criada; "colecao" = contagem para a próxima coleção. */
-    kind: { type: String, enum: ["", "lembrete", "tarefa", "colecao", "casos"], default: "" },
+    /** "" = mensagem normal; "lembrete" = lembrete de tarefas; "tarefa" = confirmação de tarefa criada; "colecao" = contagem para a próxima coleção; "envio_junto" = pedido à Mia para juntar partes, escrito e verificado pelo servidor. */
+    kind: { type: String, enum: ["", "lembrete", "tarefa", "colecao", "casos", "envio_junto"], default: "" },
     /** Referência do lembrete (responsável da tarefa), para substituir o de ontem ainda por aprovar. */
     ref: { type: String, default: "" },
+    /** Encomendas e situação das partes de um "envio_junto", para não repetir o mesmo pedido. */
+    orderKeys: [{ type: String }],
     /** Participantes mencionados (@) na mensagem. */
     mentions: [{ type: String }],
     /** Porque precisa (ou não) do sim, guardado ao pedir. */

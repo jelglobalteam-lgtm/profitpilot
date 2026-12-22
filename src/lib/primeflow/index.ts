@@ -158,6 +158,12 @@ export async function partsSince(minDate: string, maxPages = 30): Promise<{ part
   return { parts, complete: false };
 }
 
+/** Partes de uma encomenda, pelo número da Shopify (só leitura). */
+export async function orderParts(store: string, order: string, gql: StoreGql): Promise<{ parts: Part[]; complete: boolean }> {
+  const id = await shopifyId(gql, store, order);
+  return fetchParts(liveCall(await apiKey()), { shopify_order_id: id }, wait);
+}
+
 export const PRIMEFLOW_TOOLS = [
   {
     name: "primeflow_order",

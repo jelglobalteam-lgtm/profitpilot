@@ -4,6 +4,7 @@ import { connectToDatabase } from "@/lib/db";
 import {
   canAutoApprove,
   canAutoSendTeam,
+  canWithdraw,
   categoryLabel,
   cleanOutboxText,
   effectiveCategory,
@@ -60,7 +61,12 @@ export async function requestOutbox(input: {
   /** Aprovada já pelo Emanuel na app (o botão "Aprovar e enviar"). */
   approvedByUser?: string | null;
   /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
-  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos";
+  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto";
+  /**
+   * Só para requestShipTogether, que escreve o texto e o confirma na PrimeFlow: a mensagem sai sem o sim.
+   * Nunca passar aqui nada que venha de quem pede.
+   */
+  verifiedOrderKeys?: string[];
   ref?: string;
   mentions?: string[];
 }): Promise<{ ok: true; id: string; status: OutboxStatus; category: OutboxCategory; why: string } | { ok: false; error: string }> {
@@ -76,7 +82,9 @@ export async function requestOutbox(input: {
   const chatJid = chatFor(b, destino);
   if (!b || !chatJid)
     return { ok: false, error: `Escolha primeiro o grupo ${destino === "equipa" ? "da equipa (Chefe JEL)" : "da Mia"} em Operação > WhatsApp.` };
-  const category = effectiveCategory(clean.text, input.category);
+  const shipTogether = destino === "mia" && Boolean(input.verifiedOrderKeys?.length);
+  // O texto do pedido de juntar partes fala de pagamento ("once B is paid"), mas é do servidor e operacional.
+  const category = shipTogether ? "operacional" : effectiveCategory(clean.text, input.category);
   const hash = textHash(clean.text);
   const dup = await WhatsAppOutbox.findOne({
     workspaceId: input.workspaceId,
@@ -113,7 +121,7 @@ export async function requestOutbox(input: {
       WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, approvedHow: "politica", autoDay: day }),
       WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, status: "enviada" }),
     ]);
-    const auto = canAutoApprove({ policy: b.sendPolicy, category, autoApprovedToday, firstInChat: sentBefore === 0 });
+    const auto = canAutoApprove({ policy: b.sendPolicy, category, autoApprovedToday, firstInChat: sentBefore === 0, shipTogether });
     why = auto.why;
     if (auto.ok) {
       status = "aprovada";
@@ -133,6 +141,7 @@ export async function requestOutbox(input: {
     miaMessageIds: miaIds,
     kind: input.kind ?? "",
     ref: (input.ref ?? "").slice(0, 100),
+    orderKeys: input.verifiedOrderKeys ?? [],
     mentions: (input.mentions ?? []).filter(Boolean).slice(0, 10),
     why: why.slice(0, 200),
     ...set,
@@ -155,6 +164,24 @@ export async function decideOutbox(workspaceId: Wid, id: string, userId: string,
         { $set: { status: "cancelada", cancelledBy: uid } },
       );
   return r.modifiedCount ? { ok: true } : { error: "A mensagem já mudou de estado. Atualize a página." };
+}
+
+/**
+ * O Chefe ou uma rotina retira da fila uma mensagem sua ainda por aprovar (por exemplo repetida). Fica "cancelada",
+ * com o motivo à vista na app. Nunca aprova nem toca numa mensagem já aprovada.
+ */
+export async function withdrawOutbox(workspaceId: Wid, id: string, by: string, reason: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!mongoose.isValidObjectId(id)) return { ok: false, error: "Id inválido: usar o id que whatsapp_outbox mostra." };
+  await connectToDatabase();
+  const row = await WhatsAppOutbox.findOne({ _id: id, workspaceId }).select("status requestedBy").lean();
+  if (!row) return { ok: false, error: "Mensagem não encontrada na fila." };
+  const can = canWithdraw(row);
+  if (!can.ok) return can;
+  const r = await WhatsAppOutbox.updateOne(
+    { _id: id, workspaceId, status: "por_aprovar" },
+    { $set: { status: "cancelada", error: `Retirada da fila por ${by.slice(0, 60)}: ${reason.slice(0, 200)}` } },
+  );
+  return r.modifiedCount ? { ok: true } : { ok: false, error: "A mensagem mudou de estado entretanto: não foi retirada." };
 }
 
 /** Início de uma execução da ponte: marca as levadas sem notícias e entrega as aprovadas a enviar. */
