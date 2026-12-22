@@ -13,6 +13,8 @@
     "@node-rs/argon2": "^2.0.2",
     "@pdf-lib/fontkit": "^1.1.1",
     "@tanstack/react-query": "^5.101.0",
+    "@vercel/blob": "^3.0.1",
+    "bson": "^7.2.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "exceljs": "^4.4.0",

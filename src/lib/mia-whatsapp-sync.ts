@@ -193,6 +193,9 @@ async function saveLedger(wid: mongoose.Types.ObjectId, text: string, at: Date):
   return { saldos: r.upsertedCount, recargas };
 }
 
+/** A Mia escreve recargas e saldos em texto ou na legenda de uma imagem (a do câmbio do dia). */
+export const MIA_LEDGER_KINDS = ["texto", "imagem"];
+
 const MIA_TEXT = /All\s+left|＄|\$\s*=|Invoice\s+No/i;
 
 /** Texto de um documento acabado de chegar pela ponte (um PDF ou um ficheiro de dentro de um zip). */
@@ -258,7 +261,7 @@ export async function syncMiaFromWhatsApp(
     }
     add(await importMiaDocumentText(wid, d.part || d.fileName, text));
   }
-  const msgs = await WhatsAppMessage.find({ workspaceId: wid, kind: "texto", text: MIA_TEXT, ...(after.msg ? { _id: { $gt: after.msg } } : {}) })
+  const msgs = await WhatsAppMessage.find({ workspaceId: wid, kind: { $in: MIA_LEDGER_KINDS }, text: MIA_TEXT, ...(after.msg ? { _id: { $gt: after.msg } } : {}) })
     .sort({ at: 1 })
     .select("_id text at")
     .lean<{ _id: mongoose.Types.ObjectId; text: string; at: Date }[]>();
@@ -273,16 +276,23 @@ export async function syncMiaFromWhatsApp(
   return { ...out, lastDoc: lastDoc?._id ?? null, lastMsg: lastMsg?._id ?? null };
 }
 
+/** Subir quando mudar o que se lê das mensagens. 2: legendas de imagens (22/12/2026). */
+const MESSAGE_RULES_VERSION = 2;
+
 /**
  * Leitura de faturas, saldos e extratos que a ponte guardou e ainda não passaram para a conferência
  * (por exemplo, recebidos antes desta leitura existir, ou repetidos). Corre no fim de cada execução da ponte.
  */
 export async function catchUpMiaFromWhatsApp(bridgeId: mongoose.Types.ObjectId, workspaceId: string): Promise<MiaSyncResult> {
-  const b = await WhatsAppBridge.findById(bridgeId).select("invoiceSyncDocId invoiceSyncMsgId").lean<{ invoiceSyncDocId?: mongoose.Types.ObjectId | null; invoiceSyncMsgId?: mongoose.Types.ObjectId | null }>();
-  const r = await syncMiaFromWhatsApp(workspaceId, { doc: b?.invoiceSyncDocId ?? null, msg: b?.invoiceSyncMsgId ?? null });
+  const b = await WhatsAppBridge.findById(bridgeId)
+    .select("invoiceSyncDocId invoiceSyncMsgId invoiceSyncVersion")
+    .lean<{ invoiceSyncDocId?: mongoose.Types.ObjectId | null; invoiceSyncMsgId?: mongoose.Types.ObjectId | null; invoiceSyncVersion?: number }>();
+  // Regras de leitura novas: as mensagens já vistas releem-se uma vez (gravar é idempotente).
+  const reread = (b?.invoiceSyncVersion ?? 1) < MESSAGE_RULES_VERSION;
+  const r = await syncMiaFromWhatsApp(workspaceId, { doc: b?.invoiceSyncDocId ?? null, msg: reread ? null : (b?.invoiceSyncMsgId ?? null) });
   await WhatsAppBridge.updateOne(
     { _id: bridgeId },
-    { $set: { invoiceSyncDocId: r.lastDoc, invoiceSyncMsgId: r.lastMsg, invoiceSyncAt: new Date() } },
+    { $set: { invoiceSyncDocId: r.lastDoc, invoiceSyncMsgId: r.lastMsg, invoiceSyncVersion: MESSAGE_RULES_VERSION, invoiceSyncAt: new Date() } },
   );
   // Diferenças a nosso desfavor passam a uma mensagem à Mia por aprovar (fila do WhatsApp), sem passos à mão.
   const { queueInvoiceAsks } = await import("@/lib/invoice-asks");

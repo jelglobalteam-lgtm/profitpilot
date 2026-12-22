@@ -8,6 +8,8 @@ import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { loadQuotes } from "@/lib/cs-quote-data";
 import { loadInvoices } from "@/lib/cs-invoice-data";
 import { loadCogsChanges } from "@/lib/cs-cogs-data";
+import { backupIsStale, ownsBackups } from "@/lib/db-backup/service";
+import { openPromise, promiseQuery, type PromiseCase } from "@/lib/cs-promise";
 import { pendingDecisions, type PendingBoardData, type PendingItem } from "@/lib/cs-pending-items";
 
 export type { PendingBoardData, PendingItem };
@@ -27,13 +29,17 @@ const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : nul
  * Só o que precisa de uma decisão do Emanuel (quadro "Para decidir", em todas as páginas), com os primeiros
  * casos de cada linha. O resto (cotações, preços a esclarecer, faturas por importar) só aparece na explicação.
  */
-export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "storeAccess">): Promise<PendingBoardData> {
+export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId" | "storeAccess">): Promise<PendingBoardData> {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
-  const [cases, miaDrafts, outbox, quotes, cogs, invoices] = await Promise.all([
+  const now = new Date();
+  const [cases, promised, miaDrafts, outbox, quotes, cogs, invoices, backup] = await Promise.all([
     CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } })
       .select("orderNumber decisionQuestion updatedAt")
       .lean<{ orderNumber?: string; decisionQuestion?: string; updatedAt?: Date }[]>(),
+    CsCase.find({ ...promiseQuery(now), workspaceId: wid })
+      .select("orderNumber customerName decision status proposedReply promiseClosed timeline.at timeline.role timeline.summary timeline.text timeline.emailOriginal")
+      .lean<(PromiseCase & { orderNumber?: string; customerName?: string })[]>(),
     CsMiaMessage.find({ workspaceId: wid, deletedAt: null, status: "rascunho" })
       .select("_id orderNumber textPt textEn createdAt")
       .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; textPt?: string; textEn?: string; createdAt?: Date }[]>(),
@@ -43,9 +49,16 @@ export async function loadCsPending(user: Pick<CurrentUser, "workspaceId" | "sto
     loadQuotes(user),
     loadCogsChanges(user),
     loadInvoices(user.workspaceId),
+    backupIsStale(),
   ]);
+  const staleBackup = backup.stale && (await ownsBackups(user)) ? { at: backup.since } : null;
   return pendingDecisions({
+    staleBackup,
     cases: cases.map((c) => ({ ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
+    lateNews: promised.flatMap((c) => {
+      const p = openPromise(c, now);
+      return p?.state === "escalada" ? [{ ref: c.orderNumber || "Caso", text: `${c.customerName || "Cliente"}: prometemos notícias e ainda não escrevemos.`, at: iso(p.at) }] : [];
+    }),
     miaDrafts: miaDrafts.map((d) => ({ id: String(d._id), ref: d.orderNumber ?? "", text: d.textPt || d.textEn || "", at: iso(d.createdAt) })),
     outbox: outbox.map((o) => ({
       status: o.status,

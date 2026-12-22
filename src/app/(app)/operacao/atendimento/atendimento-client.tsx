@@ -4,7 +4,7 @@ import { HelpTip } from "@/components/help-tip";
 import { MailReadLine } from "./mail-read-line";
 import type { MailboxReadSummary } from "@/lib/mailbox-read-summary";
 import { compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowUpRight,
   BellOff,
@@ -31,6 +31,9 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { PageTabs } from "@/components/page-tabs";
+import { leaveUnsaved, useUnsavedText } from "@/components/unsaved-text";
+import { REOPEN_TAB_EVENT, showArrival } from "@/lib/reopen-tab";
+import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
 import { HISTORY_LABEL, decisionPoints, headline, highlightParts, historyKind, threadEmails, type HistoryKind } from "@/lib/cs-card-format";
 import {
@@ -48,6 +51,7 @@ import {
   type CsTemplateView,
 } from "@/lib/cs-types";
 import type { CsData } from "@/lib/cs-data";
+import type { Outreach } from "@/lib/cs-outreach";
 import type { QuoteProductView } from "@/lib/cs-quote-data";
 import { AttentionBang } from "@/components/attention-bang";
 import { PricesTab } from "./prices-tab";
@@ -67,7 +71,8 @@ import { MiaSendGuard, type MiaCoverageView } from "./mia-send-guard";
 import { MIA_APPROVAL_HREF } from "@/lib/cs-pending-items";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
-import { CS_PHASES, CS_RULES, computeCsAlerts, type CsAlertLevel } from "@/lib/cs-rules";
+import { computeCsAlerts } from "@/lib/cs-rules";
+import { DeadlinesTab } from "./deadlines-tab";
 import { groupOf, isAddress, isCancellation, isPending, isThreat, type CaseGroup } from "@/lib/cs-case-groups";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
@@ -147,6 +152,38 @@ function AgeSummary({
   );
 }
 
+/** Separa os casos em que o cliente espera resposta daqueles em que somos nós a escrever sem email novo dele. */
+function OriginSwitch({ client, us, active, onPick }: { client: number; us: number; active: "cliente" | "nos" | null; onPick: (o: "cliente" | "nos" | null) => void }) {
+  const items = [
+    { key: "cliente" as const, label: "Cliente à espera", count: client, Icon: Inbox },
+    { key: "nos" as const, label: "Escrevemos nós", count: us, Icon: Send },
+  ];
+  return (
+    <div className="flex items-center gap-1.5">
+      {items.map(({ key, label, count, Icon }) => (
+        <button
+          key={key}
+          type="button"
+          onClick={() => onPick(active === key ? null : key)}
+          aria-pressed={active === key}
+          className={cn(
+            "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-colors",
+            FOCUS_RING,
+            active === key ? "border-accent bg-accent/10 text-accent" : "border-border bg-surface hover:bg-muted",
+          )}
+        >
+          <Icon aria-hidden className="h-3.5 w-3.5" />
+          {label}
+          <span className="tabular-nums text-muted-foreground">{count}</span>
+        </button>
+      ))}
+      <HelpTip label="Escrevemos nós" align="end">
+        O último email do cliente já foi respondido. Voltamos a escrever por outro motivo: rastreio prometido, entrega falhada, 2.ª resposta. Cada caso diz qual é.
+      </HelpTip>
+    </div>
+  );
+}
+
 const TONE_DOT = { verde: "bg-positive", amarelo: "bg-warning", vermelho: "bg-negative" } as const;
 
 function Pill({ tone, children, title }: { tone: keyof typeof TONE_CLASS; children: React.ReactNode; title?: string }) {
@@ -186,26 +223,53 @@ function useRun() {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  function run(fn: () => Promise<{ error?: string }>) {
+  function run(fn: () => Promise<{ error?: string }>, onSaved?: () => void) {
     setError(null);
     start(async () => {
       const r = await fn();
       if (r.error) setError(r.error);
-      else router.refresh();
+      else {
+        onSaved?.();
+        router.refresh();
+      }
     });
   }
   return { run, pending, error };
 }
 
-export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage, miaCount, mailReads }: { productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
+const TABS = ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"];
+
+export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, miaCoverage, miaCount, mailReads }: { productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; miaCoverage: MiaCoverageView }) {
   const router = useRouter();
-  const [tab, setTab] = useState(
-    ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
-  );
-  // Ao carregar na faixa de pendentes já dentro do Atendimento, o endereço muda (?tab=) mas o componente mantém-se: seguir o separador pedido.
+  // O separador aberto é o do endereço (?tab=): assim o endereço nunca diz um separador diferente do que se vê.
+  const asked = useSearchParams().get("tab");
+  const tab = asked && TABS.includes(asked) ? asked : "casos";
+  const setTab = (id: string) => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", id);
+    window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
+  };
+  // Toque no «Para decidir» já dentro do Atendimento: a lista volta ao início (só o que espera por si), o ecrã vai até lá e realça-a.
+  const [reopened, setReopened] = useState(0);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (initialTab && ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab)) setTab(initialTab);
-  }, [initialTab]);
+    const onReopen = () => {
+      setReopened((n) => n + 1);
+      router.refresh();
+    };
+    window.addEventListener(REOPEN_TAB_EVENT, onReopen);
+    return () => window.removeEventListener(REOPEN_TAB_EVENT, onReopen);
+  }, [router]);
+  useEffect(() => {
+    if (reopened) showArrival(tabsRef.current, contentRef.current);
+  }, [reopened]);
+  // Caso aberto a partir de «Prazos e alertas»; ao mudar de separador volta-se à lista.
+  const [openedCase, setOpenedCase] = useState<string | null>(null);
+  const openCase = (id: string) => {
+    setOpenedCase(id);
+    setTab("casos");
+  };
   // O número do separador é o mesmo do «Para decidir» e do filtro «Pendentes de si»: só o que espera uma decisão.
   const pendingCount = data.cases.filter(isPending).length;
   const alerts = useMemo(() => computeCsAlerts(data.cases, data.mia), [data.cases, data.mia]);
@@ -228,10 +292,11 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
         <h1 className="text-2xl font-semibold tracking-tight">Atendimento</h1>
         <MailReadLine reads={mailReads} />
       </div>
+      <div ref={tabsRef} className="scroll-mt-28 lg:scroll-mt-20">
       <PageTabs
         active={tab}
         // A Mia aprova-se na página WhatsApp: o separador continua aqui, com o contador, mas leva para lá.
-        onChange={(id) => (id === "mia" ? router.push(MIA_APPROVAL_HREF) : setTab(id))}
+        onChange={(id) => id !== tab && leaveUnsaved(() => (id === "mia" ? router.push(MIA_APPROVAL_HREF) : (setOpenedCase(null), setTab(id))))}
         mobilePrimary={["casos", "mia"]}
         tabs={[
           { id: "casos", label: "Casos", badge: withBang("casos", pill(pendingCount)) },
@@ -241,19 +306,21 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
           { id: "precos", label: "Preços", badge: withBang("precos", pill(quotes.filter((q) => q.status === "por_pedir").length)) },
           { id: "envios", label: "Envios", badge: withBang("envios", pill(shipments.filter((s) => shipmentAlert({ status: s.status, lastEventAt: s.lastEventAt ? new Date(s.lastEventAt) : null, orderedAt: s.orderedAt ? new Date(s.orderedAt) : null })).length)) },
           { id: "faturas", label: "Faturas", badge: withBang("faturas", pill(invoiceActions(invoices.issues).pay.filter((i) => /venceu há/.test(i.message)).length)) },
-          { id: "prazos", label: "Prazos e alertas", badge: withBang("prazos", pill(alerts.length), alerts.some((a) => a.level === "critico")) },
+          { id: "prazos", label: "Prazos e alertas", badge: withBang("prazos", pill(alerts.yours.length), alerts.yours.length > 0) },
           { id: "alteracoes", label: "Alterações", badge: withBang("alteracoes", pill(changes.filter((c) => c.status === "problema").length)) },
           { id: "avaliar", label: "Por avaliar", badge: pill(reviewItems.filter((i) => i.status === "por_avaliar").length) },
           { id: "geral", label: "Visão geral" },
-        ].map((t) => ({ ...t, attention: attentionTabs.includes(t.id) || (t.id === "prazos" && alerts.some((a) => a.level === "critico")) }))}
+        ].map((t) => ({ ...t, attention: attentionTabs.includes(t.id) || (t.id === "prazos" && alerts.yours.length > 0) }))}
       />
-      {tab === "casos" && <CasesTab cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
+      </div>
+      <div ref={contentRef}>
+      {tab === "casos" && <CasesTab key={`${reopened}-${openedCase ?? "lista"}`} initialCase={openedCase} cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
       {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
       {tab === "precos" && <PricesTab products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
       {tab === "faturas" && <InvoicesTab data={invoices} canEdit={canEdit} />}
-      {tab === "prazos" && <DeadlinesTab alerts={alerts} />}
+      {tab === "prazos" && <DeadlinesTab alerts={alerts} onOpenCase={openCase} />}
       {tab === "alteracoes" && (
         <ChangesTab
           changes={changes}
@@ -263,6 +330,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
       )}
       {tab === "avaliar" && <ReviewTab items={reviewItems} canEdit={canEdit} />}
       {tab === "geral" && <OverviewTab cases={data.cases} />}
+      </div>
     </div>
     </MiaSendGuard>
   );
@@ -333,7 +401,8 @@ function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count:
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border pl-3 pr-1 text-[13px] font-medium transition-colors sm:h-8",
+        "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border pl-3 pr-1 text-[13px] font-medium sm:h-8",
+        TAP_PRESS,
         FOCUS_RING,
         active
           ? "border-accent bg-accent/15 text-accent"
@@ -369,11 +438,16 @@ function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count:
 /** Grupos que esperam uma ação do Emanuel. */
 const YOURS = new Set<CaseGroup>(["pendente", "para_aprovar", "escalar", "reembolso"]);
 
-function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
-  const [status, setStatus] = useState<CaseGroup>("pendente");
+function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
+  const [status, setStatus] = useState<CaseGroup>(() => {
+    const c = cases.find((x) => x.id === initialCase);
+    return c && !isPending(c) ? groupOf(c) : "pendente";
+  });
   const [store, setStore] = useState<CsStoreKey | "all">("all");
   const [ageFilter, setAgeFilter] = useState<number | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  /** Quem escreveu por último: o cliente à espera de resposta, ou nós a escrever sem email novo dele. */
+  const [origin, setOrigin] = useState<"cliente" | "nos" | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialCase ?? null);
   const detailRef = useRef<HTMLDivElement>(null);
   // Ao abrir outro caso: o painel volta ao início; no telemóvel salta para o caso.
   useEffect(() => {
@@ -387,6 +461,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
   const pick = (g: CaseGroup) => {
     setStatus(g);
     setAgeFilter(null);
+    setOrigin(null);
     setSelected(null);
   };
 
@@ -414,7 +489,11 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
               ? isThreat(c)
               : groupOf(c) === status) && (store === "all" || c.store === store),
   );
-  const list = ageFilter === null ? byStatus : byStatus.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
+  const fromClient = byStatus.filter((c) => !c.outreach);
+  const fromUs = byStatus.filter((c) => c.outreach);
+  const byOrigin = origin === "nos" ? fromUs : origin === "cliente" ? fromClient : byStatus;
+  // Os dias contam desde o último email do cliente: só fazem sentido nos casos em que ele espera resposta.
+  const list = ageFilter === null ? byOrigin : fromClient.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
   const current = cases.find((c) => c.id === selected) ?? null;
 
   // No telemóvel, com um caso aberto, só se vê o caso (com "Voltar à lista"); no computador, lista à esquerda e caso à direita.
@@ -433,7 +512,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
             {/* Telemóvel: uma linha por grupo, a deslizar, com a ponta esbatida a mostrar que há mais (decisão de 20/12: lista no 1.º ecrã). */}
             <div className="-my-0.5 flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-0.5 pr-6 [mask-image:linear-gradient(to_right,black_85%,transparent)] [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pr-0 sm:[mask-image:none]">
               {sec.keys.map((g) => (
-                <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={status === g} onClick={() => pick(g)} />
+                <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={status === g} onClick={() => leaveUnsaved(() => pick(g))} />
               ))}
             </div>
           </section>
@@ -454,6 +533,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
             onChange={(e) => {
               setStore(e.target.value as CsStoreKey | "all");
               setAgeFilter(null);
+              setOrigin(null);
             }}
             className={cn("h-9 max-w-[10.5rem] appearance-none truncate rounded-full border border-border bg-surface pl-8 pr-7 text-[13px] font-medium sm:max-w-none", FOCUS_RING)}
           >
@@ -483,14 +563,30 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
         </button>
       </div>
       {help && <HelpFunnels onClose={() => setHelp(false)} />}
-      {byStatus.length > 0 && status !== "respondido" && status !== "resolvido" && (
+      {fromUs.length > 0 && (
+        <OriginSwitch
+          client={fromClient.length}
+          us={fromUs.length}
+          active={origin}
+          onPick={(o) =>
+            leaveUnsaved(() => {
+              setOrigin(o);
+              setAgeFilter(null);
+              setSelected(null);
+            })
+          }
+        />
+      )}
+      {fromClient.length > 0 && origin !== "nos" && status !== "respondido" && status !== "resolvido" && (
         <AgeSummary
-          days={byStatus.map((c) => daysAgoLisbon(c.lastCustomerAt))}
+          days={fromClient.map((c) => daysAgoLisbon(c.lastCustomerAt))}
           active={ageFilter}
-          onPick={(d) => {
-            setAgeFilter(d);
-            setSelected(null);
-          }}
+          onPick={(d) =>
+            leaveUnsaved(() => {
+              setAgeFilter(d);
+              setSelected(null);
+            })
+          }
         />
       )}
       </div>
@@ -506,7 +602,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
             <button
               key={c.id}
               type="button"
-              onClick={() => setSelected(c.id)}
+              onClick={() => c.id !== selected && leaveUnsaved(() => setSelected(c.id))}
               aria-current={selected === c.id ? "true" : undefined}
               className={cn(
                 "group flex w-full items-center gap-3 rounded-xl border bg-surface p-3 text-left transition-colors sm:p-4",
@@ -524,9 +620,20 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
                 <span className="mt-1 block truncate text-sm text-muted-foreground">
                   {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
                 </span>
+                {c.outreach && (
+                  <span className="mt-1.5 flex items-start gap-1.5 text-sm font-medium text-accent">
+                    <Send aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span className="min-w-0">Escrevemos nós: {c.outreach.title}</span>
+                  </span>
+                )}
                 <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                   {c.threat && <ThreatBadge at={c.threat.at} text={c.threat.text} />}
-                  <Pill tone={ageTone(c.ageDays)}>{c.ageDays} d em aberto</Pill>
+                  {/* Se escrevemos nós, conta há quanto tempo o email espera aprovação: o cliente já teve resposta. */}
+                  {c.outreach?.at ? (
+                    <Pill tone={ageTone(daysAgoLisbon(c.outreach.at))}>{c.outreach.reopenedAt ? "Reaberto" : "Preparado"} {dayWord(c.outreach.at)}</Pill>
+                  ) : (
+                    <Pill tone={ageTone(c.ageDays)}>{c.ageDays} d em aberto</Pill>
+                  )}
                   {c.decision === "nao_responder" && <NoReplyBadge />}
                   <span className="inline-flex items-center gap-1 text-muted-foreground">
                     <Send aria-hidden className="h-3.5 w-3.5" />
@@ -534,7 +641,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
                   </span>
                   <span className="inline-flex items-center gap-1 text-muted-foreground">
                     <Inbox aria-hidden className="h-3.5 w-3.5" />
-                    {c.customerWrote ? `Cliente escreveu ${fmtDay(c.lastCustomerAt)}` : "Cliente ainda não escreveu"}
+                    {c.customerWrote ? `Cliente escreveu ${fmtDay(c.lastCustomerAt)}${c.outreach?.answeredAt && !c.outreach.courtesy ? ", já respondido" : ""}` : "Cliente ainda não escreveu"}
                   </span>
                 </span>
               </span>
@@ -550,7 +657,7 @@ function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: 
           {current && (
             <button
               type="button"
-              onClick={() => setSelected(null)}
+              onClick={() => leaveUnsaved(() => setSelected(null))}
               className={cn("mb-3 inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted lg:hidden", FOCUS_RING)}
             >
               <ChevronLeft aria-hidden className="h-4 w-4" />
@@ -710,7 +817,7 @@ function DecisionBox({ question, value, onChange, disabled }: { question: string
 function CaseSummary({ c }: { c: CsCaseView }) {
   const rows: [string, string][] = [
     ["Motivo", c.complaintReason],
-    ["Pede agora", c.requests],
+    [c.outreach ? "Tinha pedido" : "Pede agora", c.requests],
     ["Já oferecido", c.offered],
     ["Entrega", c.trackingStatus],
   ];
@@ -778,6 +885,55 @@ function CustomerPhotos({ c }: { c: CsCaseView }) {
   );
 }
 
+function AnsweredTag({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="inline-flex items-center gap-1 rounded-full bg-positive/10 px-2 py-0.5 text-xs font-medium text-positive">
+      <CheckCheck aria-hidden className="h-3.5 w-3.5" />
+      {children}
+    </p>
+  );
+}
+
+/**
+ * Separação entre o que já ficou tratado com o cliente e o email novo que lhe vamos mandar por nossa iniciativa:
+ * a resposta que já seguiu (recolhida) e o motivo do email novo, para se poder aprovar sem conhecer o caso.
+ */
+function OutreachBreak({ o, customerWrote, customerAt }: { o: Outreach; customerWrote: boolean; customerAt: string }) {
+  const text = o.answer ? o.answer.pt || o.answer.original : "";
+  return (
+    <>
+      {o.answer && (
+        <details className="ml-auto w-full max-w-[85%] rounded-lg border border-accent/40 bg-accent/10 p-3 text-sm">
+          <summary className="cursor-pointer text-[13px] font-medium">O nosso último email · {fmtWhen(o.answeredAt)}</summary>
+          <p className="mt-2 whitespace-pre-wrap">{text || o.answer.summary}</p>
+          {!text && <p className="mt-1 text-xs text-muted-foreground">Resumo da rotina: o texto deste email não ficou guardado.</p>}
+        </details>
+      )}
+      <div role="note" aria-label="Porque escrevemos" className="space-y-1.5 rounded-lg border-l-4 border-accent bg-accent/10 p-3 text-sm">
+        <p className="flex items-center gap-1.5 text-[13px] font-semibold text-accent">
+          <Send aria-hidden className="h-4 w-4 shrink-0" />
+          Escrevemos nós, sem email novo do cliente
+        </p>
+        <p className="text-base font-semibold">{o.title}</p>
+        <p>
+          {!customerWrote
+            ? "O cliente ainda não nos escreveu sobre esta encomenda."
+            : o.courtesy
+              ? `O último email do cliente, de ${fmtDay(customerAt)}, era só de cortesia.`
+              : `O último email do cliente, de ${fmtDay(customerAt)}, já foi respondido a ${fmtDay(o.answeredAt ?? customerAt)}.`}
+          {o.promised && " Tínhamos ficado de lhe voltar a escrever."}
+          {o.reopenedAt && ` O caso estava arquivado e reabriu ${dayWord(o.reopenedAt)}.`}
+        </p>
+        {o.note && (
+          <p className="text-xs text-muted-foreground">
+            Nota da rotina{o.at ? `, ${fmtWhen(o.at)}` : ""}: {o.note}
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
 /**
  * O essencial como numa conversa: o último email do cliente em cima, à esquerda, e a resposta que propomos por baixo, à direita.
  * O texto que segue para o cliente (na língua dele) abre-se e edita-se aqui, sem ir ao "Ver mais".
@@ -792,8 +948,14 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
   const lastIn = [...c.timeline].reverse().find((t) => t.role === "cliente");
   return (
     <div className="flex flex-col gap-3">
+      {(!c.outreach || c.customerWrote) && (
       <div className="mr-auto w-full max-w-[85%] space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
         <SectionLabel at={lastIn?.at ?? c.lastCustomerAt}>Último email do cliente</SectionLabel>
+        {c.outreach?.courtesy ? (
+          <AnsweredTag>Só cortesia, não precisava de resposta</AnsweredTag>
+        ) : (
+          c.outreach?.answeredAt && <AnsweredTag>Já respondido a {fmtDay(c.outreach.answeredAt)}</AnsweredTag>
+        )}
         {c.lastCustomerEmailNewerSummary ? (
           <>
             <p className="whitespace-pre-wrap">{c.lastCustomerEmailNewerSummary}</p>
@@ -817,9 +979,11 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
         )}
         <CustomerPhotos c={c} />
       </div>
+      )}
+      {c.outreach && <OutreachBreak o={c.outreach} customerWrote={c.customerWrote} customerAt={lastIn?.at ?? c.lastCustomerAt} />}
       <div className={`ml-auto w-full max-w-[85%] space-y-2 rounded-lg border p-3 text-sm ${open ? "border-dashed border-accent bg-accent/5" : "border-accent/40 bg-accent/10"}`}>
         <div className="flex flex-wrap items-center gap-2">
-          <SectionLabel>{open ? "Resposta proposta (por aprovar)" : "Última resposta guardada (já tratada)"}</SectionLabel>
+          <SectionLabel>{open ? (c.outreach ? "Novo email nosso (por aprovar)" : "Resposta proposta (por aprovar)") : "Última resposta guardada (já tratada)"}</SectionLabel>
           {edited && <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">Editada</span>}
         </div>
         {hasReply ? (
@@ -932,6 +1096,12 @@ function ReplyAttachments({ c, canEdit }: { c: CsCaseView; canEdit: boolean }) {
       {error && <p className="text-negative">{error}</p>}
     </div>
   );
+}
+
+/** "hoje", "ontem" ou "há 3 dias". */
+function dayWord(iso: string): string {
+  const d = daysAgoLisbon(iso);
+  return d === 0 ? "hoje" : d === 1 ? "ontem" : `há ${d} dias`;
 }
 
 function fmtDay(iso: string): string {
@@ -1171,26 +1341,34 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
   const { run, pending, error } = useRun();
   const [dialog, setDialog] = useState<"rejeitado" | "escalado" | null>(null);
   const [reason, setReason] = useState("");
-  const [reply, setReply] = useState(c.proposedReply);
-  const [decisionText, setDecisionText] = useState("");
+  const [reply, setReplyText] = useState(c.proposedReply);
+  const [decisionText, setDecisionNote] = useState("");
+  // Depois de uma decisão gravada, o que está escrito já não conta como «por guardar», até se voltar a escrever.
+  const [saved, setSaved] = useState(false);
+  const typing = (set: (v: string) => void) => (v: string) => {
+    setSaved(false);
+    set(v);
+  };
+  const setReply = typing(setReplyText);
+  const setDecisionText = typing(setDecisionNote);
   const [confirming, setConfirming] = useState(false);
   const [negotiated, setNegotiated] = useState(false);
   const [skipping, setSkipping] = useState(false);
   const comp = c.compensation;
   const needsConfirm = comp?.status === "proposta";
   const edited = reply !== c.proposedReply;
+  useUnsavedText(canEdit && !saved && (edited || !!decisionText.trim() || !!reason.trim()));
+  const decide = (input: Parameters<typeof decideCsCaseAction>[0]) => run(() => decideCsCaseAction(input), () => setSaved(true));
   const approve = (confirmCompensation: boolean) =>
-    run(() =>
-      decideCsCaseAction({
-        caseId: c.id,
-        decision: edited ? "aprovado_com_edicao" : "aprovado",
-        // Só a nota escrita nesta decisão: reaproveitar a nota antiga fazia a rotina reter o envio por "não bater com a nota".
-        note: decisionText.trim(),
-        editedReply: edited ? reply : undefined,
-        confirmCompensation,
-        negotiatedCompensation: confirmCompensation && negotiated,
-      }),
-    );
+    decide({
+      caseId: c.id,
+      decision: edited ? "aprovado_com_edicao" : "aprovado",
+      // Só a nota escrita nesta decisão: reaproveitar a nota antiga fazia a rotina reter o envio por "não bater com a nota".
+      note: decisionText.trim(),
+      editedReply: edited ? reply : undefined,
+      confirmCompensation,
+      negotiatedCompensation: confirmCompensation && negotiated,
+    });
   const mustNegotiate = !!comp && needsNegotiation(comp);
   const refundLocked = c.status === "reembolso" || c.classification === "vermelho";
   const canDecide = (c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar") && groupOf(c) !== "aprovado";
@@ -1376,7 +1554,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
                 disabled={pending}
                 onClick={() => {
                   setSkipping(false);
-                  run(() => decideCsCaseAction({ caseId: c.id, decision: "nao_responder", note: decisionText.trim() }));
+                  decide({ caseId: c.id, decision: "nao_responder", note: decisionText.trim() });
                 }}
                 className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
               >
@@ -1459,7 +1637,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
                   const note = reason.trim();
                   setDialog(null);
                   setReason("");
-                  run(() => decideCsCaseAction({ caseId: c.id, decision, note }));
+                  decide({ caseId: c.id, decision, note });
                 }}
                 className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
               >
@@ -1516,6 +1694,7 @@ function TemplateRow({ t, canEdit }: { t: CsTemplateView; canEdit: boolean }) {
   const [body, setBody] = useState(t.body);
   const eligible = t.approvedClean >= AUTONOMY_THRESHOLD && !t.autoSend && !t.alwaysManual;
   const dirty = label !== t.label || body !== t.body;
+  useUnsavedText(canEdit && dirty);
 
   return (
     <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
@@ -1634,76 +1813,3 @@ function OverviewTab({ cases }: { cases: CsCaseView[] }) {
     </div>
   );
 }
-
-/* ---------------------------- Prazos e alertas ---------------------------- */
-
-const ALERT_LABEL: Record<CsAlertLevel, string> = {
-  critico: "Crítico",
-  aviso: "Aviso",
-  info: "Info",
-};
-const ALERT_CLASS: Record<CsAlertLevel, string> = {
-  critico: "text-negative",
-  aviso: "text-warning",
-  info: "text-muted-foreground",
-};
-
-function DeadlinesTab({ alerts }: { alerts: ReturnType<typeof computeCsAlerts> }) {
-  const R = CS_RULES;
-  return (
-    <div className="space-y-4">
-      <div className="rounded-lg border border-border bg-surface p-4">
-        <p className="text-sm font-semibold">Alertas ({alerts.length})</p>
-        {alerts.length === 0 ? (
-          <p className="mt-2 text-sm text-muted-foreground">Sem encomendas em atraso nem respostas pendentes.</p>
-        ) : (
-          <ul className="mt-2 divide-y divide-border">
-            {alerts.map((a) => (
-              <li key={a.id} className="flex flex-col gap-0.5 py-2 text-sm">
-                <div className="flex items-center gap-2">
-                  <span className={cn("text-xs font-semibold uppercase", ALERT_CLASS[a.level])}>
-                    {ALERT_LABEL[a.level]}
-                  </span>
-                  <span className="font-medium">{a.title}</span>
-                </div>
-                <p className="text-muted-foreground">{a.detail}</p>
-                <p>{a.action}</p>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      <div className="rounded-lg border border-border bg-surface p-4">
-        <p className="text-sm font-semibold">Regras de seguimento</p>
-        <ul className="mt-2 space-y-1 text-sm">
-          <li>Resposta ao cliente: ideal {R.respostaIdealH} h, limite {R.respostaLimiteH} h.</li>
-          <li>Ciclo de emails: dias {R.recontactoDias.join(", ")}; ao dia {R.propostaReembolsoDia} prepara-se o reembolso e ao dia {R.reembolsoAgoraDia} reembolsa-se agora (decide o Emanuel).</li>
-          <li>Mia: seguir após {R.miaSeguirH} h sem resposta; escalar ao Emanuel após {R.miaEscalarH} h.</li>
-          <li>Reembolsos e escalados parados mais de {R.decisaoEmanuelH} h aparecem como críticos.</li>
-          <li>Casos abertos há {R.riscoDisputaDia} dias ou mais têm risco de disputa.</li>
-        </ul>
-      </div>
-      <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-border text-[13px] text-muted-foreground">
-            <tr>
-              <th className="px-4 py-2 font-medium">Fase</th>
-              <th className="px-4 py-2 font-medium">Prazo</th>
-              <th className="px-4 py-2 font-medium">O que fazer</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {CS_PHASES.map((p) => (
-              <tr key={p.fase} className="align-top">
-                <td className="px-4 py-2 font-medium">{p.fase}</td>
-                <td className="px-4 py-2">{p.prazo}</td>
-                <td className="px-4 py-2">{p.acao}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-

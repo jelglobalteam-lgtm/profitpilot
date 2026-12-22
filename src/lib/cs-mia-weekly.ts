@@ -22,7 +22,8 @@ export type MiaWeek = {
   received: number;
   payments: { date: string; usd: number; status: "creditada" | "por_creditar"; eur: number | null; creditedAt: string | null }[];
   /** Último saldo escrito pela Mia nessa semana (ou o mais recente antes dela). */
-  balance: { at: string; stated: number } | null;
+  /** `estimated`: soma o que entrou depois da última conta dela (só na semana em curso). */
+  balance: { at: string; stated: number; estimated?: boolean } | null;
 };
 
 const lisbonDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });

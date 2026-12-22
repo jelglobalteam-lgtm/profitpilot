@@ -15,6 +15,7 @@ import { parseWhatsAppExport } from "@/lib/cs-whatsapp";
 import { tzOffsetMs } from "@/lib/store-timezone";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
+import { teamSenders } from "@/lib/team-reminders";
 
 type Result = { ok?: boolean; error?: string };
 
@@ -100,6 +101,24 @@ export async function setMiaChatAction(input: { chatJid: string; teamChatJid: st
   revalidatePath("/operacao/whatsapp");
   revalidatePath("/operacao/atendimento");
   return { ok: true, added: res?.saved ?? 0 };
+}
+
+/** Liga ou desliga a atenção permanente do Chefe a uma pessoa do grupo da equipa (responde-lhe mesmo sem ela o chamar). */
+export async function setTeamHeardAction(jidRaw: string, on: boolean): Promise<Result> {
+  const { user, error } = await admin();
+  if (error) return { error };
+  const jid = String(jidRaw ?? "");
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(user.workspaceId);
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("teamChatJid").lean();
+  if (!b?.teamChatJid) return { error: "O grupo da equipa ainda não está escolhido." };
+  if (on && !(await teamSenders(wid, b.teamChatJid)).some((s) => s.jid === jid)) return { error: "Essa pessoa ainda não escreveu no grupo da equipa." };
+  await WhatsAppBridge.updateOne(
+    { _id: b._id },
+    { ...(on ? { $addToSet: { teamHeardJids: jid } } : { $pull: { teamHeardJids: jid } }), $set: { updatedBy: new mongoose.Types.ObjectId(user.id) } },
+  );
+  revalidatePath("/operacao/whatsapp");
+  return { ok: true };
 }
 
 /**

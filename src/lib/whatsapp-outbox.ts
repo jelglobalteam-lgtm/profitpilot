@@ -260,6 +260,26 @@ export async function withdrawOutbox(workspaceId: Wid, id: string, by: string, r
   return r.modifiedCount ? { ok: true } : { ok: false, error: "A mensagem mudou de estado entretanto: não foi retirada." };
 }
 
+/**
+ * Ao retomar depois de «Parar tudo», as aprovadas que não saíram não seguem de seguida. As da Mia voltam a pedir o sim;
+ * as do grupo da equipa são canceladas (os lembretes já passaram, e um pedido por responder volta a ser avaliado).
+ */
+export async function releaseHeldMessages(workspaceId: Wid): Promise<{ toApprove: number; dropped: number }> {
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>();
+  const team = b?.teamChatJid || null;
+  const dropped = team
+    ? await WhatsAppOutbox.updateMany(
+        { workspaceId, chatJid: team, status: "aprovada" },
+        { $set: { status: "cancelada", error: "Ficou na fila enquanto tudo esteve parado: não saiu." } },
+      )
+    : null;
+  const back = await WhatsAppOutbox.updateMany(
+    { workspaceId, status: "aprovada" },
+    { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, autoDay: "", why: "esteve parada: confirme que ainda faz sentido" } },
+  );
+  return { toApprove: back.modifiedCount, dropped: dropped?.modifiedCount ?? 0 };
+}
+
 /** Início de uma execução da ponte: marca as levadas sem notícias e entrega as aprovadas a enviar. */
 export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, runId: string, now: Date) {
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));

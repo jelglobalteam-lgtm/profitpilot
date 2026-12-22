@@ -8,12 +8,14 @@ import type { BridgeStatus } from "@/lib/whatsapp-bridge-core";
 import { HelpTip } from "@/components/help-tip";
 import { WaText } from "../atendimento/mia-whatsapp-send";
 import { MiaImport } from "./mia-import";
-import { requestWhatsAppPairingAction, stopWhatsAppBridgeAction } from "./actions";
+import { requestWhatsAppPairingAction, setTeamHeardAction, stopWhatsAppBridgeAction } from "./actions";
 
 export type WaChatView = { jid: string; name: string; messages: number; role: "" | "mia" | "equipa" };
 export type WaSentView = { id: string; text: string; at: string | null };
 
 export type WaAskView = { id: string; who: string; status: AskStatus; since: string; late: boolean; note: string; text: string };
+
+export type WaPersonView = { jid: string; name: string; heard: boolean };
 
 const ASK_LABEL: Record<AskStatus, string> = {
   aberto: "Ainda sem resposta",
@@ -55,6 +57,7 @@ export function WhatsAppClient(props: {
   groups: WaChatView[];
   sent: WaSentView[];
   asks: WaAskView[];
+  people: WaPersonView[];
   /** Respostas a quem escreve no grupo da equipa: ligadas quando a chave está no cofre de acessos. */
   replies: { on: boolean; error: string };
   /** A leitura automática parou (desligada ou há mais de 2 horas sem ler): mostra a importação manual. */
@@ -85,6 +88,14 @@ export function WhatsAppClient(props: {
     start(async () => {
       setError(null);
       const r = await stopWhatsAppBridgeAction();
+      if (r.error) setError(r.error);
+      router.refresh();
+    });
+
+  const ouvir = (jid: string, on: boolean) =>
+    start(async () => {
+      setError(null);
+      const r = await setTeamHeardAction(jid, on);
       if (r.error) setError(r.error);
       router.refresh();
     });
@@ -281,6 +292,26 @@ export function WhatsAppClient(props: {
                 </li>
               ))}
             </ul>
+          )}
+          {props.canEdit && props.replies.on && props.people.length > 0 && (
+            <fieldset className="border-t border-border pt-3" disabled={pending}>
+              <legend className="sr-only">Sempre atento a</legend>
+              <p className="text-sm" aria-hidden>
+                Sempre atento a
+                <HelpTip label="Sempre atento a">
+                  O Chefe lê todas as mensagens destas pessoas no grupo e responde quando faz falta, mesmo que não o chamem.
+                  Aos outros só responde se o chamarem pelo nome, o mencionarem ou responderem a uma mensagem dele.
+                </HelpTip>
+              </p>
+              <div className="mt-1 flex flex-wrap gap-x-5">
+                {props.people.map((p) => (
+                  <label key={p.jid} className="flex min-h-10 items-center gap-2 text-sm">
+                    <input type="checkbox" checked={p.heard} onChange={(e) => ouvir(p.jid, e.target.checked)} className="h-4 w-4 accent-accent" />
+                    {p.name}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
           )}
         </section>
       )}

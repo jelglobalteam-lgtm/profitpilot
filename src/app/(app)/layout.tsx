@@ -14,11 +14,15 @@ import { Store } from "@/models/Store";
 import { TEAM_INVITES_ENABLED } from "@/lib/feature-flags";
 import { listPendingInvitationsForUser } from "@/lib/invitations";
 import { PendingInvitesBanner } from "@/components/pending-invites-banner";
+import { AutomationPauseBanner } from "@/components/automation-pause-banner";
+import { automationsBelongTo, loadPause } from "@/lib/automation-pause";
+import { pauseTime } from "@/lib/automation-pause-core";
 import { CsPendingBanner } from "@/components/cs-pending-banner";
 import { AppViewModeShell } from "@/components/app-view-mode-shell";
 import { AppViewModePathSync } from "@/components/app-view-mode-path-sync";
 import { getAppViewModeForUser } from "@/lib/app-view-mode-prefs";
 import { WorkspaceLiveSync } from "@/components/workspace-live-sync";
+import { UnsavedTextGuard } from "@/components/unsaved-text";
 import { PullToRefresh } from "@/components/pull-to-refresh";
 import type { StoreOption } from "@/components/store-selector";
 import { UploadTray } from "@/app/(app)/operacao/montagem/upload-queue";
@@ -58,6 +62,9 @@ export default async function AppLayout({
         ).length
       : 0;
 
+  const pause = await loadPause();
+  const showPause = pause.paused && (await automationsBelongTo(user.workspaceId));
+
   const initialAppViewMode = await getAppViewModeForUser(
     user.id,
     user.workspaceId,
@@ -85,6 +92,9 @@ export default async function AppLayout({
         <div className="flex min-w-0 flex-1 flex-col lg:overflow-y-auto">
           <Topbar user={user} stores={stores} workspaces={workspaces} />
           <PendingInvitesBanner count={pendingInviteCount} />
+          {showPause && pause.pausedAt && (
+            <AutomationPauseBanner since={pauseTime(pause.pausedAt)} byName={pause.pausedByName} />
+          )}
           <CsPendingBanner />
           <main className="min-w-0 flex-1 p-4 pb-24 sm:p-5 lg:p-6 lg:pb-6">
             <PullToRefresh>{children}</PullToRefresh>
@@ -92,6 +102,7 @@ export default async function AppLayout({
         </div>
         <BottomNav />
         <UploadTray />
+        <UnsavedTextGuard />
       </div>
       </PrivacyModeProvider>
       </AppViewModeShell>

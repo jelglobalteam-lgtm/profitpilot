@@ -6,8 +6,9 @@ import { AttentionBang } from "@/components/attention-bang";
 import { HelpTip } from "@/components/help-tip";
 import { DoubleTaxList, MiaStatusLine, MiaWeekly } from "./mia-weekly";
 import type { InvoiceFinding } from "@/lib/cs-invoice-check";
-import { INVOICE_KIND_LABEL, invoiceActions, type InvoiceKind } from "@/lib/cs-invoices";
+import { INVOICE_KIND_LABEL, invoiceActions, isPayIssue, type InvoiceKind } from "@/lib/cs-invoices";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
+import { isAwaitingProof } from "@/lib/cs-pending-items";
 import { useConfirmMiaSend } from "./mia-send-guard";
 import { addCsInvoiceAction, importInvoicePdfAction, checkMiaInvoiceAction, setCsInvoicePaidAction } from "./invoice-actions";
 
@@ -110,6 +111,11 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
     setF((x) => ({ ...x, [k]: e.target.value }));
   const balance = data.balance;
   const actions = invoiceActions(data.issues);
+  // Faturas da agência vencidas: as que o extrato mostra por pagar e as que ainda não dá para confirmar.
+  const agencyDue = data.invoices.flatMap((i) => {
+    const issue = i.kind === "agencia_google" && !i.paid ? data.issues.find((x) => x.invoiceId === i.id && (isPayIssue(x) || isAwaitingProof(x.message))) : undefined;
+    return issue ? [{ invoice: i, unproven: isAwaitingProof(issue.message) }] : [];
+  });
   const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
   function parseLines(text: string) {
@@ -152,6 +158,36 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
   const input = "w-full rounded-md border border-border bg-background px-2 py-1 text-sm";
   return (
     <div className="space-y-5">
+      {agencyDue.length > 0 && (
+        <section className="rounded-2xl border border-border bg-surface p-4">
+          <h2 className="text-base font-semibold">
+            Faturas da agência vencidas
+            <HelpTip>{"«Por confirmar»: o extrato do banco que a app recebeu ainda não chega às datas do pagamento, por isso a fatura pode já estar paga. «Por pagar»: o extrato já cobre essas datas e não mostra o pagamento. O extrato enviado ao grupo «Chefe JEL» marca-as sozinho."}</HelpTip>
+          </h2>
+          <ul className="mt-2 divide-y divide-border">
+            {agencyDue.map(({ invoice: i, unproven }) => (
+              <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                <span className="min-w-0">
+                  <span className="font-medium">{i.number}</span> <span className="tabular-nums">{money(i.amount, i.currency)}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    <span className={unproven ? "text-warning" : "text-negative"}>{unproven ? "Por confirmar" : "Por pagar"}</span> · venceu a {day(i.dueDate)}
+                  </span>
+                </span>
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
+                    onClick={() => start(async () => { await setCsInvoicePaidAction({ id: i.id, paid: true }); router.refresh(); })}
+                  >
+                    Já está paga
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <MiaWeekly weeks={data.weeks} syncedAt={data.syncedAt} summary={data.summary} />
 
       <details className="space-y-5">
@@ -173,6 +209,12 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
               <HelpTip>{"O imposto aduaneiro da UE de cada encomenda é pago pela Mia com dinheiro que recarregamos antes (em USD, ela credita em €). Cada mensagem «All left» dela é o que sobra. A app refaz as contas de cada mensagem."}</HelpTip>:{" "}
               <span className={balance.stated < 0 ? "font-semibold text-negative" : "font-semibold"}>{money(balance.stated, "EUR")}</span>
             </p>
+            {data.summary.balance?.estimate && (
+              <p>
+                Saldo estimado com o que entrou depois:{" "}
+                <span className={data.summary.balance.estimate.value < 0 ? "font-semibold text-negative" : "font-semibold"}>{money(data.summary.balance.estimate.value, "EUR")}</span>
+              </p>
+            )}
             {balance.ourErrors > 0 && (
               <p className="text-muted-foreground">
                 Erros de conta dela contra nós desde 19/09: {money(balance.ourErrors, "EUR")}

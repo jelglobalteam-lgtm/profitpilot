@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { assertNotPaused, loadPause } from "@/lib/automation-pause";
+import { pauseNotice, toolRunsWhilePaused } from "@/lib/automation-pause-core";
 import { connectToDatabase } from "@/lib/db";
 import { getStoreCredentials } from "@/lib/shopify-sync";
 import {
@@ -31,6 +33,7 @@ import { CASE_TOOLS, callCaseTool } from "@/lib/mail/case-send";
 import { executeCaseCompensation } from "@/lib/compensation-run";
 import { PRIMEFLOW_TOOLS, callPrimeFlowTool } from "@/lib/primeflow";
 import { WHATSAPP_TOOLS, callWhatsAppTool } from "@/lib/whatsapp-mcp";
+import { FAILURE_TOOLS, callFailureTool } from "@/lib/failure-checks";
 import { IMPORT_TOOLS, callImportTool, kickImport } from "@/lib/collection-build/import-mcp";
 
 export const dynamic = "force-dynamic";
@@ -50,7 +53,8 @@ const TOOLS = [
   {
     name: "list_stores",
     description:
-      "Lista as lojas Shopify ligadas ao ProfitPilot (nome, domínio, moeda).",
+      "Lista as lojas Shopify ligadas ao ProfitPilot (nome, domínio, moeda). " +
+      "Se a resposta começar por «AUTOMATISMOS PARADOS», alguém carregou em «Parar tudo» na app: uma tarefa agendada termina logo.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -235,6 +239,7 @@ const TOOLS = [
   },
   ...PRIMEFLOW_TOOLS,
   ...WHATSAPP_TOOLS,
+  ...FAILURE_TOOLS,
   ...IMPORT_TOOLS,
 ];
 
@@ -311,9 +316,19 @@ const BACKUPS: BackupStore = {
   },
 };
 
+/** Porta única das ferramentas: com «Parar tudo» só passam as leituras, e todas levam o aviso para a rotina terminar. */
 async function callTool(name: string, args: Json) {
+  const pause = await loadPause();
+  if (!pause.paused) return runTool(name, args);
+  if (!toolRunsWhilePaused(name, args)) return text(pauseNotice(pause), true);
+  const out = await runTool(name, args);
+  return { ...out, content: [{ type: "text", text: pauseNotice(pause) }, ...out.content] };
+}
+
+async function runTool(name: string, args: Json) {
   if (name.startsWith("mail_")) return callMailTool(name, args);
   if (IMPORT_TOOLS.some((t) => t.name === name)) return callImportTool(name, args);
+  if (name.startsWith("failure_check")) return callFailureTool(name, args);
   if (name.startsWith("whatsapp_")) {
     // Só o pedido de juntar partes lê o Shopify (para encontrar a encomenda na PrimeFlow).
     return callWhatsAppTool(name, args, async (shopDomain, query, variables) => {
@@ -421,6 +436,7 @@ async function callTool(name: string, args: Json) {
     const out: Json = {};
     for (const s of targets) {
       try {
+        if (isMutation) await assertNotPaused();
         out[s.shopDomain ?? s.name] = await runOnStore(s, query, variables);
       } catch (e) {
         out[s.shopDomain ?? s.name] = {
