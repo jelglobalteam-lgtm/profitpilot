@@ -5,6 +5,8 @@ import { decrypt } from "@/lib/crypto";
 import {
   ASK_MAX_AGE_MS,
   LIVE_STATUSES,
+  QUIET_HEARD_MS,
+  QUIET_MS,
   STATUS_AFTER,
   WAIT_PERSON_MS,
   WAIT_TALK_MS,
@@ -12,6 +14,7 @@ import {
   WAKE_URL,
   dueAsks,
   isAddressed,
+  isHeard,
   isOverdue,
   nextWakeAt,
   replyProblem,
@@ -42,6 +45,7 @@ type Bridge = {
   teamWakeAt?: Date | null;
   teamWakeDay?: string | null;
   teamWakes?: number | null;
+  teamHeardJids?: string[] | null;
 };
 
 const toId = (v: unknown) => new mongoose.Types.ObjectId(String(v));
@@ -118,18 +122,26 @@ export async function noteAsks(
     const asks = await WhatsAppAsk.find({ workspaceId: wid, chatJid, senderJid: m.senderJid }).sort({ updatedAt: -1 }).limit(20).lean();
     const waiting = asks.find((a) => a.status === "espera_pessoa");
     const replied = asks.filter((a) => a.status !== "aberto" && a.status !== "fechado").map((a) => a.since.getTime());
-    const addressed = isAddressed(
+    const direct = isAddressed(
       { fromMe: m.fromMe, text: m.text, toBot: m.aoChefe, at: new Date(m.at) },
       { awaitingPerson: Boolean(waiting), lastReplyAt: replied.length ? new Date(Math.max(...replied)) : null },
     );
-    if (!addressed) continue;
+    const always = (b.teamHeardJids ?? []).some((j) => j === m.senderJid || j === m.participante);
+    if (!direct && !(always && isHeard(m))) continue;
     const same = waiting ?? asks.find((a) => a.status === "aberto");
     if (same) {
       await WhatsAppAsk.updateOne(
         { _id: same._id },
         {
           $push: { msgIds: m.msgId },
-          $set: { status: "aberto", since: waiting ? now : same.since, wakes: 0, wakeAt: now, reacted: false, participant: m.participante || m.senderJid },
+          $set: {
+            status: "aberto",
+            since: waiting ? now : same.since,
+            wakes: 0,
+            wakeAt: now,
+            participant: m.participante || m.senderJid,
+            ...(direct ? { direct: true, reacted: false } : {}),
+          },
         },
       );
     } else {
@@ -143,6 +155,7 @@ export async function noteAsks(
         since: now,
         askedAt: new Date(m.at),
         wakeAt: now,
+        direct,
       });
     }
   }
@@ -206,13 +219,14 @@ export async function teamConversation(b: Bridge, runId: string, now: Date) {
   let asks = await load();
 
   const reagir = asks
-    .filter((a) => a.status === "aberto" && !a.reacted && a.msgIds.length)
+    .filter((a) => a.status === "aberto" && a.direct !== false && !a.reacted && a.msgIds.length)
     .map((a) => ({ chatJid, msgId: lastMsgId(a), participante: a.participant || a.senderJid }));
-  if (reagir.length) await WhatsAppAsk.updateMany({ _id: { $in: asks.filter((a) => a.status === "aberto").map((a) => a._id) } }, { $set: { reacted: true } });
+  if (reagir.length) await WhatsAppAsk.updateMany({ _id: { $in: asks.filter((a) => a.status === "aberto" && a.direct !== false).map((a) => a._id) } }, { $set: { reacted: true } });
 
   const today = lisbonDay(now);
-  const gate = wakeGate({ lastHumanAt: human, lastWakeAt: b.teamWakeAt ?? null, wakeDay: b.teamWakeDay ?? "", wakesToday: b.teamWakes ?? 0 }, now);
   const due = dueAsks(asks, now);
+  const quietMs = due.some((a) => a.status === "aberto" && a.direct === false) ? QUIET_HEARD_MS : QUIET_MS;
+  const gate = wakeGate({ lastHumanAt: human, lastWakeAt: b.teamWakeAt ?? null, wakeDay: b.teamWakeDay ?? "", wakesToday: b.teamWakes ?? 0, quietMs }, now);
   if (gate === "sim" && due.length) {
     // Marca-se antes de avisar: dois pedidos da ponte ao mesmo tempo nunca avisam duas vezes.
     const mine = await WhatsAppBridge.updateOne(
@@ -275,6 +289,8 @@ export type AskView = {
   pedido_em: string;
   neste_estado_desde: string;
   atrasado: boolean;
+  /** Falso: a pessoa não chamou o Chefe; ele decide se faz falta responder. */
+  chamou_o_chefe: boolean;
   nota: string;
   resposta_na_fila: boolean;
   mensagens: string[];
@@ -293,6 +309,7 @@ export async function openAsks(wid: Wid, now: Date): Promise<AskView[]> {
     pedido_em: a.askedAt.toISOString(),
     neste_estado_desde: a.since.toISOString(),
     atrasado: isOverdue({ status: a.status as AskStatus, since: a.since }, now),
+    chamou_o_chefe: a.direct !== false,
     nota: a.note ?? "",
     resposta_na_fila: Boolean(a.replyId),
     mensagens: a.msgIds.map((id) => byId.get(`${a.chatJid}|${id}`) ?? "(mensagem não encontrada)"),

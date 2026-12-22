@@ -30,6 +30,8 @@ const WhatsAppAskSchema = new Schema(
     wakeAt: { type: Date, default: null },
     lastWakeAt: { type: Date, default: null },
     wakes: { type: Number, default: 0 },
+    /** Falou com o Chefe (nome, menção, citação). Falso: só está aqui por ser alguém a quem ele está sempre atento. */
+    direct: { type: Boolean, default: true },
     /** Já se reagiu com 👀. */
     reacted: { type: Boolean, default: false },
   },
