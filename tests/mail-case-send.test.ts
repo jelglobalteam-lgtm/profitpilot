@@ -82,6 +82,7 @@ function makeDeps(
     reserve?: boolean;
     orderEmail?: string | null;
     mails?: Composed[];
+    miaOpen?: boolean;
   } = {},
 ): { deps: SendDeps; log: Log } {
   const log: Log = { sends: 0, finished: [], released: [], tidied: 0, state: c?.sendState ?? null };
@@ -108,6 +109,7 @@ function makeDeps(
       log.finished.push(after);
       log.state = { stage: "enviado", messageId, at: now };
     },
+    hasOpenMiaRequest: async () => opts.miaOpen ?? false,
     tidy: async () => {
       log.tidied++;
       return [];
@@ -438,6 +440,16 @@ describe("sendCaseReply", () => {
     const again = await sendCaseReply(deps, { caseId: "x", confirm: true, now: NOW });
     assert.equal(again.sent, false);
     assert.equal(log.sends, 1);
+  });
+  it("com um pedido à Mia sem resposta, o caso passa a aguardar o fornecedor só depois de a resposta sair", async () => {
+    const waiting = makeDeps(makeCase(), { miaOpen: true });
+    assert.match((await sendCaseReply(waiting.deps, { caseId: "x", now: NOW })).message, /estado «a_aguardar_fornecedor», email para «A aguardar fornecedor»/);
+    assert.deepEqual(waiting.log.finished, []);
+    await sendCaseReply(waiting.deps, { caseId: "x", after: "a_aguardar_cliente", confirm: true, now: NOW });
+    assert.deepEqual(waiting.log.finished, ["a_aguardar_fornecedor"]);
+    const closed = makeDeps(makeCase(), { miaOpen: true });
+    await sendCaseReply(closed.deps, { caseId: "x", after: "respondido", confirm: true, now: NOW });
+    assert.deepEqual(closed.log.finished, ["respondido"]);
   });
   it("não envia se outra execução reservou primeiro, nem com disputa aberta", async () => {
     const a = makeDeps(makeCase(), { reserve: false });

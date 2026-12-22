@@ -12,6 +12,7 @@ import { CsTemplate } from "@/models/CsTemplate";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsEvent } from "@/models/CsEvent";
 import { CS_QUICK_ACTIONS, type CsStoreKey } from "@/lib/cs-types";
+import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { approvalCheck } from "@/lib/cs-compensation";
 import { templateCountField, type TemplateCountField } from "@/lib/cs-template-count";
 
@@ -355,18 +356,10 @@ export async function setCsMiaStatusAction(
     { _id: p.data.id, workspaceId: new mongoose.Types.ObjectId(user.workspaceId) },
     { $set: { status: p.data.status } },
   );
-  // Ao enviar à Mia, o caso passa a aguardar o fornecedor.
+  // Ao enviar à Mia, o caso passa a aguardar o fornecedor (salvo com uma resposta ao cliente ainda por sair).
   if (p.data.status === "enviada") {
     const msg = await CsMiaMessage.findById(p.data.id).select("caseId").lean();
-    if (msg?.caseId) {
-      const c = await CsCase.findOne({ _id: msg.caseId, workspaceId: new mongoose.Types.ObjectId(user.workspaceId) }).select("timeline").lean();
-      if (c) {
-        await CsCase.updateOne(
-          { _id: msg.caseId },
-          { $set: { status: "a_aguardar_fornecedor" }, $push: { timeline: { at: new Date(), n: ((c.timeline ?? []).length as number) + 1, summary: "Pedido enviado à Mia. A aguardar resposta." } } },
-        );
-      }
-    }
+    if (msg?.caseId) await markCaseAskedMia(new mongoose.Types.ObjectId(user.workspaceId), msg.caseId, new Date());
   }
   revalidatePath("/operacao/atendimento");
   return { ok: true };
@@ -427,14 +420,7 @@ export async function sendMiaBatchAction(input: { ids: string[] }): Promise<Resu
   const msgs = await CsMiaMessage.find({ _id: { $in: ids }, workspaceId: wid }).select("caseId").lean();
   await CsMiaMessage.updateMany({ _id: { $in: msgs.map((m) => m._id) }, workspaceId: wid }, { $set: { status: "enviada" }, $inc: { sentCount: 1 } });
   for (const m of msgs) {
-    if (!m.caseId) continue;
-    const c = await CsCase.findOne({ _id: m.caseId, workspaceId: wid }).select("timeline").lean();
-    if (c) {
-      await CsCase.updateOne(
-        { _id: m.caseId },
-        { $set: { status: "a_aguardar_fornecedor" }, $push: { timeline: { at: new Date(), n: ((c.timeline ?? []).length as number) + 1, summary: "Pedido enviado à Mia. A aguardar resposta." } } },
-      );
-    }
+    if (m.caseId) await markCaseAskedMia(wid, m.caseId, new Date());
   }
   revalidatePath("/operacao/atendimento");
   return { ok: true };

@@ -405,6 +405,12 @@ function liveDeps(gql: StoreGql): SendDeps {
         `O email SAIU, mas não foi possível registá-lo no caso (${last instanceof Error ? last.message : "erro"}). Não repetir o envio: a execução seguinte confirma em Enviados e regista.`,
       );
     },
+    async hasOpenMiaRequest(caseId) {
+      const open = await mongoose.connection.db!
+        .collection("cs_mia_messages")
+        .findOne({ caseId: { $in: [new mongoose.Types.ObjectId(caseId), caseId] }, status: "enviada", deletedAt: null }, { projection: { _id: 1 } });
+      return Boolean(open);
+    },
     async tidy(c, mail, received, folder) {
       const { notes, path } = await tidyMailbox(await cred(senderOf(c.store)!.mailbox), mail ? raw : null, received, folder);
       if (path) {
@@ -532,7 +538,7 @@ export const CASE_TOOLS = [
       "aprovação do Emanuel e só para o cliente do caso: não aceita texto nem destinatário. Retém, com o motivo, se o cliente escreveu depois da " +
       "aprovação, se há um email por ler, compensação por executar, disputa aberta, marcador por preencher, anexo em falta, texto cortado ou já enviado. " +
       "Depois regista na cronologia, muda o estado, guarda a cópia em Enviados e arruma o email. " +
-      "'after': a_aguardar_cliente (omissão), a_aguardar_fornecedor, respondido ou disputas_e_reembolsos. " +
+      "'after': a_aguardar_cliente (omissão), a_aguardar_fornecedor, respondido ou disputas_e_reembolsos. Com um pedido à Mia deste caso ainda sem resposta, a_aguardar_cliente passa a a_aguardar_fornecedor. " +
       "'checked': confirmações feitas por quem chama, só depois de as fazer: «shopify» (aprovação com mais de 48 h ou texto com data de expedição), " +
       "«anexo» (o texto fala de um anexo do cliente), «emails» (o email por ler está coberto pela resposta), «enviados» (o outro email enviado não substitui esta resposta), " +
       "«endereco» (o cliente nunca escreveu e o endereço do caso, diferente do da encomenda, foi conferido). " +

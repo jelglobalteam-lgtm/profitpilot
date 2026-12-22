@@ -472,6 +472,8 @@ export interface SendDeps {
   /** Grava o envio no caso (estado, cronologia e limpeza) e fecha a reserva. */
   finish(c: SendCase, messageId: string, after: AfterSend, summary: string, now: Date): Promise<void>;
   /** Cópia em Enviados, marca de respondido e pasta certa. Devolve avisos, nunca lança erro. */
+  /** Há um pedido à Mia deste caso já enviado e ainda sem resposta. */
+  hasOpenMiaRequest(caseId: string): Promise<boolean>;
   tidy(c: SendCase, mail: Composed | null, received: ThreadMessage[], folder: string): Promise<string[]>;
 }
 
@@ -482,7 +484,7 @@ export async function sendCaseReply(
   input: { caseId: string; after?: string; checked?: string[]; confirm?: boolean; auto?: boolean; now?: Date },
 ): Promise<SendOutcome> {
   const now = input.now ?? new Date();
-  const after = (input.after || "a_aguardar_cliente") as AfterSend;
+  let after = (input.after || "a_aguardar_cliente") as AfterSend;
   if (!(after in AFTER_SEND)) {
     return { sent: false, message: `'after' inválido: usar ${Object.keys(AFTER_SEND).join(", ")}.` };
   }
@@ -505,6 +507,8 @@ export async function sendCaseReply(
   if (blocked) return held(blocked);
   const sender = senderOf(c.store)!;
   const messageId = messageIdFor(c);
+  // O pedido à Mia que seguiu antes desta resposta não mudou o estado (cs-mia-sent-core.ts): muda agora.
+  if (after === "a_aguardar_cliente" && (await deps.hasOpenMiaRequest(c.id))) after = "a_aguardar_fornecedor";
 
   // Uma execução anterior parou a meio: nunca se repete às cegas.
   const uncertain = c.sendState?.stage === "a_enviar" && c.sendState.messageId === messageId;

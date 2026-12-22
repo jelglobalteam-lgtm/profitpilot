@@ -1,5 +1,6 @@
 import "server-only";
 import mongoose from "mongoose";
+import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { connectToDatabase } from "@/lib/db";
 import {
   canApproveSpoken,
@@ -27,7 +28,6 @@ import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { joinedInto } from "@/lib/whatsapp-outbox-limits";
 import { internalNotes, withoutGreeting } from "@/lib/mia-message-format";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
-import { CsCase } from "@/models/CsCase";
 
 /** Lógica de servidor da fila de envio pela ponte WhatsApp. */
 
@@ -406,16 +406,7 @@ async function markSent(wid: Wid, id: string, waMsgId: string, now: Date) {
     { $set: { status: "enviada" }, $inc: { sentCount: 1 } },
   );
   for (const m of msgs) {
-    if (!m.caseId) continue;
-    const c = await CsCase.findOne({ _id: m.caseId, workspaceId: wid }).select("timeline").lean();
-    if (!c) continue;
-    await CsCase.updateOne(
-      { _id: m.caseId },
-      {
-        $set: { status: "a_aguardar_fornecedor" },
-        $push: { timeline: { at: now, n: ((c.timeline ?? []).length as number) + 1, summary: "Pedido enviado à Mia pelo WhatsApp. A aguardar resposta." } },
-      },
-    );
+    if (m.caseId) await markCaseAskedMia(wid, m.caseId, now, "pelo WhatsApp");
   }
 }
 

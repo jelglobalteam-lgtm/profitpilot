@@ -72,6 +72,12 @@ export type CaseFact = {
   cancelSecondDueAt: D;
 };
 
+/**
+ * Entrada da cronologia que prova um email nosso ao cliente (os envios antigos não têm sendState). Um pedido enviado à
+ * Mia, ou uma resposta "não enviada", não é um envio: contava como tal e escondia a resposta aprovada que ficou presa.
+ */
+export const SENT_ENTRY = "^(?!\\s*(Pedido|Lembrete) (re)?enviado)(?!.*n[ãa]o( foi)? enviad[ao]).*(enviad[ao]|Message sent)";
+
 const WAITING = new Set(["a_aguardar_cliente", "a_aguardar_fornecedor", "respondido"]);
 const CLOSED = new Set(["resolvido", "fechado"]);
 const HIDDEN_QUESTION = /por decidir pelo Emanuel/;
@@ -104,7 +110,9 @@ export function caseFindings(c: CaseFact, now: Date): Finding[] {
 
   if (!CLOSED.has(c.status)) {
     const decided = ms(c.decidedAt);
-    if (c.decision.startsWith("aprovado") && decided > sent && t - decided > 2 * HOUR && t - decided < 21 * DAY) {
+    // Fora dos estados de envio a resposta nunca sai sozinha: não se espera pelas 2 h.
+    const wait = WAITING.has(c.status) ? 0 : 2 * HOUR;
+    if (c.decision.startsWith("aprovado") && decided > sent && t - decided > wait && t - decided < 21 * DAY) {
       add("aprovada_presa", c.decidedAt);
     }
     // cancelSecondDueAt é a hora mínima da segunda resposta; só é atraso 12 h depois.

@@ -10,6 +10,7 @@ import {
   outboxFindings,
   reviewFindings,
   routineFindings,
+  SENT_ENTRY,
   summarize,
   type CaseFact,
   type CheckSource,
@@ -52,7 +53,7 @@ async function readCases(wid: Wid, now: Date): Promise<Finding[]> {
             {
               $max: {
                 $map: {
-                  input: { $filter: { input: { $ifNull: ["$timeline", []] }, as: "t", cond: { $regexMatch: { input: entryText("$$t"), regex: "enviad[ao]|Message sent", options: "i" } } } },
+                  input: { $filter: { input: { $ifNull: ["$timeline", []] }, as: "t", cond: { $regexMatch: { input: entryText("$$t"), regex: SENT_ENTRY, options: "is" } } } },
                   as: "t",
                   in: "$$t.at",
                 },

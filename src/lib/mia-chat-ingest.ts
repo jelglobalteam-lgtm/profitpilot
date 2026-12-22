@@ -1,10 +1,10 @@
 import "server-only";
 import mongoose from "mongoose";
 import { linkMiaReplies, parseMiaInvoiceNotes, type WhatsAppMessage as ChatMessage } from "@/lib/cs-whatsapp";
+import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { isInvoiceInScope } from "@/lib/cs-invoices";
 import { BRIDGE_MIA_SENDER, miaChatFromBridge, miaChatKey, repeatedMessages, type BridgeChatRow } from "@/lib/mia-chat-bridge";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
-import { CsCase } from "@/models/CsCase";
 import { CsInvoice } from "@/models/CsInvoice";
 import { CsMiaChat } from "@/models/CsMiaChat";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
@@ -81,15 +81,7 @@ export async function ingestMiaChat(
         { timestamps: false },
       );
       const d = drafts.find((x) => String(x._id) === l.questionId);
-      if (d?.caseId) {
-        const c = await CsCase.findOne({ _id: d.caseId, workspaceId: wid }).select("timeline").lean();
-        if (c) {
-          await CsCase.updateOne(
-            { _id: d.caseId },
-            { $set: { status: "a_aguardar_fornecedor" }, $push: { timeline: { at: l.at, n: ((c.timeline ?? []).length as number) + 1, summary: `Pedido enviado à Mia (detetado na conversa ${via}). A aguardar resposta.` } } },
-          );
-        }
-      }
+      if (d?.caseId) await markCaseAskedMia(wid, d.caseId, l.at, `(detetado na conversa ${via})`);
     }
     markedSent = sent.length;
   }
