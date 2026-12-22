@@ -16,6 +16,7 @@ import { DEFAULT_MIA_GROUP_NAME, DEFAULT_TEAM_GROUP_NAME, groupByName } from "@/
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { claimForRun, reconcileEchoes, reportSend } from "@/lib/whatsapp-outbox";
 import { queueTeamReminders } from "@/lib/team-reminders";
+import { noteAsks, repliesEnabled, teamConversation } from "@/lib/team-asks";
 
 /** Lógica de servidor da ponte WhatsApp: o que a execução no GitHub pede e entrega. */
 
@@ -34,7 +35,7 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     // Lembretes da equipa de hoje (tarefas e coleções), uma vez por dia a partir das 09:00 de Lisboa.
     await queueTeamReminders(b, now).catch(() => null);
     const enviar = await claimForRun(b, runId, now).catch(() => []);
-    return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar };
+    return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar, respostas: await repliesEnabled(b).catch(() => false) };
   }
 
   if (mode === "parado") return { ok: true, ignorado: true };
@@ -74,6 +75,8 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
       // Mensagens nossas no grupo confirmam envios de que a app não teve notícia.
       await reconcileEchoes(b, req.mensagens.map((m) => ({ ...m, text: m.text ?? "" })), now).catch(() => null);
     }
+    // Pedidos ao Chefe no grupo da equipa. Uma falha aqui não trava a ponte.
+    await noteAsks(b, req.mensagens, req.apagadas, now).catch((e) => console.error("[whatsapp-ponte] pedidos do grupo:", e?.message ?? e));
     if (req.grupos.length) {
       await WhatsAppChat.bulkWrite(
         req.grupos.map((g) => ({
@@ -154,6 +157,8 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     );
     return { ok: true };
   }
+
+  if (req.acao === "conversa") return teamConversation(b, runId, now);
 
   if (req.acao === "enviado") {
     await reportSend(b, req, now);

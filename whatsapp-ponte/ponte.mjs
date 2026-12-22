@@ -6,6 +6,9 @@
  *      provado por um token OIDC do GitHub: não há chaves guardadas em lado nenhum);
  *   2. liga-se ao WhatsApp como "dispositivo ligado" do número JEL;
  *   3. recolhe as mensagens que chegaram desde a última vez e entrega-as à app;
+ *      As respostas a pedidos do grupo da equipa só saem aqui, depois de o grupo estar lido: a app recusa as que
+ *      foram escritas antes da última mensagem, e uma mensagem que chegue no instante do envio também as trava.
+ *      Enquanto alguém espera a primeira resposta, ou a conversa continua, a ponte fica ligada (máx. 25 min);
  *   4. devolve à app o estado da sessão (a app guarda-o cifrado) e desliga-se.
  *
  * Envio: a app entrega no passo 1 as mensagens já aprovadas (fila whatsapp_outbox, só o grupo da Mia,
@@ -30,6 +33,7 @@ import {
   entradaUtil,
   limpo,
   linhaDaMensagem,
+  mensagemApagada,
   parteOcr,
   partesDoZip,
 } from "./mensagem.mjs";
@@ -39,6 +43,8 @@ const APP_URL = (process.env.APP_URL || "").replace(/\/+$/, "");
 const AUDIENCIA = "profitpilot-whatsapp";
 const LIMITE_LER_MS = 4 * 60_000;
 const LIMITE_LIGAR_MS = 9 * 60_000;
+/** Máximo de uma execução que ficou ligada para responder no grupo da equipa. */
+const LIMITE_CONVERSA_MS = 25 * 60_000;
 const SOSSEGO_MS = 20_000;
 const HISTORICO_DIAS = 14;
 /** Tempo máximo a ler imagens por OCR numa execução (o resto fica registado como por ler). */
@@ -151,10 +157,11 @@ async function main() {
   const grupos = new Map();
   const historicoDesde = Date.now() - HISTORICO_DIAS * 86_400_000;
   const comeco = Date.now();
-  const limite = comeco + (modoLigar ? LIMITE_LIGAR_MS : LIMITE_LER_MS);
+  let limite = comeco + (modoLigar ? LIMITE_LIGAR_MS : LIMITE_LER_MS);
   let ultimaAtividade = Date.now();
   let pendentesRecebidas = false;
   let aberto = false;
+  let abertoEm = 0;
   let fim = null; // "desligado" | "erro"
   let sock = null;
   let codigoPedidoEm = 0;
@@ -198,13 +205,56 @@ async function main() {
       ultimaAtividade = Date.now();
     }
   };
+  // Respostas no grupo da equipa (só com a chave da tarefa na app).
+  const respostas = !modoLigar && inicio.respostas === true;
+  const originais = new Map();
+  const apagadas = new Map();
+  let ficar = false;
+  let conversas = 0;
+  let ultimaMensagem = 0;
+  const eu = () => [sessao.state.creds.me?.id, sessao.state.creds.me?.lid];
+  const conversa = async () => {
+    // Só com tudo lido e entregue: o que ainda está por entregar pode mudar a resposta.
+    const lido = pendentesRecebidas || Date.now() - abertoEm > 60_000;
+    if (!aberto || !lido || fila.size || apagadas.size || Date.now() - ultimaMensagem < 3000) return;
+    const r = await app("conversa");
+    conversas++;
+    ficar = r.esperar === true;
+    for (const x of r.reagir ?? []) {
+      const key = originais.get(x.msgId)?.key ?? { remoteJid: x.chatJid, id: x.msgId, fromMe: false, participant: x.participante };
+      await sock.sendMessage(x.chatJid, { react: { text: "👀", key } }).catch(() => null);
+    }
+    for (const [i, e] of (r.enviar ?? []).entries()) {
+      if (i > 0) await espera(4000 + Math.floor(Math.random() * 4000));
+      // Releitura no instante do envio: chegou alguma coisa ao grupo desde a última entrega?
+      const mudou = !aberto || [...fila.values()].some((l) => l.chatJid === e.chatJid && !l.fromMe) || [...apagadas.values()].some((l) => l.chatJid === e.chatJid);
+      if (mudou) {
+        await app("enviado", { id: e.id, voltar: true }).catch(() => null);
+        continue;
+      }
+      const c = e.citar;
+      const quoted = c
+        ? originais.get(c.msgId) ?? { key: { remoteJid: e.chatJid, id: c.msgId, fromMe: false, participant: c.participante }, message: { conversation: c.texto } }
+        : undefined;
+      try {
+        const m = await sock.sendMessage(e.chatJid, { text: String(e.texto) }, quoted ? { quoted } : {});
+        enviadas++;
+        await app("enviado", { id: e.id, waMsgId: m?.key?.id ?? "" }).catch(() => log("Envio feito mas a app não confirmou: fica por confirmar."));
+      } catch (err) {
+        await app("enviado", { id: e.id, erro: String(err?.message ?? err).slice(0, 300) }).catch(() => null);
+      }
+    }
+    if (ficar) limite = Math.min(Math.max(limite, Date.now() + 60_000), comeco + LIMITE_CONVERSA_MS);
+  };
   let documentosEntregues = 0;
   let imagensLidas = 0;
   let imagensPorLer = 0;
   let ocrInicio = 0;
   const juntar = (msgs, desde = 0) => {
     for (const m of msgs ?? []) {
-      const l = linhaDaMensagem(m);
+      const apagada = respostas && mensagemApagada(m);
+      if (apagada) apagadas.set(apagada.msgId, apagada);
+      const l = linhaDaMensagem(m, eu());
       if (!l || Date.parse(l.at) < desde) continue;
       if (documentoAceite(l)) {
         try {
@@ -216,8 +266,10 @@ async function main() {
         documentos.set(`${l.chatJid}|${l.msgId}`, { m, l });
       }
       fila.set(`${l.chatJid}|${l.msgId}`, l);
+      if (respostas && l.isGroup && !l.fromMe) originais.set(l.msgId, m);
     }
     ultimaAtividade = Date.now();
+    ultimaMensagem = Date.now();
   };
 
   /** Texto lido por OCR, como parte de texto simples (a app guarda-o cifrado). */
@@ -292,10 +344,12 @@ async function main() {
   };
 
   const entregar = async (forcar = false) => {
-    if (!fila.size && !sessao.mudou() && !forcar) return;
+    if (!fila.size && !apagadas.size && !sessao.mudou() && !forcar) return;
     const mensagens = [...fila.values()].slice(0, 500);
     const estado = sessao.state.creds.registered ? sessao.exportar() : undefined;
-    await app("guardar", { mensagens, grupos: [...grupos.values()], estado });
+    const semEfeito = [...apagadas.values()].slice(0, 200);
+    await app("guardar", { mensagens, grupos: [...grupos.values()], estado, apagadas: semEfeito });
+    for (const d of semEfeito) apagadas.delete(d.msgId);
     for (const l of mensagens) fila.delete(`${l.chatJid}|${l.msgId}`);
     total += mensagens.length;
   };
@@ -303,6 +357,7 @@ async function main() {
   const ligar = () => {
     if (terminando) return;
     aberto = false;
+    pendentesRecebidas = false;
     sock = makeWASocket({
       auth: sessao.state,
       version,
@@ -332,6 +387,7 @@ async function main() {
       }
       if (u.connection === "open") {
         aberto = true;
+        abertoEm = Date.now();
         ultimaAtividade = Date.now();
         log("Ligado ao WhatsApp.");
         // Documentos lidos antes de a ponte os saber descarregar: pede ao telemóvel que os reenvie.
@@ -372,8 +428,15 @@ async function main() {
     if (Date.now() - ultimaEntrega > 10_000) {
       await entregar().catch((e) => log("Entrega falhou, tento outra vez:", e.message));
       if (aberto) await entregarDocumentos();
+      if (respostas) {
+        await conversa().catch((e) => {
+          ficar = false;
+          log("Conversa falhou:", e?.message ?? e);
+        });
+      }
       ultimaEntrega = Date.now();
     }
+    if (respostas && (ficar || (!conversas && Date.now() - comeco < 120_000))) continue;
     const registado = sessao.state.creds.registered;
     if (aberto && registado && pendentesRecebidas && Date.now() - ultimaAtividade > SOSSEGO_MS) break;
     if (aberto && registado && !modoLigar && Date.now() - comeco > 90_000 && Date.now() - ultimaAtividade > SOSSEGO_MS) break;

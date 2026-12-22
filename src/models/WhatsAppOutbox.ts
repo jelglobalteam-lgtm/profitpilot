@@ -16,14 +16,22 @@ const WhatsAppOutboxSchema = new Schema(
     /** Impressão digital do texto (textHash), para reconhecer a mensagem quando a ponte a lê de volta. */
     hash: { type: String, required: true },
     category: { type: String, enum: ["dinheiro", "reembolso", "reclamacao", "operacional"], required: true },
-    /** "" = mensagem normal; "lembrete" = lembrete de tarefas; "tarefa" = confirmação de tarefa criada; "colecao" = contagem para a próxima coleção; "envio_junto" = pedido à Mia para juntar partes, escrito e verificado pelo servidor. */
-    kind: { type: String, enum: ["", "lembrete", "tarefa", "colecao", "casos", "envio_junto"], default: "" },
-    /** Referência do lembrete (responsável da tarefa), para substituir o de ontem ainda por aprovar. */
+    /** "" = mensagem normal; "lembrete" = lembrete de tarefas; "tarefa" = confirmação de tarefa criada; "colecao" = contagem para a próxima coleção; "envio_junto" = pedido à Mia para juntar partes, escrito e verificado pelo servidor; "resposta" = resposta a um pedido do grupo da equipa (whatsapp_asks). */
+    kind: { type: String, enum: ["", "lembrete", "tarefa", "colecao", "casos", "envio_junto", "resposta"], default: "" },
+    /** Referência do lembrete (responsável da tarefa), para substituir o de ontem ainda por aprovar; nas respostas, o id do pedido. */
     ref: { type: String, default: "" },
     /** Encomendas e situação das partes de um "envio_junto", para não repetir o mesmo pedido. */
     orderKeys: [{ type: String }],
     /** Participantes mencionados (@) na mensagem. */
     mentions: [{ type: String }],
+    /** Só nas respostas: tipo, até onde o grupo tinha sido lido ao escrevê-la, e a mensagem que cita. */
+    replyType: { type: String, enum: ["", "resposta", "a_avaliar", "pergunta", "depende_emanuel"], default: "" },
+    seenAt: { type: Date, default: null },
+    quote: {
+      msgId: { type: String, default: "" },
+      participant: { type: String, default: "" },
+      text: { type: String, default: "" },
+    },
     /** Porque precisa (ou não) do sim, guardado ao pedir. */
     why: { type: String, default: "" },
     status: {
