@@ -141,3 +141,47 @@ test("miaAskStatus: frase curta do estado da conversa com a Mia", () => {
   assert.equal(r2.reply, "ok, deducted");
   assert.match(r2.text, /Mia respondeu a 06\/01/);
 });
+
+test("saldo estimado: soma recargas e desconta faturas que entraram depois da última conta da Mia", async () => {
+  const { estimateMiaBalance, miaBalanceIssues, miaLedgerBalance } = await import("../src/lib/cs-invoices.ts");
+  const notes = [
+    { at: "2099-01-10T03:00:00Z", expr: "100-20", stated: 80, computed: 80 },
+    { at: "2099-01-10T06:00:00Z", expr: "80-90", stated: -10, computed: -10 },
+  ];
+  const before = [
+    inv({ id: "0", number: "F0", issueDate: "2099-01-09T00:00:00Z", amount: 7 }),
+    inv({ id: "1", number: "F1", issueDate: "2099-01-10T00:00:00Z", amount: 20 }),
+    inv({ id: "2", number: "F2", issueDate: "2099-01-10T00:00:00Z", amount: 90 }),
+    inv({ id: "r0", kind: "mia_recarga", number: "R0", issueDate: "2099-01-10T06:00:00Z", amount: 50 }),
+  ];
+  // Tudo o que há já está nas contas dela: vale o que ela escreveu.
+  assert.equal(estimateMiaBalance(notes, before), null);
+  assert.equal(estimateMiaBalance([], before), null);
+
+  const after = [
+    ...before,
+    // Do mesmo dia, com um valor que ela ainda não descontou.
+    inv({ id: "3", number: "F3", issueDate: "2099-01-10T00:00:00Z", amount: 15 }),
+    // Outra loja: o saldo é um só.
+    inv({ id: "4", number: "F4", issueDate: "2099-01-11T00:00:00Z", amount: 30, storeName: "loja-b" }),
+    inv({ id: "5", number: "F5", issueDate: "2099-01-11T00:00:00Z", amount: 0 }),
+    inv({ id: "r1", kind: "mia_recarga", number: "R1", issueDate: "2099-01-12T06:00:00Z", amount: 40 }),
+  ];
+  const e = estimateMiaBalance(notes, after);
+  assert.equal(e?.value, -15);
+  assert.deepEqual(e?.moves.map((m) => m.amount), [-15, -30, 40]);
+  const b = miaLedgerBalance(notes);
+  assert.match(miaBalanceIssues(b, e)[0].message, /^O saldo pré-pago de impostos da Mia está negativo \(-15\.00 €, estimativa/);
+  // Uma recarga que cobre a dívida acaba com o aviso, mesmo com a última conta dela negativa.
+  assert.equal(miaBalanceIssues(b, { value: 5, moves: [] }).length, 0);
+});
+
+test("fatura da agência vencida: por pagar só quando o extrato já cobre o prazo de pagamento", () => {
+  const f = inv({ kind: "agencia_google", number: "INF-1", currency: "USD", issueDate: "2099-01-01T00:00:00Z", dueDate: "2099-01-02T00:00:00Z", paid: false, label: "" });
+  const now = Date.parse("2099-01-20T10:00:00Z");
+  const msg = (until: string | null) => checkInvoices([f], now, until).map((i) => i.message);
+  assert.match(msg(null)[0], /à espera de confirmação do pagamento/);
+  assert.match(msg("2099-01-14")[0], /à espera de confirmação do pagamento/);
+  assert.match(msg("2099-01-15")[0], /venceu há 18 dia\(s\) e não está paga/);
+  assert.equal(checkInvoices([{ ...f, paid: true }], now, null).length, 0);
+});

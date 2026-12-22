@@ -38,6 +38,8 @@ const WhatsAppBridgeSchema = new Schema(
     /** Até onde a conferência de faturas já leu o que a ponte guardou (ids de whatsapp_documents e whatsapp_messages). */
     invoiceSyncDocId: { type: Schema.Types.ObjectId, default: null },
     invoiceSyncMsgId: { type: Schema.Types.ObjectId, default: null },
+    /** Versão das regras de leitura das mensagens com que se leu pela última vez. */
+    invoiceSyncVersion: { type: Number, default: 1 },
     invoiceSyncAt: { type: Date, default: null },
     /** Avisos ao Chefe por mensagens no grupo da equipa: último, quantos nesse dia (Lisboa) e o erro do último. */
     teamWakeAt: { type: Date, default: null },

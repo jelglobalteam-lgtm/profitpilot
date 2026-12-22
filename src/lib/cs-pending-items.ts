@@ -64,6 +64,11 @@ export function isPaymentIssue(message: string): boolean {
   return /^O saldo pré-pago de impostos da Mia está negativo/.test(message) || /\bvenceu há \d+ dia/.test(message);
 }
 
+/** Fatura da agência vencida cujo pagamento o extrato ainda não pode confirmar: pode já estar paga. */
+export function isAwaitingProof(message: string): boolean {
+  return /à espera de confirmação do pagamento/.test(message);
+}
+
 const byAt = <T extends { at: string | null }>(a: T, b: T) => (a.at ?? "").localeCompare(b.at ?? "");
 const oldest = (list: { at: string | null }[]) => list.map((x) => x.at).filter((x): x is string => !!x).sort()[0] ?? null;
 
@@ -78,7 +83,8 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
     ...i.miaDrafts.filter((d) => !queued.has(d.id)).map((d) => ({ ref: d.ref || "Mia", text: shortText(d.text), at: d.at })),
   ].sort(byAt);
   const payments = i.invoiceMessages.filter(isPaymentIssue);
-  const otherInvoices = i.invoiceMessages.length - payments.length;
+  const unproven = i.invoiceMessages.filter(isAwaitingProof);
+  const otherInvoices = i.invoiceMessages.length - payments.length - unproven.length;
   const cases = [...i.cases].sort(byAt).map((c) => ({ ref: c.ref, text: c.question ? shortText(c.question) : "Aprovar a resposta proposta.", at: c.at }));
   const offers = [...i.counterOffers].sort(byAt).map((o) => ({ ref: "Preço", text: o.title, at: o.at }));
 
@@ -90,6 +96,7 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
   add("casos", cases, "caso de cliente", "casos de clientes", "aprovar a resposta ou escolher a opção", "casos");
   add("mia", mia, "mensagem à Mia", "mensagens à Mia", "aprovar antes de seguir pelo WhatsApp", "mia");
   add("contrapropostas", offers, "contraproposta de preço", "contrapropostas de preço", "aceitar ou recusar o preço da Mia", "precos");
+  add("confirmar", unproven.map((m) => ({ ref: "Agência", text: shortText(m), at: null })), "pagamento por confirmar", "pagamentos por confirmar", "dizer se já pagou a fatura da agência", "faturas");
   add("pagamentos", payments.map((m) => ({ ref: "Pagar", text: shortText(m), at: null })), "pagamento por fazer", "pagamentos por fazer", "fatura vencida ou saldo da Mia negativo", "faturas");
   add(
     "copias",

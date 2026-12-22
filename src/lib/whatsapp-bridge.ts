@@ -9,7 +9,7 @@ import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { createHash } from "node:crypto";
 import { DOC_MAX_BYTES, modeAfterRun, startMode, type BridgeMessageInput, type BridgeRequest } from "@/lib/whatsapp-bridge-core";
 import { extractDocText } from "@/lib/whatsapp-docs";
-import { catchUpMiaFromWhatsApp, importMiaDocumentText, importMiaMessageText, refreshParcels } from "@/lib/mia-whatsapp-sync";
+import { catchUpMiaFromWhatsApp, importMiaDocumentText, importMiaMessageText, MIA_LEDGER_KINDS, refreshParcels } from "@/lib/mia-whatsapp-sync";
 import { after } from "next/server";
 import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
 import { DEFAULT_MIA_GROUP_NAME, DEFAULT_TEAM_GROUP_NAME, groupByName } from "@/lib/mia-chat-bridge";
@@ -72,7 +72,7 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
       );
       // Saldos e recargas da Mia: guardados à parte para a conferência de faturas. Uma falha aqui não trava a ponte.
       for (const m of req.mensagens) {
-        if (m.kind !== "texto" || !m.text) continue;
+        if (!MIA_LEDGER_KINDS.includes(m.kind) || !m.text) continue;
         await importMiaMessageText(wid, m.text, new Date(m.at)).catch(() => null);
       }
       // Conversa com a Mia: entra sozinha em cs_mia_chat, como a importação manual. Uma falha aqui não trava a ponte.

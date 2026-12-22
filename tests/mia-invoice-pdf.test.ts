@@ -72,3 +72,8 @@ test("saldo da Mia abaixo da conta certa é diferença contra nós", () => {
   assert.equal(ledgerShortfall(neg!), 0.32);
   assert.equal(parseMiaLedgerLine("Thank you"), null);
 });
+
+test("legenda com a recarga e o saldo por preencher: lê-se a recarga, sem inventar saldo", () => {
+  const l = parseMiaLedgerLine("100＄=90.50€\nAll left :");
+  assert.deepEqual(l, { deposits: [{ usd: 100, eur: 90.5, times: 1 }], expr: null, stated: null, computed: null });
+});
