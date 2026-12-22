@@ -13,7 +13,7 @@ const RECENT_MS = 3 * 86_400_000;
 
 /** Lê as partes na PrimeFlow, confirma que falta juntá-las, escreve a mensagem e põe-na na fila sem precisar do sim. */
 export async function requestShipTogether(
-  input: { orders: { store: string; order: string }[]; withRule: boolean; reason: string; requestedBy: string; confirm: boolean },
+  input: { orders: { store: string; order: string }[]; reason: string; requestedBy: string; confirm: boolean },
   gql: StoreGql,
 ): Promise<{ ok: boolean; message: string }> {
   const wanted = new Map<string, { store: string; number: string }>();
@@ -62,7 +62,7 @@ export async function requestShipTogether(
   }
   if (errors.length) return { ok: false, message: `Nada foi pedido. ${errors.join(" ")}` };
 
-  const msg = shipTogetherMessage(orders, input.withRule);
+  const msg = shipTogetherMessage(orders);
   if (!input.confirm) return { ok: true, message: `PRÉ-VISUALIZAÇÃO (nada pedido; repetir com confirm=true):\n${msg.text}\n\n${msg.textPt}` };
   const r = await requestOutbox({
     workspaceId: new mongoose.Types.ObjectId(String(bridge.workspaceId)),

@@ -88,21 +88,12 @@ export function planShipTogether(
   return { ok: true, order: { number: n, key, en: `${headEn} ${en}`, pt: `${headPt} ${pt}` } };
 }
 
-const RULE_EN =
-  "a reminder on orders with more than one part (A, B, C...): please ship an order only when all of its parts are paid, and send all parts together under one tracking number. " +
-  "If something prevents this for a specific order, please tell us in the group before shipping.";
-const RULE_PT =
-  "um lembrete sobre encomendas com mais de uma parte (A, B, C...): envie uma encomenda só quando todas as partes estiverem pagas, e todas juntas com um só número de rastreio. " +
-  "Se algo o impedir numa encomenda, diga-nos no grupo antes de enviar.";
-
-/** A mensagem inteira. withRule junta o lembrete geral antes das encomendas. */
-export function shipTogetherMessage(orders: ShipTogetherOrder[], withRule: boolean): { text: string; textPt: string } {
+/** A mensagem inteira: só as encomendas concretas. O lembrete geral continua a precisar do sim (Chefe, 22/12/2026). */
+export function shipTogetherMessage(orders: ShipTogetherOrder[]): { text: string; textPt: string } {
   const list = (lines: string[]) => (lines.length === 1 ? lines[0] : lines.map((l, i) => `${i + 1}. ${l}`).join("\n"));
-  const en = withRule ? RULE_EN : "please keep the parts together:";
-  const pt = withRule ? RULE_PT : "pedimos que mantenha as partes juntas:";
   return {
-    text: `Hi Mia, ${en}\n${list(orders.map((o) => o.en))}\nThank you!`,
-    textPt: `Olá Mia, ${pt}\n${list(orders.map((o) => o.pt))}\nObrigado!`,
+    text: `Hi Mia, please keep the parts together:\n${list(orders.map((o) => o.en))}\nThank you!`,
+    textPt: `Olá Mia, pedimos que mantenha as partes juntas:\n${list(orders.map((o) => o.pt))}\nObrigado!`,
   };
 }
 

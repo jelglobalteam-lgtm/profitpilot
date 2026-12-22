@@ -116,7 +116,7 @@ export const WHATSAPP_TOOLS = [
       "Pede à Mia que segure uma parte e envie todas as partes de uma encomenda juntas. É a única mensagem à Mia que sai SEM aprovação (decisão do Emanuel 22/12/2026). " +
       "Não aceita texto: indicam-se as encomendas ('orders', até 6) e o servidor lê as partes na PrimeFlow, confirma que há pelo menos duas por enviar, que nenhuma saiu e que uma está paga, " +
       "e escreve a mensagem em inglês e português. Se uma encomenda não cumprir, ou se o pedido já foi feito, nada segue e diz porquê. " +
-      "'general_rule': junta o lembrete geral de só enviar com todas as partes pagas. Conta para o limite de 3 mensagens por dia sem sim; acima disso fica por aprovar. " +
+      "Conta para o limite de 3 mensagens por dia sem sim; acima disso fica por aprovar. " +
       "Sem confirm=true só mostra o texto.",
     inputSchema: {
       type: "object",
@@ -130,7 +130,6 @@ export const WHATSAPP_TOOLS = [
             additionalProperties: false,
           },
         },
-        general_rule: { type: "boolean" },
         reason: { type: "string" },
         requested_by: { type: "string" },
         confirm: { type: "boolean" },
@@ -168,7 +167,6 @@ export async function callWhatsAppTool(name: string, args: Json, gql: StoreGql) 
     const r = await requestShipTogether(
       {
         orders: (Array.isArray(args.orders) ? (args.orders as Json[]) : []).map((o) => ({ store: String(o?.store ?? ""), order: String(o?.order ?? "") })),
-        withRule: args.general_rule === true,
         reason,
         requestedBy: String(args.requested_by ?? "chefe") || "chefe",
         confirm: args.confirm === true,
