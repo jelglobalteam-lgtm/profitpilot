@@ -31,6 +31,7 @@ import { CASE_TOOLS, callCaseTool } from "@/lib/mail/case-send";
 import { executeCaseCompensation } from "@/lib/compensation-run";
 import { PRIMEFLOW_TOOLS, callPrimeFlowTool } from "@/lib/primeflow";
 import { WHATSAPP_TOOLS, callWhatsAppTool } from "@/lib/whatsapp-mcp";
+import { FAILURE_TOOLS, callFailureTool } from "@/lib/failure-checks";
 import { IMPORT_TOOLS, callImportTool, kickImport } from "@/lib/collection-build/import-mcp";
 
 export const dynamic = "force-dynamic";
@@ -235,6 +236,7 @@ const TOOLS = [
   },
   ...PRIMEFLOW_TOOLS,
   ...WHATSAPP_TOOLS,
+  ...FAILURE_TOOLS,
   ...IMPORT_TOOLS,
 ];
 
@@ -314,6 +316,7 @@ const BACKUPS: BackupStore = {
 async function callTool(name: string, args: Json) {
   if (name.startsWith("mail_")) return callMailTool(name, args);
   if (IMPORT_TOOLS.some((t) => t.name === name)) return callImportTool(name, args);
+  if (name.startsWith("failure_check")) return callFailureTool(name, args);
   if (name.startsWith("whatsapp_")) {
     // Só o pedido de juntar partes lê o Shopify (para encontrar a encomenda na PrimeFlow).
     return callWhatsAppTool(name, args, async (shopDomain, query, variables) => {
