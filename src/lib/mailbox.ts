@@ -3,6 +3,7 @@ import { connectToDatabase } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
 import { WorkspaceAccessCredential } from "@/models/WorkspaceAccessCredential";
 import { Store } from "@/models/Store";
+import { READ_TOOLS, recordMailboxRead } from "@/lib/mailbox-reads";
 import {
   BLOCKED_MAILBOX,
   MAIL_TOOLS,
@@ -127,7 +128,7 @@ export async function resolveMailbox(arg: unknown): Promise<MailboxCred> {
     );
   }
   const { host, port } = parseHost(e.row.url ?? "");
-  return { address: e.address, password, host, port, storeName: e.storeName };
+  return { address: e.address, password, host, port, storeName: e.storeName, workspaceId: e.row.workspaceId ? String(e.row.workspaceId) : null };
 }
 
 export async function callMailTool(name: string, args: Json): Promise<McpResult> {
@@ -138,5 +139,9 @@ export async function callMailTool(name: string, args: Json): Promise<McpResult>
     if (e instanceof MailError) return fail(e.message);
     return fail(`Erro ao ler as credenciais da caixa: ${e instanceof Error ? e.message : "desconhecido"}`);
   }
-  return runMailTool(cred, name, args);
+  const result = await runMailTool(cred, name, args);
+  if (READ_TOOLS.has(name) && !result.isError) {
+    await recordMailboxRead(cred.workspaceId, cred.address, cred.storeName);
+  }
+  return result;
 }

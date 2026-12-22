@@ -1,46 +1,112 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
+import { AttentionBang } from "@/components/attention-bang";
 import { cn } from "@/lib/utils";
 
 export type PageTab = {
   id: string;
   label: string;
   badge?: ReactNode;
+  /** Há algo por fazer neste separador: no telemóvel, o botão «Mais» mostra o «!» se ele estiver lá dentro. */
+  attention?: boolean;
 };
 
+/**
+ * Separadores de uma página. Com `mobilePrimary`, no telemóvel só esses (e o que estiver aberto) ficam à vista;
+ * os outros vão para um botão «Mais», para nada ficar cortado nem obrigar a deslizar para o lado.
+ */
 export function PageTabs({
   tabs,
   active,
   onChange,
   ariaLabel = "Secções",
+  mobilePrimary,
 }: {
   tabs: PageTab[];
   active: string;
   onChange: (id: string) => void;
   ariaLabel?: string;
+  mobilePrimary?: string[];
 }) {
+  const [open, setOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const isPrimary = (t: PageTab) => !mobilePrimary || mobilePrimary.includes(t.id) || t.id === active;
+  const hidden = mobilePrimary ? tabs.filter((t) => !isPrimary(t)) : [];
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | TouchEvent) => {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("touchstart", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("touchstart", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+
+  const tabClass = (on: boolean) =>
+    cn(
+      "inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors",
+      on ? "border-accent text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+    );
+
   return (
-    <nav
-      aria-label={ariaLabel}
-      className="flex gap-1 overflow-x-auto border-b border-border pb-px"
-    >
+    <nav aria-label={ariaLabel} className={cn("relative flex gap-1 border-b border-border pb-px", mobilePrimary ? "sm:overflow-x-auto" : "overflow-x-auto")}>
       {tabs.map((t) => (
         <button
           key={t.id}
           type="button"
           onClick={() => onChange(t.id)}
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors",
-            active === t.id
-              ? "border-accent text-foreground"
-              : "border-transparent text-muted-foreground hover:text-foreground",
-          )}
+          className={cn(tabClass(active === t.id), !isPrimary(t) && "hidden sm:inline-flex")}
         >
           {t.label}
           {t.badge}
         </button>
       ))}
+      {hidden.length > 0 && (
+        <div ref={moreRef} className="ml-auto sm:hidden">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-haspopup="menu"
+            onClick={() => setOpen((o) => !o)}
+            className={tabClass(false)}
+          >
+            Mais
+            {hidden.some((t) => t.attention) && <AttentionBang />}
+            <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
+          </button>
+          {open && (
+            <div
+              role="menu"
+              className="absolute right-0 top-full z-40 mt-1 w-56 rounded-lg border border-border bg-surface p-1 shadow-lg"
+            >
+              {hidden.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpen(false);
+                    onChange(t.id);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-3 py-2.5 text-left text-sm hover:bg-muted"
+                >
+                  <span>{t.label}</span>
+                  <span className="flex items-center gap-1.5">{t.badge}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </nav>
   );
 }

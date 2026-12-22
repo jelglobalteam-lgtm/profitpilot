@@ -19,31 +19,33 @@ export function Topbar({
 }) {
   return (
     <header className="sticky top-0 z-50 shrink-0 overflow-visible border-b border-border bg-background">
-      {/* Telemóvel + tablet */}
+      {/* Telemóvel + tablet: duas linhas (loja e menu; Financeiro/Operação e período) para sobrar ecrã. */}
       <div className="flex flex-col gap-2 overflow-visible px-3 py-2 sm:px-4 lg:hidden">
-        <div className="flex min-w-0 items-center gap-2">
+        {workspaces.length > 1 && (
           <Suspense
             fallback={
-              <div className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-muted" />
+              <div className="h-9 min-w-0 rounded-lg border border-border bg-muted md:hidden" />
             }
           >
             <WorkspaceSelector
               workspaces={workspaces}
               currentId={user.workspaceId}
               menuPlacement="bottom"
-              className="min-w-0 flex-1 md:hidden"
+              className="min-w-0 md:hidden"
             />
           </Suspense>
-          <TopbarMoreMenu user={user} className="md:hidden" />
-        </div>
+        )}
 
-        <Suspense
-          fallback={
-            <div className="h-9 rounded-lg border border-border bg-muted md:hidden" />
-          }
-        >
-          <StoreSelector stores={stores} className="min-w-0 md:hidden" />
-        </Suspense>
+        <div className="flex min-w-0 items-center gap-2 md:hidden">
+          <Suspense
+            fallback={
+              <div className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-muted" />
+            }
+          >
+            <StoreSelector stores={stores} className="min-w-0 flex-1" />
+          </Suspense>
+          <TopbarMoreMenu user={user} />
+        </div>
 
         <div className="hidden min-w-0 grid-cols-[1fr_1fr_auto] gap-2 md:grid">
           <Suspense
@@ -68,9 +70,10 @@ export function Topbar({
           <TopbarMoreMenu user={user} />
         </div>
 
-        <AppViewModeToggle className="flex w-full [&>button]:flex-1" />
-
-        <TopbarPeriodSelector className="min-w-0 w-full" fullWidth />
+        <div className="flex min-w-0 items-center gap-2">
+          <AppViewModeToggle className="flex min-w-0 flex-1 [&>button]:flex-1" />
+          <TopbarPeriodSelector className="shrink-0" />
+        </div>
       </div>
 
       {/* Desktop — loja + período à vista; resto no menu «…» */}

@@ -41,6 +41,7 @@ import {
 } from "@/components/operations/pipeline-status-pill";
 import { TaskAssigneeBadge, TaskAssigneePicker } from "@/components/operations/task-assignee-picker";
 import { cn } from "@/lib/utils";
+import { HelpTip } from "@/components/help-tip";
 
 function QuickLink({
   href,
@@ -196,7 +197,13 @@ export function OperacaoClient({
       {/* Resumo rápido */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div className="rounded-lg border border-border bg-surface p-3">
-          <p className="text-xs text-muted-foreground">Ações pendentes</p>
+          <p className="flex items-center gap-1 text-xs text-muted-foreground">
+            Coleções e tarefas por tratar
+            <HelpTip label="Coleções e tarefas por tratar">
+              Lembretes e decisões das coleções em teste e tarefas atrasadas, que estão nesta página. Os casos de
+              clientes e as mensagens à Mia contam-se no «Para decidir», em cima.
+            </HelpTip>
+          </p>
           <p className="mt-0.5 text-xl font-semibold tabular-nums text-accent">
             {priorityCount}
           </p>
