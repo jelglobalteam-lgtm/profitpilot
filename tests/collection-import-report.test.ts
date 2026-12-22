@@ -131,7 +131,7 @@ describe("importação: relatório", () => {
     const msg = reportMessage(r, "https://app/operacao/montagem/1");
     assert.match(msg, /^Importação AC063: Swetry \(2 produtos\)\./);
     assert.match(msg, /Aviso, Loja UK JEL1: a descrição tem links\./);
-    assert.match(msg, /As alterações estão bem feitas\? Quer mais alguma alteração\?$/);
+    assert.match(msg, /Está tudo bem ou quer mudar alguma coisa\?$/);
   });
 });
 

@@ -287,7 +287,7 @@ export function reportMessage(r: ImportReport, appUrl?: string): string {
     lines.push(`Ver na app: ${appUrl}`);
   }
   lines.push("");
-  lines.push("As alterações estão bem feitas? Quer mais alguma alteração?");
+  lines.push("Está tudo bem ou quer mudar alguma coisa?");
   return lines.join("\n");
 }
 

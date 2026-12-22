@@ -288,7 +288,7 @@ export function ImportReportPanel({ view, run, disabled }: { view: BuildView; ru
           </div>
 
           <div className="space-y-2 border-t border-border pt-3">
-            <p className="text-sm font-medium">As alterações estão bem feitas? Quer mais alguma alteração?</p>
+            <p className="text-sm font-medium">Está tudo bem ou quer mudar alguma coisa?</p>
             {review && !asking && (
               <p className={cn("text-xs", review.status === "ok" ? "text-positive" : "text-warning")}>
                 {review.status === "ok" ? "Validada" : "Pediu alterações"} em {fmtDate(review.at)}
