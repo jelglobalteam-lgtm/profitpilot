@@ -65,7 +65,7 @@ test("sameDaySplitIssues: só partes pagas no mesmo dia, mesma transportadora e 
   assert.equal(r.length, 1);
   assert.equal(r[0].order, "3001");
   assert.match(r[0].issue.message, /#3001 \(Loja A\).*05\/01.*2 pacotes, 5,00 €/);
-  assert.match(r[0].issue.ask, /^Hi Mia, order #3001/);
+  assert.match(r[0].issue.ask, /^Order #3001/);
   assert.equal(splitStatus({ ...split[1] }, null).state, "nao_se_reclama");
   assert.match(splitStatus({ ...split[2] }, null).text, /armazéns/);
 });

@@ -69,5 +69,5 @@ export function checkInvoice(lines: InvoiceLine[], ctx: InvoiceContext, fee = MI
 export function miaInvoiceMessage(findings: InvoiceFinding[]): string {
   const items = findings.filter((f) => f.kind === "duplicado" || f.kind === "valor_acima" || f.kind === "preco_diferente");
   if (items.length === 0) return "";
-  return `Hi Mia, while checking the latest invoice I found the following:\n${items.map((f) => `Order #${f.orderNumber}: ${f.message}`).join("\n")}\nCould you please review and send a corrected invoice? Thank you.`;
+  return `While checking the latest invoice I found the following:\n${items.map((f) => `Order #${f.orderNumber}: ${f.message}`).join("\n")}\nCould you please review and send a corrected invoice? Thank you.`;
 }

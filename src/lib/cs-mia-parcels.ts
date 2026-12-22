@@ -121,7 +121,7 @@ export function sameDaySplitIssues(
           level: "medio" as const,
           to: "Mia" as const,
           message: `Encomenda #${s.order} (${storeNames[s.store] ?? s.store}): partes pagas no mesmo dia (${day}) saíram em ${s.packages} pacotes, ${euro(extra)} de imposto a mais.`,
-          ask: `Hi Mia, order #${s.order}: all parts were paid on the same day (${day}) but were shipped in ${s.packages} parcels, so we paid the customs duty ${s.packages} times (€${extra.toFixed(2)} extra). Could you please check and credit the extra duty back to our balance?`,
+          ask: `Order #${s.order}: all parts were paid on the same day (${day}) but were shipped in ${s.packages} parcels, so we paid the customs duty ${s.packages} times (€${extra.toFixed(2)} extra). Could you please check and credit the extra duty back to our balance?`,
         },
       };
     });

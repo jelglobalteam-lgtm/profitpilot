@@ -40,7 +40,7 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
     CsCase.find({ ...promiseQuery(now), workspaceId: wid })
       .select("orderNumber customerName decision status proposedReply promiseClosed timeline.at timeline.role timeline.summary timeline.text timeline.emailOriginal")
       .lean<(PromiseCase & { orderNumber?: string; customerName?: string })[]>(),
-    CsMiaMessage.find({ workspaceId: wid, deletedAt: null, direction: "pergunta", status: "rascunho" })
+    CsMiaMessage.find({ workspaceId: wid, deletedAt: null, status: "rascunho" })
       .select("_id orderNumber textPt textEn createdAt")
       .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; textPt?: string; textEn?: string; createdAt?: Date }[]>(),
     WhatsAppOutbox.find({ workspaceId: wid, status: { $nin: ["enviada", "cancelada"] } })

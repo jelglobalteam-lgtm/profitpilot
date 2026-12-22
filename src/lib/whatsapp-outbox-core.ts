@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { OUTBOX_MAX_CHARS } from "@/lib/whatsapp-outbox-limits";
 
 /**
  * Regras puras do envio de mensagens pela ponte WhatsApp (sem base de dados), para se poderem testar.
@@ -25,8 +26,6 @@ export type OutboxStatus =
   | "falhou"
   | "cancelada";
 
-/** Tamanho máximo de uma mensagem enviada pela ponte. */
-export const OUTBOX_MAX_CHARS = 3000;
 /** Mensagens para a Mia que seguem sem o sim do Emanuel, por dia. */
 export const AUTO_SEND_DAILY_CAP = 3;
 /** Mensagens enviadas por execução da ponte (volume baixo, para não parecer envio em massa). */

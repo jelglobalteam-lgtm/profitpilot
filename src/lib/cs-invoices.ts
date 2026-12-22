@@ -148,13 +148,13 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now(), bankUnt
         const expected = euCustomsFeePerOrderEurForDay(inv.issueDate.slice(0, 10));
         if (rate > expected + 0.001 && (!inv.label || inv.label === MIA_TAX_LABEL)) {
           ask(inv.id, "alto", `${inv.number}: ${eur(rate)} por encomenda, acima da tarifa de ${eur(expected)}.`, "Mia",
-            `Hi Mia, invoice ${inv.number} charges ${rate.toFixed(2)} EUR per order, but we expected ${expected.toFixed(2)} EUR. Could you please confirm the rate applied and send the settlement list?`);
+            `Invoice ${inv.number} charges ${rate.toFixed(2)} EUR per order, but we expected ${expected.toFixed(2)} EUR. Could you please confirm the rate applied and send the settlement list?`);
         }
         if (inv.orderFrom != null && inv.orderTo != null) {
           const span = inv.orderTo - inv.orderFrom + 1;
           if (span < inv.quantity) {
             ask(inv.id, "alto", `${inv.number}: a fatura cobra ${inv.quantity} encomendas e o intervalo #${inv.orderFrom} a #${inv.orderTo} só tem ${span} números.`, "Mia",
-              `Hi Mia, invoice ${inv.number} charges ${inv.quantity} orders but the range #${inv.orderFrom} to #${inv.orderTo} only has ${span}. Could you please send the settlement list so we can check?`);
+              `Invoice ${inv.number} charges ${inv.quantity} orders but the range #${inv.orderFrom} to #${inv.orderTo} only has ${span}. Could you please send the settlement list so we can check?`);
           }
         }
       }
@@ -164,7 +164,7 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now(), bankUnt
         if (other.id === inv.id || other.issueDate > inv.issueDate || other.number === inv.number) continue;
         if ((other.storeName ?? "") !== (inv.storeName ?? "") || !inv.rangeText || other.rangeText !== inv.rangeText) continue;
         ask(inv.id, "alto", `${inv.number}: cobra o mesmo intervalo (${inv.rangeText}) que a fatura ${other.number}, da mesma loja. Pode ser a mesma encomenda cobrada duas vezes.`, "Mia",
-          `Hi Mia, invoice ${inv.number} charges the same orders (${inv.rangeText}) as invoice ${other.number}. Could you please check whether these orders were charged twice?`);
+          `Invoice ${inv.number} charges the same orders (${inv.rangeText}) as invoice ${other.number}. Could you please check whether these orders were charged twice?`);
       }
       if (inv.label && inv.label !== MIA_TAX_LABEL) {
         out.push({ invoiceId: inv.id, level: "medio", message: `${inv.number}: a fatura não é só imposto (${inv.label}). Confirmar cada linha antes de pagar.` });
@@ -326,7 +326,7 @@ export function ledgerIssues(notes: MiaLedgerNoteView[]): InvoiceIssue[] {
         level: "alto" as const,
         message: `Saldo da Mia de ${d}: a conta "${n.expr}" dá ${eur(n.computed)} e ela escreveu ${eur(n.stated)} (${eur(diff)} contra nós).`,
         to: "Mia" as const,
-        ask: `Hi Mia, in the balance you sent on ${en} ("${n.expr}") the result should be ${n.computed.toFixed(2)} EUR, but it shows ${n.stated.toFixed(2)} EUR. Could you please correct the balance by ${diff.toFixed(2)} EUR?`,
+        ask: `In the balance you sent on ${en} ("${n.expr}") the result should be ${n.computed.toFixed(2)} EUR, but it shows ${n.stated.toFixed(2)} EUR. Could you please correct the balance by ${diff.toFixed(2)} EUR?`,
       };
     });
 }
@@ -388,14 +388,12 @@ export function invoiceActions(issues: InvoiceIssue[]): InvoiceActions {
 /** Uma só mensagem à Mia com todos os pedidos (em inglês) e o mesmo em português, para o Emanuel aprovar. */
 export function miaAskMessage(asks: InvoiceIssue[]): { text: string; textPt: string } | null {
   if (!asks.length) return null;
-  if (asks.length === 1) return { text: asks[0].ask as string, textPt: `Olá Mia, ${lower(asks[0].message)}` };
-  const body = (s: string) => s.replace(/^Hi( Mia)?,\s*/i, "").replace(/^./, (c) => c.toUpperCase());
+  if (asks.length === 1) return { text: asks[0].ask as string, textPt: asks[0].message };
   return {
-    text: `Hi Mia, could you please check the following points?\n${asks.map((i, n) => `${n + 1}. ${body(i.ask as string)}`).join("\n")}`,
-    textPt: `Olá Mia, pode verificar estes pontos?\n${asks.map((i, n) => `${n + 1}. ${i.message}`).join("\n")}`,
+    text: `Could you please check the following points?\n${asks.map((i, n) => `${n + 1}. ${i.ask}`).join("\n")}`,
+    textPt: `Pode verificar estes pontos?\n${asks.map((i, n) => `${n + 1}. ${i.message}`).join("\n")}`,
   };
 }
-const lower = (s: string) => s.replace(/^./, (c) => c.toLowerCase());
 
 /**
  * Recargas da Mia contra o extrato do banco. Uma recarga só pode ser creditada depois de enviada: procura-se a saída
@@ -437,7 +435,7 @@ export function rechargeBankCheck(
         level: "alto" as const,
         message: `Recarga de ${usd} USD enviada a ${pt} que ainda não aparece no saldo da Mia.`,
         to: "Mia" as const,
-        ask: `Hi Mia, on ${en} we sent a top-up of ${usd} USD, but it does not appear in your balance yet. Could you please confirm it was credited?`,
+        ask: `On ${en} we sent a top-up of ${usd} USD, but it does not appear in your balance yet. Could you please confirm it was credited?`,
       };
     });
   const byLine = new Map(second.filter((m) => m.bank).map((m) => [m.bank, m.paymentId]));

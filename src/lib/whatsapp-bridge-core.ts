@@ -136,6 +136,16 @@ export function bridgeStatus(
   return now.getTime() - last > BRIDGE_STALE_MS ? "parado_sem_noticias" : "ligado";
 }
 
+/** Sem leitura há mais do que isto, a app propõe importar a conversa da Mia à mão. */
+export const MANUAL_IMPORT_AFTER_MS = 2 * 60 * 60_000;
+
+/** A ponte deixou de ler (desligada, ou sem uma leitura com sucesso há mais de 2 horas)? */
+export function readingStopped(b: { mode?: string | null; lastReadAt?: Date | null; lastRunAt?: Date | null } | null, now: Date): boolean {
+  if (b?.mode !== "ler") return true;
+  const last = (b.lastReadAt ?? b.lastRunAt)?.getTime() ?? 0;
+  return now.getTime() - last > MANUAL_IMPORT_AFTER_MS;
+}
+
 export function pairingCodeVisible(b: { pairingCode?: string | null; pairingCodeAt?: Date | null } | null, now: Date): string | null {
   if (!b?.pairingCode || !b.pairingCodeAt) return null;
   return now.getTime() - b.pairingCodeAt.getTime() <= PAIRING_CODE_TTL_MS ? b.pairingCode : null;

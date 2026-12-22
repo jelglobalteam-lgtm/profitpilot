@@ -66,12 +66,12 @@ test("exportação do WhatsApp: Android, iPhone e linhas seguidas", async () => 
   assert.equal(ios[0].at.toISOString(), "2026-11-08T14:05:30.000Z");
 });
 
-test("mensagem à Mia em bloco: uma só saudação", async () => {
+test("mensagem à Mia em bloco: sem saudação", async () => {
   const { miaBatchMessage } = await import("../src/lib/cs-quotes.ts");
   const one = miaBatchMessage(["Hi Mia, is it possible to change size? Thank you."]);
-  assert.equal(one, "Hi Mia,\n\nIs it possible to change size?\n\nThank you.");
+  assert.equal(one, "Is it possible to change size?\n\nThank you.");
   const two = miaBatchMessage(["Hi Mia, question A. Thank you.", "Hi Mia, question B."]);
-  assert.equal(two.match(/Hi Mia/g)?.length, 1);
+  assert.doesNotMatch(two, /Hi Mia/);
   assert.ok(two.includes("• Question A.") && two.includes("• Question B."));
   const rem = miaBatchMessage([], ["Hi Mia, size change on #1081."]);
   assert.ok(rem.includes("gentle reminder") && rem.includes("Size change on #1081."));
@@ -117,4 +117,13 @@ test("mensagem à Mia: um ponto por encomenda, entrega por baixo, sem notas inte
   const pt = miaBatchMessagePt([], ["Pedido de tabela de medidas (Loja IT). Na PrimeFlow o produto está Não cotado, sem conversa de cotação."]);
   assert.ok(!/cotad/i.test(pt));
   assert.equal(internalNotes("Cotacao da PrimeFlow nao lida nesta execucao. Ok.").length, 1);
+});
+
+test("mensagem à Mia: começa logo pelo assunto", async () => {
+  const { withoutGreeting } = await import("@/lib/mia-message-format");
+  assert.equal(withoutGreeting("Hi Mia, 1001-B is now paid."), "1001-B is now paid.");
+  assert.equal(withoutGreeting("Hello @Mia!\n\nplease check #1001."), "Please check #1001.");
+  assert.equal(withoutGreeting("Olá, Mia. a #1001 já saiu?"), "A #1001 já saiu?");
+  assert.equal(withoutGreeting("Bom dia Mia,\na #1001 já saiu?"), "A #1001 já saiu?");
+  for (const t of ["Order #1001: has it left?", "Mia said #1001 left.", "High priority: #1001.", "Hide the invoice."]) assert.equal(withoutGreeting(t), t);
 });

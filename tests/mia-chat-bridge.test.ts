@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { BRIDGE_MIA_SENDER, groupByName, miaChatFromBridge, miaChatKey } from "@/lib/mia-chat-bridge";
+import { BRIDGE_MIA_SENDER, groupByName, miaChatFromBridge, miaChatFromExport, miaChatKey, repeatedMessages } from "@/lib/mia-chat-bridge";
 
 const row = (over: Partial<Parameters<typeof miaChatFromBridge>[0][number]>) => ({
   chatJid: "g1@g.us",
@@ -66,5 +66,46 @@ describe("groupByName", () => {
     assert.equal(groupByName(chats, "inexistente"), "");
     assert.equal(groupByName([...chats, { jid: "e@g.us", name: "Win win 2" }], "win win"), "");
     assert.equal(groupByName([{ jid: "f@g.us", name: "Winwin" }], "win win"), "");
+  });
+});
+
+describe("importação manual de contingência", () => {
+  const at = (t: string) => new Date(`2026-12-21T${t}Z`);
+  const mia = (t: string, text: string) => ({ at: at(t), from: "mia", text });
+
+  it("a mesma mensagem pela ponte e pelo ficheiro não se repete, nos dois sentidos", () => {
+    const ponte = [mia("09:00:37", "~Pessoa: #1001 shipped")];
+    assert.deepEqual([...repeatedMessages([mia("09:00:00", "#1001 shipped")], ponte)], [0]);
+    assert.deepEqual([...repeatedMessages([mia("09:00:00", "Pessoa Fornecedor: #1001 shipped")], ponte)], [0]);
+    assert.deepEqual([...repeatedMessages(ponte, [mia("09:01:00", "#1001 shipped")])], [0]);
+  });
+  it("não confunde mensagens diferentes, de outro lado ou de outra hora", () => {
+    const stored = [mia("09:00:37", "Pessoa: #1001 shipped")];
+    assert.equal(repeatedMessages([mia("09:00:00", "#1002 shipped")], stored).size, 0);
+    assert.equal(repeatedMessages([{ ...mia("09:00:00", "#1001 shipped"), from: "emanuel" }], stored).size, 0);
+    assert.equal(repeatedMessages([mia("09:30:00", "#1001 shipped")], stored).size, 0);
+    assert.equal(repeatedMessages([mia("09:00:00", "shipped")], stored).size, 0);
+  });
+  it("dois «ok» com um só guardado: entra o outro", () => {
+    assert.equal(repeatedMessages([mia("09:00:00", "ok"), mia("09:01:00", "ok")], [mia("09:00:20", "Pessoa: ok")]).size, 1);
+  });
+  it("a que já tem a mesma chave fica com o índice único e não gasta outra", () => {
+    const stored = [mia("09:00:20", "Pessoa: ok")];
+    assert.equal(repeatedMessages([mia("09:00:20", "Pessoa: ok"), mia("09:00:40", "Outra: ok")], stored).size, 0);
+  });
+  it("do ficheiro só entra o que veio depois do que já foi lido, com nome e lado, sem linhas vazias", () => {
+    const out = miaChatFromExport(
+      [
+        { at: at("08:00:00"), sender: "Ana", text: "antiga" },
+        { at: at("10:00:00"), sender: "Ana", text: "<imagem omitida>" },
+        { at: at("10:01:00"), sender: "Ana", text: "<documento omitido> Total Amount:€3" },
+        { at: at("10:02:00"), sender: "Rui JEL", text: "obrigado" },
+      ],
+      { ours: ["Rui JEL"], readUntil: at("09:00:00"), toUtc: (d) => d },
+    );
+    assert.deepEqual(out.map((m) => [m.sender, m.text]), [
+      [BRIDGE_MIA_SENDER, "Ana: <documento omitido> Total Amount:€3"],
+      ["Rui JEL", "Rui JEL: obrigado"],
+    ]);
   });
 });
