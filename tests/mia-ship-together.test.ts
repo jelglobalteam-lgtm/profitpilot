@@ -64,10 +64,10 @@ describe("planShipTogether", () => {
 describe("shipTogetherMessage", () => {
   it("um pedido sem número, vários numerados, sem mais nada", () => {
     const o = { number: "1001", key: "k", en: "EN.", pt: "PT." };
-    assert.equal(shipTogetherMessage([o]).text, "Hi Mia, please keep the parts together:\nEN.\nThank you!");
+    assert.equal(shipTogetherMessage([o]).text, "Please keep the parts together:\nEN.\nThank you!");
     assert.deepEqual(shipTogetherMessage([o, o]), {
-      text: "Hi Mia, please keep the parts together:\n1. EN.\n2. EN.\nThank you!",
-      textPt: "Olá Mia, pedimos que mantenha as partes juntas:\n1. PT.\n2. PT.\nObrigado!",
+      text: "Please keep the parts together:\n1. EN.\n2. EN.\nThank you!",
+      textPt: "Pedimos que mantenha as partes juntas:\n1. PT.\n2. PT.\nObrigado!",
     });
   });
 });

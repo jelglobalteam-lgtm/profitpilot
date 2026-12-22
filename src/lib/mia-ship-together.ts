@@ -85,8 +85,8 @@ export function planShipTogether(
 export function shipTogetherMessage(orders: ShipTogetherOrder[]): { text: string; textPt: string } {
   const list = (lines: string[]) => (lines.length === 1 ? lines[0] : lines.map((l, i) => `${i + 1}. ${l}`).join("\n"));
   return {
-    text: `Hi Mia, please keep the parts together:\n${list(orders.map((o) => o.en))}\nThank you!`,
-    textPt: `Olá Mia, pedimos que mantenha as partes juntas:\n${list(orders.map((o) => o.pt))}\nObrigado!`,
+    text: `Please keep the parts together:\n${list(orders.map((o) => o.en))}\nThank you!`,
+    textPt: `Pedimos que mantenha as partes juntas:\n${list(orders.map((o) => o.pt))}\nObrigado!`,
   };
 }
 

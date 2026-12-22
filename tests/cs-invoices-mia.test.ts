@@ -90,8 +90,8 @@ test("o ecrã só pede ao Emanuel dinheiro e os pedidos à Mia, juntos numa mens
   const { invoiceActions, miaAskMessage } = await import("../src/lib/cs-invoices.ts");
   const a = invoiceActions([
     { invoiceId: "", level: "alto", message: "O saldo pré-pago de impostos da Mia está negativo (-5.00 €)." },
-    { invoiceId: "", level: "alto", message: "erro 1", to: "Mia", ask: "Hi Mia, in the balance A the result should be 2." },
-    { invoiceId: "x", level: "alto", message: "erro 2", to: "Mia", ask: "Hi Mia, invoice B charges twice." },
+    { invoiceId: "", level: "alto", message: "erro 1", to: "Mia", ask: "In the balance A the result should be 2." },
+    { invoiceId: "x", level: "alto", message: "erro 2", to: "Mia", ask: "Invoice B charges twice." },
     { invoiceId: "y", level: "medio", message: "agência", to: "agência", ask: "Hi, please review." },
     { invoiceId: "", level: "alto", message: "Faltam faturas da Mia das encomendas #3." },
   ]);
@@ -99,8 +99,8 @@ test("o ecrã só pede ao Emanuel dinheiro e os pedidos à Mia, juntos numa mens
   assert.equal(a.others.length, 2);
   assert.equal(a.miaAsks.length, 2);
   const m = miaAskMessage(a.miaAsks)!;
-  assert.match(m.text, /^Hi Mia, could you please check the following points\?\n1\. In the balance A.*\n2\. Invoice B/);
-  assert.match(m.textPt, /^Olá Mia, pode verificar estes pontos\?\n1\. erro 1\n2\. erro 2$/);
+  assert.match(m.text, /^Could you please check the following points\?\n1\. In the balance A.*\n2\. Invoice B/);
+  assert.match(m.textPt, /^Pode verificar estes pontos\?\n1\. erro 1\n2\. erro 2$/);
   assert.equal(miaAskMessage([]), null);
 });
 

@@ -24,7 +24,7 @@ import type { ReplyType } from "@/lib/team-asks-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
-import { internalNotes } from "@/lib/mia-message-format";
+import { internalNotes, withoutGreeting } from "@/lib/mia-message-format";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsCase } from "@/models/CsCase";
 
@@ -81,13 +81,14 @@ export async function requestOutbox(input: {
   mentions?: string[];
 }): Promise<{ ok: true; id: string; status: OutboxStatus; category: OutboxCategory; why: string } | { ok: false; error: string }> {
   await connectToDatabase();
-  const clean = cleanOutboxText(input.text);
+  const toMia = input.destino !== "equipa";
+  const clean = cleanOutboxText(toMia ? withoutGreeting(String(input.text ?? "")) : input.text);
   if (!clean.ok) return clean;
   const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: input.workspaceId }).lean<
     (BridgeChats & { sendPolicy?: string }) | null
   >();
   const destino: OutboxDestino = input.destino === "equipa" ? "equipa" : "mia";
-  const textPt = String(input.textPt ?? "").trim().slice(0, 6000);
+  const textPt = (toMia ? withoutGreeting(String(input.textPt ?? "")) : String(input.textPt ?? "")).trim().slice(0, 6000);
   if (destino === "mia" && !textPt) return { ok: false, error: "Falta a tradução em português (text_pt): o Emanuel aprova a ler em português." };
   if (destino === "mia") {
     // Notas internas das rotinas nunca seguem para a Mia (Chefe, 21/12/2026).

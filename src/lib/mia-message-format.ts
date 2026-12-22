@@ -31,6 +31,15 @@ const DELIVERY = [
   /\b(?:leave\s+the\s+(?:parcel|package)|deixar\s+o\s+pacote)\b/i,
 ];
 
+const GREETING =
+  /^\s*(?:(?:hi|hello|hey|dear|ol[áa]|good\s+(?:morning|afternoon|evening)|bom\s+dia|boa\s+(?:tarde|noite))(?:\s+again|\s+de\s+novo)?(?:,?\s+@?mia\b\s*[,.!:]*|\s*[,!]))\s*/i;
+
+/** As mensagens à Mia começam logo pelo assunto, sem "Hi Mia" nem "Olá Mia" (Emanuel, 22/12/2026). */
+export function withoutGreeting(text: string): string {
+  const rest = text.replace(GREETING, "");
+  return rest === text || /^https?:/i.test(rest) ? rest : rest.charAt(0).toUpperCase() + rest.slice(1);
+}
+
 export function splitSentences(text: string): string[] {
   return text
     .replace(/\s+/g, " ")
