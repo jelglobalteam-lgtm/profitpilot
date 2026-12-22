@@ -3,9 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { OutboxView } from "@/lib/whatsapp-outbox";
-import { buildMiaBatch, sharedOrders, type MiaBatchPlan } from "@/lib/cs-mia-batch";
+import { sharedOrders } from "@/lib/cs-mia-batch";
+import { buildJoint, repeatedOrders, type JointItem, type OpenPoint } from "@/lib/mia-joint-message";
 import { HelpTip } from "@/components/help-tip";
-import { approveMiaBatchWhatsAppAction, decideOutboxAction } from "./whatsapp-send-actions";
+import { approveJointAction, decideOutboxAction } from "./whatsapp-send-actions";
 import { setSendPolicyAction } from "../whatsapp/actions";
 
 export type MiaWhatsAppSend = {
@@ -100,35 +101,80 @@ function SharedOrdersNote({ orders }: { orders: string[] }) {
   );
 }
 
-/** Cartão da mensagem que junta os pedidos preparados pelas rotinas (ainda fora da fila do WhatsApp). */
-export function MiaBatchCard({ send, plan, unsent }: { send: MiaWhatsAppSend; plan: Pick<MiaBatchPlan, "fresh" | "reminders">; unsent: string[] }) {
-  const all = [...plan.fresh, ...plan.reminders];
+const FROM: Record<JointItem["from"], string> = { fila: "pedido na conversa", rascunho: "preparado pelas rotinas", lembrete: "lembrete" };
+
+/** Um pedido da mensagem única: pode ficar de fora desta vez; os da fila também se podem cancelar. */
+function JointRow({ item, checked, disabled, onToggle }: { item: JointItem; checked: boolean; disabled: boolean; onToggle: () => void }) {
+  const { busy, run, error, done } = useDecision(item.key);
+  return (
+    <li className="border-b border-border py-1 last:border-b-0">
+      <label className="flex min-h-11 items-center gap-2">
+        <input type="checkbox" className="h-5 w-5 shrink-0" checked={checked} disabled={disabled || busy} onChange={onToggle} />
+        <span className="min-w-0">
+          <span className="line-clamp-2">{item.pt || item.en}</span>
+          <span className="text-muted-foreground">{item.points ? `${item.points} pontos · ` : ""}{FROM[item.from]}</span>
+        </span>
+      </label>
+      {item.from === "fila" && (
+        <div className="flex flex-wrap items-start justify-between gap-2 pl-7">
+          {item.reason && (
+            <details className="min-w-0 flex-1 text-muted-foreground">
+              <summary className="cursor-pointer py-2">Porquê este pedido</summary>
+              <p>{item.reason}</p>
+            </details>
+          )}
+          {done ? (
+            <Done text={done} />
+          ) : (
+            <button
+              type="button"
+              disabled={disabled || busy}
+              onClick={() => run(() => decideOutboxAction({ id: item.id, approve: false }), "Cancelado. Não segue para a Mia.")}
+              className="min-h-11 rounded-lg border border-border px-3 text-xs font-medium disabled:opacity-50"
+            >
+              Cancelar este pedido
+            </button>
+          )}
+        </div>
+      )}
+      {error && <p role="alert" className="text-negative">{error}</p>}
+    </li>
+  );
+}
+
+/** A mensagem única para a Mia: todos os pedidos por enviar, com um só sim. */
+export function MiaJointCard({ send, items, unsent }: { send: MiaWhatsAppSend; items: JointItem[]; unsent: string[] }) {
   const [out, setOut] = useState<ReadonlySet<string>>(new Set());
-  const { ids, text, textPt, left } = buildMiaBatch(plan, new Set(all.filter((m) => !out.has(m.id)).map((m) => m.id)));
+  const chosen = items.filter((i) => !out.has(i.key));
+  const { keys, text, textPt, left } = buildJoint(chosen);
   const { busy, run, error, done } = useDecision(text);
-  const toggle = (id: string) => setOut((o) => new Set(o.has(id) ? [...o].filter((x) => x !== id) : [...o, id]));
+  const toggle = (key: string) => setOut((o) => new Set(o.has(key) ? [...o].filter((x) => x !== key) : [...o, key]));
+  const repeated = repeatedOrders(chosen);
   return (
     <li className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
       <p className="text-xs text-muted-foreground">
-        {ids.length === 1 ? "1 pedido preparado" : `${ids.length} pedidos preparados, numa só mensagem`} · pelas rotinas
+        {keys.length === 1 ? "1 pedido" : `${keys.length} pedidos numa só mensagem`}
       </p>
-      {all.length > 1 && !done && (
+      {items.length > 1 && !done && (
         <details className="rounded-md border border-border p-2 text-xs">
           <summary className="cursor-pointer font-medium text-muted-foreground">Deixar algum pedido de fora</summary>
-          <div className="mt-1">
-            {all.map((m) => (
-              <label key={m.id} className="flex min-h-11 items-center gap-2">
-                <input type="checkbox" className="h-5 w-5 shrink-0" checked={!out.has(m.id)} disabled={busy} onChange={() => toggle(m.id)} />
-                <span className="line-clamp-2">{m.textPt || m.textEn}</span>
-              </label>
+          <ul className="mt-1">
+            {items.map((i) => (
+              <JointRow key={i.key} item={i} checked={!out.has(i.key)} disabled={busy || !send.canApprove} onToggle={() => toggle(i.key)} />
             ))}
-            <p className="text-muted-foreground">Os que tirar não seguem agora e continuam nesta lista.</p>
-          </div>
+          </ul>
+          <p className="text-muted-foreground">Os que tirar não seguem agora e continuam nesta lista.</p>
         </details>
       )}
+      {repeated.length > 0 && (
+        <p className="rounded-md bg-warning/10 px-2 py-1 text-xs">
+          <span className="font-medium">Atenção:</span> {repeated.map((n) => `#${n}`).join(", ")} {repeated.length === 1 ? "está" : "estão"} em mais de
+          um ponto. Confirme que não pede o mesmo duas vezes.
+        </p>
+      )}
       <SharedOrdersNote orders={sharedOrders(text, unsent)} />
-      {text ? <WaText text={textPt || text} /> : <p className="text-muted-foreground">Nenhum pedido escolhido.</p>}
-      {textPt && <OriginalText text={text} />}
+      {text ? <WaText text={textPt} /> : <p className="text-muted-foreground">Nenhum pedido escolhido.</p>}
+      {text && <OriginalText text={text} />}
       {left > 0 && (
         <p className="text-xs text-muted-foreground">
           {left === 1 ? "Mais 1 pedido não cabe" : `Mais ${left} pedidos não cabem`} nesta mensagem. {left === 1 ? "Aparece" : "Aparecem"} aqui a seguir, para aprovar à parte.
@@ -136,12 +182,7 @@ export function MiaBatchCard({ send, plan, unsent }: { send: MiaWhatsAppSend; pl
       )}
       {done && <Done text={done} />}
       {!done && text && send.available && send.canApprove && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => run(() => approveMiaBatchWhatsAppAction({ ids, text, textPt: textPt || text }), APPROVED)}
-          className={PRIMARY}
-        >
+        <button type="button" disabled={busy} onClick={() => run(() => approveJointAction({ keys, text, textPt }), APPROVED)} className={PRIMARY}>
           {busy ? "A aprovar..." : "Aprovar e enviar"}
         </button>
       )}
@@ -151,7 +192,7 @@ export function MiaBatchCard({ send, plan, unsent }: { send: MiaWhatsAppSend; pl
 }
 
 /** Uma mensagem da fila do WhatsApp para a Mia, com os botões que o estado permite. */
-export function MiaOutboxCard({ send, message: o, shared = [] }: { send: MiaWhatsAppSend; message: OutboxView; shared?: string[] }) {
+export function MiaOutboxCard({ send, message: o, shared = [], open = [] }: { send: MiaWhatsAppSend; message: OutboxView; shared?: string[]; open?: OpenPoint[] }) {
   const { busy, run, error, done } = useDecision(o.status);
   const st = STATUS[o.status] ?? { label: o.status, tone: "" };
   const decide = (approve: boolean) => run(() => decideOutboxAction({ id: o.id, approve }), approve ? APPROVED : "Cancelada. Não segue para a Mia.");
@@ -173,6 +214,11 @@ export function MiaOutboxCard({ send, message: o, shared = [] }: { send: MiaWhat
       <SharedOrdersNote orders={shared} />
       <WaText text={o.textPt || o.text} />
       {o.textPt && <OriginalText text={o.text} />}
+      {open.length > 0 && (
+        <p className="text-xs font-medium text-warning">
+          A Mia ainda não falou de {open.map((p) => `${p.orders.map((n) => `#${n}`).join(", ")}${p.n ? ` (ponto ${p.n})` : ""}`).join(", ")}.
+        </p>
+      )}
       {(o.reason || (o.status === "por_aprovar" && o.why)) && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer font-medium">Porquê esta mensagem</summary>

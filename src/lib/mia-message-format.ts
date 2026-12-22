@@ -71,7 +71,7 @@ export function formatMiaItem(text: string, lang: "en" | "pt"): string {
   const sentences = splitSentences(stripInternal(text));
   if (!sentences.length) return "";
   const lines: string[] = [];
-  const first = sentences[0].match(/^(?:order|encomenda)\s+(#\d+)\s*(\([^)]*\))?\s*,?\s*(.*)$/i);
+  const first = sentences[0].match(/^(?:order|encomenda)\s+(#\d+)\s*(\([^)]*\))?\s*[,:]?\s*(.*)$/i);
   let rest = sentences;
   if (first) {
     lines.push(`*${first[1]}*${first[2] ? ` ${first[2]}` : ""}`);
@@ -84,11 +84,4 @@ export function formatMiaItem(text: string, lang: "en" | "pt"): string {
   if (ask.length) lines.push(ask.join(" "));
   if (delivery.length) lines.push(`${lang === "en" ? "Delivery details:" : "Dados de entrega:"}\n${delivery.join("\n")}`);
   return lines.join("\n");
-}
-
-/** Vários pedidos: um ponto por pedido, separados por uma linha em branco. Um só pedido: sem ponto. */
-export function formatMiaList(items: string[], lang: "en" | "pt"): string {
-  const done = items.map((t) => formatMiaItem(t, lang)).filter(Boolean);
-  if (done.length === 1) return done[0];
-  return done.map((t) => `• ${t}`).join("\n\n");
 }

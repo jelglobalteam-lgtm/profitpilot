@@ -1,4 +1,3 @@
-import { formatMiaList, withoutGreeting } from "@/lib/mia-message-format";
 /** Patamares de unidades vendidas em que se pode pedir nova cotação (curso: 30, 60, 90 e depois a cada 100). */
 export function nextQuoteThreshold(lastRoundUnits: number): number {
   if (lastRoundUnits < 30) return 30;
@@ -80,41 +79,4 @@ export function miaPriceIncreaseMessage(i: { title: string; link: string; from: 
     "Could you please explain the change? We had agreed on the previous price and would like to keep it.",
     "Thank you.",
   ].join("\n\n");
-}
-
-/** Junta perguntas novas e lembretes à Mia numa só mensagem, sem saudação e com um único agradecimento. */
-export function miaBatchMessage(texts: string[], reminders: string[] = []): string {
-  const clean = (list: string[]) =>
-    list
-      .map((t) => withoutGreeting(t).replace(/\s*Thank you\.?\s*$/i, "").trim())
-      .filter(Boolean)
-      .map((b) => b.charAt(0).toUpperCase() + b.slice(1));
-  const news = clean(texts);
-  const old = clean(reminders);
-  if (news.length === 0 && old.length === 0) return "";
-  const list = (l: string[]) => formatMiaList(l, "en");
-  const parts: string[] = [];
-  if (news.length) parts.push(news.length === 1 ? list(news) : `A few questions:\n\n${list(news)}`);
-  if (old.length) parts.push(`${news.length ? "Also, a" : "A"} gentle reminder, I'm still waiting for your answer on ${old.length === 1 ? "my earlier question" : "my earlier questions"}:\n\n${list(old)}`);
-  return `${parts.join("\n\n")}\n\nThank you.`;
-}
-
-/**
- * A mesma mensagem junta em português, para o Emanuel ver o que aprova (a Mia recebe sempre a versão em inglês).
- * Usa o textPt de cada pedido; nos lembretes, a pergunta original em português.
- */
-export function miaBatchMessagePt(texts: string[], reminders: string[] = []): string {
-  const clean = (list: string[]) =>
-    list
-      .map((t) => withoutGreeting(t).replace(/\s*Obrigad[oa]\.?\s*$/i, "").trim())
-      .filter(Boolean)
-      .map((b) => b.charAt(0).toUpperCase() + b.slice(1));
-  const news = clean(texts);
-  const old = clean(reminders);
-  if (news.length === 0 && old.length === 0) return "";
-  const list = (l: string[]) => formatMiaList(l, "pt");
-  const parts: string[] = [];
-  if (news.length) parts.push(news.length === 1 ? list(news) : `Algumas perguntas:\n\n${list(news)}`);
-  if (old.length) parts.push(`${news.length ? "E um" : "Um"} lembrete: ainda aguardo a sua resposta ${old.length === 1 ? "à pergunta anterior" : "às perguntas anteriores"}:\n\n${list(old)}`);
-  return `${parts.join("\n\n")}\n\nObrigado.`;
 }

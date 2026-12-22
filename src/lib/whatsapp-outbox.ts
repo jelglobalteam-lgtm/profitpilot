@@ -24,6 +24,7 @@ import type { ReplyType } from "@/lib/team-asks-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
+import { joinedInto } from "@/lib/whatsapp-outbox-limits";
 import { internalNotes, withoutGreeting } from "@/lib/mia-message-format";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsCase } from "@/models/CsCase";
@@ -79,6 +80,8 @@ export async function requestOutbox(input: {
   verifiedOrderKeys?: string[];
   ref?: string;
   mentions?: string[];
+  /** Só para approveJoint: fica por aprovar e pode levar pedidos que estão nestas mensagens da fila. */
+  joins?: mongoose.Types.ObjectId[];
 }): Promise<{ ok: true; id: string; status: OutboxStatus; category: OutboxCategory; why: string } | { ok: false; error: string }> {
   await connectToDatabase();
   const toMia = input.destino !== "equipa";
@@ -116,7 +119,7 @@ export async function requestOutbox(input: {
   const miaIds = (input.miaMessageIds ?? []).filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id));
   if (miaIds.length) {
     // O mesmo pedido não pode ir em duas mensagens, mesmo com textos diferentes.
-    const carried = await WhatsAppOutbox.findOne({ workspaceId: input.workspaceId, chatJid, miaMessageIds: { $in: miaIds }, status: { $in: OPEN_STATUSES } })
+    const carried = await WhatsAppOutbox.findOne({ workspaceId: input.workspaceId, chatJid, miaMessageIds: { $in: miaIds }, status: { $in: OPEN_STATUSES }, _id: { $nin: input.joins ?? [] } })
       .select("_id status")
       .lean();
     if (carried)
@@ -129,6 +132,8 @@ export async function requestOutbox(input: {
     status = "aprovada";
     why = "aprovada pelo Emanuel na app";
     Object.assign(set, { approvedBy: new mongoose.Types.ObjectId(input.approvedByUser), approvedHow: "emanuel", approvedAt: now });
+  } else if (input.joins) {
+    why = "junta os pedidos por enviar";
   } else if (destino === "equipa") {
     // Grupo da equipa: sem aprovação (Emanuel, 20/12/2026 23:47), com travão diário.
     const day = lisbonDay(now);
@@ -188,7 +193,45 @@ export async function decideOutbox(workspaceId: Wid, id: string, userId: string,
         { _id: id, workspaceId, status: { $in: ["por_aprovar", "aprovada", "por_confirmar", "falhou"] } },
         { $set: { status: "cancelada", cancelledBy: uid } },
       );
+  // Cancelar a mensagem única devolve à lista as mensagens da fila que ela juntou: nenhum pedido se perde.
+  if (!approve && r.modifiedCount) await releaseJoined(workspaceId, id);
   return r.modifiedCount ? { ok: true } : { error: "A mensagem já mudou de estado. Atualize a página." };
+}
+
+async function releaseJoined(workspaceId: Wid, id: string) {
+  await WhatsAppOutbox.updateMany({ workspaceId, status: "cancelada", error: joinedInto(id) }, { $set: { status: "por_aprovar", error: "", cancelledBy: null } });
+}
+
+/**
+ * Aprova a mensagem única, que junta rascunhos e mensagens da fila. Primeiro cria-a por aprovar, depois retira as que
+ * junta e só no fim a aprova: se falhar a meio, fica tudo à vista na lista e nada segue duas vezes nem se perde.
+ */
+export async function approveJoint(
+  workspaceId: Wid,
+  userId: string,
+  input: { text: string; textPt: string; miaIds: string[]; outboxIds: string[] },
+): Promise<{ ok?: boolean; error?: string }> {
+  const changed = { error: "Um dos pedidos mudou entretanto, e nada foi enviado. Atualize a página e veja o texto antes de aprovar." };
+  if (input.outboxIds.some((id) => !mongoose.isValidObjectId(id))) return changed;
+  const joins = input.outboxIds.map((id) => new mongoose.Types.ObjectId(id));
+  const made = await requestOutbox({
+    workspaceId,
+    text: input.text,
+    textPt: input.textPt,
+    requestedBy: "emanuel",
+    reason: "Uma só mensagem com os pedidos por enviar",
+    miaMessageIds: input.miaIds,
+    joins,
+  });
+  if (!made.ok) return { error: made.error };
+  const taken = await WhatsAppOutbox.updateMany(
+    { _id: { $in: joins }, workspaceId, status: "por_aprovar" },
+    { $set: { status: "cancelada", error: joinedInto(made.id) } },
+  );
+  const done: { ok?: boolean; error?: string } = taken.modifiedCount === joins.length ? await decideOutbox(workspaceId, made.id, userId, true) : changed;
+  if (done.ok) return done;
+  await decideOutbox(workspaceId, made.id, userId, false);
+  return done;
 }
 
 /**
