@@ -79,6 +79,13 @@ function followUpProposedAt(d: CsCaseDoc): string | null {
   return Number.isNaN(ms) ? null : new Date(ms).toISOString();
 }
 
+/** Seguimento prometido ao cliente e por cumprir (campo followUp, só das rotinas e fora do modelo: a app lê e nunca grava). */
+function promisedNews(d: CsCaseDoc): string | null {
+  const f = (d as { followUp?: { reason?: string; theme?: string; doneAt?: Date | null } | null }).followUp;
+  if (!f || typeof f !== "object" || f.doneAt) return null;
+  return `Prometemos notícias ao cliente: ${(f.reason || f.theme || "falta o resultado").trim()}`;
+}
+
 function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): CsCaseView {
   const now = Date.now();
   const ageDays = Math.floor((now - new Date(d.openedAt).getTime()) / DAY_MS);
@@ -172,6 +179,7 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
       lastCustomerAt: customerAt,
       followUpProposedAt: followUpProposedAt(d),
     }),
+    promisedNews: promisedNews(d),
     addressNotice: noticeView(addressNoticeWindow(timeline)),
     openedAt: new Date(d.openedAt).toISOString(),
     createdAt: new Date(d.createdAt ?? d.openedAt).toISOString(),

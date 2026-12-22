@@ -68,7 +68,8 @@ import { MiaSendGuard, type MiaCoverageView } from "./mia-send-guard";
 import { MIA_APPROVAL_HREF } from "@/lib/cs-pending-items";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
-import { CS_PHASES, CS_RULES, computeCsAlerts, type CsAlertLevel } from "@/lib/cs-rules";
+import { computeCsAlerts } from "@/lib/cs-rules";
+import { DeadlinesTab } from "./deadlines-tab";
 import { groupOf, isAddress, isCancellation, isPending, isThreat, type CaseGroup } from "@/lib/cs-case-groups";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
@@ -239,6 +240,12 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
   useEffect(() => {
     if (initialTab && ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab)) setTab(initialTab);
   }, [initialTab]);
+  // Caso aberto a partir de «Prazos e alertas»; ao mudar de separador volta-se à lista.
+  const [openedCase, setOpenedCase] = useState<string | null>(null);
+  const openCase = (id: string) => {
+    setOpenedCase(id);
+    setTab("casos");
+  };
   // O número do separador é o mesmo do «Para decidir» e do filtro «Pendentes de si»: só o que espera uma decisão.
   const pendingCount = data.cases.filter(isPending).length;
   const alerts = useMemo(() => computeCsAlerts(data.cases, data.mia), [data.cases, data.mia]);
@@ -264,7 +271,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
       <PageTabs
         active={tab}
         // A Mia aprova-se na página WhatsApp: o separador continua aqui, com o contador, mas leva para lá.
-        onChange={(id) => (id === "mia" ? router.push(MIA_APPROVAL_HREF) : setTab(id))}
+        onChange={(id) => (id === "mia" ? router.push(MIA_APPROVAL_HREF) : (setOpenedCase(null), setTab(id)))}
         mobilePrimary={["casos", "mia"]}
         tabs={[
           { id: "casos", label: "Casos", badge: withBang("casos", pill(pendingCount)) },
@@ -274,19 +281,19 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
           { id: "precos", label: "Preços", badge: withBang("precos", pill(quotes.filter((q) => q.status === "por_pedir").length)) },
           { id: "envios", label: "Envios", badge: withBang("envios", pill(shipments.filter((s) => shipmentAlert({ status: s.status, lastEventAt: s.lastEventAt ? new Date(s.lastEventAt) : null, orderedAt: s.orderedAt ? new Date(s.orderedAt) : null })).length)) },
           { id: "faturas", label: "Faturas", badge: withBang("faturas", pill(invoiceActions(invoices.issues).pay.filter((i) => /venceu há/.test(i.message)).length)) },
-          { id: "prazos", label: "Prazos e alertas", badge: withBang("prazos", pill(alerts.length), alerts.some((a) => a.level === "critico")) },
+          { id: "prazos", label: "Prazos e alertas", badge: withBang("prazos", pill(alerts.yours.length), alerts.yours.length > 0) },
           { id: "alteracoes", label: "Alterações", badge: withBang("alteracoes", pill(changes.filter((c) => c.status === "problema").length)) },
           { id: "avaliar", label: "Por avaliar", badge: pill(reviewItems.filter((i) => i.status === "por_avaliar").length) },
           { id: "geral", label: "Visão geral" },
-        ].map((t) => ({ ...t, attention: attentionTabs.includes(t.id) || (t.id === "prazos" && alerts.some((a) => a.level === "critico")) }))}
+        ].map((t) => ({ ...t, attention: attentionTabs.includes(t.id) || (t.id === "prazos" && alerts.yours.length > 0) }))}
       />
-      {tab === "casos" && <CasesTab cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
+      {tab === "casos" && <CasesTab key={openedCase ?? "lista"} initialCase={openedCase} cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
       {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
       {tab === "precos" && <PricesTab products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
       {tab === "faturas" && <InvoicesTab data={invoices} canEdit={canEdit} />}
-      {tab === "prazos" && <DeadlinesTab alerts={alerts} />}
+      {tab === "prazos" && <DeadlinesTab alerts={alerts} onOpenCase={openCase} />}
       {tab === "alteracoes" && (
         <ChangesTab
           changes={changes}
@@ -402,13 +409,16 @@ function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count:
 /** Grupos que esperam uma ação do Emanuel. */
 const YOURS = new Set<CaseGroup>(["pendente", "para_aprovar", "escalar", "reembolso"]);
 
-function CasesTab({ cases, mia, changes, canEdit }: { cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
-  const [status, setStatus] = useState<CaseGroup>("pendente");
+function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
+  const [status, setStatus] = useState<CaseGroup>(() => {
+    const c = cases.find((x) => x.id === initialCase);
+    return c && !isPending(c) ? groupOf(c) : "pendente";
+  });
   const [store, setStore] = useState<CsStoreKey | "all">("all");
   const [ageFilter, setAgeFilter] = useState<number | null>(null);
   /** Quem escreveu por último: o cliente à espera de resposta, ou nós a escrever sem email novo dele. */
   const [origin, setOrigin] = useState<"cliente" | "nos" | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialCase ?? null);
   const detailRef = useRef<HTMLDivElement>(null);
   // Ao abrir outro caso: o painel volta ao início; no telemóvel salta para o caso.
   useEffect(() => {
@@ -1761,76 +1771,3 @@ function OverviewTab({ cases }: { cases: CsCaseView[] }) {
     </div>
   );
 }
-
-/* ---------------------------- Prazos e alertas ---------------------------- */
-
-const ALERT_LABEL: Record<CsAlertLevel, string> = {
-  critico: "Crítico",
-  aviso: "Aviso",
-  info: "Info",
-};
-const ALERT_CLASS: Record<CsAlertLevel, string> = {
-  critico: "text-negative",
-  aviso: "text-warning",
-  info: "text-muted-foreground",
-};
-
-function DeadlinesTab({ alerts }: { alerts: ReturnType<typeof computeCsAlerts> }) {
-  const R = CS_RULES;
-  return (
-    <div className="space-y-4">
-      <div className="rounded-lg border border-border bg-surface p-4">
-        <p className="text-sm font-semibold">Alertas ({alerts.length})</p>
-        {alerts.length === 0 ? (
-          <p className="mt-2 text-sm text-muted-foreground">Sem encomendas em atraso nem respostas pendentes.</p>
-        ) : (
-          <ul className="mt-2 divide-y divide-border">
-            {alerts.map((a) => (
-              <li key={a.id} className="flex flex-col gap-0.5 py-2 text-sm">
-                <div className="flex items-center gap-2">
-                  <span className={cn("text-xs font-semibold uppercase", ALERT_CLASS[a.level])}>
-                    {ALERT_LABEL[a.level]}
-                  </span>
-                  <span className="font-medium">{a.title}</span>
-                </div>
-                <p className="text-muted-foreground">{a.detail}</p>
-                <p>{a.action}</p>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      <div className="rounded-lg border border-border bg-surface p-4">
-        <p className="text-sm font-semibold">Regras de seguimento</p>
-        <ul className="mt-2 space-y-1 text-sm">
-          <li>Resposta ao cliente: ideal {R.respostaIdealH} h, limite {R.respostaLimiteH} h.</li>
-          <li>Ciclo de emails: dias {R.recontactoDias.join(", ")}; ao dia {R.propostaReembolsoDia} prepara-se o reembolso e ao dia {R.reembolsoAgoraDia} reembolsa-se agora (decide o Emanuel).</li>
-          <li>Mia: seguir após {R.miaSeguirH} h sem resposta; escalar ao Emanuel após {R.miaEscalarH} h.</li>
-          <li>Reembolsos e escalados parados mais de {R.decisaoEmanuelH} h aparecem como críticos.</li>
-          <li>Casos abertos há {R.riscoDisputaDia} dias ou mais têm risco de disputa.</li>
-        </ul>
-      </div>
-      <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-border text-[13px] text-muted-foreground">
-            <tr>
-              <th className="px-4 py-2 font-medium">Fase</th>
-              <th className="px-4 py-2 font-medium">Prazo</th>
-              <th className="px-4 py-2 font-medium">O que fazer</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {CS_PHASES.map((p) => (
-              <tr key={p.fase} className="align-top">
-                <td className="px-4 py-2 font-medium">{p.fase}</td>
-                <td className="px-4 py-2">{p.prazo}</td>
-                <td className="px-4 py-2">{p.acao}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-

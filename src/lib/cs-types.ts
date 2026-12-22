@@ -155,6 +155,8 @@ export type CsCaseView = {
   customerWrote: boolean;
   /** Porque escrevemos sem o cliente ter escrito nada de novo (null quando a proposta responde a um email dele). */
   outreach: Outreach | null;
+  /** Dissemos ao cliente que voltávamos a escrever e ainda não o fizemos: o que falta saber (null se nada está prometido). */
+  promisedNews: string | null;
   /** Casos de morada com erro: primeiro aviso enviado por nós e fim do prazo de 3 dias. */
   addressNotice: { sentAt: string; deadline: string } | null;
   /** Ameaça de chargeback ou de contestar o pagamento no banco ou no PayPal (sinal de perigo, distinto do vermelho). */
