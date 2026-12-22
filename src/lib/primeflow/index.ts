@@ -3,6 +3,7 @@ import { connectToDatabase } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
 import { WorkspaceAccessCredential } from "@/models/WorkspaceAccessCredential";
 import { fail, ok, type McpResult } from "@/lib/mail/imap-tools";
+import { photoToJpeg } from "@/lib/mail/photos";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
 import {
   ADDRESS_FIELDS,
@@ -44,6 +45,7 @@ import {
   todayIn,
   type CollectionPlan,
 } from "@/lib/primeflow/collection-quotes";
+import { conversationImages, imagesContent, readLimited, type ImageLoader } from "@/lib/primeflow/conversation-images";
 
 /**
  * Ferramentas primeflow_* do conector MCP. A chave vem do cofre de acessos e nunca sai nas respostas.
@@ -100,6 +102,20 @@ function liveCall(key: string): PfCall {
     }
   };
 }
+
+/** Descarrega uma imagem da conversa (sem a chave: a ligação já vem assinada) e reduz para JPEG. */
+const loadImage =
+  (maxPx: number): ImageLoader =>
+  async (url) => {
+    const res = await fetch(url, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(25_000) });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(`resposta ${res.status}`);
+    }
+    const out = await photoToJpeg(await readLimited(res), { type: res.headers.get("content-type") ?? "", filename: new URL(url).pathname, maxPx, quality: 80 });
+    if (!out) throw new Error("não é uma imagem que se consiga abrir");
+    return { data: out.data.toString("base64"), mimeType: out.mimeType };
+  };
 
 async function shopifyId(gql: StoreGql, store: string, number: string): Promise<number> {
   const shop = SHOP_BY_STORE[store];
@@ -217,8 +233,22 @@ export const PRIMEFLOW_TOOLS = [
   },
   {
     name: "primeflow_conversation",
-    description: "PrimeFlow: conversa da cotação de um produto (tabelas de medidas, avisos do fornecedor). 'product_id' vem de primeflow_products. Só leitura.",
-    inputSchema: { type: "object", properties: { product_id: { type: "number" } }, required: ["product_id"] },
+    description:
+      "PrimeFlow: conversa da cotação de um produto (avisos do fornecedor, tabelas de medidas). 'product_id' vem de primeflow_products. Só leitura. " +
+      "As tabelas de medidas costumam vir em imagem: images=true devolve também as imagens (até 8 por chamada; image_from para continuar). " +
+      "'supplier' limita as imagens a um fornecedor (ex. o da cotação aceite). requote=true lê a conversa da nova ronda de um bestseller.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        product_id: { type: "number" },
+        images: { type: "boolean" },
+        supplier: { type: "string", description: "Parte do nome do fornecedor, ex. winwin" },
+        image_from: { type: "number", description: "Número da primeira imagem a devolver (por defeito 1)" },
+        max_px: { type: "number", description: "Lado maior de cada imagem, 400 a 2400 (por defeito 1400)" },
+        requote: { type: "boolean" },
+      },
+      required: ["product_id"],
+    },
   },
   {
     name: "primeflow_disputes",
@@ -487,7 +517,15 @@ export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql)
       case "primeflow_conversation": {
         const id = Math.floor(Number(args.product_id));
         if (!id) return fail("Indique 'product_id'.");
-        return ok(conversationReport(await request(call, "get-quotation-conversations", { product_id: id }, wait)));
+        const body: Json = { product_id: id };
+        if (args.images === true) body.is_image_required = 1;
+        if (args.requote === true) body.is_bestseller_product_conversation = 1;
+        const d = await request(call, "get-quotation-conversations", body, wait);
+        const text = ok(conversationReport(d));
+        if (args.images !== true) return text;
+        const maxPx = Math.min(2400, Math.max(400, Math.floor(Number(args.max_px)) || 1400));
+        const images = await imagesContent(conversationImages(d, str(args.supplier)), Number(args.image_from) || 1, loadImage(maxPx));
+        return { content: [...text.content, ...images], isError: false };
       }
       case "primeflow_disputes":
         return ok(threadsReport(await request(call, "get-disputes", { dispute_type: str(args.type) || "open", page }, wait), "disputes"));
