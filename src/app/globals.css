@@ -126,3 +126,20 @@ html[data-privacy="true"] textarea[data-sensitive] {
     color: black;
   }
 }
+
+/* Sino do quadro "Para decidir": balança duas vezes ao abrir a página (nada se o sistema pedir menos movimento). */
+@keyframes bell-ring {
+  0%, 100% { transform: rotate(0); }
+  10% { transform: rotate(16deg); }
+  20% { transform: rotate(-14deg); }
+  30% { transform: rotate(10deg); }
+  40% { transform: rotate(-6deg); }
+  50% { transform: rotate(2deg); }
+  60% { transform: rotate(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bell-ring {
+    transform-origin: 50% 10%;
+    animation: bell-ring 1.4s ease-in-out 0.3s 2;
+  }
+}
