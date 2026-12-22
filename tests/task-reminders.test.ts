@@ -61,8 +61,11 @@ describe("planReminders", () => {
     assert.deepEqual(r[0].lines.map((l) => l.task.id), ["b", "a"]);
     assert.match(r[0].text, /^@351900000000, tem estas tarefas/);
     assert.match(r[0].text, /tarefa=b/);
-    assert.match(r[0].text, /sem data limite: quer pôr uma data/);
+    assert.match(r[0].text, /ainda não tem data\. Quer marcar uma/);
     assert.match(r[1].text, /^Rui, tem esta tarefa/);
+    // O fim da mensagem concorda com o número de tarefas.
+    assert.match(r[0].text, /marque-as como concluídas/);
+    assert.match(r[1].text, /marque-a como concluída/);
   });
 
   it("não repete no mesmo dia e respeita o limite diário", () => {

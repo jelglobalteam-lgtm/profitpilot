@@ -87,41 +87,6 @@ export const WHATSAPP_TOOLS = [
     },
   },
   {
-    name: "whatsapp_task_create",
-    description:
-      "Cria uma tarefa na app (Operação > Tarefas) pedida por alguém num grupo do WhatsApp. Usar só quando a mensagem pede claramente uma tarefa. " +
-      "'title' curto; 'assignee' nome da pessoa responsável (como na app ou no grupo); 'due_date' AAAA-MM-DD (opcional; sem data, o responsável é lembrado todos os dias a perguntar se quer pôr data); " +
-      "'priority' low/medium/high/urgent; 'store' nome da loja (opcional); 'requested_by_name' quem pediu no grupo. " +
-      "Pede também a confirmação no grupo da equipa (Chefe JEL) com @menção e a ligação; essa mensagem sai sem aprovação, como tudo no grupo da equipa. " +
-      "Os lembretes (perto da data, em atraso, ou sem data) saem sozinhos uma vez por dia às 09:00 de Lisboa.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        title: { type: "string" },
-        description: { type: "string" },
-        assignee: { type: "string" },
-        due_date: { type: "string" },
-        priority: { type: "string", enum: ["low", "medium", "high", "urgent"] },
-        store: { type: "string" },
-        requested_by_name: { type: "string" },
-        confirm_in_group: { type: "boolean" },
-      },
-      required: ["title"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "whatsapp_task_mention_set",
-    description:
-      "Liga o responsável de tarefas (nome na app) a um participante do grupo da equipa (nome no WhatsApp), para a @menção nos lembretes, quando o nome não coincide. Sem correspondência, devolve as listas de nomes.",
-    inputSchema: {
-      type: "object",
-      properties: { assignee: { type: "string" }, group_name: { type: "string" } },
-      required: ["assignee", "group_name"],
-      additionalProperties: false,
-    },
-  },
-  {
     name: "whatsapp_mia_ship_together",
     description:
       "Pede à Mia que segure uma parte e envie todas as partes de uma encomenda juntas. É a única mensagem à Mia que sai SEM aprovação (decisão do Emanuel 22/12/2026). " +
