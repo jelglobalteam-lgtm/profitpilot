@@ -1,5 +1,6 @@
 "use client";
 
+import { addressProven } from "@/lib/cs-address";
 import { HelpTip } from "@/components/help-tip";
 import { MailReadLine } from "./mail-read-line";
 import type { MailboxReadSummary } from "@/lib/mailbox-read-summary";
@@ -1114,7 +1115,8 @@ function fmtWhen(iso: string | null | undefined): string {
 
 /** Ponto de situação de um pedido de alteração de morada: PrimeFlow e Mia. */
 function AddressStatus({ c, mia }: { c: CsCaseView; mia: CsMiaMessageView[] }) {
-  const adj = c.addressAdjusted?.done ? c.addressAdjusted : null;
+  const adj = addressProven(c.addressAdjusted) ? c.addressAdjusted : null;
+  const unproven = !!c.addressAdjusted?.done && !adj;
   const sorted = [...mia].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const last = sorted[0];
   let primeTone = "border-warning/60 bg-warning/10";
@@ -1123,6 +1125,7 @@ function AddressStatus({ c, mia }: { c: CsCaseView; mia: CsMiaMessageView[] }) {
     primeTone = "border-accent/40 bg-accent/10";
     prime = `Alterada na PrimeFlow${adj.at ? ` a ${fmtWhen(adj.at)}` : ""}${adj.orderName ? ` (${adj.orderName})` : ""}: ${adj.address}.`;
   }
+  if (unproven) prime = "Marcada como alterada, mas sem a morada que ficou na PrimeFlow. Por confirmar.";
   let miaTone = "border-border";
   let miaText = adj ? "Pedido à Mia não necessário, a morada já foi alterada." : "Sem pedido à Mia preparado.";
   if (last) {
