@@ -19,6 +19,7 @@ import {
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
+import { internalNotes } from "@/lib/mia-message-format";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsCase } from "@/models/CsCase";
 
@@ -73,6 +74,11 @@ export async function requestOutbox(input: {
   const destino: OutboxDestino = input.destino === "equipa" ? "equipa" : "mia";
   const textPt = String(input.textPt ?? "").trim().slice(0, 6000);
   if (destino === "mia" && !textPt) return { ok: false, error: "Falta a tradução em português (text_pt): o Emanuel aprova a ler em português." };
+  if (destino === "mia") {
+    // Notas internas das rotinas nunca seguem para a Mia (Chefe, 21/12/2026).
+    const notes = [...internalNotes(clean.text), ...internalNotes(textPt)];
+    if (notes.length) return { ok: false, error: `A mensagem leva notas internas, que não podem ir para a Mia: ${notes.slice(0, 3).join(" | ")}` };
+  }
   const chatJid = chatFor(b, destino);
   if (!b || !chatJid)
     return { ok: false, error: `Escolha primeiro o grupo ${destino === "equipa" ? "da equipa (Chefe JEL)" : "da Mia"} em Operação > WhatsApp.` };

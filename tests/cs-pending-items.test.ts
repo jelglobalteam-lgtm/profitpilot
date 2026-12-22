@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isPaymentIssue, pendingDecisions } from "../src/lib/cs-pending-items.ts";
+import { isPaymentIssue, pendingDecisions, pendingHref } from "../src/lib/cs-pending-items.ts";
 import { observedDiffers, productCostHistory } from "../src/lib/cogs-variant-history.ts";
 
 const base = { cases: [], miaDrafts: [], outbox: [], counterOffers: [], invoiceMessages: [] };
@@ -90,4 +90,9 @@ test("COGS: observação mais antiga do que a última mudança fica ultrapassada
   assert.equal(h.current, 18.43);
   assert.equal(observedDiffers({ price: 22.07, at: d("2026-11-11") }, h, h.current), false);
   assert.equal(observedDiffers({ price: 22.07, at: d("2026-12-05") }, h, h.current), true);
+});
+
+test("a linha da Mia leva à página WhatsApp; as outras ao separador do Atendimento", () => {
+  assert.equal(pendingHref("mia"), "/operacao/whatsapp#mensagens");
+  assert.equal(pendingHref("casos"), "/operacao/atendimento?tab=casos");
 });

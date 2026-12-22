@@ -91,7 +91,7 @@ function WeekCard({ w, current }: { w: MiaWeek; current: boolean }) {
       {w.payments.length > 0 && (
         <div className="mt-3 space-y-2">
           <p className="text-xs font-medium text-muted-foreground">
-            Recargas enviadas<HelpTip>{"Transferências do banco para o saldo da Mia. «Creditada» quando a Mia a escreve no saldo, com o valor em euros que deu. Se ficar por creditar, a app prepara sozinha o pedido à Mia na fila do separador Mia."}</HelpTip>
+            Recargas enviadas<HelpTip>{"Transferências do banco para o saldo da Mia. «Creditada» quando a Mia a escreve no saldo, com o valor em euros que deu. Se ficar por creditar, a app prepara sozinha o pedido à Mia em «Mensagens por aprovar» da página WhatsApp."}</HelpTip>
           </p>
           {w.payments.map((p, n) => (
             <div key={n} className="flex items-center gap-1 rounded-xl border border-border px-2 py-2">
