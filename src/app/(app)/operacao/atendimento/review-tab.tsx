@@ -1,5 +1,6 @@
 "use client";
 
+import { useUnsavedText } from "@/components/unsaved-text";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import type { ReviewItemView, ReviewStatus } from "@/lib/cs-review-data";
@@ -41,6 +42,7 @@ export function ReviewTab({ items, canEdit }: { items: ReviewItemView[]; canEdit
 
   const shown = items.filter((i) => i.status === filter);
   const open = items.filter((i) => i.status === "por_avaliar");
+  useUnsavedText(!!form.title.trim() || !!form.detail.trim() || open.some((i) => decisions[i.id]?.trim()));
 
   function run(fn: () => Promise<{ ok?: boolean; error?: string }>, done?: string) {
     start(async () => {

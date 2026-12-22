@@ -43,5 +43,5 @@ export default async function AtendimentoPage({
     loadMailboxReads(user.workspaceId),
   ]);
   const canEdit = roleRank(user.role) >= roleRank("editor");
-  return <AtendimentoClient mailReads={mailReads} productSales={productSales} miaCount={miaCount} data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.items.map((i) => i.tab))]} canEdit={canEdit} initialTab={tab} miaCoverage={miaCoverage} />;
+  return <AtendimentoClient mailReads={mailReads} productSales={productSales} miaCount={miaCount} data={data} quotes={quotes} cogsChanges={cogsChanges} shipments={shipments} invoices={invoices} reviewItems={reviewItems} changes={changes} attentionTabs={[...new Set(pending.items.map((i) => i.tab))]} canEdit={canEdit} miaCoverage={miaCoverage} />;
 }

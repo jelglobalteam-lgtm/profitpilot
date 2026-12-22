@@ -22,6 +22,7 @@ import { AppViewModeShell } from "@/components/app-view-mode-shell";
 import { AppViewModePathSync } from "@/components/app-view-mode-path-sync";
 import { getAppViewModeForUser } from "@/lib/app-view-mode-prefs";
 import { WorkspaceLiveSync } from "@/components/workspace-live-sync";
+import { UnsavedTextGuard } from "@/components/unsaved-text";
 import { PullToRefresh } from "@/components/pull-to-refresh";
 import type { StoreOption } from "@/components/store-selector";
 import { UploadTray } from "@/app/(app)/operacao/montagem/upload-queue";
@@ -101,6 +102,7 @@ export default async function AppLayout({
         </div>
         <BottomNav />
         <UploadTray />
+        <UnsavedTextGuard />
       </div>
       </PrivacyModeProvider>
       </AppViewModeShell>
