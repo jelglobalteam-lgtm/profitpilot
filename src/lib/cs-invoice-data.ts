@@ -15,7 +15,7 @@ import { miaWeeklyTimeline } from "@/lib/cs-mia-weekly";
 import { extraTax, sameDaySplitIssues, splitStatus, taxPerPackage, type SplitOrder } from "@/lib/cs-mia-parcels";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
-import { isInvoiceInScope, checkInvoices, miaAskStatus, bankRechargeIssues, ledgerIssues, miaLedgerBalance, miaBalanceIssues, rechargeBankCheck, MIA_STORES_NOT_CHECKED, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
+import { isInvoiceInScope, checkInvoices, miaAskStatus, bankRechargeIssues, ledgerIssues, estimateMiaBalance, miaLedgerBalance, miaBalanceIssues, rechargeBankCheck, MIA_STORES_NOT_CHECKED, type RechargeView, missingInvoiceAlerts, type InvoiceIssue, type InvoiceKind, type InvoiceView } from "@/lib/cs-invoices";
 
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
 const key = (d: Date) => d.toISOString().slice(0, 10);
@@ -108,6 +108,9 @@ export async function loadInvoices(workspaceId: string) {
     .filter((r) => Number.isFinite(r.usd));
   const { matches: rechargeMatches, uncredited, payments: bankPayments } = rechargeBankCheck(recharges, bank, Date.now());
   const balance = miaLedgerBalance(ledgerViews);
+  const estimate = estimateMiaBalance(ledgerViews, invoices);
+  // Até que dia os extratos recebidos chegam: antes disso não se pode dizer que uma fatura da agência não foi paga.
+  const lastBankLine = await CsBankLine.findOne({ workspaceId: wid }).sort({ date: -1 }).select("date").lean<{ date: string }>();
   // Pedidos à Mia que já estão numa mensagem da fila do WhatsApp: por aprovar (o Emanuel aprova no separador Mia)
   // ou já aprovados/enviados (deixam de aparecer). Mensagens canceladas ou falhadas voltam a ser pedidos por enviar.
   const cov = await CsMiaCoverage.findOne({ workspaceId: wid })
@@ -142,9 +145,9 @@ export async function loadInvoices(workspaceId: string) {
   const issues: InvoiceIssue[] = [
     ...announced,
     // Saldo negativo com uma recarga enviada e ainda não creditada: é a Mia que tem de a creditar (vai no pedido a ela).
-    ...(uncredited.length ? [] : miaBalanceIssues(balance)),
+    ...(uncredited.length ? [] : miaBalanceIssues(balance, estimate)),
     ...missingInvoiceAlerts(invoices),
-    ...checkInvoices(invoices),
+    ...checkInvoices(invoices, Date.now(), lastBankLine?.date.slice(0, 10) ?? null),
     ...ledgerIssues(ledgerViews),
     ...bankRechargeIssues(recharges, rechargeMatches),
     ...uncredited,
@@ -182,13 +185,15 @@ export async function loadInvoices(workspaceId: string) {
     weeks: 6,
     now: Date.now(),
   });
+  // A semana em curso mostra o mesmo saldo que o topo do ecrã.
+  if (estimate && weeks[0]?.balance) weeks[0].balance = { ...weeks[0].balance, stated: estimate.value, estimated: true };
   // Pedido à Mia à espera do sim do Emanuel (a mensagem que os leva), para o botão do topo.
   const waiting = issues.filter((i) => i.mia?.state === "por_aprovar");
   const miaApproval = waiting.length ? { count: waiting.length, outboxId: linkOf.get(waiting[0].message)?.id as string, items: waiting.map((i) => i.message) } : null;
   // Resumo do topo: saldo atual, encomendas enviadas, taxas pagas e taxas a dobrar (encomendas em mais de um pacote).
   const creditAsk = issues.find((i) => i.to === "Mia" && /ainda não aparece no saldo da Mia/.test(i.message))?.mia ?? null;
   const summary = {
-    balance: balance ? { at: balance.at, stated: balance.stated } : null,
+    balance: balance ? { at: balance.at, stated: balance.stated, estimate } : null,
     // Recargas do banco depois da última que a Mia creditou e que ela ainda não registou.
     pendingCredit: bankPayments
       .filter((x) => !x.rechargeId && x.date > bankPayments.filter((y) => y.rechargeId).reduce((m, y) => (y.date > m ? y.date : m), ""))

@@ -123,7 +123,11 @@ export function prepaidBalance(invoices: InvoiceView[]): number {
   return round2(run);
 }
 
-export function checkInvoices(invoices: InvoiceView[], now = Date.now()): InvoiceIssue[] {
+/** Dias, a contar da data da fatura, em que se procura o pagamento no extrato (o mesmo prazo de markAgencyPaidFromBank). */
+const AGENCY_PAYMENT_DAYS = 14;
+
+/** `bankUntil`: último dia (AAAA-MM-DD) coberto pelos extratos recebidos; null quando ainda não chegou nenhum. */
+export function checkInvoices(invoices: InvoiceView[], now = Date.now(), bankUntil: string | null = null): InvoiceIssue[] {
   const out: InvoiceIssue[] = [];
   const sorted = [...invoices].sort((a, b) => a.issueDate.localeCompare(b.issueDate));
   const seen = new Map<string, InvoiceView>();
@@ -200,7 +204,13 @@ export function checkInvoices(invoices: InvoiceView[], now = Date.now()): Invoic
     if (!inv.paid && inv.dueDate && inv.kind !== "mia_recarga") {
       const days = Math.floor((now - new Date(inv.dueDate).getTime()) / 86_400_000);
       if (days >= 0 && inv.kind === "agencia_google") {
-        out.push({ invoiceId: inv.id, level: "alto", message: `${inv.number} venceu há ${days} dia(s) e não está paga: a agência pausa as campanhas Google se não for paga.` });
+        // Só se diz que falta pagar quando o extrato já cobre o prazo de pagamento e não o mostra. Até lá não se sabe.
+        const searched = new Date(new Date(inv.issueDate).getTime() + AGENCY_PAYMENT_DAYS * 86_400_000).toISOString().slice(0, 10);
+        out.push(
+          bankUntil && bankUntil >= searched
+            ? { invoiceId: inv.id, level: "alto", message: `${inv.number} venceu há ${days} dia(s) e não está paga: a agência pausa as campanhas Google se não for paga.` }
+            : { invoiceId: inv.id, level: "medio", message: `${inv.number} (${eur(inv.amount, inv.currency)}) à espera de confirmação do pagamento: o extrato do banco ainda não chegou a estas datas.` },
+        );
       }
     }
   }
@@ -245,8 +255,56 @@ export function miaLedgerBalance(notes: MiaLedgerNoteView[]): MiaLedgerBalance |
   return { at: last.at, stated: last.stated, computed: last.computed, ourErrors };
 }
 
-/** Aviso de saldo negativo: só a partir do que a Mia escreveu por último. */
-export function miaBalanceIssues(b: MiaLedgerBalance | null): InvoiceIssue[] {
+/** Movimento que entrou depois da última conta da Mia: recarga (positivo) ou fatura (negativo). */
+export type MiaBalanceMove = { date: string; label: string; amount: number };
+export type MiaBalanceEstimate = { value: number; moves: MiaBalanceMove[] };
+
+/** As datas das faturas da Mia são o dia na China. */
+const chinaDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
+const ptDay = (iso: string) => new Date(iso).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit" });
+
+/**
+ * Saldo estimado: a última conta da Mia mais as recargas e menos as faturas que entraram depois dela.
+ * Faturas do próprio dia da conta só contam se o valor não estiver nas contas que ela escreveu nesse dia.
+ * Devolve null quando não entrou nada depois (o saldo dela é o atual).
+ */
+export function estimateMiaBalance(notes: MiaLedgerNoteView[], invoices: InvoiceView[]): MiaBalanceEstimate | null {
+  const last = miaLedgerBalance(notes);
+  if (!last) return null;
+  const lastDay = chinaDay(last.at);
+  const accounted = notes
+    .filter((n) => chinaDay(n.at) === lastDay)
+    .map((n) => (n.expr.match(/-\s*\d+(?:\.\d+)?/g) ?? []).map((t) => Number(t.replace(/[-\s]/g, ""))));
+  /** Quantas vezes o valor aparece na conta desse dia que mais o repete (as contas do dia repetem-se umas às outras). */
+  const timesIn = (amount: number) => Math.max(0, ...accounted.map((terms) => terms.filter((t) => Math.abs(t - amount) < 0.005).length));
+  const seen = new Map<string, number>();
+  const moves: (MiaBalanceMove & { at: string })[] = [];
+  for (const i of [...invoices].sort((a, b) => a.issueDate.localeCompare(b.issueDate))) {
+    if (i.amount === 0 || isOpeningBalance(i)) continue;
+    if (i.kind === "mia_recarga" && i.issueDate > last.at) {
+      moves.push({ at: i.issueDate, date: ptDay(i.issueDate), label: "Recarga", amount: i.amount });
+    } else if (i.kind === "mia_imposto") {
+      const day = i.issueDate.slice(0, 10);
+      if (day < lastDay) continue;
+      if (day === lastDay) {
+        const k = i.amount.toFixed(2);
+        const n = (seen.get(k) ?? 0) + 1;
+        seen.set(k, n);
+        if (n <= timesIn(i.amount)) continue;
+      }
+      moves.push({ at: i.issueDate, date: ptDay(i.issueDate), label: "Fatura", amount: -i.amount });
+    }
+  }
+  if (!moves.length) return null;
+  return { value: round2(last.stated + moves.reduce((s, m) => s + m.amount, 0)), moves: moves.map(({ date, label, amount }) => ({ date, label, amount })) };
+}
+
+/** Aviso de saldo negativo: o saldo estimado quando entrou algo depois da última conta da Mia; senão, o que ela escreveu. */
+export function miaBalanceIssues(b: MiaLedgerBalance | null, estimate: MiaBalanceEstimate | null = null): InvoiceIssue[] {
+  if (b && estimate) {
+    if (estimate.value >= 0) return [];
+    return [{ invoiceId: "", level: "alto", message: `O saldo pré-pago de impostos da Mia está negativo (${eur(estimate.value)}, estimativa da app). Falta uma recarga. Última conta dela: ${eur(b.stated)} a ${ptDay(b.at)}.` }];
+  }
   if (!b || b.stated >= 0) return [];
   const d = new Date(b.at).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" });
   return [{ invoiceId: "", level: "alto", message: `O saldo pré-pago de impostos da Mia está negativo (${eur(b.stated)} na última conta dela, de ${d}). Falta uma recarga, ou uma recarga já feita ainda não foi creditada.` }];
