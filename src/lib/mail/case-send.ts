@@ -1,6 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
+import { PROMISE_HOURS, openPromise, promiseQuery, promisesNews } from "@/lib/cs-promise";
 import { resolveMailbox } from "@/lib/mailbox";
 import { MailError, fail, ok, type MailboxCred, type McpResult } from "@/lib/mail/imap-tools";
 import {
@@ -18,9 +19,11 @@ import {
   autoMailBlocker,
   autoOrderBlocker,
   autoTextBlocker,
+  autoTransitBlocker,
   type AutoCaseText,
   type AutoContext,
   type AutoOrder,
+  type AutoPart,
 } from "@/lib/mail/case-auto-core";
 import {
   AFTER_SEND,
@@ -142,7 +145,10 @@ async function loadAutoContext(id: string): Promise<AutoContext | null> {
     managerNote: str(d.managerNote),
     hasCompensation: Boolean(d.compensation),
     hasPfDispute: Boolean(d.pfDispute),
-    followUpOpen: Boolean(followUp) && !followUp!.doneAt,
+    followUpOpen: (Boolean(followUp) && !followUp!.doneAt) || openPromise(d, new Date()) !== null,
+    discountGiven: [d, ...related].some((x) =>
+      (Array.isArray(x.timeline) ? (x.timeline as Json[]) : []).some((e) => /20RIVA/i.test(`${str(e.emailOriginal)} ${str(e.summary)} ${str(e.text)}`)),
+    ),
     lastEmail: `${str(d.lastCustomerEmailOriginal)}\n${str(d.lastCustomerEmailPt)}`,
     own: toAutoText(d),
     related: related.map((x) => toAutoText(x as Json)),
@@ -201,6 +207,33 @@ async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string):
   }
 }
 
+/** Estado da entrega de cada parte na PrimeFlow; null se não se conseguiu ler tudo. */
+async function readAutoParts(gql: StoreGql, store: string, orderNumber: string): Promise<AutoPart[] | null> {
+  try {
+    // Só aqui: o módulo da PrimeFlow já importa este.
+    const { orderParts } = await import("@/lib/primeflow");
+    const { parts, complete } = await orderParts(store, orderNumber, gql);
+    if (!complete || !parts.length) return null;
+    return parts
+      .filter((p) => !/cancel/i.test(p.status))
+      .map((p) => {
+        // «22-12-2026 08:24 : Shipment ... · 2026-12-22 07:24:09» (a segunda hora é UTC).
+        const utc = /(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})\s*$/.exec(p.lastUpdate);
+        const local = /^\s*(\d{2})-(\d{2})-\d{4}/.exec(p.lastUpdate);
+        return {
+          status: p.status,
+          tracking: p.tracking,
+          localTracking: p.localTracking,
+          event: utc ? new Date(`${utc[1]}T${utc[2]}Z`) : null,
+          eventText: p.lastUpdate,
+          day: local ? { day: Number(local[1]), month: Number(local[2]) } : null,
+        };
+      });
+  } catch {
+    return null;
+  }
+}
+
 async function loadAttachments(caseId: string, list: SendCase["attachments"]): Promise<FileAttachment[]> {
   if (!list.length) return [];
   const col = mongoose.connection.db!.collection("cs_case_images");
@@ -242,7 +275,14 @@ function liveDeps(gql: StoreGql): SendDeps {
           const why = autoCaseBlocker(c, ctx);
           if (why) return why;
           order = await readAutoOrder(gql, c.store, c.orderNumber);
-          return autoOrderBlocker(c, order, now) ?? autoTextBlocker(c, order!);
+          const n = ctx.template!.number;
+          const bad = autoOrderBlocker(c, order, now, n);
+          if (bad) return bad;
+          const parts = await readAutoParts(gql, c.store, c.orderNumber);
+          return (
+            autoTransitBlocker(order!, parts, now) ??
+            autoTextBlocker(c, order!, n === 13 ? { parts: parts!, discountGiven: ctx.discountGiven, now } : undefined)
+          );
         },
         async withThread(t) {
           const mail = await readCustomerMail(await cred(senderOf(c.store)!.mailbox), c.customerEmail.trim());
@@ -342,7 +382,7 @@ function liveDeps(gql: StoreGql): SendDeps {
       if (c.addressAdjusted?.done && !c.addressAdjusted.customerNotifiedAt && /morada/i.test(c.templateLabel)) {
         set["addressAdjusted.customerNotifiedAt"] = now;
       }
-      if (c.auto) {
+      if (c.auto && !promisesNews(c.proposedReply)) {
         // O seguimento prometido fica feito; sem isto a rotina voltava a propor o mesmo.
         set.followUp = { $cond: [{ $eq: [{ $type: "$followUp" }, "object"] }, { $mergeObjects: ["$followUp", { doneAt: now }] }, "$$REMOVE"] };
       }
@@ -409,7 +449,41 @@ async function autoPending(stores: string[]): Promise<string> {
   return `\n\nSem aprovação (template com envio automático ligado):\n${lines.join("\n")}`;
 }
 
-async function pending(args: Json): Promise<McpResult> {
+const DELIVERED = /^(fulfilled|delivered)$/i;
+
+/**
+ * Promessas de notícias com o prazo passado, para a rotina da loja escrever ao cliente. A que já foi entregue
+ * (todas as partes, na PrimeFlow) fecha-se aqui; as outras só se fecham com um novo email nosso.
+ */
+async function promisesPending(stores: string[], gql: StoreGql, now: Date): Promise<string> {
+  const col = await cases();
+  const docs = await col.find({ ...promiseQuery(now), store: { $in: stores } }).toArray();
+  const late = docs
+    .map((d) => ({ d: d as Json, p: openPromise(d as Json, now) }))
+    .filter((x) => x.p && x.p.state !== "em_dia")
+    .sort((a, b) => a.p!.dueAt.getTime() - b.p!.dueAt.getTime());
+  if (!late.length) return "";
+  const lines: string[] = [];
+  let reads = 0;
+  for (const { d, p } of late) {
+    const order = str(d.orderNumber);
+    // No máximo 8 leituras da PrimeFlow por chamada; as que sobram continuam na lista.
+    if (!p!.prepared && (order.match(/\d{3,}/g) ?? []).length === 1 && reads < 8) {
+      reads++;
+      const parts = await readAutoParts(gql, str(d.store), order);
+      if (parts?.length && parts.every((x) => DELIVERED.test(x.status.trim()))) {
+        await col.updateOne({ _id: d._id as mongoose.Types.ObjectId }, { $set: { promiseClosed: { at: now, reason: "entrega confirmada na PrimeFlow" } } });
+        continue;
+      }
+    }
+    const hours = Math.floor((now.getTime() - p!.at.getTime()) / 3_600_000);
+    const what = p!.prepared ? "resposta já preparada, por aprovar ou enviar" : "SEM RESPOSTA PREPARADA: a rotina da loja lê o estado e escreve a proposta";
+    lines.push(`[${String(d._id)}] ${order || "sem encomenda"} · ${str(d.customerName)} · ${str(d.store)} · prometemos notícias há ${hours} h · ${what}`);
+  }
+  return lines.length ? `\n\nPromessas de notícias com mais de ${PROMISE_HOURS} h (só um novo email ao cliente ou a entrega as fecha):\n${lines.join("\n")}` : "";
+}
+
+async function pending(args: Json, gql: StoreGql): Promise<McpResult> {
   const mailbox = str(args.mailbox).trim();
   const stores = mailbox.includes("@") ? storesOfMailbox(mailbox) : mailbox ? [mailbox] : Object.keys(SHOP_BY_STORE);
   if (!stores.length || stores.some((s) => !SHOP_BY_STORE[s])) return fail(`Caixa ou loja desconhecida: ${mailbox}.`);
@@ -424,7 +498,7 @@ async function pending(args: Json): Promise<McpResult> {
     .limit(100)
     .toArray();
   const now = new Date();
-  const auto = await autoPending(stores);
+  const auto = (await autoPending(stores)) + (await promisesPending(stores, gql, now));
   if (!docs.length) return ok(`Nenhuma resposta aprovada por enviar.${auto}`);
   const lines = docs.map((d) => {
     const c = toSendCase(d as Json);
@@ -441,7 +515,8 @@ export const CASE_TOOLS = [
     description:
       "Respostas a clientes já aprovadas pelo Emanuel na app e ainda por enviar, mais antigas primeiro, com o motivo das que estão retidas. " +
       "'mailbox' opcional: endereço da caixa (ex. info@rivasylt.it) ou chave da loja (ex. essenza-vera). " +
-      "No fim lista à parte as que podem sair sem aprovação (auto=true), por o template ter o envio automático ligado. Só leitura.",
+      "No fim lista à parte as que podem sair sem aprovação (auto=true), por o template ter o envio automático ligado, " +
+      "e as promessas de voltar a escrever ao cliente com o prazo passado. Não envia nada.",
     inputSchema: { type: "object", properties: { mailbox: { type: "string" } } },
   },
   {
@@ -475,7 +550,7 @@ export const CASE_TOOLS = [
 
 export async function callCaseTool(name: string, args: Json, gql: StoreGql): Promise<McpResult> {
   try {
-    if (name === "case_replies_pending") return await pending(args);
+    if (name === "case_replies_pending") return await pending(args, gql);
     if (name === "case_reply_send") {
       const r = await sendCaseReply(liveDeps(gql), {
         caseId: str(args.case_id),

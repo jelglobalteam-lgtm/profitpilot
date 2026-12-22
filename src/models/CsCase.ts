@@ -127,6 +127,8 @@ const CsCaseSchema = new Schema(
       type: new Schema({ stage: String, messageId: String, at: Date, error: String }, { _id: false }),
       default: null,
     },
+    /** Promessa de notícias fechada pela app por a entrega estar confirmada (src/lib/cs-promise.ts). */
+    promiseClosed: { type: new Schema({ at: Date, reason: String }, { _id: false }), default: null },
     /** Anexos que seguem com a resposta (ficheiros em cs_case_images com purpose "resposta"). */
     attachments: {
       type: [

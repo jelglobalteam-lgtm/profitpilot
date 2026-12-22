@@ -1,17 +1,18 @@
 /**
- * Envio sem aprovação do template n.º 1, «Estado da encomenda dentro do prazo (expedida)»
- * (decisão do Emanuel, 22/12/2026): pode sair sozinho em todas as encomendas, menos nas de quem pediu o
- * cancelamento, a quem não se fala da expedição.
+ * Envio sem aprovação dos templates n.º 1, «Estado da encomenda dentro do prazo (expedida)», e n.º 13, «Atraso ou
+ * envio parado» (decisões do Emanuel, 22/12/2026): podem sair sozinhos em todas as encomendas, menos nas de quem
+ * pediu o cancelamento, a quem não se fala da expedição. O n.º 13 promete notícias: a garantia está em cs-promise.ts.
  *
  * Aqui só se retém: qualquer dúvida devolve um motivo e a resposta fica «Para aprovar», como antes.
  * Este ficheiro não fala com a base de dados nem com a rede, para se poder testar.
  */
 
+import { promisesNews } from "@/lib/cs-promise";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import { lastKnownEmail, latestReceived, type SendCase, type Thread, type TimelineEntry } from "@/lib/mail/case-send-core";
 
 /** Só estes templates têm as verificações escritas em código. Ligar o botão de outro na app não o faz sair sozinho. */
-export const AUTO_TEMPLATE_NUMBERS: readonly number[] = [1];
+export const AUTO_TEMPLATE_NUMBERS: readonly number[] = [1, 13];
 
 export type AutoTemplate = {
   number: number;
@@ -42,6 +43,8 @@ export type AutoContext = {
   hasCompensation: boolean;
   hasPfDispute: boolean;
   followUpOpen: boolean;
+  /** O código de desconto por atraso já foi dado a esta pessoa. */
+  discountGiven: boolean;
   /** Último email do cliente, como está no caso (original e tradução). */
   lastEmail: string;
   own: AutoCaseText;
@@ -58,6 +61,9 @@ export type AutoOrder = {
   fulfillmentStatus: string;
   fulfillments: { createdAt: Date; displayStatus: string; tracking: string[] }[];
 };
+
+/** O que a PrimeFlow diz de cada parte; `event` é a hora do último evento e `day` o dia como o transportador o mostra. */
+export type AutoPart = { status: string; tracking: string; localTracking: string; event: Date | null; eventText: string; day: { day: number; month: number } | null };
 
 /** Emails do cliente em todas as pastas, incluindo o Lixo. `complete` false: não se leu tudo. */
 export type CustomerMail = { complete: boolean; emails: { date: Date; subject: string; text: string }[] };
@@ -120,6 +126,14 @@ const TEMPLATE_SENTENCES: Record<string, RegExp> = {
   NL: /bedank|dank|verzonden|verstuurd|track|volgen|7 ?(?:-|tot) ?15 werkdag|beschikking|vragen/,
   EN: /thank|shipped|dispatched|track|follow|7 ?(?:-|to) ?15 (?:working|business) days|assist|disposal|hesitate/,
 };
+/** Template n.º 13: além das frases de cima, o estado do envio, o atraso, o código 20RIVA e a promessa de notícias. */
+const DELAY_SENTENCES: Record<string, RegExp> = {
+  IT: /in transito|in viaggio|ultimo aggiornamento|pacco|corriere|attesa|ritard|scus|disagio|20riva|aggiorn|ricontatt|scriveremo|novita|verific|controll/,
+  DE: /unterwegs|letzte\w* (?:aktualisierung|status)|paket|zusteller|wartezeit|verspat|entschuldig|20riva|melden|sobald|pruf/,
+  NL: /onderweg|laatste (?:update|status)|pakket|vervoerder|wachttijd|vertrag|excuses|20riva|contact|zodra|hoogte|controler/,
+  EN: /in transit|on its way|latest update|parcel|package|carrier|wait|delay|apolog|sorry|20riva|as soon as|check/,
+};
+const DELAY_ALLOWED = /^(?:scus|ritard|verific|controll|scont|verspat|entschuldig|pruf|rabatt|vertrag|excuses|controler|korting|sorry|apolog|delay|check|discount)$/;
 const DELIVERY_WINDOW = /\b7 ?(?:-|a|bis|tot|to) ?15\b/;
 
 const MONTHS: Record<string, string[]> = {
@@ -140,6 +154,11 @@ const TRACK_HOST: Record<string, string[]> = {
 const DAY = 86_400_000;
 /** Limite da política, contado desde a encomenda (ficheiro 09): depois disso a resposta é outra. */
 const MAX_ORDER_DAYS = 15;
+/** Um atraso maior do que isto é do Emanuel. */
+const MAX_DELAY_DAYS = 30;
+/** Sem movimento além destes dias pede-se primeiro à Mia (ficheiro 22, ponto 2g). */
+const MAX_INFO_DAYS = 5;
+const MAX_STILL_DAYS = 8;
 const SHIP_DATE_DAYS = 3;
 const FINAL_OR_FAILED = /DELIVERED|ATTEMPTED|FAILURE|PICKUP|PICKED_UP|CANCELED|CANCELLED|RETURN/;
 
@@ -173,8 +192,9 @@ export function autoCaseBlocker(c: SendCase, ctx: AutoContext): string | null {
       : `há outro caso desta pessoa ou encomenda (${cancel.orderNumber || "sem número"}) que fala de cancelamento.`;
   }
 
-  if (ctx.classification !== "verde") return `a classificação é «${ctx.classification || "vazia"}» e não verde.`;
-  if (!["estado_encomenda", "rastreio"].includes(ctx.own.issueType)) return "o caso não é só uma pergunta sobre o estado da encomenda.";
+  const delay = t.number === 13;
+  if (ctx.classification !== "verde" && !(delay && ctx.classification === "amarelo")) return `a classificação é «${ctx.classification || "vazia"}».`;
+  if (!["estado_encomenda", "rastreio", ...(delay ? ["atraso", "atraso_entrega"] : [])].includes(ctx.own.issueType)) return "o caso não é só uma pergunta sobre o estado da encomenda.";
   if (ctx.own.threat || ctx.related.some((x) => x.threat)) return "há uma ameaça registada.";
   if (ctx.hasCompensation) return "o caso tem uma compensação.";
   if (ctx.hasPfDispute) return "o caso tem uma disputa na PrimeFlow.";
@@ -197,7 +217,7 @@ export function autoCaseBlocker(c: SendCase, ctx: AutoContext): string | null {
 }
 
 /** A encomenda, lida agora no Shopify. */
-export function autoOrderBlocker(c: SendCase, o: AutoOrder | null, now: Date): string | null {
+export function autoOrderBlocker(c: SendCase, o: AutoOrder | null, now: Date, template = 1): string | null {
   if (!o) return "não foi possível ler a encomenda no Shopify.";
   if (o.name.replace("#", "") !== orderDigits(c.orderNumber)[0]) return "a encomenda lida no Shopify é outra.";
   if (o.email.trim().toLowerCase() !== c.customerEmail.trim().toLowerCase()) return "o email do caso não é o da encomenda.";
@@ -208,17 +228,38 @@ export function autoOrderBlocker(c: SendCase, o: AutoOrder | null, now: Date): s
   if (o.fulfillments.some((f) => !f.tracking.length)) return "falta um código de rastreio no Shopify.";
   const bad = o.fulfillments.find((f) => FINAL_OR_FAILED.test(f.displayStatus));
   if (bad) return `o envio está em «${bad.displayStatus}».`;
-  if (now.getTime() - o.createdAt.getTime() > MAX_ORDER_DAYS * DAY) return `a encomenda tem mais de ${MAX_ORDER_DAYS} dias.`;
+  const max = template === 13 ? MAX_DELAY_DAYS : MAX_ORDER_DAYS;
+  if (now.getTime() - o.createdAt.getTime() > max * DAY) return `a encomenda tem mais de ${max} dias.`;
   return null;
 }
 
-/** O texto tem de ser o do template: só números, ligações e frases que ele prevê. */
-export function autoTextBlocker(c: SendCase, o: AutoOrder): string | null {
+/** O Shopify não sabe se a encomenda chegou: o estado da entrega lê-se na PrimeFlow (ficheiro 22, ponto 2g). */
+export function autoTransitBlocker(o: AutoOrder, parts: AutoPart[] | null, now: Date): string | null {
+  if (!parts?.length) return "não foi possível ler o estado da entrega na PrimeFlow.";
+  for (const p of parts) {
+    if (!/^(in transit|waiting for tracking update)$/i.test(p.status.trim())) return `na PrimeFlow uma parte está em «${p.status}».`;
+    if (/fail|unsuccess|attempt|not at home|return|back to sender|exception|refus|reject|lost|damag|customs? (?:hold|inspect)|pick ?up/i.test(p.eventText)) {
+      return "o último evento da entrega mostra um problema.";
+    }
+    if (!p.event) return "a PrimeFlow não tem a data do último evento.";
+    const limit = /information received/i.test(p.eventText) ? MAX_INFO_DAYS : MAX_STILL_DAYS;
+    if (now.getTime() - p.event.getTime() > limit * DAY) return `o envio está sem movimento há mais de ${limit} dias.`;
+  }
+  const known = new Set(o.fulfillments.flatMap((f) => f.tracking));
+  if (parts.some((p) => p.tracking && !known.has(p.tracking))) return "o rastreio da PrimeFlow não é o do Shopify.";
+  return null;
+}
+
+/** O que o texto do n.º 13 pode dizer além do n.º 1. */
+export type DelayFacts = { parts: AutoPart[]; discountGiven: boolean; now: Date };
+
+/** O texto tem de ser o do template: só números, ligações e frases que ele prevê. `delay` só no template n.º 13. */
+export function autoTextBlocker(c: SendCase, o: AutoOrder, delay?: DelayFacts): string | null {
   const lang = c.language.slice(0, 2).toUpperCase();
   const known = TEMPLATE_SENTENCES[lang];
   if (!known) return `o idioma «${c.language}» não está preparado para envio automático.`;
   const body = c.proposedReply.replace(/\r/g, "").trim();
-  if (body.length > 700) return "o texto é mais comprido do que o template.";
+  if (body.length > (delay ? 1000 : 700)) return "o texto é mais comprido do que o template.";
 
   const tracking = [...new Set(o.fulfillments.flatMap((f) => f.tracking))];
   if (tracking.some((x) => !body.includes(x))) return "o texto não tem o rastreio atual da encomenda.";
@@ -239,13 +280,21 @@ export function autoTextBlocker(c: SendCase, o: AutoOrder): string | null {
   }
 
   let rest = body.replace(/(?:https?:\/\/|www\.)[^\s)]+/gi, " ");
-  for (const x of tracking) rest = rest.split(x).join(" ");
+  for (const x of [...tracking, ...(delay?.parts.map((p) => p.localTracking).filter(Boolean) ?? [])]) rest = rest.split(x).join(" ");
+  if (delay) {
+    if (!promisesNews(body)) return "o texto não promete que voltamos a escrever.";
+    if (/20RIVA/i.test(rest)) {
+      if (delay.discountGiven) return "o código 20RIVA já foi dado a este cliente.";
+      if (delay.now.getTime() - o.createdAt.getTime() <= MAX_ORDER_DAYS * DAY) return `o código 20RIVA só se dá depois de ${MAX_ORDER_DAYS} dias.`;
+      rest = rest.replace(/20RIVA/gi, "codice").replace(/\b20 ?%/g, " ");
+    }
+  }
   const text = plain(rest);
-  const off = OFF_TEMPLATE.exec(text);
+  const off = [...text.matchAll(new RegExp(OFF_TEMPLATE.source, "g"))].find((m) => !(delay && DELAY_ALLOWED.test(m[0])));
   if (off) return `o texto sai do template («${off[0].trim()}»).`;
-  if (!DELIVERY_WINDOW.test(text)) return "o texto não tem o prazo de 7 a 15 dias.";
+  if (!delay && !DELIVERY_WINDOW.test(text)) return "o texto não tem o prazo de 7 a 15 dias.";
 
-  // Datas: só a de expedição, e só se saiu até 3 dias depois da compra (regra de 14/12/2026).
+  // Datas: no n.º 13, a do último evento da entrega; no n.º 1, só a de expedição, e só se saiu até 3 dias depois da compra (regra de 14/12/2026).
   const zone = c.store === "marlow-and-co" ? "Europe/London" : "Europe/Rome";
   const bought = zoned(o.createdAt, zone);
   const shipped = o.fulfillments.map((f) => zoned(f.createdAt, zone));
@@ -253,10 +302,12 @@ export function autoTextBlocker(c: SendCase, o: AutoOrder): string | null {
   let numbers = text.replace(DELIVERY_WINDOW, " ").split(orderNo).join(" ");
   const dates = new RegExp(`\\b(\\d{1,2})(?:\\.|st|nd|rd|th)? (?:of )?(${months.join("|")})\\b`, "g");
   for (const m of numbers.matchAll(dates)) {
-    const ok = shipped.every(
-      (s) => s.day === Number(m[1]) && s.month === months.indexOf(m[2]) + 1 && s.utc - bought.utc <= SHIP_DATE_DAYS * DAY,
-    );
-    if (!ok) return `o texto tem uma data («${m[0]}») que não é a da expedição ou que não se pode dizer.`;
+    const day = Number(m[1]);
+    const month = months.indexOf(m[2]) + 1;
+    const ok = delay
+      ? delay.parts.some((p) => p.day?.day === day && p.day.month === month)
+      : shipped.every((s) => s.day === day && s.month === month && s.utc - bought.utc <= SHIP_DATE_DAYS * DAY);
+    if (!ok) return `o texto tem uma data («${m[0]}») que não é a ${delay ? "do último evento" : "da expedição"} ou que não se pode dizer.`;
   }
   numbers = numbers.replace(dates, " ");
   const extra = /\d+/.exec(numbers);
@@ -269,7 +320,7 @@ export function autoTextBlocker(c: SendCase, o: AutoOrder): string | null {
     .split(/[.!?]+ */)
     .map((s) => s.trim())
     .filter((s) => /[a-z]{3}/.test(s));
-  const odd = sentences.find((s) => !known.test(s));
+  const odd = sentences.find((s) => !known.test(s) && !(delay && DELAY_SENTENCES[lang].test(s)));
   return odd ? `o texto tem uma frase que não é do template («${odd.slice(0, 60)}»).` : null;
 }
 
@@ -284,7 +335,9 @@ export function autoMailBlocker(c: SendCase, ctx: AutoContext, t: Thread, mail: 
   const last = latestReceived(t).date.getTime();
   const answered = t.sent.filter((s) => s.date.getTime() > last);
   const tracking = o.fulfillments.flatMap((f) => f.tracking);
-  if (answered.some((s) => tracking.some((x) => s.text.includes(x)))) return "já lhe demos este rastreio depois do último email.";
+  // No n.º 13 o seguimento prometido repete o rastreio: o que é novo é o estado.
+  const delay = ctx.template?.number === 13 && ctx.followUpOpen;
+  if (!delay && answered.some((s) => tracking.some((x) => s.text.includes(x)))) return "já lhe demos este rastreio depois do último email.";
   if (answered.length && !ctx.followUpOpen) return "já respondemos ao último email do cliente.";
   return null;
 }

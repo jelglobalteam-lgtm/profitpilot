@@ -30,6 +30,8 @@ export type PendingBoardData = { items: PendingItem[]; notForYou: NotForYou[] };
 export type PendingInput = {
   /** Casos de clientes à espera de aprovação ou de escolha. */
   cases: { ref: string; question: string; at: string | null }[];
+  /** Clientes a quem prometemos notícias, com o prazo passado e sem resposta preparada a tempo. */
+  lateNews?: { ref: string; text: string; at: string | null }[];
   /** Pedidos à Mia em rascunho (cs_mia_messages). */
   miaDrafts: { id: string; ref: string; text: string; at: string | null }[];
   /** Fila de envio do WhatsApp ainda não enviada nem cancelada. */
@@ -84,6 +86,7 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
     items.push({ key, count: list.length, label: word(list.length, one, many), hint, tab, oldestAt: oldest(list), details: list.slice(0, 5) });
   };
   add("casos", cases, "caso de cliente", "casos de clientes", "aprovar a resposta ou escolher a opção", "casos");
+  add("noticias", [...(i.lateNews ?? [])].sort(byAt), "cliente à espera de notícias nossas", "clientes à espera de notícias nossas", "prometemos voltar a escrever e o prazo passou", "casos");
   add("mia", mia, "mensagem à Mia", "mensagens à Mia", "aprovar antes de seguir pelo WhatsApp", "mia");
   add("contrapropostas", offers, "contraproposta de preço", "contrapropostas de preço", "aceitar ou recusar o preço da Mia", "precos");
   add("pagamentos", payments.map((m) => ({ ref: "Pagar", text: shortText(m), at: null })), "pagamento por fazer", "pagamentos por fazer", "fatura vencida ou saldo da Mia negativo", "faturas");

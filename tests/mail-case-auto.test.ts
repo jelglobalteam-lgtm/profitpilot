@@ -7,10 +7,12 @@ import {
   autoMailBlocker,
   autoOrderBlocker,
   autoTextBlocker,
+  autoTransitBlocker,
   hasRisk,
   type AutoCaseText,
   type AutoContext,
   type AutoOrder,
+  type AutoPart,
   type CustomerMail,
 } from "../src/lib/mail/case-auto-core.ts";
 import { sendCaseReply, type AutoGate, type SendCase, type SendDeps, type Thread } from "../src/lib/mail/case-send-core.ts";
@@ -68,6 +70,7 @@ const ctx = (over: Partial<AutoContext> = {}): AutoContext => ({
   hasCompensation: false,
   hasPfDispute: false,
   followUpOpen: false,
+  discountGiven: false,
   lastEmail: "Buongiorno, quando arriva il mio ordine?",
   own: text(),
   related: [],
@@ -154,11 +157,12 @@ describe("autoCaseBlocker", () => {
     assert.match(why({}, { template: { ...t, alwaysManual: true } })!, /desligado/);
     assert.match(why({}, { template: { ...t, deleted: true } })!, /template/);
     assert.match(why({}, { template: { ...t, approvedClean: 26 } })!, /27/);
-    for (const number of [5, 7, 13, 18, 49]) assert.match(why({}, { template: { ...t, number } })!, /não tem envio automático/);
+    for (const number of [5, 7, 18, 49]) assert.match(why({}, { template: { ...t, number } })!, /não tem envio automático/);
   });
   it("ameaça, compensação, disputa, nota, pergunta ou caso não verde ficam para aprovação", () => {
-    assert.match(why({}, { classification: "vermelho" })!, /verde/);
-    assert.match(why({}, { classification: "" })!, /verde/);
+    assert.match(why({}, { classification: "vermelho" })!, /classificação/);
+    assert.match(why({}, { classification: "amarelo" })!, /classificação/);
+    assert.match(why({}, { classification: "" })!, /classificação/);
     assert.match(why({}, { own: text({ threat: true }) })!, /ameaça/);
     assert.match(why({}, { related: [text({ id: "b", threat: true })] })!, /ameaça/);
     assert.match(why({}, { hasCompensation: true })!, /compensação/);
@@ -238,6 +242,70 @@ describe("autoTextBlocker", () => {
     assert.match(why(REPLY.replace("7-15", "5-10"))!, /prazo/);
     const f = order().fulfillments[0];
     assert.match(why(REPLY, { fulfillments: [f, { ...f, tracking: ["4PX3000000000002CN"] }] })!, /rastreio atual/);
+  });
+});
+
+const part = (over: Partial<AutoPart> = {}): AutoPart => ({
+  status: "In transit",
+  tracking: TRACK,
+  localTracking: "6120000000001",
+  event: new Date("2026-12-17T07:24:00Z"),
+  eventText: "17-12-2026 08:24 : Shipment arrived at facility",
+  day: { day: 17, month: 12 },
+  ...over,
+});
+
+describe("autoTransitBlocker", () => {
+  const why = (p: Partial<AutoPart>) => autoTransitBlocker(order(), [part(p)], NOW);
+  it("não diz «dentro do prazo» de uma encomenda entregue, com problema ou parada", () => {
+    assert.equal(why({}), null);
+    assert.match(autoTransitBlocker(order(), null, NOW)!, /PrimeFlow/);
+    assert.match(autoTransitBlocker(order(), [], NOW)!, /PrimeFlow/);
+    assert.match(why({ status: "Fulfilled" })!, /Fulfilled/);
+    assert.match(why({ status: "In transit - Alert" })!, /Alert/);
+    assert.match(why({ eventText: "Failed delivery: recipient was not at home" })!, /problema/);
+    assert.match(why({ event: null })!, /data/);
+    assert.match(why({ event: new Date("2026-12-09T07:00:00Z") })!, /sem movimento há mais de 8/);
+    assert.match(why({ event: new Date("2026-12-12T07:00:00Z"), eventText: "Parcel information received" })!, /mais de 5/);
+    assert.match(why({ tracking: "4PX3000000000009CN" })!, /não é o do Shopify/);
+  });
+});
+
+describe("template n.º 13, atraso ou envio parado", () => {
+  const DELAY = `Buongiorno Sig. Rossi,
+
+la ringraziamo per il suo messaggio e ci scusiamo per il ritardo dell'ordine #9001. Il pacco è in transito: l'ultimo aggiornamento è del 17 dicembre.
+
+Stiamo seguendo la spedizione e la ricontatteremo non appena ci saranno novità. Può seguirla anche qui, con il codice ${TRACK}: https://riva-sylt.it/apps/parcelpanel
+
+Per il disagio, le offriamo il codice 20RIVA, con il 20% di sconto sul prossimo acquisto.
+
+Cordiali saluti,
+Servizio Clienti RivaSylt`;
+  const old = { createdAt: new Date("2026-11-30T12:00:00Z") };
+  const why = (s: string, o: Partial<AutoOrder> = old, given = false, p: Partial<AutoPart> = {}) =>
+    autoTextBlocker(makeCase({ proposedReply: s }), order(o), { parts: [part(p)], discountGiven: given, now: NOW });
+  const t = { number: 13, autoSend: true, alwaysManual: false, deleted: false, approvedClean: 66 };
+
+  it("sai com o último evento certo e a promessa de notícias", () => {
+    assert.equal(why(DELAY), null);
+    assert.equal(autoCaseBlocker(makeCase(), ctx({ template: t, classification: "amarelo" })), null);
+  });
+  it("retém sem promessa, com outra data ou com o código 20RIVA fora da regra", () => {
+    assert.match(why(DELAY.replace("e la ricontatteremo non appena ci saranno novità", ""))!, /não promete/);
+    assert.match(why(DELAY, old, false, { day: { day: 18, month: 12 } })!, /último evento/);
+    assert.match(why(DELAY, old, true)!, /já foi dado/);
+    assert.match(why(DELAY, {})!, /só se dá depois/);
+    assert.match(why(DELAY.replace("Per il disagio", "Valuteremo il rimborso. Per il disagio"))!, /rimbors/);
+  });
+  it("tem as mesmas exceções do n.º 1", () => {
+    const x = { template: t, classification: "amarelo" };
+    assert.match(autoCaseBlocker(makeCase(), ctx({ ...x, own: text({ customerText: "Voglio annullare" }) }))!, /cancelamento/);
+    assert.match(autoCaseBlocker(makeCase(), ctx({ ...x, own: text({ threat: true }) }))!, /ameaça/);
+    assert.match(autoCaseBlocker(makeCase(), ctx({ ...x, hasCompensation: true }))!, /compensação/);
+    assert.match(autoCaseBlocker(makeCase(), ctx({ ...x, hasPfDispute: true }))!, /disputa/);
+    assert.match(autoOrderBlocker(makeCase(), order({ createdAt: new Date("2026-11-10T12:00:00Z") }), NOW, 13)!, /30 dias/);
+    assert.equal(autoOrderBlocker(makeCase(), order(old), NOW, 13), null);
   });
 });
 
