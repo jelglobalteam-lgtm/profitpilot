@@ -7,8 +7,6 @@ import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { roleRank } from "@/lib/rbac";
-import { parseWhatsAppExport, whatsAppSenders } from "@/lib/cs-whatsapp";
-import { ingestMiaChat } from "@/lib/mia-chat-ingest";
 import { CsCase } from "@/models/CsCase";
 import { CsTemplate } from "@/models/CsTemplate";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
@@ -403,23 +401,6 @@ export async function quickCsActionAction(input: z.infer<typeof quickSchema>): P
   });
   revalidatePath("/operacao/atendimento");
   return { ok: true };
-}
-
-/** Importa a conversa da Mia (ficheiro .txt exportado do WhatsApp): grava as mensagens novas da Mia e atualiza até onde está lida. */
-export async function importMiaChatAction(input: { text: string; miaName: string }): Promise<Result & { senders?: string[]; imported?: number; saved?: number; linked?: number; markedSent?: number; until?: string; missingInvoices?: string[] }> {
-  const { user, error } = await editor();
-  if (error) return { error };
-  if (typeof input.text !== "string" || input.text.length === 0 || input.text.length > 5_000_000) return { error: "Ficheiro inválido." };
-  const messages = parseWhatsAppExport(input.text);
-  if (messages.length === 0) return { error: "Não encontrei mensagens. Exporte a conversa em .txt, sem multimédia." };
-  const name = (input.miaName ?? "").trim().toLowerCase();
-  if (!name) return { senders: whatsAppSenders(messages) };
-  await connectToDatabase();
-  const wid = new mongoose.Types.ObjectId(user.workspaceId);
-  const r = await ingestMiaChat(wid, messages, input.miaName, { source: "importacao" });
-  revalidatePath("/operacao/atendimento");
-  if (!r) return { error: "Não encontrei mensagens." };
-  return { ok: true, ...r };
 }
 
 /** Marca como revistas as respostas da Mia importadas (depois de ver se resolvem perguntas pendentes ou trazem pedidos novos). */

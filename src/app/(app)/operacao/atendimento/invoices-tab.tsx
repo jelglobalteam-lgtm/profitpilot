@@ -176,7 +176,7 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
             {balance.ourErrors > 0 && (
               <p className="text-muted-foreground">
                 Erros de conta dela contra nós desde 19/09: {money(balance.ourErrors, "EUR")}
-                <HelpTip>{"Vezes em que a conta escrita pela Mia deu menos do que a conta certa. É dinheiro nosso: segue sozinho no pedido à Mia, na fila do separador Mia."}</HelpTip>
+                <HelpTip>{"Vezes em que a conta escrita pela Mia deu menos do que a conta certa. É dinheiro nosso: segue sozinho no pedido à Mia, em «Mensagens por aprovar» da página WhatsApp."}</HelpTip>
               </p>
             )}
           </>
@@ -190,7 +190,7 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
 
       {actions.pay.length + actions.miaAsks.length + actions.others.length > 0 && (
         <ul className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
-          <li className="text-xs text-muted-foreground">Conferência (a rotina e o Chefe tratam; os pedidos à Mia seguem pela fila do separador Mia):</li>
+          <li className="text-xs text-muted-foreground">Conferência (a rotina e o Chefe tratam; os pedidos à Mia seguem pelas «Mensagens por aprovar» da página WhatsApp):</li>
           {[...actions.pay, ...actions.miaAsks, ...actions.others].map((i, n) => (
             <li key={n} className="flex items-start gap-2 text-muted-foreground">
               <span className="flex-1">

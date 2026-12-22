@@ -47,7 +47,8 @@ describe("planMiaBatch", () => {
   it(`ao ${MIA_MAX_SENDS}.º envio deixa de lembrar e mostra o motivo`, () => {
     const p = planMiaBatch([msg({ sentCount: MIA_MAX_SENDS })], NOW);
     assert.equal(p.reminders.length, 0);
-    assert.match(p.held[0].why, /decide o Emanuel/);
+    assert.match(p.held[0].why, /sem resposta definitiva/);
+    assert.equal(p.held[0].forUser, true);
   });
 
   it("um lembrete sem número de encomenda nem ligação não segue", () => {
@@ -55,6 +56,7 @@ describe("planMiaBatch", () => {
     const p = planMiaBatch([m], NOW);
     assert.equal(p.reminders.length, 0);
     assert.match(p.held[0].why, /não diz a encomenda/);
+    assert.equal(p.held[0].forUser, false);
   });
 
   it("aceita um lembrete de produto com a ligação", () => {

@@ -72,7 +72,7 @@ test("mensagem à Mia em bloco: uma só saudação", async () => {
   assert.equal(one, "Hi Mia,\n\nIs it possible to change size?\n\nThank you.");
   const two = miaBatchMessage(["Hi Mia, question A. Thank you.", "Hi Mia, question B."]);
   assert.equal(two.match(/Hi Mia/g)?.length, 1);
-  assert.ok(two.includes("1. Question A.") && two.includes("2. Question B."));
+  assert.ok(two.includes("• Question A.") && two.includes("• Question B."));
   const rem = miaBatchMessage([], ["Hi Mia, size change on #1081."]);
   assert.ok(rem.includes("gentle reminder") && rem.includes("Size change on #1081."));
 });
@@ -99,4 +99,22 @@ test("saldo anterior da Mia substitui as faturas anteriores à sua data", () => 
   const c = { ...base, kind: "mia_imposto" as const, number: "F3", amount: 70, issueDate: "2026-11-10T00:00:00Z" };
   assert.equal(prepaidBalance([old, open, a, b, rec, c]), 3.77);
   assert.equal(prepaidBalance([old, open, a]), 34.66);
+});
+
+test("mensagem à Mia: um ponto por encomenda, entrega por baixo, sem notas internas", async () => {
+  const { miaBatchMessage, miaBatchMessagePt } = await import("@/lib/cs-quotes");
+  const { internalNotes } = await import("@/lib/mia-message-format");
+  const a =
+    "Hi Mia, Order #1208 (Store IT), tracking 4PX000 (last mile X 123). The courier contact does not answer. Can you find a solution with the carrier? Example Co, Via Roma 3, 42015 Town (RE), Italy. Name on the bell: EXAMPLE. Hours: 9:30-13:00. Phone: +39 000. Please send us the new tracking. Thank you.";
+  const b = "Size chart request for Product A (Store IT), pre-purchase. PrimeFlow quote not read in this run.";
+  const msg = miaBatchMessage([a], [b]);
+  assert.ok(msg.includes("*#1208* (Store IT)\nTracking 4PX000 (last mile X 123)."));
+  assert.ok(msg.includes("Delivery details:\nExample Co, Via Roma 3, 42015 Town (RE), Italy.\nName on the bell: EXAMPLE.\nHours: 9:30-13:00.\nPhone: +39 000."));
+  assert.ok(msg.includes("Can you find a solution with the carrier? Please send us the new tracking."));
+  assert.ok(!/this run/.test(msg));
+  const two = miaBatchMessage([a, "Hi Mia, Order #1300 (Store IT). Size change?"]);
+  assert.ok(two.includes("• *#1208*") && two.includes("• *#1300*"));
+  const pt = miaBatchMessagePt([], ["Pedido de tabela de medidas (Loja IT). Na PrimeFlow o produto está Não cotado, sem conversa de cotação."]);
+  assert.ok(!/cotad/i.test(pt));
+  assert.equal(internalNotes("Cotacao da PrimeFlow nao lida nesta execucao. Ok.").length, 1);
 });

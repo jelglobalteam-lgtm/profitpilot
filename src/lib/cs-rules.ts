@@ -245,7 +245,7 @@ export function computeCsAlerts(
         refId: m.id,
         title: `${tag} sem resposta da Mia`,
         detail: `Enviada ha ${Math.floor(ageH)} h: ${preview}`,
-        action: "Lembrete preparado no separador Mia: copie e envie.",
+        action: "Lembrete preparado em «Mensagens por aprovar» da página WhatsApp: aprove para seguir.",
       });
     }
   }

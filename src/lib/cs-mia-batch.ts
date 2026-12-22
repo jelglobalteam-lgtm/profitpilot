@@ -10,7 +10,8 @@ export const MIA_REMINDER_HOURS = 18;
 /** Envios do mesmo pedido (o 1.º e os lembretes) a partir dos quais deixa de entrar na mensagem junta. */
 export const MIA_MAX_SENDS = 3;
 
-export type MiaHeld = { message: CsMiaMessageView; why: string };
+/** forUser: precisa de uma decisão do Emanuel; false = é a rotina que corrige (não se mostra ao Emanuel). */
+export type MiaHeld = { message: CsMiaMessageView; why: string; forUser: boolean };
 export type MiaBatchPlan = {
   fresh: CsMiaMessageView[];
   reminders: CsMiaMessageView[];
@@ -40,9 +41,9 @@ export function planMiaBatch(messages: CsMiaMessageView[], now: number): MiaBatc
     const nums = orderNums(m.textEn);
     if (nums.length > 0 && nums.every((n) => recentNums.has(n))) continue;
     if ((m.sentCount ?? 0) >= MIA_MAX_SENDS) {
-      held.push({ message: m, why: `já foi enviado ${m.sentCount} vezes sem resposta definitiva: decide o Emanuel` });
+      held.push({ message: m, why: `já foi enviado ${m.sentCount} vezes sem resposta definitiva`, forUser: true });
     } else if (!identifies(reminderText(m))) {
-      held.push({ message: m, why: "o lembrete não diz a encomenda nem o produto: a rotina tem de o reescrever" });
+      held.push({ message: m, why: "o lembrete não diz a encomenda nem o produto: a rotina tem de o reescrever", forUser: false });
     } else {
       reminders.push(m);
     }

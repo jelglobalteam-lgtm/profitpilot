@@ -1,0 +1,63 @@
+import "server-only";
+import mongoose from "mongoose";
+import { connectToDatabase } from "@/lib/db";
+import { toMiaView } from "@/lib/cs-data";
+import { listOutbox } from "@/lib/whatsapp-outbox";
+import { planMiaBatch } from "@/lib/cs-mia-batch";
+import { CsMiaCoverage } from "@/models/CsMiaCoverage";
+import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
+import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import type { CsMiaMessageView } from "@/lib/cs-types";
+
+export type MiaCoverageData = { until: string | null; importedAt: string | null; interpretedUntil: string | null };
+
+/** Até onde a conversa da Mia já foi lida e interpretada pela rotina (para não pedir o que já foi respondido). */
+export async function loadMiaCoverage(workspaceId: string): Promise<MiaCoverageData> {
+  await connectToDatabase();
+  const cov = await CsMiaCoverage.findOne({ workspaceId: new mongoose.Types.ObjectId(workspaceId) }).lean<{
+    coveredUntil: Date | null;
+    interpretedUntil?: Date | null;
+    updatedAt?: Date;
+  } | null>();
+  return {
+    until: cov?.coveredUntil ? cov.coveredUntil.toISOString() : null,
+    importedAt: cov?.updatedAt ? cov.updatedAt.toISOString() : null,
+    interpretedUntil: cov?.interpretedUntil ? new Date(cov.interpretedUntil).toISOString() : null,
+  };
+}
+
+/**
+ * Tudo o que a secção "Mensagens por aprovar" da página WhatsApp precisa: os pedidos à Mia escritos
+ * pelas rotinas, a fila do WhatsApp e quem pode aprovar (só o dono).
+ */
+export async function loadMiaPanel(user: { workspaceId: string; role: string }) {
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(user.workspaceId);
+  const [docs, coverage, bridge] = await Promise.all([
+    CsMiaMessage.find({ workspaceId: wid, deletedAt: null, direction: "pergunta" })
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .lean<CsMiaMessageDoc[]>(),
+    loadMiaCoverage(user.workspaceId),
+    WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("mode miaChatJid sendPolicy").lean(),
+  ]);
+  const whatsapp = {
+    available: Boolean(bridge?.miaChatJid) && bridge?.mode === "ler",
+    canApprove: user.role === "owner",
+    policy: bridge?.sendPolicy ?? "tudo_com_sim",
+    outbox: bridge?.miaChatJid ? await listOutbox(wid, 20, "mia") : [],
+  };
+  return { messages: docs.map(toMiaView), coverage, whatsapp };
+}
+
+/** Número do contador do separador Mia: o que espera o seu sim (mensagem por enviar e fila por aprovar). */
+export function miaToApprove(messages: CsMiaMessageView[], outbox: { status: string }[], now = Date.now()): number {
+  const { fresh, reminders } = planMiaBatch(messages, now);
+  return fresh.length + reminders.length + outbox.filter((o) => o.status === "por_aprovar").length;
+}
+
+/** Só o número para o contador do separador Mia no Atendimento. */
+export async function loadMiaPanelCount(user: { workspaceId: string; role: string }): Promise<number> {
+  const { messages, whatsapp } = await loadMiaPanel(user);
+  return miaToApprove(messages, whatsapp.outbox);
+}

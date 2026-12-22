@@ -217,7 +217,7 @@ function toTemplateView(d: CsTemplateDoc): CsTemplateView {
   };
 }
 
-function toMiaView(d: CsMiaMessageDoc): CsMiaMessageView {
+export function toMiaView(d: CsMiaMessageDoc): CsMiaMessageView {
   return {
     id: String(d._id),
     direction: d.direction as CsMiaMessageView["direction"],
