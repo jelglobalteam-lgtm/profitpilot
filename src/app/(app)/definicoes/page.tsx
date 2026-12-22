@@ -59,6 +59,8 @@ import { InviteMemberForm } from "./invite-member-form";
 import { SentInvitations } from "./sent-invitations";
 import { listWorkspaceGoogleLogins } from "@/lib/ad-platform-credentials";
 import { GoogleWorkspaceLoginsPanel } from "@/components/settings/google-workspace-logins-panel";
+import { BackupPanel } from "@/components/settings/backup-panel";
+import { ownsBackups } from "@/lib/db-backup/service";
 import { AccessVaultPanel } from "@/components/settings/access-vault-panel";
 import { listAccessVaultForWorkspace } from "@/lib/workspace-access-vault";
 
@@ -217,6 +219,8 @@ export default async function DefinicoesPage() {
       forceDayCogsByStore.set(String(s._id), force);
     }),
   );
+
+  const showBackups = user ? await ownsBackups(user) : false;
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
@@ -475,6 +479,7 @@ export default async function DefinicoesPage() {
                 })}
               </div>
             ),
+          copias: showBackups ? <BackupPanel /> : undefined,
           integracoes: (
             <>
               <section id="google-ads">
