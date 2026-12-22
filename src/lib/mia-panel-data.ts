@@ -4,17 +4,19 @@ import { connectToDatabase } from "@/lib/db";
 import { toMiaView } from "@/lib/cs-data";
 import { listOutbox } from "@/lib/whatsapp-outbox";
 import { MIA_ASKS, planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
+import type { MiaCoverageData } from "@/lib/mia-coverage";
+import { CsMiaChat } from "@/models/CsMiaChat";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import type { CsMiaMessageView } from "@/lib/cs-types";
 
-export type MiaCoverageData = { until: string | null; importedAt: string | null; interpretedUntil: string | null };
-
 /** Até onde a conversa da Mia já foi lida e interpretada pela rotina (para não pedir o que já foi respondido). */
 export async function loadMiaCoverage(workspaceId: string): Promise<MiaCoverageData> {
   await connectToDatabase();
-  const cov = await CsMiaCoverage.findOne({ workspaceId: new mongoose.Types.ObjectId(workspaceId) }).lean<{
+  const wid = new mongoose.Types.ObjectId(workspaceId);
+  const lastMia = await CsMiaChat.findOne({ workspaceId: wid, from: "mia" }).sort({ at: -1 }).select("at").lean<{ at: Date } | null>();
+  const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).lean<{
     coveredUntil: Date | null;
     interpretedUntil?: Date | null;
     updatedAt?: Date;
@@ -22,6 +24,7 @@ export async function loadMiaCoverage(workspaceId: string): Promise<MiaCoverageD
   return {
     until: cov?.coveredUntil ? cov.coveredUntil.toISOString() : null,
     importedAt: cov?.updatedAt ? cov.updatedAt.toISOString() : null,
+    miaUntil: lastMia ? lastMia.at.toISOString() : null,
     interpretedUntil: cov?.interpretedUntil ? new Date(cov.interpretedUntil).toISOString() : null,
   };
 }

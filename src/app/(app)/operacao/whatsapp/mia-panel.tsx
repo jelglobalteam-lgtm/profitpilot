@@ -4,8 +4,9 @@ import type { ReactNode } from "react";
 import { HelpTip } from "@/components/help-tip";
 import { buildMiaBatch, planMiaBatch, queuedMiaIds, sharedOrders } from "@/lib/cs-mia-batch";
 import type { CsMiaMessageView } from "@/lib/cs-types";
+import { miaUninterpreted } from "@/lib/mia-coverage";
 import { MiaBatchCard, MiaOutboxCard, MiaPolicySelect, type MiaWhatsAppSend } from "../atendimento/mia-whatsapp-send";
-import { MiaSendGuard, miaUninterpreted, type MiaCoverageView } from "../atendimento/mia-send-guard";
+import { MiaSendGuard, type MiaCoverageView } from "../atendimento/mia-send-guard";
 
 /**
  * "Mensagens por aprovar": o único sítio da app onde se aprova o que segue para a Mia (Emanuel e Chefe, 21/12/2026).
