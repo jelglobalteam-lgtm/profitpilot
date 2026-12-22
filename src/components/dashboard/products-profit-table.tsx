@@ -40,7 +40,7 @@ export function ProductsProfitTable({
 
       {products.length === 0 ? (
         <p className="px-5 py-8 text-center text-sm text-muted-foreground">
-          Sem produtos no período. Sincroniza a loja.
+          Sem produtos vendidos no período.
         </p>
       ) : (
         <>

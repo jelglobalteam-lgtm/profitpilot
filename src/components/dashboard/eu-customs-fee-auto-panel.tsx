@@ -34,14 +34,13 @@ export function EuCustomsFeeAutoPanel({
         aria-expanded={open}
       >
         <div className="min-w-0">
-          <h2 className="flex items-center gap-2 text-lg font-semibold">
+          <h2 className="flex items-center gap-2 text-base font-semibold">
             <Receipt className="h-4 w-4 shrink-0 text-muted-foreground" />
             Taxa alfandegária UE (automática)
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            Win-Win: {summary.feePerOrderEur} € por encomenda paga
-            para a UE — soma ao COGS desde {summary.effectiveFrom}.
-            Canceladas sem envio são corrigidas no sync.
+            {summary.feePerOrderEur} € por encomenda enviada para a UE, já somados ao custo do produto desde{" "}
+            {summary.effectiveFrom.split("-").reverse().join("/")}. Não é preciso fazer nada.
           </p>
         </div>
         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
@@ -74,7 +73,7 @@ export function EuCustomsFeeAutoPanel({
               o sync remove a taxa. O mercado UE vem do{" "}
               <strong className="font-medium text-foreground">país das sessões</strong>{" "}
               em Definições (ex. Bélgica = todas as encomendas pagas elegíveis).
-              Não precisas de registar faturas do fornecedor.
+              Não é preciso registar faturas do fornecedor.
             </p>
 
             <div className="grid gap-3 sm:grid-cols-2">

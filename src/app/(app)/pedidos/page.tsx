@@ -37,7 +37,7 @@ export default async function PedidosPage({
   const kpis = [
     { label: "Encomendas", value: String(stats.count) },
     { label: "Receita", value: stats.revenueFmt },
-    { label: "AOV", value: stats.aovFmt },
+    { label: "Valor médio por encomenda", value: stats.aovFmt },
     { label: "Reembolsos", value: stats.refundedFmt },
   ];
 

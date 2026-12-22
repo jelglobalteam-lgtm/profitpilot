@@ -271,7 +271,7 @@ export function ColecoesClient({
       <div className="space-y-3 lg:hidden">
         {rows.length === 0 ? (
           <p className="rounded-lg border border-border bg-surface px-4 py-8 text-center text-sm text-muted-foreground">
-            Sem coleções. Adiciona a primeira acima.
+            Sem coleções. Adicione a primeira acima.
           </p>
         ) : (
           rows.map((row) => (
@@ -398,7 +398,7 @@ export function ColecoesClient({
                   colSpan={canEdit ? 7 : 6}
                   className="px-3 py-8 text-center text-muted-foreground"
                 >
-                  Sem coleções. Adiciona a primeira acima.
+                  Sem coleções. Adicione a primeira acima.
                 </td>
               </tr>
             ) : (

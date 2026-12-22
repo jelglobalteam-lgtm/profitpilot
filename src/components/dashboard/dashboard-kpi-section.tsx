@@ -102,7 +102,7 @@ export function DashboardKpiSection({
     return (
       <div className="space-y-4">
         <p className="text-xs text-muted-foreground">
-          {customDisplayed.length} métricas visíveis no teu painel.
+          {customDisplayed.length} métricas visíveis no seu painel.
           {missingCount > 0 &&
             ` ${missingCount} seleccionada(s) sem dados disponíveis neste período.`}
         </p>

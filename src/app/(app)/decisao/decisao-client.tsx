@@ -589,12 +589,12 @@ export function DecisaoClient() {
               </div>
             ) : (
               <p className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
-                Sem campanhas na BD para esta loja. Liga uma ad account e sincroniza em Anúncios.
+                Ainda não há campanhas desta loja. Ligue a conta de anúncios em Anúncios, Contas.
               </p>
             )
           ) : (
             <p className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
-              Sem campanhas na BD. Liga uma ad account e sincroniza em Anúncios.
+              Ainda não há campanhas. Ligue as contas de anúncios em Anúncios, Contas.
             </p>
           )}
 

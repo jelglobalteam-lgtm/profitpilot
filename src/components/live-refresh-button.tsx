@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 
 export function LiveRefreshButton({
   className,
-  label = "Actualizar",
+  label = "Atualizar",
 }: {
   className?: string;
   label?: string;
@@ -27,7 +27,7 @@ export function LiveRefreshButton({
       <RefreshCw
         className={cn("h-4 w-4 stroke-[1.5]", refreshing && "animate-spin")}
       />
-      <span>{refreshing ? "A actualizar…" : label}</span>
+      <span>{refreshing ? "A atualizar…" : label}</span>
     </button>
   );
 }
