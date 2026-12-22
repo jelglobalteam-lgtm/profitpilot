@@ -4,7 +4,7 @@ import { HelpTip } from "@/components/help-tip";
 import { MailReadLine } from "./mail-read-line";
 import type { MailboxReadSummary } from "@/lib/mailbox-read-summary";
 import { compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowUpRight,
   BellOff,
@@ -31,6 +31,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { PageTabs } from "@/components/page-tabs";
+import { REOPEN_TAB_EVENT, showArrival } from "@/lib/reopen-tab";
+import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
 import { HISTORY_LABEL, decisionPoints, headline, highlightParts, historyKind, threadEmails, type HistoryKind } from "@/lib/cs-card-format";
 import {
@@ -197,15 +199,33 @@ function useRun() {
   return { run, pending, error };
 }
 
-export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage, miaCount, mailReads }: { productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
+const TABS = ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"];
+
+export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, miaCoverage, miaCount, mailReads }: { productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; miaCoverage: MiaCoverageView }) {
   const router = useRouter();
-  const [tab, setTab] = useState(
-    ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
-  );
-  // Ao carregar na faixa de pendentes já dentro do Atendimento, o endereço muda (?tab=) mas o componente mantém-se: seguir o separador pedido.
+  // O separador aberto é o do endereço (?tab=): assim o endereço nunca diz um separador diferente do que se vê.
+  const asked = useSearchParams().get("tab");
+  const tab = asked && TABS.includes(asked) ? asked : "casos";
+  const setTab = (id: string) => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", id);
+    window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
+  };
+  // Toque no «Para decidir» já dentro do Atendimento: a lista volta ao início (só o que espera por si), o ecrã vai até lá e realça-a.
+  const [reopened, setReopened] = useState(0);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (initialTab && ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab)) setTab(initialTab);
-  }, [initialTab]);
+    const onReopen = () => {
+      setReopened((n) => n + 1);
+      router.refresh();
+    };
+    window.addEventListener(REOPEN_TAB_EVENT, onReopen);
+    return () => window.removeEventListener(REOPEN_TAB_EVENT, onReopen);
+  }, [router]);
+  useEffect(() => {
+    if (reopened) showArrival(tabsRef.current, contentRef.current);
+  }, [reopened]);
   // O número do separador é o mesmo do «Para decidir» e do filtro «Pendentes de si»: só o que espera uma decisão.
   const pendingCount = data.cases.filter(isPending).length;
   const alerts = useMemo(() => computeCsAlerts(data.cases, data.mia), [data.cases, data.mia]);
@@ -228,6 +248,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
         <h1 className="text-2xl font-semibold tracking-tight">Atendimento</h1>
         <MailReadLine reads={mailReads} />
       </div>
+      <div ref={tabsRef} className="scroll-mt-28 lg:scroll-mt-20">
       <PageTabs
         active={tab}
         // A Mia aprova-se na página WhatsApp: o separador continua aqui, com o contador, mas leva para lá.
@@ -247,7 +268,9 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
           { id: "geral", label: "Visão geral" },
         ].map((t) => ({ ...t, attention: attentionTabs.includes(t.id) || (t.id === "prazos" && alerts.some((a) => a.level === "critico")) }))}
       />
-      {tab === "casos" && <CasesTab cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
+      </div>
+      <div ref={contentRef}>
+      {tab === "casos" && <CasesTab key={reopened} cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
       {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
       {tab === "precos" && <PricesTab products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
@@ -263,6 +286,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
       )}
       {tab === "avaliar" && <ReviewTab items={reviewItems} canEdit={canEdit} />}
       {tab === "geral" && <OverviewTab cases={data.cases} />}
+      </div>
     </div>
     </MiaSendGuard>
   );
@@ -333,7 +357,8 @@ function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count:
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border pl-3 pr-1 text-[13px] font-medium transition-colors sm:h-8",
+        "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border pl-3 pr-1 text-[13px] font-medium sm:h-8",
+        TAP_PRESS,
         FOCUS_RING,
         active
           ? "border-accent bg-accent/15 text-accent"

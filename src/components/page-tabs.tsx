@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { AttentionBang } from "@/components/attention-bang";
+import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
 
 export type PageTab = {
@@ -55,7 +56,8 @@ export function PageTabs({
 
   const tabClass = (on: boolean) =>
     cn(
-      "inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2 text-sm font-medium transition-colors sm:px-3",
+      "inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2 text-sm font-medium active:text-foreground sm:px-3",
+      TAP_PRESS,
       on ? "border-accent text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
     );
 
@@ -99,7 +101,7 @@ export function PageTabs({
                     setOpen(false);
                     onChange(t.id);
                   }}
-                  className="flex w-full items-center justify-between gap-2 rounded-md px-3 py-2.5 text-left text-sm hover:bg-muted"
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-3 py-2.5 text-left text-sm hover:bg-muted active:bg-muted"
                 >
                   <span>{t.label}</span>
                   <span className="flex items-center gap-1.5">{t.badge}</span>

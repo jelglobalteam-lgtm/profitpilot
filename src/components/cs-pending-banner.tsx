@@ -1,10 +1,12 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useState } from "react";
+import Link, { useLinkStatus } from "next/link";
+import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import { BellRing, ChevronRight, Info } from "lucide-react";
+import { BellRing, ChevronRight, Info, LoaderCircle } from "lucide-react";
 import { pendingHref, type PendingBoardData } from "@/lib/cs-pending-items";
+import { REOPEN_TAB_EVENT, samePageTarget, showArrival } from "@/lib/reopen-tab";
+import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
 
 const EMPTY: PendingBoardData = { items: [], notForYou: [] };
@@ -50,6 +52,42 @@ export function CsPendingBanner() {
   return <PendingBoard board={board} key={pathname} />;
 }
 
+/**
+ * Ligação do quadro. Se a página de destino já está aberta, mostra logo o separador (ou o bloco) pedido, sem esperar
+ * pelo servidor: antes, tocar numa linha do separador onde já se estava não fazia nada visível.
+ */
+function PendingLink({ tab, onClick, title, className, children }: { tab: string; onClick?: () => void; title?: string; className: string; children: ReactNode }) {
+  const href = tabHref(tab);
+  return (
+    <Link
+      href={href}
+      title={title}
+      className={className}
+      onClick={onClick}
+      onNavigate={(e) => {
+        const here = samePageTarget(href, window.location);
+        if (!here) return;
+        e.preventDefault();
+        window.history.pushState(null, "", here.url);
+        if (here.hash) showArrival(document.getElementById(here.hash));
+        else window.dispatchEvent(new Event(REOPEN_TAB_EVENT));
+      }}
+    >
+      {children}
+    </Link>
+  );
+}
+
+/** Seta da linha; enquanto a página pedida não abre, roda no lugar dela o sinal de espera (mesmo tamanho). */
+function LinkArrow() {
+  const { pending } = useLinkStatus();
+  return pending ? (
+    <LoaderCircle aria-label="A abrir" className="h-3.5 w-3.5 animate-spin text-accent" />
+  ) : (
+    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-foreground" />
+  );
+}
+
 function Explanation({ board, onClose }: { board: PendingBoardData; onClose: () => void }) {
   return (
     <div className="mt-2 rounded-lg border border-border bg-background p-3 text-sm">
@@ -63,9 +101,9 @@ function Explanation({ board, onClose }: { board: PendingBoardData; onClose: () 
           <ul className="mt-1 space-y-1">
             {board.notForYou.map((n) => (
               <li key={n.key}>
-                <Link href={tabHref(n.tab)} onClick={onClose} className="text-muted-foreground hover:text-foreground">
+                <PendingLink tab={n.tab} onClick={onClose} className="text-muted-foreground hover:text-foreground active:text-foreground">
                   <span className="tabular-nums">{n.count}</span> {n.label}
-                </Link>
+                </PendingLink>
               </li>
             ))}
           </ul>
@@ -113,10 +151,13 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
               const wait = waitingFor(i.oldestAt);
               return (
                 <li key={i.key}>
-                  <Link
-                    href={tabHref(i.tab)}
+                  <PendingLink
+                    tab={i.tab}
                     title={`${i.count} ${i.label}: ${i.hint}`}
-                    className="group inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 text-sm text-foreground hover:bg-muted sm:gap-2 sm:px-3 sm:py-1.5"
+                    className={cn(
+                      TAP_PRESS,
+                      "group inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 text-sm text-foreground hover:bg-muted active:border-accent active:bg-muted sm:gap-2 sm:px-3 sm:py-1.5",
+                    )}
                   >
                     <span className="font-semibold tabular-nums text-accent">{i.count}</span>
                     <span>{i.label}</span>
@@ -128,8 +169,8 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
                         <span className="hidden sm:inline">{wait}</span>
                       </span>
                     )}
-                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-foreground" />
-                  </Link>
+                    <LinkArrow />
+                  </PendingLink>
                 </li>
               );
             })}
