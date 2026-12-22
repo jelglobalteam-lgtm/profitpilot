@@ -9,11 +9,11 @@ export function ReplyText({ text }: { text: string }) {
           <p key={i} className="whitespace-pre-wrap">{b.text}</p>
         ) : (
           <div key={i} className="overflow-x-auto">
-            <table className="border-collapse text-sm tabular-nums">
+            <table className="border-collapse text-xs tabular-nums sm:text-sm">
               <thead>
                 <tr>
                   {b.head.map((h, j) => (
-                    <th key={j} className={`border border-border bg-muted/60 px-2.5 py-1 font-semibold ${j ? "text-center" : "text-left"}`}>{h}</th>
+                    <th key={j} className={`border border-border bg-muted/60 px-1.5 py-1 sm:px-2.5 font-semibold ${j ? "text-center" : "text-left"}`}>{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -21,7 +21,7 @@ export function ReplyText({ text }: { text: string }) {
                 {b.rows.map((r, k) => (
                   <tr key={k}>
                     {r.map((v, j) => (
-                      <td key={j} className={`border border-border px-2.5 py-1 ${j ? "text-center" : "text-left"}`}>{v}</td>
+                      <td key={j} className={`border border-border px-1.5 py-1 sm:px-2.5 ${j ? "text-center" : "text-left"}`}>{v}</td>
                     ))}
                   </tr>
                 ))}
