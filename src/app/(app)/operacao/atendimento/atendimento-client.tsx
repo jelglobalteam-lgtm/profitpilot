@@ -1,5 +1,7 @@
 "use client";
 
+import { MailReadLine } from "./mail-read-line";
+import type { MailboxReadSummary } from "@/lib/mailbox-read-summary";
 import { compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
 import { useRouter } from "next/navigation";
 import {
@@ -186,7 +188,7 @@ function useRun() {
   return { run, pending, error };
 }
 
-export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage, miaCount }: { productSales: ProductSalesData; miaCount: number; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
+export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, initialTab, miaCoverage, miaCount, mailReads }: { productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; initialTab?: string; miaCoverage: MiaCoverageView }) {
   const router = useRouter();
   const [tab, setTab] = useState(
     ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"].includes(initialTab ?? "") ? (initialTab as string) : "casos",
@@ -209,21 +211,18 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
       {bang(id, extra)}
     </>
   );
-  const lastRead = data.cases.reduce((m, c) => (c.createdAt > m ? c.createdAt : m), "");
-  const lastReadLabel = lastRead
-    ? new Date(lastRead).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })
-    : "sem registo";
   return (
     <MiaSendGuard coverage={miaCoverage}>
     <div className="mx-auto max-w-7xl space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">Atendimento</h1>
-        <p className="text-xs text-muted-foreground">Emails lidos pela última vez: {lastReadLabel}</p>
+        <MailReadLine reads={mailReads} />
       </div>
       <PageTabs
         active={tab}
         // A Mia aprova-se na página WhatsApp: o separador continua aqui, com o contador, mas leva para lá.
         onChange={(id) => (id === "mia" ? router.push(MIA_APPROVAL_HREF) : setTab(id))}
+        mobilePrimary={["casos", "mia", "produtos"]}
         tabs={[
           { id: "casos", label: "Casos", badge: withBang("casos", pill(open.length)) },
           { id: "templates", label: "Templates", badge: pill(data.templates.filter((t) => t.approvedClean >= AUTONOMY_THRESHOLD && !t.autoSend && !t.alwaysManual).length) },
@@ -236,7 +235,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
           { id: "alteracoes", label: "Alterações", badge: withBang("alteracoes", pill(changes.filter((c) => c.status === "problema").length)) },
           { id: "avaliar", label: "Por avaliar", badge: pill(reviewItems.filter((i) => i.status === "por_avaliar").length) },
           { id: "geral", label: "Visão geral" },
-        ]}
+        ].map((t) => ({ ...t, attention: attentionTabs.includes(t.id) || (t.id === "prazos" && alerts.some((a) => a.level === "critico")) }))}
       />
       {tab === "casos" && <CasesTab cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}

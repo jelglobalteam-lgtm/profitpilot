@@ -105,6 +105,8 @@ export type MailboxCred = {
   host: string;
   port: number;
   storeName: string | null;
+  /** Workspace dono da credencial, para registar a leitura (só no conector). */
+  workspaceId?: string | null;
 };
 
 export function parseHost(url: string): { host: string; port: number } {
