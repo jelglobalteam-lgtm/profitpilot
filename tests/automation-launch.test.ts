@@ -1,0 +1,109 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { RUNNING, type PauseState } from "@/lib/automation-pause-core";
+import { fireOutcome, launchPause, launchProblem, launchSchedule, launchStep, readLaunchKey, type LaunchRow } from "@/lib/automation-launch-core";
+import { ROUTINES, nextRun, routineOf, stopOf } from "@/lib/automations-core";
+
+const at = (s: string) => new Date(s);
+const relatorio = routineOf("relatorio")!; // 8:17 de Lisboa
+const row = (o: Partial<LaunchRow> = {}): LaunchRow => ({ enabled: true, enabledAt: at("2026-12-23T12:00:00Z"), lastSlot: null, state: "ok", claimedAt: null, nextTryAt: null, ...o });
+const slot = at("2026-12-24T08:17:00Z");
+const step = (o: Partial<LaunchRow>, now: string, paused = false, resumedAt: Date | null = null, r = relatorio) => launchStep(r, row(o), paused, resumedAt, at(now));
+
+describe("arranque das tarefas do Claude pela app", () => {
+  it("lança depois da hora, uma só vez, e nunca antes nem com a app desligada", () => {
+    assert.equal(step({}, "2026-12-24T08:16:59Z").do, "nada");
+    assert.deepEqual(step({}, "2026-12-24T08:25:00Z"), { do: "lancar", slot });
+    assert.equal(step({ lastSlot: slot }, "2026-12-24T08:40:00Z").do, "nada");
+    assert.equal(step({ enabled: false }, "2026-12-24T08:25:00Z").do, "nada");
+  });
+
+  it("ao passar para a app não lança a hora que o Claude já tratou", () => {
+    assert.equal(step({ enabledAt: at("2026-12-24T08:18:00Z") }, "2026-12-24T08:25:00Z").do, "nada");
+  });
+
+  it("parada não lança, e ao retomar não recupera as horas que passaram", () => {
+    assert.deepEqual(step({}, "2026-12-24T08:25:00Z", true), { do: "saltar", slot });
+    assert.equal(step({}, "2026-12-24T08:25:00Z", false, at("2026-12-24T08:20:00Z")).do, "saltar");
+    assert.equal(step({}, "2026-12-24T08:25:00Z", false, at("2026-12-24T08:10:00Z")).do, "lancar");
+    // Parada também trava a repetição de um arranque recusado.
+    assert.equal(step({ lastSlot: slot, state: "repetir" }, "2026-12-24T08:40:00Z", true).do, "saltar");
+  });
+
+  it("o «Parar tudo» trava os arranques de tudo, mesmo do que só lê", () => {
+    const stopped: PauseState = { paused: true, pausedAt: at("2026-12-23T10:00:00Z"), pausedByName: "Ana", resumedAt: null };
+    assert.equal(launchPause(stopped, RUNNING).paused, true);
+    assert.equal(launchPause(RUNNING, stopped).paused, true);
+    assert.equal(launchPause(RUNNING, RUNNING).paused, false);
+    const a = at("2026-12-23T10:00:00Z");
+    const b = at("2026-12-23T11:00:00Z");
+    assert.deepEqual(launchPause({ ...RUNNING, resumedAt: b }, { ...RUNNING, resumedAt: a }).resumedAt, b);
+  });
+
+  it("passada a janela diz que se perdeu, em vez de lançar fora de horas", () => {
+    assert.equal(step({}, "2026-12-24T09:47:00Z").do, "lancar");
+    assert.equal(step({}, "2026-12-24T09:48:00Z").do, "perdida");
+    const emails = routineOf("emails_envio")!;
+    assert.equal(step({}, "2026-12-24T09:34:00Z", false, null, emails).do, "perdida");
+    assert.deepEqual(step({}, "2026-12-24T09:40:00Z", false, null, emails), { do: "lancar", slot: at("2026-12-24T09:35:00Z") });
+  });
+
+  it("uma chamada a meio não se repete: fica por confirmar", () => {
+    const busy = { lastSlot: slot, state: "a_lancar" as const, claimedAt: at("2026-12-24T08:25:00Z") };
+    assert.equal(step(busy, "2026-12-24T08:26:00Z").do, "nada");
+    assert.equal(step(busy, "2026-12-24T08:31:00Z").do, "por_confirmar");
+    assert.equal(step({ lastSlot: slot, state: "por_confirmar" }, "2026-12-24T08:40:00Z").do, "nada");
+  });
+
+  it("só repete o que o Claude recusou por estar cheio ou com erro, depois do tempo pedido", () => {
+    const now = at("2026-12-24T08:25:00Z");
+    assert.equal(fireOutcome(200, null, now).state, "ok");
+    assert.equal(fireOutcome(null, null, now).state, "por_confirmar");
+    for (const s of [400, 401, 403, 404, 422]) assert.equal(fireOutcome(s, null, now).state, "falhou");
+    for (const s of [502, 504, 524]) assert.equal(fireOutcome(s, null, now).state, "por_confirmar");
+    const r = fireOutcome(429, 600, now);
+    assert.deepEqual([r.state, r.nextTryAt], ["repetir", at("2026-12-24T08:35:00Z")]);
+    assert.equal(fireOutcome(503, null, now).state, "repetir");
+    const again = { lastSlot: slot, state: "repetir" as const, nextTryAt: r.nextTryAt };
+    assert.equal(step(again, "2026-12-24T08:30:00Z").do, "nada");
+    assert.equal(step(again, "2026-12-24T08:40:00Z").do, "lancar");
+    assert.equal(step(again, "2026-12-24T10:00:00Z").do, "perdida");
+  });
+
+  it("segue a hora de Lisboa no verão", () => {
+    const diaria = routineOf("diaria_cs")!;
+    assert.deepEqual(nextRun(launchSchedule(diaria), at("2027-07-01T00:00:00Z"), null), at("2027-07-01T06:47:00Z"));
+    assert.deepEqual(nextRun(launchSchedule(relatorio), at("2027-07-01T00:00:00Z"), null), at("2027-07-01T07:17:00Z"));
+  });
+
+  it("avisa do que falhou e do que a app nem tentou, nunca do que está parado", () => {
+    const p = (o: Partial<LaunchRow>, now: string, paused = false, resumed: Date | null = null) => launchProblem(relatorio, { ...row(o), error: "Recusada." }, paused, resumed, at(now));
+    assert.equal(p({}, "2026-12-24T08:40:00Z"), null);
+    assert.ok(p({}, "2026-12-24T08:53:00Z"));
+    assert.equal(p({}, "2026-12-24T08:53:00Z", true), null);
+    assert.equal(p({}, "2026-12-24T08:53:00Z", false, at("2026-12-24T08:50:00Z")), null);
+    assert.equal(p({ lastSlot: slot, state: "falhou" }, "2026-12-24T08:30:00Z")?.text, "Recusada.");
+    assert.equal(p({ lastSlot: slot, state: "ok" }, "2026-12-24T09:30:00Z"), null);
+  });
+
+  it("só aceita o endereço de uma tarefa e uma chave do Claude", () => {
+    const url = "https://api.anthropic.com/v1/claude_code/routines/trig_01EXEMPLO/fire";
+    const token = `sk-ant-oat01-${"x".repeat(30)}`;
+    assert.deepEqual(readLaunchKey(` ${url} `, `Bearer ${token}\n`), { url, token });
+    assert.ok("error" in readLaunchKey("https://exemplo.com/v1/claude_code/routines/trig_01EXEMPLO/fire", token));
+    assert.ok("error" in readLaunchKey(url, "abc"));
+  });
+
+  it("toda a tarefa que a app pode lançar tem horário e botão, e o botão já não diz que gasta uso", () => {
+    const tasks = ROUTINES.filter((r) => r.claudeTask);
+    assert.equal(tasks.length, 11);
+    for (const r of tasks) {
+      assert.ok(["horas", "hora_a_hora"].includes(launchSchedule(r).kind), r.key);
+      const stop = stopOf(r, true);
+      assert.ok(stop?.withAll, r.key);
+      assert.match(stop.keeps, /não arranca/);
+      assert.doesNotMatch(stop.keeps, /gasta algum uso/);
+    }
+    assert.equal(stopOf(routineOf("supply_chain")!, false), null);
+  });
+});

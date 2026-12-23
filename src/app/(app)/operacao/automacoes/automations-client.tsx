@@ -1,18 +1,20 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown } from "lucide-react";
 import { setAutomationsPausedAction, type AutomationResult } from "@/app/(app)/definicoes/automation-actions";
 import type { RoutineState, RoutineView } from "@/lib/automations";
 import { cn } from "@/lib/utils";
+import { LaunchPanel } from "./launch-panel";
 
 const STATE: Record<RoutineState, { label: string; dot: string; tone: string }> = {
   ligada: { label: "Ligada", dot: "bg-positive", tone: "text-muted-foreground" },
   parada: { label: "Parada", dot: "bg-negative", tone: "font-medium text-negative" },
   atrasada: { label: "Não correu à hora", dot: "bg-warning", tone: "font-medium text-warning" },
+  sem_arranque: { label: "Sem arranque confirmado", dot: "bg-negative", tone: "font-medium text-negative" },
   por_ligar: { label: "Por ligar", dot: "bg-muted-foreground", tone: "text-muted-foreground" },
-  sem_registo: { label: "Sem registo", dot: "bg-muted-foreground", tone: "text-muted-foreground" },
+  sem_registo: { label: "Ligada, ainda sem execuções", dot: "bg-positive", tone: "text-muted-foreground" },
 };
 
 const GRID = "md:grid md:grid-cols-[minmax(0,1fr)_5.5rem_4.5rem_8.5rem_9.5rem_6.5rem] md:gap-3";
@@ -28,7 +30,7 @@ export function AutomationsClient({ routines, canStop }: { routines: RoutineView
 
   const count = (f: (r: RoutineView) => boolean) => routines.filter(f).length;
   const stopped = count((r) => r.state === "parada");
-  const late = count((r) => r.state === "atrasada");
+  const late = count((r) => r.state === "atrasada" || r.state === "sem_arranque");
   const errors = count((r) => Boolean(r.failed));
   const groups = [...new Set(routines.map((r) => r.group))];
 
@@ -85,7 +87,18 @@ function Row({ r, canStop }: { r: RoutineView; canStop: boolean }) {
   const [confirming, setConfirming] = useState(false);
   const [result, setResult] = useState<AutomationResult>({});
   const [pending, start] = useTransition();
-  const s = STATE[r.state];
+  const box = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const wasConfirming = useRef(false);
+  // O botão troca pela confirmação e vice-versa: quem usa o teclado não perde o sítio.
+  useEffect(() => {
+    if (confirming) box.current?.focus();
+    else if (wasConfirming.current) trigger.current?.focus();
+    wasConfirming.current = confirming;
+  }, [confirming]);
+  // A app não lê no Claude se a tarefa está ligada: diz quando isso se confirmou, em vez de o adivinhar.
+  const inCloud = r.cloud !== null && (r.state === "ligada" || r.state === "sem_registo");
+  const s = inCloud ? { ...STATE.ligada, label: r.cloud ? `Ligada, na nuvem (confirmado a ${r.cloud})` : "Ligada, na nuvem" } : STATE[r.state];
   const ownStop = r.paused && !r.paused.global;
   const panel = `rotina-${r.key}`;
 
@@ -102,17 +115,17 @@ function Row({ r, canStop }: { r: RoutineView; canStop: boolean }) {
     });
 
   return (
-    <li id={r.key} className="px-4 py-3">
+    <li id={r.key} className="scroll-mt-20 px-4 py-3">
       <div className={cn(GRID, "md:items-center")}>
         <button
           type="button"
           onClick={() => setOpen(!open)}
           aria-expanded={open}
           aria-controls={panel}
-          className="flex w-full min-w-0 items-start justify-between gap-2 text-left"
+          className="group flex w-full min-w-0 items-start justify-between gap-2 text-left"
         >
           <span className="min-w-0">
-            <span className="block text-sm font-medium">{r.label}</span>
+            <span className="block text-sm font-medium group-hover:underline">{r.label}</span>
             <span className={cn("mt-0.5 flex items-center gap-1.5 text-xs", s.tone)}>
               <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", s.dot)} />
               {r.paused?.global ? "Parada pelo «Parar tudo»" : s.label}
@@ -135,6 +148,7 @@ function Row({ r, canStop }: { r: RoutineView; canStop: boolean }) {
         <div className="mt-3 md:mt-0 md:text-right">
           {r.stop && canStop && !r.paused?.global && !confirming && (
             <button
+              ref={trigger}
               type="button"
               onClick={() => {
                 setResult({});
@@ -163,7 +177,13 @@ function Row({ r, canStop }: { r: RoutineView; canStop: boolean }) {
       </div>
 
       {confirming && r.stop && (
-        <div className="mt-3 rounded-lg border border-border bg-background p-3 text-sm">
+        <div
+          ref={box}
+          tabIndex={-1}
+          role="group"
+          aria-label={`${ownStop ? "Retomar" : "Parar"}: ${r.label}`}
+          className="mt-3 rounded-lg border border-border bg-background p-3 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+        >
           {ownStop ? (
             <p>Retomar «{r.label}»? {r.stop.resume}</p>
           ) : (
@@ -194,9 +214,15 @@ function Row({ r, canStop }: { r: RoutineView; canStop: boolean }) {
         <div id={panel} className="mt-3 space-y-3 rounded-lg bg-muted/50 p-3 text-sm">
           <p>{r.does}</p>
           <p className="text-muted-foreground">
-            {r.every}. {r.ok === null ? "A app não tem registo de quantas vezes correu." : `Conta: ${r.unit}.${r.failed === null ? " Os erros não ficam registados." : ""}`}
+            {r.every}. {!r.records ? "Ainda não grava resultados aqui, por isso não há números." : r.ok === null ? "Ainda não há nenhuma execução registada." : `Conta: ${r.unit}.${r.failed === null ? " Os erros não ficam registados." : ""}`}
             {r.waiting > 0 && ` ${r.waiting} ${r.waiting === 1 ? "pronta" : "prontas"} a sair.`}
           </p>
+          {r.cloud !== null && (
+            <p>
+              Corre na nuvem, no Claude: não precisa do seu computador ligado.
+              {r.cloud && ` A app não consegue ler lá se está ligada. A ${r.cloud} confirmámos no Claude que estava.`}
+            </p>
+          )}
           {r.paused && <p className="text-negative">Parada {r.paused.text}.</p>}
           {r.stop && !confirming && <StopFacts stop={r.stop} />}
           {r.noStop && (
@@ -211,6 +237,7 @@ function Row({ r, canStop }: { r: RoutineView; canStop: boolean }) {
               </a>
             </p>
           )}
+          {canStop && r.launch && <LaunchPanel routine={r.key} label={r.label} launch={r.launch} />}
           {r.log.length > 0 && (
             <div>
               <h3 className="text-xs text-muted-foreground">Últimas vezes</h3>
@@ -234,7 +261,7 @@ function NoRecord() {
   return (
     <span className="text-muted-foreground">
       <span aria-hidden>–</span>
-      <span className="sr-only">Sem registo</span>
+      <span className="sr-only">Ainda sem resultados</span>
     </span>
   );
 }

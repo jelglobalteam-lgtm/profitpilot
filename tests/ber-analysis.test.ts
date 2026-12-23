@@ -19,7 +19,7 @@ const casaco = {
   euFee: 5,
   paymentFees: 5,
 };
-const base = { orders: 1, adSpend: 40, agencyFee: 4 };
+const base = { orders: 1, adSpend: 40, agencyFee: 4, priceEuFee: 5 };
 
 describe("computeBerAnalysis", () => {
   it("calcula os quatro BER e o ROAS mínimo por produto", () => {
@@ -29,6 +29,18 @@ describe("computeBerAnalysis", () => {
     close(r.listed.ber, 100 / (65 - 100 * (5 / 90)));
     close(r.realWithAgency.ber, 90 / 46);
     close(r.roasBreakEven, (90 / 50) * 1.1);
+  });
+
+  it("a taxa UE conta inteira no BER da regra de preço e repartida nos outros", () => {
+    const { rows, totals: t } = computeBerAnalysis({ ...base, lines: [{ ...casaco, euFee: 2.5 }] });
+    const r = rows[0]!;
+    close(r.productUe.margin, 65);
+    close(r.productUe.ber, 100 / 65);
+    close(r.real.margin, 52.5);
+    close(r.listed.margin, 67.5 - 100 * (5 / 90));
+    close(t.berProductUe, 100 / 65);
+    close(t.listedMargin, r.listed.margin);
+    close(t.grossMargin, 52.5);
   });
 
   it("junta linhas do mesmo produto e soma os totais", () => {
