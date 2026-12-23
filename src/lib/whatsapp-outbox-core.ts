@@ -7,7 +7,8 @@ import { OUTBOX_MAX_CHARS } from "@/lib/whatsapp-outbox-limits";
  * Princípio: nada sai sem aprovação. Quem aprova é o Emanuel na app (papel "owner"). A única exceção
  * é a política "sensiveis_com_sim", que ele tem de ligar na app: aí os pedidos operacionais do Chefe
  * (sem dinheiro, reembolsos nem reclamações) seguem sozinhos, com limite por dia. Com qualquer política,
- * também sai sozinho o pedido de juntar partes escrito pelo servidor (mia-ship-together.ts), no mesmo limite.
+ * também sai sozinho o pedido de juntar partes escrito pelo servidor (mia-ship-together.ts), no mesmo limite,
+ * e a lista diária de encomendas (mia-daily-list.ts), uma por loja e por dia.
  */
 
 /** tudo_com_sim = cada mensagem precisa do sim do Emanuel (por defeito). sensiveis_com_sim = só dinheiro, reembolsos e reclamações. */
@@ -66,10 +67,14 @@ export function canAutoApprove(input: {
   firstInChat: boolean;
   /** Pedido de juntar partes escrito e verificado pelo servidor: não depende da política (Emanuel, 22/12/2026 09:54). */
   shipTogether?: boolean;
+  /** Lista diária escrita e verificada pelo servidor (Emanuel, 23/12/2026 18:39). O limite é dela: uma por loja e por dia. */
+  dailyList?: boolean;
 }): { ok: boolean; why: string } {
-  if (!input.shipTogether && input.policy !== "sensiveis_com_sim") return { ok: false, why: "a regra em vigor pede o sim para todas as mensagens" };
+  const written = input.shipTogether || input.dailyList;
+  if (!written && input.policy !== "sensiveis_com_sim") return { ok: false, why: "a regra em vigor pede o sim para todas as mensagens" };
   if (input.firstInChat) return { ok: false, why: "é a primeira mensagem neste grupo" };
-  if (!input.shipTogether && input.category !== "operacional") return { ok: false, why: `fala de ${categoryLabel(input.category)}` };
+  if (input.dailyList) return { ok: true, why: "lista diária de encomendas pagas: sai sem aprovação" };
+  if (!written && input.category !== "operacional") return { ok: false, why: `fala de ${categoryLabel(input.category)}` };
   if (input.autoApprovedToday >= AUTO_SEND_DAILY_CAP)
     return { ok: false, why: `já seguiram hoje ${input.autoApprovedToday} mensagens sem sim (limite ${AUTO_SEND_DAILY_CAP})` };
   if (input.shipTogether) return { ok: true, why: "pedido para enviar as partes juntas: sai sem aprovação" };

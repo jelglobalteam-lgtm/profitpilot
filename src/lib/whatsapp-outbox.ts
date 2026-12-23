@@ -6,6 +6,8 @@ import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { connectToDatabase } from "@/lib/db";
 import { heldKeys, loadAsked } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash } from "@/lib/mia-asked-core";
+import { checkBeforeSend } from "@/lib/mia-daily-list";
+import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 import {
   canApproveSpoken,
   canAutoApprove,
@@ -30,7 +32,7 @@ import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { primeflowPeople } from "@/lib/primeflow-group";
-import { joinedInto } from "@/lib/whatsapp-outbox-limits";
+import { isServerWritten, joinedInto } from "@/lib/whatsapp-outbox-limits";
 import { internalNotes, withoutGreeting } from "@/lib/mia-message-format";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 
@@ -81,11 +83,11 @@ export async function requestOutbox(input: {
   category?: string | null;
   miaMessageIds?: string[];
   /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
-  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "resposta";
+  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta";
   /** Só com kind "resposta": o tipo, até onde o grupo foi lido e a mensagem a citar. */
   reply?: { type: ReplyType; seenAt: Date; quote: { msgId: string; participant: string; text: string } };
   /**
-   * Só para requestShipTogether, que escreve o texto e o confirma na PrimeFlow: a mensagem sai sem o sim.
+   * Só para requestShipTogether e requestDailyList, que escrevem o texto e o confirmam na PrimeFlow: a mensagem sai sem o sim.
    * Nunca passar aqui nada que venha de quem pede.
    */
   verifiedOrderKeys?: string[];
@@ -118,15 +120,17 @@ export async function requestOutbox(input: {
   const chatJid = chatFor(b, destino);
   if (!b || !chatJid)
     return { ok: false, error: `O grupo ${GROUP_LABEL[destino]} ainda não está ligado em Operação > WhatsApp.` };
-  const shipTogether = destino === "mia" && Boolean(input.verifiedOrderKeys?.length);
+  const written = destino === "mia" && isServerWritten(input.kind) && Boolean(input.verifiedOrderKeys?.length);
+  const dailyList = written && input.kind === "lista_diaria";
+  const shipTogether = written && !dailyList;
   const cost = outside ? (input.cost ?? null) : null;
-  if (outside && !shipTogether) {
+  if (outside && !written) {
     const bad = await costBlocker(input.workspaceId, clean.text, textPt, cost);
     if (bad) return { ok: false, error: bad };
   }
   // O texto do pedido de juntar partes fala de pagamento ("once B is paid"), mas é do servidor e operacional.
-  const doubt = !shipTogether && outside && scanMiaCost(clean.text, textPt).maybe.length > 0;
-  const category = shipTogether ? "operacional" : effectiveCategory(clean.text, cost || doubt ? "dinheiro" : input.category);
+  const doubt = !written && outside && scanMiaCost(clean.text, textPt).maybe.length > 0;
+  const category = written ? "operacional" : effectiveCategory(clean.text, cost || doubt ? "dinheiro" : input.category);
   const hash = textHash(clean.text);
   const dup = await WhatsAppOutbox.findOne({
     workspaceId: input.workspaceId,
@@ -169,10 +173,10 @@ export async function requestOutbox(input: {
   } else {
     const day = lisbonDay(now);
     const [autoApprovedToday, sentBefore] = await Promise.all([
-      WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, approvedHow: "politica", autoDay: day }),
+      WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, approvedHow: "politica", autoDay: day, kind: { $ne: "lista_diaria" } }),
       WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, status: "enviada" }),
     ]);
-    const auto = canAutoApprove({ policy: b.sendPolicy, category, autoApprovedToday, firstInChat: sentBefore === 0, shipTogether });
+    const auto = canAutoApprove({ policy: b.sendPolicy, category, autoApprovedToday, firstInChat: sentBefore === 0, shipTogether, dailyList });
     why = auto.why;
     if (auto.ok) {
       status = "aprovada";
@@ -425,7 +429,7 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
   const target = chatFor(b, destino);
   const open = await WhatsAppOutbox.find({ workspaceId: wid, status: { $in: ["aprovada", "a_enviar"] } })
-    .select("status chatJid text textPt cost approvalSeal approvedAt claimedAt mentions kind")
+    .select("status chatJid text textPt cost approvalSeal approvedAt approvedHow claimedAt mentions kind ref orderKeys")
     .lean();
   const mentionsById = new Map(open.map((o) => [String(o._id), (o.mentions ?? []) as string[]]));
   const replies = new Set(open.filter((o) => o.kind === "resposta").map((o) => String(o._id)));
@@ -446,13 +450,26 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
     );
   }
   // As respostas no grupo da equipa só saem depois de o grupo ser lido (team-asks.ts), nunca no início.
-  const held = destino === "mia" && rows.some((r) => r.status === "aprovada" && r.chatJid === target) ? await heldKeys(wid, now) : new Set<string>();
+  const asked = destino === "mia" && rows.some((r) => r.status === "aprovada" && r.chatJid === target) ? await loadAsked(wid, now) : null;
+  const held = new Set((asked?.items ?? []).filter((i) => i.blocking.length).map((i) => i.key));
+  // O que o servidor escreveu não espera por comparação: confere-se aqui com o grupo acabado de ler.
+  if (asked) {
+    const serverIds = new Set(
+      (await WhatsAppOutbox.find({ workspaceId: wid, chatJid: target, kind: { $in: ["envio_junto", "lista_diaria"] }, waMsgId: { $ne: "" } }).select("waMsgId").sort({ createdAt: -1 }).limit(100).lean()).map((o) => o.waMsgId),
+    );
+    const said = asked.group.filter((g) => !g.msgId || !serverIds.has(g.msgId));
+    for (const r of rows) {
+      const o = byId.get(r.id);
+      if (!o || r.status !== "aprovada" || r.chatJid !== target || !isServerWritten(o.kind)) continue;
+      if (!(await passesGroupCheck(o, said, now))) held.add(`f:${r.id}`);
+    }
+  }
   const picked = pickForRun(rows.filter((r) => !replies.has(r.id) && !held.has(`f:${r.id}`)), allowedSendChats(b).filter((j) => j === target), limit);
   const out: { id: string; chatJid: string; texto: string; mencoes: string[] }[] = [];
   for (const p of picked) {
     const row = byId.get(p.id);
     // Para fora só segue o que a app aprovou, com o texto e o custo que foram aprovados.
-    if (row && p.chatJid !== b.teamChatJid && !messageSealOk({ id: p.id, chatJid: row.chatJid, text: row.text, textPt: row.textPt, maxEur: row.cost?.maxEur, approvedAt: row.approvedAt }, row.approvalSeal)) {
+    if (row && p.chatJid !== b.teamChatJid && !sealValid(row)) {
       await WhatsAppOutbox.updateOne(
         { _id: p.id, status: "aprovada" },
         { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", why: "mudou depois de aprovada, ou não foi aprovada na app: confirme de novo" } },
@@ -461,10 +478,48 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
     }
     // Só leva o que ainda está "aprovada" (outra execução não a pode levar duas vezes).
     const r = await WhatsAppOutbox.updateOne({ _id: p.id, status: "aprovada" }, { $set: { status: "a_enviar", claimedAt: now, claimedRun: runId } });
-    if (r.modifiedCount) out.push({ id: p.id, chatJid: p.chatJid, texto: p.text, mencoes: mentionsById.get(p.id) ?? [] });
+    if (r.modifiedCount) out.push({ id: p.id, chatJid: p.chatJid, texto: row?.text ?? p.text, mencoes: mentionsById.get(p.id) ?? [] });
   }
   return out;
 }
+
+/**
+ * Compara um pedido escrito pelo servidor com o que já está no grupo e grava o resultado. false = não segue nesta execução.
+ * Uma lista encurtada volta a ser selada e segue já com o texto novo.
+ */
+async function passesGroupCheck(
+  o: { _id: Wid; kind?: string | null; orderKeys?: string[] | null; ref?: string | null; approvedHow?: string | null; approvedAt?: Date | null; approvalSeal?: string | null; chatJid: string; text: string; textPt?: string | null; cost?: StoredCost },
+  said: { at: Date; text: string }[],
+  now: Date,
+): Promise<boolean> {
+  const check = checkBeforeSend(
+    { kind: o.kind ?? "", orderKeys: (o.orderKeys ?? []).map(String), ref: o.ref ?? "", approvedHow: o.approvedHow ?? "" },
+    said,
+    now,
+    (store) => CS_STORE_LABEL[store as CsStoreKey] ?? store,
+  );
+  const mine = { _id: o._id, status: "aprovada" as const, text: o.text };
+  if (check.do === "enviar") return true;
+  if (check.do === "cancelar") {
+    await WhatsAppOutbox.updateOne(mine, { $set: { status: "cancelada", error: check.why } });
+    return false;
+  }
+  if (check.do === "pedir_sim") {
+    await WhatsAppOutbox.updateOne(mine, { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", why: check.why.slice(0, 200) } });
+    return false;
+  }
+  // Só se encurta o que a app selou: um texto mexido na base de dados não pode ganhar aqui um selo novo.
+  if (!sealValid(o)) return true;
+  const next = { text: check.text, textPt: check.textPt, orderKeys: check.keys };
+  const approvalSeal = sealRow(String(o._id), { chatJid: o.chatJid, ...next }, o.approvedAt ?? now);
+  const r = await WhatsAppOutbox.updateOne(mine, { $set: { ...next, hash: textHash(next.text), approvalSeal, why: "lista diária: saíram as que já estavam no grupo" } });
+  if (!r.modifiedCount) return false;
+  Object.assign(o, next, { approvalSeal });
+  return true;
+}
+
+const sealValid = (o: { _id: Wid; chatJid: string; text: string; textPt?: string | null; cost?: StoredCost; approvedAt?: Date | null; approvalSeal?: string | null }) =>
+  messageSealOk({ id: String(o._id), chatJid: o.chatJid, text: o.text, textPt: o.textPt, maxEur: o.cost?.maxEur, approvedAt: o.approvedAt }, o.approvalSeal);
 
 /** Resultado do envio de uma mensagem, dado pela ponte. */
 export async function reportSend(b: { workspaceId: unknown }, input: { id: string; waMsgId?: string; erro?: string; voltar?: boolean }, now: Date) {

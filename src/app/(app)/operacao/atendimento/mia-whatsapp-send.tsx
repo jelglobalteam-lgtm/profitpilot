@@ -8,6 +8,7 @@ import { sharedOrders } from "@/lib/cs-mia-batch";
 import { buildJoint, repeatedOrders, type JointItem, type OpenPoint } from "@/lib/mia-joint-message";
 import { amountConfirmed, eur, quoteGaps, scanMiaCost } from "@/lib/cost-guard-core";
 import { CostBox, MaybeCost, TypedAmount } from "@/components/cost-confirm";
+import { isServerWritten } from "@/lib/whatsapp-outbox-limits";
 import { HelpTip } from "@/components/help-tip";
 import { approveJointAction, decideOutboxAction } from "./whatsapp-send-actions";
 import { setSendPolicyAction } from "../whatsapp/actions";
@@ -50,7 +51,7 @@ const STATUS: Record<string, { label: string; tone: string }> = {
   falhou: { label: "Falhou", tone: "text-negative" },
   cancelada: { label: "Cancelada", tone: "text-muted-foreground" },
 };
-const KIND: Record<string, string> = { lembrete: "Lembrete de tarefas", tarefa: "Tarefa criada", colecao: "Contagem da coleção", envio_junto: "Enviar partes juntas" };
+const KIND: Record<string, string> = { lembrete: "Lembrete de tarefas", tarefa: "Tarefa criada", colecao: "Contagem da coleção", envio_junto: "Enviar partes juntas", lista_diaria: "Lista diária" };
 
 const CATEGORY: Record<string, string> = { dinheiro: "Dinheiro", reembolso: "Reembolso", reclamacao: "Reclamação", operacional: "Operacional" };
 export const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", dateStyle: "short", timeStyle: "short" });
@@ -204,7 +205,7 @@ export function MiaOutboxCard({ send, message: o, shared = [], open = [] }: { se
   const { busy, run, error, done } = useDecision(o.status);
   const st = STATUS[o.status] ?? { label: o.status, tone: "" };
   const pending = o.status === "por_aprovar" || o.status === "falhou";
-  const scan = o.kind === "envio_junto" || !pending ? { accepts: [], maybe: [] } : scanMiaCost(o.text, o.textPt);
+  const scan = isServerWritten(o.kind) || !pending ? { accepts: [], maybe: [] } : scanMiaCost(o.text, o.textPt);
   const [typed, setTyped] = useState("");
   const [seen, setSeen] = useState(false);
   const blocked = o.cost ? !amountConfirmed(typed, o.cost.maxEur) : scan.accepts.length > 0 || (scan.maybe.length > 0 && !seen);
