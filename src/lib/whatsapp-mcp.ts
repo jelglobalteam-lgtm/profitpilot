@@ -14,6 +14,8 @@ import { REPLY_TYPES, type ReplyType } from "@/lib/team-asks-core";
 import { heldKeys, loadAsked } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash, subjects } from "@/lib/mia-asked-core";
 import { ASKED_RESULTS, restoreAsked, saveAsked } from "@/lib/mia-asked-save";
+import { DAILY_LIST_MAX_ORDERS } from "@/lib/mia-daily-list";
+import { requestDailyList } from "@/lib/mia-daily-list-send";
 import { requestShipTogether } from "@/lib/mia-ship-together-send";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
 import { createTaskFromWhatsApp, resolveTeamMentions, setTaskMention } from "@/lib/team-reminders";
@@ -41,7 +43,7 @@ export const WHATSAPP_TOOLS = [
       "PRIMEFLOW: fica SEMPRE 'por_aprovar' e só se aprova na app; em português, por tu, com os factos e as datas, e tem de identificar a pessoa em 'mentions'. " +
       "EQUIPA: sai SEM aprovação na leitura seguinte (decisão do Emanuel 20/12/2026; travão de 30 por dia), por isso só peça o que é para sair já, logo depois de ler o grupo. Obrigatório 'visto_ate', de whatsapp_team_pending: se alguém escrever no grupo depois disso, a mensagem não sai e fica em 'seguradas' até ser conferida com whatsapp_team_check. Para responder a alguém do grupo da equipa, usar whatsapp_team_reply. " +
       "MIA: NÃO aprova; fica 'por_aprovar' até o Emanuel aprovar na app (Operação > WhatsApp) ou por palavras na conversa (whatsapp_mia_approve_spoken). Só se o Emanuel tiver ligado a política 'só o sensível precisa do meu sim', uma mensagem operacional segue sozinha " +
-      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem precisam sempre do sim. Para pedir que segure uma parte e envie a encomenda junta, usar whatsapp_mia_ship_together. A categoria é calculada pelo texto; " +
+      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem precisam sempre do sim. Para pedir que segure uma parte e envie a encomenda junta, usar whatsapp_mia_ship_together; para a lista do dia, whatsapp_mia_daily_list. A categoria é calculada pelo texto; " +
       "'category' só pode torná-la mais sensível. A ponte envia as aprovadas na leitura seguinte (até 15 min). " +
       "'text': a mensagem como vai ser lida (inglês para a Mia, português para a equipa); à Mia começa logo pelo assunto, sem 'Hi Mia'. 'text_pt': tradução em português (obrigatória para a Mia), que é o que o Emanuel lê ao aprovar. 'reason': porquê, em português, para o Emanuel. " +
       "CUSTOS: um texto que aceita ou autoriza um custo é recusado sem 'cost'. Vai sempre numa mensagem à parte, com o máximo no total em euros ('max_eur'), o que se paga ('what'), as encomendas ('orders') " +
@@ -114,9 +116,30 @@ export const WHATSAPP_TOOLS = [
     },
   },
   {
+    name: "whatsapp_mia_daily_list",
+    description:
+      "Lista diária para a Mia: as encomendas de uma loja com várias partes, todas pagas, que ela deve enviar nesse dia, cada uma junta. Sai SEM aprovação (decisão do Emanuel 23/12/2026), só com este formato: " +
+      "«Orders for 24/12 (RivaSylt IT). All parts are paid, please ship each order together:» e os números. Não aceita texto. Indicam-se a loja e os números; o servidor confirma na PrimeFlow, encomenda a encomenda, " +
+      "que há pelo menos duas partes por enviar, todas pagas, nenhuma saída, e escreve o dia e o texto. Fica de fora, com o motivo em 'de_fora', a que não cumprir ou já tiver sido pedida à Mia (pela app ou à mão no grupo). " +
+      "Se uma leitura falhar, nada segue. Uma lista por loja e por dia, por isso juntar tudo antes; não conta para o limite de 3 por dia. O dia é o da China: até às 11:30 de lá é hoje, depois é amanhã. " +
+      "Imediatamente antes de sair, a ponte relê o grupo: o que já lá estiver sai da lista. Sem confirm=true só mostra o texto.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        store: { type: "string", enum: Object.keys(SHOP_BY_STORE) },
+        orders: { type: "array", maxItems: DAILY_LIST_MAX_ORDERS, items: { type: "string", description: "Número da Shopify, ex. #1433" } },
+        reason: { type: "string" },
+        requested_by: { type: "string" },
+        confirm: { type: "boolean" },
+      },
+      required: ["store", "orders", "reason"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "whatsapp_mia_ship_together",
     description:
-      "Pede à Mia que segure uma parte e envie todas as partes de uma encomenda juntas. É a única mensagem à Mia que sai SEM aprovação (decisão do Emanuel 22/12/2026). " +
+      "Pede à Mia que segure uma parte e envie todas as partes de uma encomenda juntas. Sai SEM aprovação (decisão do Emanuel 22/12/2026), como a lista do dia (whatsapp_mia_daily_list). " +
       "Não aceita texto: indicam-se as encomendas ('orders', até 6) e o servidor lê as partes na PrimeFlow, confirma que há pelo menos duas por enviar, que nenhuma saiu e que uma está paga, " +
       "e escreve a mensagem em inglês e português. Se uma encomenda não cumprir, ou se o pedido já foi feito, nada segue e diz porquê. " +
       "Conta para o limite de 3 mensagens por dia sem sim; acima disso fica por aprovar. " +
@@ -289,6 +312,21 @@ const toCost = (c: Json): CostAuthorization => ({
 });
 
 export async function callWhatsAppTool(name: string, args: Json, gql: StoreGql) {
+  if (name === "whatsapp_mia_daily_list") {
+    const reason = String(args.reason ?? "").trim();
+    if (!reason) return text("Falta 'reason' (porquê, para o Emanuel).", true);
+    const r = await requestDailyList(
+      {
+        store: String(args.store ?? ""),
+        orders: (Array.isArray(args.orders) ? args.orders : []).map(String),
+        reason,
+        requestedBy: String(args.requested_by ?? "chefe") || "chefe",
+        confirm: args.confirm === true,
+      },
+      gql,
+    );
+    return text(r.message, !r.ok);
+  }
   if (name === "whatsapp_mia_ship_together") {
     const reason = String(args.reason ?? "").trim();
     if (!reason) return text("Falta 'reason' (porquê, para o Emanuel).", true);
