@@ -9,10 +9,11 @@
 
 import { promisesNews } from "@/lib/cs-promise";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
+import { templateAutoState } from "@/lib/cs-auto-templates";
 import { lastKnownEmail, latestReceived, type SendCase, type Thread, type TimelineEntry } from "@/lib/mail/case-send-core";
 
-/** Só estes templates têm as verificações escritas em código. Ligar o botão de outro na app não o faz sair sozinho. */
-export const AUTO_TEMPLATE_NUMBERS: readonly number[] = [1, 13];
+/** Os templates que este ficheiro verifica; os outros estão em case-auto-replies.ts. */
+const STATUS_TEMPLATES: readonly number[] = [1, 13];
 
 export type AutoTemplate = {
   number: number;
@@ -47,6 +48,8 @@ export type AutoContext = {
   discountGiven: boolean;
   /** Último email do cliente, como está no caso (original e tradução). */
   lastEmail: string;
+  /** O caso já tem fotografias do cliente. */
+  hasPhotos?: boolean;
   own: AutoCaseText;
   related: AutoCaseText[];
 };
@@ -60,6 +63,8 @@ export type AutoOrder = {
   anyDispute: boolean;
   fulfillmentStatus: string;
   fulfillments: { createdAt: Date; displayStatus: string; tracking: string[] }[];
+  /** Só lido para o template n.º 49: aviso do Shopify na morada e se já saiu algum pedido de confirmação. */
+  address?: { warning: boolean; asked: boolean };
 };
 
 /** O que a PrimeFlow diz de cada parte; `event` é a hora do último evento e `day` o dia como o transportador o mostra. */
@@ -68,7 +73,7 @@ export type AutoPart = { status: string; tracking: string; localTracking: string
 /** Emails do cliente em todas as pastas, incluindo o Lixo. `complete` false: não se leu tudo. */
 export type CustomerMail = { complete: boolean; emails: { date: Date; subject: string; text: string }[] };
 
-const plain = (s: string) =>
+export const plain = (s: string) =>
   s
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
@@ -162,7 +167,7 @@ const MAX_STILL_DAYS = 8;
 const SHIP_DATE_DAYS = 3;
 const FINAL_OR_FAILED = /DELIVERED|ATTEMPTED|FAILURE|PICKUP|PICKED_UP|CANCELED|CANCELLED|RETURN/;
 
-const orderDigits = (s: string): string[] => s.match(/\d{3,}/g) ?? [];
+export const orderDigits = (s: string): string[] => s.match(/\d{3,}/g) ?? [];
 const entryText = (e: TimelineEntry) => `${e.summary ?? ""}${e.text ?? ""}`.trim();
 
 const zoned = (d: Date, zone: string) => {
@@ -171,16 +176,29 @@ const zoned = (d: Date, zone: string) => {
   return { day: n("day"), month: n("month"), utc: Date.UTC(n("year"), n("month") - 1, n("day")) };
 };
 
-/** Motivos que se veem só pela base de dados. */
-export function autoCaseBlocker(c: SendCase, ctx: AutoContext): string | null {
-  const t = ctx.template;
+/** O template tem o envio automático ligado e o caso ainda espera por uma decisão. */
+export function autoTemplateBlocker(c: SendCase, t: AutoTemplate | null): string | null {
   if (!t || t.deleted) return "não está ligada a um template.";
-  if (!AUTO_TEMPLATE_NUMBERS.includes(t.number)) return `o template #${t.number} não tem envio automático preparado.`;
-  if (t.alwaysManual || !t.autoSend) return `o envio automático do template #${t.number} está desligado.`;
-  if (t.approvedClean < AUTONOMY_THRESHOLD) return `o template #${t.number} ainda não tem ${AUTONOMY_THRESHOLD} aprovações sem edição.`;
-
+  const state = templateAutoState(t);
+  if (state === "nao_preparado") return `o template #${t.number} não tem envio automático preparado.`;
+  if (state === "sempre_manual" || !t.autoSend) return `o envio automático do template #${t.number} está desligado.`;
+  if (state === "faltam_aprovacoes") return `o template #${t.number} ainda não tem ${AUTONOMY_THRESHOLD} aprovações sem edição.`;
   if (c.decision) return `o caso já tem uma decisão («${c.decision}»).`;
   if (c.status !== "para_aprovar") return `está em «${c.status}».`;
+  return null;
+}
+
+/** A proposta foi rejeitada e o cliente não escreveu depois disso. */
+export function rejectedSince(c: SendCase, known: number): boolean {
+  return c.timeline.some((e) => /^Rejeitado\b/i.test(entryText(e)) && !(new Date(e.at ?? NaN).getTime() < known));
+}
+
+/** Motivos que se veem só pela base de dados, para os templates n.º 1 e n.º 13. */
+export function autoCaseBlocker(c: SendCase, ctx: AutoContext): string | null {
+  const off = autoTemplateBlocker(c, ctx.template);
+  if (off) return off;
+  const t = ctx.template!;
+  if (!STATUS_TEMPLATES.includes(t.number)) return `o template #${t.number} não tem envio automático preparado aqui.`;
 
   // Primeiro o cancelamento: é a exceção que o Emanuel pôs.
   const cancel = [ctx.own, ...ctx.related].find(
@@ -210,8 +228,7 @@ export function autoCaseBlocker(c: SendCase, ctx: AutoContext): string | null {
 
   const known = lastKnownEmail(c);
   if (Number.isNaN(known)) return "não se sabe a data do último email do cliente.";
-  const rejected = c.timeline.some((e) => /^Rejeitado\b/i.test(entryText(e)) && !(new Date(e.at ?? NaN).getTime() < known));
-  if (rejected) return "a proposta foi rejeitada depois do último email do cliente.";
+  if (rejectedSince(c, known)) return "a proposta foi rejeitada depois do último email do cliente.";
   if (orderDigits(c.orderNumber).length !== 1) return "o caso não tem exatamente uma encomenda.";
   return null;
 }

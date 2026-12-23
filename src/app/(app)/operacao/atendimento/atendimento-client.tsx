@@ -309,7 +309,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
         mobilePrimary={["casos", "mia"]}
         tabs={[
           { id: "casos", label: "Casos", badge: withBang("casos", pill(pendingCount)) },
-          { id: "templates", label: "Templates", badge: pill(data.templates.filter((t) => t.approvedClean >= AUTONOMY_THRESHOLD && !t.autoSend && !t.alwaysManual).length) },
+          { id: "templates", label: "Templates", badge: pill(data.templates.filter(readyForAuto).length) },
           { id: "mia", label: "Mia", badge: withBang("mia", pill(miaCount)) },
           { id: "produtos", label: "Produtos" },
           { id: "precos", label: "Preços", badge: withBang("precos", pill(quotes.filter((q) => q.status === "por_pedir").length)) },
@@ -1823,15 +1823,23 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
 
 /* -------------------------------- Templates -------------------------------- */
 
-/** Aprovações seguidas sem edição necessárias para um template poder seguir sem aprovação. */
+/** Falta só o visto: tem as aprovações e a app sabe conferir este template antes de o enviar. */
+const readyForAuto = (t: CsTemplateView) => t.autoState === "desligado";
 
+const AUTO_LABEL: Record<CsTemplateView["autoState"], string> = {
+  ativo: "Sai sozinho",
+  desligado: "Aprovação obrigatória",
+  faltam_aprovacoes: "Aprovação obrigatória: faltam aprovações",
+  nao_preparado: "Aprovação obrigatória: a app ainda não envia este sozinha",
+  sempre_manual: "Aprovação obrigatória",
+};
 
 function TemplatesTab({ templates, canEdit }: { templates: CsTemplateView[]; canEdit: boolean }) {
   return (
     <div className="space-y-3">
       {(() => {
-        const ready = templates.filter((t) => t.approvedClean >= AUTONOMY_THRESHOLD && !t.autoSend && !t.alwaysManual).length;
-        const auto = templates.filter((t) => t.autoSend).length;
+        const ready = templates.filter(readyForAuto).length;
+        const auto = templates.filter((t) => t.autoState === "ativo").length;
         return (
           <p className="flex flex-wrap items-center gap-1 text-sm">
             <span className={ready ? "font-medium text-foreground" : "text-muted-foreground"}>
@@ -1845,7 +1853,8 @@ function TemplatesTab({ templates, canEdit }: { templates: CsTemplateView[]; can
             <HelpTip label="Como funcionam os templates">
               Por defeito, todos os templates exigem a sua aprovação. Com {AUTONOMY_THRESHOLD} aprovações sem edição, o
               template fica pronto para seguir sozinho e o botão pisca; só passa a seguir sozinho quando o ativar. Os que
-              seguem sozinhos mostram o aviso «Envio automático ativo». Uma resposta que rejeitou ou que o Chefe reviu antes
+              seguem sozinhos mostram o aviso «Envio automático ativo». Mesmo nesses, ficam para si os casos com ameaça,
+              disputa, compensação, pergunta ou texto diferente do template. Uma resposta que rejeitou ou que o Chefe reviu antes
               de a aprovar conta como editada.
             </HelpTip>
           </p>
@@ -1862,7 +1871,7 @@ function TemplateRow({ t, canEdit }: { t: CsTemplateView; canEdit: boolean }) {
   const { run, pending, error } = useRun();
   const [label, setLabel] = useState(t.label);
   const [body, setBody] = useState(t.body);
-  const eligible = t.approvedClean >= AUTONOMY_THRESHOLD && !t.autoSend && !t.alwaysManual;
+  const eligible = readyForAuto(t);
   const dirty = label !== t.label || body !== t.body;
   useUnsavedText(canEdit && dirty);
 
@@ -1881,7 +1890,7 @@ function TemplateRow({ t, canEdit }: { t: CsTemplateView; canEdit: boolean }) {
           {t.approvedClean} sem edição · {t.approvedEdited} editado{t.approvedEdited === 1 ? "" : "s"}
           {" "}de {AUTONOMY_THRESHOLD} necessárias
         </span>
-        {t.autoSend && !t.alwaysManual && (
+        {t.autoState === "ativo" && (
           <span className="animate-pulse rounded-md bg-positive/15 px-2 py-1 text-xs font-medium text-positive">
             Envio automático ativo
           </span>
@@ -1900,10 +1909,10 @@ function TemplateRow({ t, canEdit }: { t: CsTemplateView; canEdit: boolean }) {
           <input
             type="checkbox"
             checked={t.autoSend}
-            disabled={!canEdit || pending || t.alwaysManual}
+            disabled={!canEdit || pending || (!t.autoSend && t.autoState !== "desligado")}
             onChange={(e) => run(() => setCsTemplateAutoAction({ templateId: t.id, autoSend: e.target.checked }))}
           />
-          {t.alwaysManual ? "Aprovação obrigatória" : t.autoSend ? "Pode seguir sozinho" : "Aprovação obrigatória"}
+          {AUTO_LABEL[t.autoState]}
         </label>
       </div>
       <textarea
