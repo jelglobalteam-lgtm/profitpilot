@@ -15,9 +15,10 @@ const NAMED = [
   // encomenda 1001, pedido n.º 1001, commande 1001, Bestellnummer: 1001
   /(?<![\p{L}-])(?:encomenda|pedido|order|commande|bestellung|bestelling|bestellnummer|bestelnummer|ordine|pedidos?|encomendas|orders)\s*(?:n\.?\s?[ºo°]\.?|n[uú]mero|number|nummer|nr\.?|no\.?)\s*:?\s*["'`(]*(\d{4,5})(?!\d)/giu,
   /(?<![\p{L}-])(?:encomenda|pedido|commande|bestellung|bestelling|bestellnummer|bestelnummer|ordine)["'`]?[\s:=(["'`]{1,6}(\d{4,5})(?!\d|[.,]\d)/giu,
-  // No plural e em «order», só com aspas, um espaço ou uma barra: com dois pontos («encomendas: 2000») é uma quantidade
+  // Em «order» e nos plurais, com aspas ou com um espaço; com dois pontos e sem aspas («encomendas: 2000») é uma quantidade.
+  // A barra é a dos endereços: /orders/1001
   /(?<![\p{L}-])(?:encomendas|pedidos|orders?)["'`]?[\s:=([,]{0,5}["'`](\d{4,5})(?!\d)/giu,
-  /(?<![\p{L}-])(?:order |orders\/|(?:encomendas|pedidos|bestellungen|bestellingen|ordini) )(\d{4,5})(?!\d|[.,]\d)/giu,
+  /(?<![\p{L}-])(?:orders\/|(?:orders?|encomendas|pedidos|bestellungen|bestellingen|ordini) )(\d{4,5})(?!\d|[.,]\d)/giu,
 ];
 
 /**
