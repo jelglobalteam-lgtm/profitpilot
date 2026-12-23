@@ -11,8 +11,8 @@
  *      Enquanto alguém espera a primeira resposta, ou a conversa continua, a ponte fica ligada (máx. 25 min);
  *   4. devolve à app o estado da sessão (a app guarda-o cifrado) e desliga-se.
  *
- * Envio: a app entrega no passo 1 as mensagens aprovadas para o grupo da equipa, que saem depois de ligar. As do grupo da Mia
- * pedem-se só depois de esse grupo estar lido e entregue, porque alguém pode já lá ter escrito o mesmo à mão.
+ * Envio: a app entrega no passo 1 as mensagens aprovadas para o grupo da equipa, que saem depois de ligar. As dos grupos da Mia
+ * e da PrimeFlow pedem-se só depois de tudo estar lido e entregue, porque alguém pode já lá ter escrito o mesmo à mão.
  * No máximo 3 de cada vez, e a app é avisada de cada uma. A ponte nunca reenvia
  * sozinha uma mensagem de que não teve confirmação. Não escreve conteúdo das mensagens nos registos (o repositório é público).
  */
@@ -34,6 +34,7 @@ import {
   entradaUtil,
   limpo,
   linhaDaMensagem,
+  membrosDoGrupo,
   mensagemApagada,
   parteOcr,
   partesDoZip,
@@ -222,7 +223,7 @@ async function main() {
     }
     return voltaram;
   };
-  /** Mensagens para a Mia: só com o grupo lido e entregue. Se chegar alguma coisa a meio, tenta outra vez depois de a entregar. */
+  /** Mensagens para a Mia e para o grupo da PrimeFlow: só com o grupo lido e entregue. Se chegar alguma coisa a meio, tenta outra vez depois de a entregar. */
   let miaTentativas = modoLigar ? 0 : 3;
   const enviarMia = async () => {
     const lido = pendentesRecebidas || Date.now() - abertoEm > 60_000;
@@ -429,7 +430,7 @@ async function main() {
         }
         try {
           const todos = await sock.groupFetchAllParticipating();
-          for (const g of Object.values(todos)) grupos.set(g.id, { jid: g.id, nome: g.subject ?? "" });
+          for (const g of Object.values(todos)) grupos.set(g.id, { jid: g.id, nome: g.subject ?? "", ...(g.id === inicio.membrosDe ? { membros: membrosDoGrupo(g.participants) } : {}) });
         } catch {
           /* nomes dos grupos ficam para a próxima */
         }

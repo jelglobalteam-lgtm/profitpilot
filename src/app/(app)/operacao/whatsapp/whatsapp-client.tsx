@@ -10,7 +10,7 @@ import { WaText } from "../atendimento/mia-whatsapp-send";
 import { MiaImport } from "./mia-import";
 import { requestWhatsAppPairingAction, setTeamHeardAction, stopWhatsAppBridgeAction } from "./actions";
 
-export type WaChatView = { jid: string; name: string; messages: number; role: "" | "mia" | "equipa" };
+export type WaChatView = { jid: string; name: string; messages: number; role: "" | "mia" | "equipa" | "primeflow" };
 export type WaSentView = { id: string; text: string; at: string | null };
 
 export type WaAskView = { id: string; who: string; status: AskStatus; since: string; late: boolean; note: string; text: string };
@@ -252,7 +252,7 @@ export function WhatsAppClient(props: {
                     {g.name}
                     {g.role && (
                       <span className="ml-2 inline-block whitespace-nowrap rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
-                        {g.role === "mia" ? "grupo da Mia" : "grupo da equipa"}
+                        {{ mia: "grupo da Mia", equipa: "grupo da equipa", primeflow: "grupo da PrimeFlow" }[g.role]}
                       </span>
                     )}
                   </span>

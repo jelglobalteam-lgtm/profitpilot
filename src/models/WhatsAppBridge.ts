@@ -30,6 +30,10 @@ const WhatsAppBridgeSchema = new Schema(
      */
     miaChatJid: { type: String, default: "" },
     teamChatJid: { type: String, default: "" },
+    /** Grupo da PrimeFlow (jid), para pedir ajuda quando o agente não resolve. Tudo o que lá se escreve precisa do sim do Emanuel. */
+    primeflowChatJid: { type: String, default: "" },
+    /** Quem se identifica com @ nesse grupo: escolhido na página, porque só se sabe o nome de quem já lá escreveu. */
+    primeflowContact: { jid: { type: String, default: "" }, name: { type: String, default: "" } },
     /**
      * Envio pela ponte (só o Emanuel muda): tudo_com_sim = cada mensagem precisa do sim dele;
      * sensiveis_com_sim = só dinheiro, reembolsos, reclamações e a 1.ª mensagem num grupo.

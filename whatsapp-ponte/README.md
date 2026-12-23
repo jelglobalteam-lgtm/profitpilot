@@ -25,8 +25,9 @@ No iPhone: Definições, Dispositivos associados, Associar um dispositivo, "Asso
 No iPhone: Dispositivos associados, "JEL ProfitPilot", Terminar sessão. Na app: "Desligar" apaga a sessão.
 
 ## Regras
-- Envia só mensagens da fila `whatsapp_outbox` com estado "aprovada", e só para o grupo da Mia
-  escolhido em Operação > WhatsApp; no máximo 3 por execução, com pausa entre elas.
+- Envia só mensagens da fila `whatsapp_outbox` com estado "aprovada", e só para os grupos da Mia, da equipa
+  e da PrimeFlow; no máximo 3 por execução para fora da equipa, com pausa entre elas. Para a PrimeFlow nada sai sem aprovação na app.
+- Entrega à app os participantes de um só grupo, o da PrimeFlow, para se poder identificar uma pessoa que ainda não escreveu.
   As da Mia só saem depois de o grupo dela estar lido: se alguém lá escreveu à mão sobre o mesmo, a app segura a mensagem
   até o Claude comparar as duas (`src/lib/mia-asked-core.ts`).
 - Quem aprova é o Emanuel na app. Com a política "Só o sensível precisa do meu sim" (ligada por ele),

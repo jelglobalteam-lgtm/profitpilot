@@ -129,7 +129,7 @@ export function outboxFingerprint(row: { text: string; textPt?: string | null })
  * O servidor não vê a conversa: não prova que a frase é dele. Confere o que pode e guarda a citação e o id para se conferir.
  */
 export function canApproveSpoken(input: {
-  row: { status: string; destino: "mia" | "equipa"; text: string; textPt?: string | null; createdAt: Date };
+  row: { status: string; destino: "mia" | "equipa" | "primeflow"; text: string; textPt?: string | null; createdAt: Date };
   approval: SpokenApproval;
   /** Aprovadas por palavras hoje (dia de Lisboa). */
   spokenToday: number;
@@ -188,12 +188,12 @@ export type OutboxRow = { id: string; status: OutboxStatus; chatJid: string; tex
  * O que a ponte leva nesta execução: só aprovadas, do grupo permitido, pela ordem de aprovação, no máximo SENDS_PER_RUN.
  * Mensagens noutro grupo ficam à espera (o envio na v1 é só para o grupo da Mia).
  */
-export function pickForRun(rows: OutboxRow[], allowedChats: string[]): OutboxRow[] {
+export function pickForRun(rows: OutboxRow[], allowedChats: string[], limit = SENDS_PER_RUN): OutboxRow[] {
   const allowed = new Set(allowedChats.filter(Boolean));
   return rows
     .filter((r) => r.status === "aprovada" && allowed.has(r.chatJid))
     .sort((a, b) => (a.approvedAt?.getTime() ?? 0) - (b.approvedAt?.getTime() ?? 0))
-    .slice(0, SENDS_PER_RUN);
+    .slice(0, Math.max(0, Math.min(limit, SENDS_PER_RUN)));
 }
 
 /** Levadas pela ponte sem notícias há mais de CLAIM_STALE_MS: passam a "por confirmar" (nunca a "aprovada"). */
