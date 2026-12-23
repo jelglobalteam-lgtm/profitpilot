@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import mongoose from "mongoose";
 import { getCurrentUser } from "@/lib/auth";
 import { approveJoint, decideOutbox } from "@/lib/whatsapp-outbox";
+import type { MiaConfirmation } from "@/lib/cost-guard-core";
 import { loadMiaPanel } from "@/lib/mia-panel-data";
 import { planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
 import { buildJoint, jointItems } from "@/lib/mia-joint-message";
@@ -20,7 +21,7 @@ async function owner() {
 }
 
 /** Aprova a mensagem única para a Mia e põe-na na fila: a ponte envia-a na leitura seguinte (até 15 min). */
-export async function approveJointAction(input: { keys: string[]; text: string; textPt: string }): Promise<Result> {
+export async function approveJointAction(input: { keys: string[]; text: string; textPt: string; confirm?: MiaConfirmation }): Promise<Result> {
   const { user, error } = await owner();
   if (error) return { error };
   // Mesmo quando recusa: a página tem de passar a mostrar o que está agora na fila.
@@ -34,15 +35,15 @@ export async function approveJointAction(input: { keys: string[]; text: string; 
     return { error: "Os pedidos mudaram desde que abriu a página, e nada foi enviado. Veja o texto atualizado antes de aprovar; se não mudar, atualize a página." };
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   // Só uma mensagem da fila escolhida: aprova-se essa, sem criar outra igual.
-  if (current.keys.length === 1 && current.outboxIds.length === 1) return decideOutbox(wid, current.outboxIds[0], user.id, true);
-  return approveJoint(wid, user.id, current);
+  if (current.keys.length === 1 && current.outboxIds.length === 1) return decideOutbox(wid, current.outboxIds[0], user.id, true, input.confirm);
+  return approveJoint(wid, user.id, current, input.confirm);
 }
 
 /** Aprova ou cancela uma mensagem pedida pelo Chefe. */
-export async function decideOutboxAction(input: { id: string; approve: boolean }): Promise<Result> {
+export async function decideOutboxAction(input: { id: string; approve: boolean; confirm?: MiaConfirmation }): Promise<Result> {
   const { user, error } = await owner();
   if (error) return { error };
-  const r = await decideOutbox(new mongoose.Types.ObjectId(user.workspaceId), String(input.id ?? ""), user.id, Boolean(input.approve));
+  const r = await decideOutbox(new mongoose.Types.ObjectId(user.workspaceId), String(input.id ?? ""), user.id, Boolean(input.approve), input.confirm);
   revalidatePath("/operacao/whatsapp");
   revalidatePath("/operacao/atendimento");
   return r;

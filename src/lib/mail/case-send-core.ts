@@ -8,6 +8,7 @@
  */
 
 import { approvedBeforeResume } from "@/lib/automation-pause-core";
+import { scanReplyPromises } from "@/lib/cost-guard-core";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 
 export type TimelineEntry = {
@@ -45,6 +46,8 @@ export type SendCase = {
   openedAt?: Date | null;
   lastCustomerEmailAt?: Date | null;
   compensationStatus: string | null;
+  /** O Emanuel autorizou na app o custo do que este texto promete, e o texto não mudou depois. */
+  promiseAuthorized?: boolean;
   cancelSecondDueAt?: Date | null;
   addressAdjusted?: { done?: boolean; customerNotifiedAt?: Date | null } | null;
   attachments: CaseAttachment[];
@@ -193,6 +196,10 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
   // Confirmada, em execução ou falhada: a resposta só sai depois de executada.
   if (c.compensationStatus && c.compensationStatus !== "executada" && c.compensationStatus !== "proposta") {
     return `a compensação está «${c.compensationStatus}»: a resposta só sai depois de executada.`;
+  }
+  const promises = c.promiseAuthorized ? [] : scanReplyPromises(body, c.compensationStatus);
+  if (promises.length) {
+    return `promete algo que nos pode custar dinheiro («${promises[0].slice(0, 160)}») e não tem o máximo autorizado pelo Emanuel para este texto: ele reverte a aprovação e aprova de novo na app, com o valor.`;
   }
   if (c.cancelSecondDueAt && time(c.cancelSecondDueAt) > now.getTime()) {
     return `a hora mínima da segunda resposta de cancelamento é ${fmt(c.cancelSecondDueAt)}.`;

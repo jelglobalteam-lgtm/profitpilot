@@ -4,10 +4,12 @@ import { connectToDatabase } from "@/lib/db";
 import {
   caseFindings,
   emptyReport,
+  invoiceFindings,
   mergeReport,
   miaFindings,
   orderFindings,
   outboxFindings,
+  reshipFindings,
   reviewFindings,
   routineFindings,
   SENT_ENTRY,
@@ -20,6 +22,7 @@ import {
   type OrderFact,
 } from "@/lib/failure-checks-core";
 import { CsCase } from "@/models/CsCase";
+import { CsInvoice } from "@/models/CsInvoice";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsReviewItem } from "@/models/CsReviewItem";
@@ -156,11 +159,30 @@ async function readReviewItems(wid: Wid, now: Date): Promise<Finding[]> {
   return rows.flatMap((r) => reviewFindings({ id: String(r._id), title: r.title, createdAt: r.createdAt }, now));
 }
 
+/** Uma leitura da PrimeFlow parada há mais do que isto não prova que não houve cobranças. */
+const RESHIPS_STALE_MS = 24 * 3_600_000;
+
+async function readInvoices(wid: Wid, now: Date): Promise<Finding[]> {
+  const rows = await CsInvoice.find({ workspaceId: wid, kind: "mia_imposto", deletedAt: null, issueDate: { $gt: new Date(now.getTime() - 30 * 86_400_000) } })
+    .select("number label amount issueDate")
+    .lean();
+  return rows.flatMap((f) => invoiceFindings({ id: String(f._id), number: f.number, label: f.label ?? "", amount: f.amount, issueDate: f.issueDate }, now));
+}
+
+async function readReships(wid: Wid, now: Date): Promise<Finding[]> {
+  const r = (await CsMiaCoverage.findOne({ workspaceId: wid }).select("reships").lean())?.reships;
+  if (!r?.at || now.getTime() - r.at.getTime() > RESHIPS_STALE_MS) throw new Error("Os reenvios não se leem na PrimeFlow há mais de 24 h.");
+  if (!r.complete) throw new Error("A leitura dos reenvios na PrimeFlow ficou a meio.");
+  return r.items.flatMap((i) => reshipFindings({ store: i.store ?? "", order: i.order ?? "", number: i.number ?? "", amount: i.amount ?? 0, paid: Boolean(i.paid), at: i.at ?? "" }));
+}
+
 const READERS: Record<CheckSource, (wid: Wid, now: Date) => Promise<Finding[]>> = {
   casos: readCases,
   mia: readMia,
   fila: readOutbox,
   encomendas: readOrders,
+  custos: readReships,
+  faturas: readInvoices,
   rotinas: readRoutines,
   pontos: readReviewItems,
 };
@@ -220,7 +242,7 @@ export const FAILURE_TOOLS = [
     name: "failure_checks",
     description:
       "Controlo de falhas silenciosas: promessas a clientes sem notícias, perguntas escondidas, respostas aprovadas que não saíram, mensagens à Mia por enviar ou sem fecho, " +
-      "compensações presas, vendas com custo zero, encomendas por expedir, rotinas paradas ou sem prova de terem lido as regras e pontos por avaliar. A app corre-o a cada leitura da ponte (15 em 15 minutos), sem Claude. " +
+      "compensações presas, reenvios que apareceram na PrimeFlow (com o preço, se nos cobraram), taxas fora do normal nas faturas da Mia, vendas com custo zero, encomendas por expedir, rotinas paradas ou sem prova de terem lido as regras e pontos por avaliar. A app corre-o a cada leitura da ponte (15 em 15 minutos), sem Claude. " +
       "Devolve a frase para o resumo das 18:00, os avisos (incluindo quando o próprio controlo não correu ou não leu uma parte) e a lista com o que fazer. " +
       "Se estiver parado, corre-o agora e avisa na mesma. Só leitura dos dados. É para o Chefe: não é o quadro «Para decidir» do Emanuel.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },

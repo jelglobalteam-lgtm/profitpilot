@@ -139,6 +139,15 @@ describe("caseBlocker", () => {
   it("deixa sair a oferta com a compensação só em proposta, sem a executar", () => {
     assert.equal(why({ compensationStatus: "proposta" }), null);
   });
+  it("retém a promessa de um reenvio ou de um gasto nosso sem o máximo autorizado pelo Emanuel", () => {
+    const promise = (text: string) => makeCase().proposedReply.replace(/\n/, `\n${text}\n`);
+    const proposedReply = promise("Provvediamo a una nuova spedizione, senza costi per lei.");
+    assert.match(why({ proposedReply })!, /máximo autorizado/);
+    assert.equal(why({ proposedReply, promiseAuthorized: true }), null);
+    const refund = promise("Procederemo con il rimborso parziale del 10%.");
+    assert.match(why({ proposedReply: refund, compensationStatus: "proposta" })!, /máximo autorizado/);
+    assert.equal(why({ proposedReply: refund, compensationStatus: "executada" }), null);
+  });
   it("retém marcadores, avisos da rotina e textos cortados", () => {
     assert.match(why({ proposedReply: REPLY.replace("Franco", "[TABELLA DELLE MISURE]") })!, /marcador/);
     assert.match(why({ proposedReply: `NÃO APROVAR\n${REPLY}` })!, /aviso/);

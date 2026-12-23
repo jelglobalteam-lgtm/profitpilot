@@ -4,6 +4,9 @@
  * "Para decidir". Aqui só há funções puras; a leitura dos dados está em failure-checks.ts.
  */
 
+import { eur } from "@/lib/cost-guard-core";
+import { extraInvoiceLines, type Reship } from "@/lib/reship-watch";
+
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
@@ -29,6 +32,8 @@ export const CHECKS = {
   dinheiro_sem_resposta: { source: "fila", label: "Mensagem sobre dinheiro à Mia há mais de 24 h", action: "Confirmar na conversa se respondeu a este ponto." },
   sem_custo: { source: "encomendas", label: "Venda com custo zero há mais de 3 dias", action: "Pedir ou registar a cotação: o lucro está inflacionado." },
   por_expedir: { source: "encomendas", label: "Encomenda paga e por expedir há mais de 3 dias", action: "Saber a causa na PrimeFlow." },
+  reenvio_cobrado: { source: "custos", label: "Artigo já enviado que voltou a aparecer na PrimeFlow", action: "Ver se é um reenvio que devia ser sem custo. Se nos cobrou, avisar logo o Emanuel e preparar a reclamação." },
+  fatura_com_extra: { source: "faturas", label: "Fatura da Mia com uma taxa fora do normal", action: "Ver se o Emanuel autorizou esse custo por escrito. Se não, avisá-lo e pedir o crédito." },
   rotina_sem_regras: { source: "rotinas", label: "Rotina sem prova de que leu as regras", action: "Falha grave: rever o que essa execução gravou e lançá-la de novo dentro do projeto." },
   rotina_parada: { source: "rotinas", label: "Rotina que não correu ou não acabou", action: "Ver a última execução e lançar de novo o que faltou." },
   pontos_por_avaliar: { source: "pontos", label: "Pontos de melhoria há mais de 7 dias sem decisão", action: "O Chefe avalia; ao Emanuel só chega o que é decisão dele." },
@@ -190,6 +195,19 @@ export function orderFindings(o: OrderFact, now: Date): Finding[] {
     out.push(finding("por_expedir", o.id, o.name, o.store, o.orderDate));
   }
   return out;
+}
+
+/** Reenvios vistos na PrimeFlow. O preço e o estado entram na chave: se passar a pago, volta a avisar. */
+export function reshipFindings(r: Reship): Finding[] {
+  const state = r.paid ? (r.amount > 0 ? `paga por nós, ${eur(r.amount)}` : "paga, sem valor") : r.amount > 0 ? `por pagar, ${eur(r.amount)}` : "sem preço";
+  return [finding("reenvio_cobrado", `${r.store}|${r.number}|${r.paid ? "paga" : "por_pagar"}|${r.amount}`, `#${r.number} (${state})`, r.store, new Date(`${r.at || "1970-01-01"}T00:00:00Z`))];
+}
+
+/** Taxas fora do imposto normal nas faturas da Mia dos últimos 30 dias. */
+export function invoiceFindings(f: { id: string; number: string; label: string; amount: number; issueDate: D }, now: Date): Finding[] {
+  if (now.getTime() - ms(f.issueDate) > 30 * DAY) return [];
+  const extra = extraInvoiceLines(f);
+  return extra.length ? [finding("fatura_com_extra", f.id, `${f.number}: ${extra.join(", ")}`, "", f.issueDate)] : [];
 }
 
 export type RoutineFact = {

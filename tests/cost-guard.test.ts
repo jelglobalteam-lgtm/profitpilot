@@ -1,0 +1,143 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { amountConfirmed, checkCostAuthorization, miaApprovalBlocker, moneyMutations, quoteGaps, scanMiaCost, scanReplyPromises, specialRequestCostBlocker, spokenAmount, type CostAuthorization } from "../src/lib/cost-guard-core.ts";
+
+const accepts = (en: string, pt = "") => scanMiaCost(en, pt).accepts.length > 0;
+const maybe = (en: string, pt = "") => scanMiaCost(en, pt).maybe.length > 0;
+
+test("aceitar um valor é um custo, em inglês e em português", () => {
+  for (const s of [
+    "#9001 and #9002: we want both redelivered. €7.50 per order is fine.",
+    "We confirm the redelivery.",
+    "We accept the fee of 7,50 €.",
+    "OK, please go ahead with the reshipment.",
+    "You can charge €7.50 on the next invoice.",
+    "We'll pay the extra cost.",
+  ]) assert.ok(accepts(s), s);
+  for (const s of ["Aceitamos 7,50 € por encomenda.", "Está bem, 7,50 € por pacote está bem.", "Autorizamos o reenvio.", "Podem cobrar 7,50 €."]) assert.ok(accepts("x", s), s);
+});
+
+test("a aceitação só numa das línguas também conta", () => {
+  assert.ok(accepts("€7.50 is fine.", "Por favor avancem quando puderem."));
+  assert.ok(accepts("Please check #9001.", "Aceitamos o custo de 7,50 €."));
+});
+
+test("perguntar, recusar, pedir crédito ou falar do que já se pagou não aceita nada", () => {
+  for (const s of [
+    "What is the exact resend cost for each order?",
+    "If it costs more, tell us before you go ahead.",
+    "We do not accept the €7.50 fee.",
+    "Please credit the €15.",
+    "We paid €15 on 03/12 for both parts.",
+    "Has the parcel left the warehouse?",
+    "Has the replacement for #9001 been accepted?",
+    "These special requests have not been answered yet: 9001-A. Please check them and reply there today.",
+  ]) assert.ok(!accepts(s), s);
+  assert.deepEqual(scanMiaCost("Please credit the €15. Has #9001 left the warehouse?"), { accepts: [], maybe: [] });
+});
+
+test("um reenvio pedido sem aceitar custo fica por confirmar; dito gratuito, não", () => {
+  assert.ok(maybe("#9001: please send the product again."));
+  assert.ok(maybe("Please send a replacement to the same address."));
+  assert.ok(maybe("x", "Por favor reenviar a encomenda #9001."));
+  assert.deepEqual(scanMiaCost("x", "1. #9001: por favor enviar o produto outra vez.\n2. #9002: já saiu?").maybe, ["#9001: por favor enviar o produto outra vez."]);
+  assert.ok(!maybe("Send the right jacket again, free of charge."));
+  assert.ok(!maybe("Please do not resend the parcel."));
+});
+
+const now = new Date("2026-12-23T12:00:00Z");
+const cost = (o: Partial<CostAuthorization> = {}): CostAuthorization => ({
+  maxEur: 15, what: "Nova entrega", orders: ["9001", "9002"], quote: "Sim, paga 7,50 € por cada uma, #9001 e #9002", saidAt: "2026-12-23T10:00:00Z", messageId: "cmsg_abcdefgh1", ...o,
+});
+const text = "#9001 and #9002: €7.50 per order is fine.";
+
+test("autorização: o valor por encomenda conta por cada encomenda", () => {
+  assert.equal(checkCostAuthorization({ text, cost: cost(), now }), null);
+  assert.match(checkCostAuthorization({ text, cost: cost({ maxEur: 7.5 }), now }) ?? "", /aceita 15,00 €/);
+});
+
+test("autorização: recusa o que ele não disse", () => {
+  const no = (o: Partial<CostAuthorization>, re: RegExp) => assert.match(checkCostAuthorization({ text, cost: cost(o), now }) ?? "", re);
+  no({ maxEur: 0 }, /valor máximo/);
+  no({ maxEur: 40 }, /passa o que ele escreveu/);
+  no({ quote: "" }, /palavras exatas/);
+  no({ quote: "Não pago isso" }, /não autorizam/);
+  no({ quote: "Sim, 15 € na #9001" }, /não falam de #9002/);
+  no({ messageId: "ok" }, /id da mensagem/);
+  no({ saidAt: "2026-12-10T10:00:00Z" }, /7 dias/);
+  no({ saidAt: "2026-12-24T10:00:00Z" }, /futuro/);
+  no({ orders: ["9003"] }, /não fala de #9003/);
+  no({ orders: [] }, /encomendas/);
+});
+
+test("diz o que falta nas palavras dele", () => {
+  assert.equal(quoteGaps(cost()), "");
+  assert.match(quoteGaps(cost({ quote: "Sim, pode ser" })), /o valor nem a encomenda/);
+});
+
+test("aprovação: custo só com o valor escrito, dúvida só depois de confirmada, aceitação sem autorização nunca", () => {
+  const row = { text, textPt: "", cost: { maxEur: 15 } };
+  assert.match(miaApprovalBlocker(row, {}) ?? "", /escreva o valor/);
+  assert.match(miaApprovalBlocker(row, { amount: "7,50" }) ?? "", /escreva o valor/);
+  assert.equal(miaApprovalBlocker(row, { amount: "15,00" }), null);
+  assert.match(miaApprovalBlocker({ text }, { amount: "15", seen: true }) ?? "", /sem a sua autorização/);
+  const doubt = { text: "#9001: please send the product again." };
+  assert.match(miaApprovalBlocker(doubt, {}) ?? "", /pode ter um custo/);
+  assert.equal(miaApprovalBlocker(doubt, { seen: true }), null);
+  assert.equal(miaApprovalBlocker({ text: "Has #9001 left?" }, {}), null);
+  assert.equal(miaApprovalBlocker({ kind: "envio_junto", text: "Once B is paid, ship both." }, {}), null);
+});
+
+test("valor escrito com vírgula, ponto ou símbolo", () => {
+  assert.ok(amountConfirmed("26,88 €", 26.88));
+  assert.ok(amountConfirmed("26.88", 26.88));
+  assert.ok(!amountConfirmed("26", 26.88));
+  assert.ok(!amountConfirmed("", 0));
+});
+
+test("emails: promessas que nos custam dinheiro", () => {
+  for (const s of [
+    "Provvediamo a una nuova spedizione, senza costi per lei.",
+    "Le proponiamo di inviarle una nuova giacca, senza alcun costo per lei.",
+    "Wir senden Ihnen kostenlos einen neuen Artikel.",
+    "We will send you a replacement next week.",
+    "Wij sturen het artikel gratis naar u toe.",
+    "Procederemo con il rimborso totale.",
+  ]) assert.equal(scanReplyPromises(s).length, 1, s);
+});
+
+test("emails: o funil, a política de devolução e o reembolso já confirmado não pedem outra autorização", () => {
+  for (const s of [
+    "Le proponiamo, a sua scelta, un rimborso parziale del 10% oppure un credito del 50% da utilizzare nel nostro negozio.",
+    "Dopo aver ricevuto e verificato l'articolo, effettueremo il rimborso totale.",
+    "Non possiamo organizzare il ritiro a nostro carico né l'invio di un'altra giacca.",
+    "La spedizione è gratuita.",
+    "La sua richiesta di rimborso è stata registrata.",
+    "https://example.com/policies/refund-policy",
+  ]) assert.deepEqual(scanReplyPromises(s), [], s);
+  assert.deepEqual(scanReplyPromises("Procederemo con il rimborso parziale del 10%.", "confirmada"), []);
+});
+
+test("conector do Shopify: reconhece operações de dinheiro onde quer que estejam", () => {
+  assert.deepEqual(moneyMutations("mutation { refundCreate(input: {}) { refund { id } } }"), ["refundCreate"]);
+  assert.deepEqual(moneyMutations("fragment F on Order { id }\nmutation M { a: orderCancel(orderId: 1) { job { id } } }"), ["orderCancel"]);
+  assert.deepEqual(moneyMutations("mutation { draftOrderCreate(input: {}) { draftOrder { id } } }"), []);
+  assert.deepEqual(moneyMutations("query { orders(first: 1) { nodes { id } } } # refundCreate mutation"), []);
+});
+
+test("pedido ao fornecedor: o que nos pode ser cobrado precisa das palavras dele; aceitar um custo, nunca", () => {
+  const r = { category: "outro", description: "Please send the right jacket again.", quote: "", saidAt: "", messageId: "" };
+  const ok = { quote: "Reenviem o casaco", saidAt: "2026-12-23T10:00:00Z", messageId: "cmsg_abcdefgh1" };
+  assert.match(specialRequestCostBlocker(r, now) ?? "", /pode ser-nos cobrado/);
+  assert.match(specialRequestCostBlocker({ ...r, description: "Send it again, free of charge." }, now) ?? "", /pode ser-nos cobrado/);
+  assert.equal(specialRequestCostBlocker({ ...r, ...ok }, now), null);
+  assert.match(specialRequestCostBlocker({ ...r, ...ok, description: "We accept the fee of €7.50." }, now) ?? "", /nunca se aceitam/);
+  assert.match(specialRequestCostBlocker({ ...r, category: "mudar_tamanho_variante", description: "Change to size L." }, now) ?? "", /cobrado/);
+  assert.equal(specialRequestCostBlocker({ ...r, description: "Please send us the proof of delivery." }, now), null);
+});
+
+test("aprovação por palavras: só com o valor dito", () => {
+  assert.equal(spokenAmount("Sim, 15 € está aprovado", 15), "15");
+  assert.equal(spokenAmount("Sim, aprovado", 15), null);
+  assert.equal(spokenAmount("Sim, 15 €", null), null);
+});

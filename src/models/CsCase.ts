@@ -45,6 +45,8 @@ const CompensationSchema = new Schema(
     /** Tentativas e início da execução em curso (src/lib/compensation-run-core.ts). */
     attempts: { type: Number, default: 0 },
     startedAt: { type: Date, default: null },
+    /** Selo da app sobre o valor confirmado (approval-seal.ts): se o valor mudar depois do sim, não se executa. */
+    approvalSeal: { type: String, default: "" },
     lastAttemptAt: { type: Date, default: null },
   },
   { _id: false },
@@ -140,6 +142,8 @@ const CsCaseSchema = new Schema(
       default: [],
     },
     decidedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    /** Máximo que o Emanuel autorizou gastar com o que a resposta aprovada promete (0 = nada), com o selo da app. */
+    costPromise: { type: new Schema({ maxEur: Number, sentences: [String], at: Date, seal: String }, { _id: false }), default: null },
     openedAt: { type: Date, default: () => new Date() },
     deletedAt: { type: Date, default: null },
   },

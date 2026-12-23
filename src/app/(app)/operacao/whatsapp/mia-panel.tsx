@@ -5,7 +5,7 @@ import { HelpTip } from "@/components/help-tip";
 import { orderNums, planMiaBatch, queuedMiaIds, sharedOrders } from "@/lib/cs-mia-batch";
 import type { CsMiaMessageView } from "@/lib/cs-types";
 import { miaUninterpreted } from "@/lib/mia-coverage";
-import { buildJoint, isJoinable, jointItems, type OpenPoint } from "@/lib/mia-joint-message";
+import { buildJoint, costHeld, isJoinable, jointItems, type OpenPoint } from "@/lib/mia-joint-message";
 import { isJoined } from "@/lib/whatsapp-outbox-limits";
 import { MiaJointCard, MiaOutboxCard, MiaPolicySelect, type MiaWhatsAppSend } from "../atendimento/mia-whatsapp-send";
 import { MiaSendGuard, type MiaCoverageView } from "../atendimento/mia-send-guard";
@@ -44,6 +44,7 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, now }: PanelPr
   // Uma só mensagem com tudo o que está por enviar, venha das rotinas ou da fila (Emanuel, 22/12/2026).
   const items = jointItems(plan, outbox);
   const joint = buildJoint(items);
+  const costly = costHeld(plan);
   const forUser = plan.held.filter((h) => h.forUser);
   // À parte: o envio junto e o que não se consegue numerar. Uma só mensagem da fila mostra-se como está.
   const alone = items.length === 1 && items[0].from === "fila";
@@ -91,6 +92,15 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, now }: PanelPr
             <MiaOutboxCard key={o.id} send={whatsapp} message={o} shared={sharedOrders(o.text, othersOf(o.id))} />
           ))}
         </ul>
+      )}
+      {costly.length > 0 && (
+        <div className="space-y-1 rounded-lg border-2 border-negative bg-negative/10 p-3 text-sm">
+          <p className="font-semibold text-negative">Retidos: aceitam um custo que não autorizou</p>
+          {costly.map((m) => (
+            <p key={m.id} className="break-words">{m.textPt || m.textEn}</p>
+          ))}
+          <p className="text-muted-foreground">Não seguem para a Mia. O Chefe tem de lhe pedir a autorização, com o valor.</p>
+        </div>
       )}
       {/* Só os que precisam de uma decisão sua; os que a rotina tem de reescrever ficam com a rotina. */}
       {forUser.length > 0 && (

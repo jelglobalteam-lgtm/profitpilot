@@ -1,5 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
+import { messageSealOk, sealMessage } from "@/lib/approval-seal";
+import { checkCostAuthorization, miaApprovalBlocker, scanMiaCost, spokenAmount, type CostAuthorization, type MiaConfirmation } from "@/lib/cost-guard-core";
 import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { connectToDatabase } from "@/lib/db";
 import {
@@ -67,8 +69,6 @@ export async function requestOutbox(input: {
   reason?: string;
   category?: string | null;
   miaMessageIds?: string[];
-  /** Aprovada já pelo Emanuel na app (o botão "Aprovar e enviar"). */
-  approvedByUser?: string | null;
   /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
   kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "resposta";
   /** Só com kind "resposta": o tipo, até onde o grupo foi lido e a mensagem a citar. */
@@ -82,6 +82,8 @@ export async function requestOutbox(input: {
   mentions?: string[];
   /** Só para approveJoint: fica por aprovar e pode levar pedidos que estão nestas mensagens da fila. */
   joins?: mongoose.Types.ObjectId[];
+  /** Custo que o texto aceita, com a autorização do Emanuel. Sem ele, um texto que aceite um custo é recusado. */
+  cost?: CostAuthorization | null;
 }): Promise<{ ok: true; id: string; status: OutboxStatus; category: OutboxCategory; why: string } | { ok: false; error: string }> {
   await connectToDatabase();
   const toMia = input.destino !== "equipa";
@@ -102,8 +104,14 @@ export async function requestOutbox(input: {
   if (!b || !chatJid)
     return { ok: false, error: `Escolha primeiro o grupo ${destino === "equipa" ? "da equipa (Chefe JEL)" : "da Mia"} em Operação > WhatsApp.` };
   const shipTogether = destino === "mia" && Boolean(input.verifiedOrderKeys?.length);
+  const cost = toMia ? (input.cost ?? null) : null;
+  if (destino === "mia" && !shipTogether) {
+    const bad = await costBlocker(input.workspaceId, clean.text, textPt, cost);
+    if (bad) return { ok: false, error: bad };
+  }
   // O texto do pedido de juntar partes fala de pagamento ("once B is paid"), mas é do servidor e operacional.
-  const category = shipTogether ? "operacional" : effectiveCategory(clean.text, input.category);
+  const doubt = !shipTogether && destino === "mia" && scanMiaCost(clean.text, textPt).maybe.length > 0;
+  const category = shipTogether ? "operacional" : effectiveCategory(clean.text, cost || doubt ? "dinheiro" : input.category);
   const hash = textHash(clean.text);
   const dup = await WhatsAppOutbox.findOne({
     workspaceId: input.workspaceId,
@@ -128,11 +136,7 @@ export async function requestOutbox(input: {
   let status: OutboxStatus = "por_aprovar";
   let why = "à espera do sim";
   const set: Record<string, unknown> = {};
-  if (input.approvedByUser) {
-    status = "aprovada";
-    why = "aprovada pelo Emanuel na app";
-    Object.assign(set, { approvedBy: new mongoose.Types.ObjectId(input.approvedByUser), approvedHow: "emanuel", approvedAt: now });
-  } else if (input.joins) {
+  if (input.joins) {
     why = "junta os pedidos por enviar";
   } else if (destino === "equipa") {
     // Grupo da equipa: sem aprovação (Emanuel, 20/12/2026 23:47), com travão diário.
@@ -157,7 +161,12 @@ export async function requestOutbox(input: {
       Object.assign(set, { approvedHow: "politica", approvedAt: now, autoDay: day });
     }
   }
+  const _id = new mongoose.Types.ObjectId();
+  if (destino === "mia" && status === "aprovada")
+    set.approvalSeal = sealMessage({ id: String(_id), chatJid, text: clean.text, textPt, maxEur: cost?.maxEur, approvedAt: now });
   const doc = await WhatsAppOutbox.create({
+    _id,
+    cost: cost ? { ...cost, quote: cost.quote.trim().slice(0, 500), what: cost.what.trim().slice(0, 200), saidAt: new Date(cost.saidAt) } : null,
     workspaceId: input.workspaceId,
     chatJid,
     text: clean.text,
@@ -179,24 +188,71 @@ export async function requestOutbox(input: {
   return { ok: true, id: String(doc._id), status, category, why };
 }
 
-/** O Emanuel aprova (ou cancela) uma mensagem por aprovar. */
-export async function decideOutbox(workspaceId: Wid, id: string, userId: string, approve: boolean): Promise<{ ok?: boolean; error?: string }> {
+/** Um texto que aceita um custo só entra na fila com a autorização dele, e cada autorização serve uma vez por encomenda. */
+async function costBlocker(workspaceId: Wid, text: string, textPt: string, cost: CostAuthorization | null): Promise<string | null> {
+  const { accepts } = scanMiaCost(text, textPt);
+  if (!cost) {
+    if (!accepts.length) return null;
+    return (
+      `O texto aceita um custo: «${accepts[0].slice(0, 160)}». Só entra na fila com 'cost': o máximo e as palavras do Emanuel a autorizar esse custo para essas encomendas. ` +
+      "Sem elas, tire a frase do texto e pergunte-lhe primeiro."
+    );
+  }
+  const bad = checkCostAuthorization({ text, textPt, cost, now: new Date() });
+  if (bad) return bad;
+  const used = await WhatsAppOutbox.findOne({
+    workspaceId,
+    status: { $nin: ["cancelada", "falhou"] },
+    "cost.messageId": cost.messageId,
+    "cost.orders": { $in: cost.orders },
+  })
+    .select("_id")
+    .lean();
+  return used ? `Essa autorização já serviu para outra mensagem sobre a mesma encomenda (${String(used._id)}).` : null;
+}
+
+/** O Emanuel aprova (ou cancela) uma mensagem por aprovar. Com um custo, só com a confirmação própria (confirm). */
+export async function decideOutbox(
+  workspaceId: Wid,
+  id: string,
+  userId: string,
+  approve: boolean,
+  confirm: MiaConfirmation = {},
+): Promise<{ ok?: boolean; error?: string }> {
   if (!mongoose.isValidObjectId(id)) return { error: "Mensagem inválida." };
   await connectToDatabase();
   const uid = new mongoose.Types.ObjectId(userId);
-  const r = approve
-    ? await WhatsAppOutbox.updateOne(
-        { _id: id, workspaceId, status: { $in: ["por_aprovar", "falhou"] } },
-        { $set: { status: "aprovada", approvedBy: uid, approvedHow: "emanuel", approvedAt: new Date(), error: "" } },
-      )
-    : await WhatsAppOutbox.updateOne(
-        { _id: id, workspaceId, status: { $in: ["por_aprovar", "aprovada", "por_confirmar", "falhou"] } },
-        { $set: { status: "cancelada", cancelledBy: uid } },
-      );
-  // Cancelar a mensagem única devolve à lista as mensagens da fila que ela juntou: nenhum pedido se perde.
-  if (!approve && r.modifiedCount) await releaseJoined(workspaceId, id);
-  return r.modifiedCount ? { ok: true } : { error: "A mensagem já mudou de estado. Atualize a página." };
+  const changed = { error: "A mensagem já mudou de estado. Atualize a página." };
+  if (!approve) {
+    const r = await WhatsAppOutbox.updateOne(
+      { _id: id, workspaceId, status: { $in: ["por_aprovar", "aprovada", "por_confirmar", "falhou"] } },
+      { $set: { status: "cancelada", cancelledBy: uid } },
+    );
+    // Cancelar a mensagem única devolve à lista as mensagens da fila que ela juntou: nenhum pedido se perde.
+    if (r.modifiedCount) await releaseJoined(workspaceId, id);
+    return r.modifiedCount ? { ok: true } : changed;
+  }
+  const [row, b] = await Promise.all([
+    WhatsAppOutbox.findOne({ _id: id, workspaceId, status: { $in: ["por_aprovar", "falhou"] } }).select("chatJid kind text textPt cost").lean(),
+    WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>(),
+  ]);
+  if (!row) return changed;
+  const blocked = row.chatJid === b?.teamChatJid ? null : miaApprovalBlocker({ ...row, cost: storedCost(row.cost) }, confirm);
+  if (blocked) return { error: blocked };
+  const approvedAt = new Date();
+  const r = await WhatsAppOutbox.updateOne(
+    // O texto e o custo entram no filtro: se mudarem entre a leitura e a gravação, não aprova.
+    { _id: id, workspaceId, status: { $in: ["por_aprovar", "falhou"] }, text: row.text, textPt: row.textPt, ...costFilter(row.cost) },
+    { $set: { status: "aprovada", approvedBy: uid, approvedHow: "emanuel", approvedAt, approvalSeal: sealRow(id, row, approvedAt), error: "" } },
+  );
+  return r.modifiedCount ? { ok: true } : changed;
 }
+
+type StoredCost = { maxEur?: number | null } | null | undefined;
+const storedCost = (c: StoredCost) => (c ? { maxEur: Number(c.maxEur) } : null);
+const costFilter = (c: StoredCost) => (c ? { "cost.maxEur": c.maxEur } : { cost: null });
+const sealRow = (id: string, r: { chatJid: string; text: string; textPt?: string | null; cost?: StoredCost }, approvedAt: Date) =>
+  sealMessage({ id, chatJid: r.chatJid, text: r.text, textPt: r.textPt, maxEur: r.cost?.maxEur, approvedAt });
 
 async function releaseJoined(workspaceId: Wid, id: string) {
   await WhatsAppOutbox.updateMany({ workspaceId, status: "cancelada", error: joinedInto(id) }, { $set: { status: "por_aprovar", error: "", cancelledBy: null } });
@@ -210,9 +266,13 @@ export async function approveJoint(
   workspaceId: Wid,
   userId: string,
   input: { text: string; textPt: string; miaIds: string[]; outboxIds: string[] },
+  confirm: MiaConfirmation = {},
 ): Promise<{ ok?: boolean; error?: string }> {
   const changed = { error: "Um dos pedidos mudou entretanto, e nada foi enviado. Atualize a página e veja o texto antes de aprovar." };
   if (input.outboxIds.some((id) => !mongoose.isValidObjectId(id))) return changed;
+  // Antes de mexer na fila: sem a confirmação do custo nada muda.
+  const blocked = miaApprovalBlocker(input, confirm);
+  if (blocked) return { error: blocked };
   const joins = input.outboxIds.map((id) => new mongoose.Types.ObjectId(id));
   const made = await requestOutbox({
     workspaceId,
@@ -228,7 +288,7 @@ export async function approveJoint(
     { _id: { $in: joins }, workspaceId, status: "por_aprovar" },
     { $set: { status: "cancelada", error: joinedInto(made.id) } },
   );
-  const done: { ok?: boolean; error?: string } = taken.modifiedCount === joins.length ? await decideOutbox(workspaceId, made.id, userId, true) : changed;
+  const done: { ok?: boolean; error?: string } = taken.modifiedCount === joins.length ? await decideOutbox(workspaceId, made.id, userId, true, confirm) : changed;
   if (done.ok) return done;
   await decideOutbox(workspaceId, made.id, userId, false);
   return done;
@@ -247,7 +307,7 @@ export async function approveSpoken(
   if (!mongoose.isValidObjectId(id)) return { ok: false, error: "Id inválido: usar o id que whatsapp_outbox mostra." };
   await connectToDatabase();
   const [row, b] = await Promise.all([
-    WhatsAppOutbox.findOne({ _id: id, workspaceId }).select("status chatJid text textPt createdAt").lean(),
+    WhatsAppOutbox.findOne({ _id: id, workspaceId }).select("status chatJid kind text textPt cost createdAt").lean(),
     WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>(),
   ]);
   if (!row) return { ok: false, error: "Mensagem não encontrada na fila." };
@@ -265,14 +325,18 @@ export async function approveSpoken(
     now,
   });
   if (!can.ok) return can;
+  // Com um custo, as palavras dele têm de trazer o valor; se só pode haver um custo, vê-se e confirma-se na app.
+  const blocked = miaApprovalBlocker({ ...row, cost: storedCost(row.cost) }, { amount: spokenAmount(approval.quote, row.cost?.maxEur) });
+  if (blocked) return { ok: false, error: `${blocked} Por palavras, só com o valor escrito por ele; o resto aprova-se na app.` };
   // O texto entra no filtro: se mudar entre a leitura e a gravação, não aprova.
   const r = await WhatsAppOutbox.updateOne(
-    { _id: id, workspaceId, status: "por_aprovar", text: row.text, textPt: row.textPt },
+    { _id: id, workspaceId, status: "por_aprovar", text: row.text, textPt: row.textPt, ...costFilter(row.cost) },
     {
       $set: {
         status: "aprovada",
         approvedHow: "conversa",
         approvedAt: now,
+        approvalSeal: sealRow(id, row, now),
         autoDay: day,
         error: "",
         approvalQuote: approval.quote.trim().slice(0, 500),
@@ -318,7 +382,7 @@ export async function releaseHeldMessages(workspaceId: Wid): Promise<{ toApprove
     : null;
   const back = await WhatsAppOutbox.updateMany(
     { workspaceId, status: "aprovada" },
-    { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, autoDay: "", why: "esteve parada: confirme que ainda faz sentido" } },
+    { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", autoDay: "", why: "esteve parada: confirme que ainda faz sentido" } },
   );
   return { toApprove: back.modifiedCount, dropped: dropped?.modifiedCount ?? 0 };
 }
@@ -327,7 +391,7 @@ export async function releaseHeldMessages(workspaceId: Wid): Promise<{ toApprove
 export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, runId: string, now: Date) {
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
   const open = await WhatsAppOutbox.find({ workspaceId: wid, status: { $in: ["aprovada", "a_enviar"] } })
-    .select("status chatJid text approvedAt claimedAt mentions kind")
+    .select("status chatJid text textPt cost approvalSeal approvedAt claimedAt mentions kind")
     .lean();
   const mentionsById = new Map(open.map((o) => [String(o._id), (o.mentions ?? []) as string[]]));
   const replies = new Set(open.filter((o) => o.kind === "resposta").map((o) => String(o._id)));
@@ -339,6 +403,7 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
     approvedAt: o.approvedAt ?? null,
     claimedAt: o.claimedAt ?? null,
   }));
+  const byId = new Map(open.map((o) => [String(o._id), o]));
   const stale = staleClaims(rows, now);
   if (stale.length) {
     await WhatsAppOutbox.updateMany(
@@ -350,6 +415,15 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
   const picked = pickForRun(rows.filter((r) => !replies.has(r.id)), allowedSendChats(b));
   const out: { id: string; chatJid: string; texto: string; mencoes: string[] }[] = [];
   for (const p of picked) {
+    const row = byId.get(p.id);
+    // À Mia só segue o que a app aprovou, com o texto e o custo que foram aprovados.
+    if (row && p.chatJid !== b.teamChatJid && !messageSealOk({ id: p.id, chatJid: row.chatJid, text: row.text, textPt: row.textPt, maxEur: row.cost?.maxEur, approvedAt: row.approvedAt }, row.approvalSeal)) {
+      await WhatsAppOutbox.updateOne(
+        { _id: p.id, status: "aprovada" },
+        { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", why: "mudou depois de aprovada, ou não foi aprovada na app: confirme de novo" } },
+      );
+      continue;
+    }
     // Só leva o que ainda está "aprovada" (outra execução não a pode levar duas vezes).
     const r = await WhatsAppOutbox.updateOne({ _id: p.id, status: "aprovada" }, { $set: { status: "a_enviar", claimedAt: now, claimedRun: runId } });
     if (r.modifiedCount) out.push({ id: p.id, chatJid: p.chatJid, texto: p.text, mencoes: mentionsById.get(p.id) ?? [] });
@@ -437,6 +511,8 @@ export type OutboxView = {
   mentionNames: Record<string, string>;
   /** Pedidos à Mia (cs_mia_messages) que a mensagem leva. */
   miaMessageIds: string[];
+  /** Custo que a mensagem aceita, com as palavras dele que o autorizam. */
+  cost: CostAuthorization | null;
 };
 
 /** Últimas mensagens da fila, para a app e para o conector. */
@@ -464,6 +540,16 @@ export async function listOutbox(workspaceId: Wid, limit = 30, destino?: OutboxD
       ((r.mentions ?? []) as string[]).filter((j) => nameBy.has(j)).map((j) => [j.split("@")[0], nameBy.get(j) as string]),
     ),
     miaMessageIds: (r.miaMessageIds ?? []).map(String),
+    cost: r.cost
+      ? {
+          maxEur: Number(r.cost.maxEur),
+          what: r.cost.what ?? "",
+          orders: (r.cost.orders ?? []).map(String),
+          quote: r.cost.quote ?? "",
+          saidAt: r.cost.saidAt ? r.cost.saidAt.toISOString() : "",
+          messageId: r.cost.messageId ?? "",
+        }
+      : null,
     id: String(r._id),
     destino: b?.teamChatJid && r.chatJid === b.teamChatJid ? ("equipa" as const) : ("mia" as const),
     textPt: r.textPt ?? "",

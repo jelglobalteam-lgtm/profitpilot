@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { CsMiaMessageView } from "../src/lib/cs-types.ts";
-import { buildJoint, isJoinable, isUrgentAsk, jointItems, openPoints, repeatedOrders, splitPoints } from "../src/lib/mia-joint-message.ts";
+import { buildJoint, costHeld, isJoinable, isUrgentAsk, jointItems, openPoints, repeatedOrders, splitPoints } from "../src/lib/mia-joint-message.ts";
 import { isJoined, joinedInto } from "../src/lib/whatsapp-outbox-limits.ts";
 
 const ask = (id: string, textEn: string, textPt: string, over: Partial<CsMiaMessageView> = {}): CsMiaMessageView => ({
@@ -20,6 +20,15 @@ const list = row("f1", "All orders below are Loja Teste.\n\n1. #9004. Where is i
 const single = row("f2", "Hi Mia, #9006: could you check\nthe balance? Thank you.", "Olá Mia, #9006: pode verificar\no saldo? Obrigado.");
 
 describe("mensagem única à Mia", () => {
+  it("o que aceita um custo nunca vai na mensagem única", () => {
+    const paid = row("f9", "#9007: €7.50 is fine.", "#9007: 7,50 € está bem.", { cost: { maxEur: 7.5 } });
+    const loose = row("f8", "#9008: we accept the fee.", "#9008: aceitamos a taxa.");
+    const draft = ask("c", "Order #9009. We confirm the redelivery.", "Encomenda #9009. Confirmamos a nova entrega.");
+    assert.deepEqual([isJoinable(paid), isJoinable(loose)], [false, false]);
+    const plan = { fresh: [question, draft], reminders: [] };
+    assert.deepEqual(jointItems(plan, [paid, loose]).map((i) => i.id), ["q"]);
+    assert.deepEqual(costHeld(plan).map((m) => m.id), ["c"]);
+  });
   it("junta tudo em pontos seguidos: urgentes, lista da fila, outros pedidos e lembretes", () => {
     const j = buildJoint(jointItems({ fresh: [question, swap], reminders: [old] }, [single, list]));
     assert.equal(

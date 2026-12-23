@@ -31,6 +31,7 @@ function makeCase(k: Partial<Comp> = {}, over: Partial<CompCase> = {}): CompCase
       confirmedBy: "u1",
       attempts: 0,
       startedAt: null,
+      sealOk: true,
       ...k,
     },
     ...over,
@@ -125,6 +126,11 @@ describe("runCompensation", () => {
     const { deps, log } = makeDeps(makeCase({ confirmedBy: null }), makeOrder());
     assert.match((await run(deps)).message, /registo da confirmação/);
     assert.deepEqual(log.calls, []);
+  });
+  it("um valor mudado depois da confirmação, ou confirmado fora da app, não se executa", async () => {
+    const { deps, log } = makeDeps(makeCase({ sealOk: false }), makeOrder());
+    assert.match((await run(deps)).message, /não é o que o Emanuel confirmou/);
+    assert.deepEqual([log.calls, log.status], [[], "confirmada"]);
   });
   it("sem confirm não executa; com confirm executa uma só vez", async () => {
     const { deps, log } = makeDeps(makeCase(), makeOrder());

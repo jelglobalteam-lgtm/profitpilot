@@ -1,4 +1,5 @@
 import "server-only";
+import { specialRequestCostBlocker } from "@/lib/cost-guard-core";
 import { connectToDatabase } from "@/lib/db";
 import { assertNotPaused } from "@/lib/automation-pause";
 import { decrypt } from "@/lib/crypto";
@@ -286,7 +287,7 @@ export const PRIMEFLOW_TOOLS = [
     name: "primeflow_special_request_create",
     description:
       "PrimeFlow: ABRE um pedido especial ao fornecedor sobre uma encomenda (prova de envio, prova de entrega, as duas, rastreio local, mudar tamanho/variante, outro), " +
-      "para todas as partes ou só 'part'. A descrição vai tal como escrita para o fornecedor (em inglês). Responder ou fechar um pedido não existe na API. Sem confirm=true só mostra o pedido.",
+      "para todas as partes ou só 'part'. A descrição vai tal como escrita para o fornecedor (em inglês). Um texto que aceita um custo é recusado. Um que peça um reenvio, uma troca ou outra coisa que nos possa ser cobrada, e a categoria mudar_tamanho_variante, só seguem com as palavras do Emanuel a pedi-lo: 'quote', 'said_at' (ISO com fuso) e 'message_id' (cmsg_...). Responder ou fechar um pedido não existe na API. Sem confirm=true só mostra o pedido.",
     inputSchema: {
       type: "object",
       properties: {
@@ -294,6 +295,9 @@ export const PRIMEFLOW_TOOLS = [
         part: { type: "string", description: "Opcional: só esta parte, ex. 1663-A" },
         category: { type: "string", enum: Object.keys(SPECIAL_CATEGORY) },
         description: { type: "string" },
+        quote: { type: "string" },
+        said_at: { type: "string" },
+        message_id: { type: "string" },
         confirm: { type: "boolean" },
       },
       required: ["store", "order", "category", "description"],
@@ -457,6 +461,11 @@ export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql)
         const { parts } = await fetchParts(call, { shopify_order_id: id }, wait);
         const plan = planSpecialRequest(parts, str(args.category), str(args.description), str(args.part));
         if (!plan.body) return fail(plan.error);
+        const blocked = specialRequestCostBlocker(
+          { category: str(args.category), description: str(args.description), quote: str(args.quote), saidAt: str(args.said_at), messageId: str(args.message_id) },
+          new Date(),
+        );
+        if (blocked) return fail(blocked);
         const what = `Pedido especial «${str(args.category)}» para ${plan.chosen.map((p) => `${p.number} (${p.status})`).join(", ")}:\n${str(plan.body.description)}`;
         if (args.confirm !== true) return ok(`PRÉ-VISUALIZAÇÃO (nada enviado ao fornecedor). ${what}\nRepita com confirm=true.`);
         const r = await send(await writer(), "create-special-request", plan.body, wait);

@@ -7,6 +7,7 @@ import { CsInvoice } from "@/models/CsInvoice";
 import { CsMiaLedgerNote } from "@/models/CsMiaLedgerNote";
 import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
+import { findReships } from "@/lib/reship-watch";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { AGENCY_WHATSAPP_FROM, MIA_INVOICES_FROM, MIA_STORES_NOT_CHECKED } from "@/lib/cs-invoices";
 import { parseAgencyInvoicePdf } from "@/lib/agency-invoice-pdf";
@@ -317,4 +318,19 @@ export async function refreshParcels(workspaceId: string, now = Date.now()): Pro
     { $set: { parcels: { at: new Date(now), from, complete, orders: r.orders, packages: r.packages, split: r.split } } },
     { upsert: true },
   );
+}
+
+/** Encomendas dos últimos 90 dias: um reenvio pode ser pedido semanas depois da entrega. */
+const RESHIP_DAYS = 90;
+
+/** Reenvios que apareceram na PrimeFlow, para o controlo de falhas avisar se nos forem cobrados. */
+export async function refreshReships(workspaceId: string, now = Date.now()): Promise<void> {
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(workspaceId);
+  const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("reships.at").lean<{ reships?: { at?: Date | null } }>();
+  const at = cov?.reships?.at ? new Date(cov.reships.at).getTime() : 0;
+  if (now - at < 6 * 3600_000) return;
+  const { partsSince } = await import("@/lib/primeflow");
+  const { parts, complete } = await partsSince(new Date(now - RESHIP_DAYS * 86400_000).toISOString().slice(0, 10), 60);
+  await CsMiaCoverage.updateOne({ workspaceId: wid }, { $set: { reships: { at: new Date(now), complete, items: findReships(parts) } } }, { upsert: true });
 }

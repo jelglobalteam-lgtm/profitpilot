@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import type { OutboxView } from "@/lib/whatsapp-outbox";
 import { sharedOrders } from "@/lib/cs-mia-batch";
 import { buildJoint, repeatedOrders, type JointItem, type OpenPoint } from "@/lib/mia-joint-message";
+import { amountConfirmed, eur, quoteGaps, scanMiaCost } from "@/lib/cost-guard-core";
+import { CostBox, MaybeCost, TypedAmount } from "@/components/cost-confirm";
 import { HelpTip } from "@/components/help-tip";
 import { approveJointAction, decideOutboxAction } from "./whatsapp-send-actions";
 import { setSendPolicyAction } from "../whatsapp/actions";
@@ -150,11 +152,16 @@ export function MiaJointCard({ send, items, unsent }: { send: MiaWhatsAppSend; i
   const { busy, run, error, done } = useDecision(text);
   const toggle = (key: string) => setOut((o) => new Set(o.has(key) ? [...o].filter((x) => x !== key) : [...o, key]));
   const repeated = repeatedOrders(chosen);
+  const maybe = scanMiaCost(text, textPt).maybe;
+  // A confirmação vale para o texto que se viu: se a lista mudar, volta a ser pedida.
+  const [seenText, setSeenText] = useState("");
+  const seen = maybe.length === 0 || seenText === text;
   return (
     <li className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
       <p className="text-xs text-muted-foreground">
         {keys.length === 1 ? "1 pedido" : `${keys.length} pedidos numa só mensagem`}
       </p>
+      {maybe.length > 0 && !done && <MaybeCost sentences={maybe} checked={seen} disabled={busy || !send.canApprove} onChange={(v) => setSeenText(v ? text : "")} />}
       {items.length > 1 && !done && (
         <details className="rounded-md border border-border p-2 text-xs">
           <summary className="cursor-pointer font-medium text-muted-foreground">Deixar algum pedido de fora</summary>
@@ -182,7 +189,7 @@ export function MiaJointCard({ send, items, unsent }: { send: MiaWhatsAppSend; i
       )}
       {done && <Done text={done} />}
       {!done && text && send.available && send.canApprove && (
-        <button type="button" disabled={busy} onClick={() => run(() => approveJointAction({ keys, text, textPt }), APPROVED)} className={PRIMARY}>
+        <button type="button" disabled={busy || !seen} onClick={() => run(() => approveJointAction({ keys, text, textPt, confirm: { seen: maybe.length > 0 } }), APPROVED)} className={PRIMARY}>
           {busy ? "A aprovar..." : "Aprovar e enviar"}
         </button>
       )}
@@ -195,7 +202,12 @@ export function MiaJointCard({ send, items, unsent }: { send: MiaWhatsAppSend; i
 export function MiaOutboxCard({ send, message: o, shared = [], open = [] }: { send: MiaWhatsAppSend; message: OutboxView; shared?: string[]; open?: OpenPoint[] }) {
   const { busy, run, error, done } = useDecision(o.status);
   const st = STATUS[o.status] ?? { label: o.status, tone: "" };
-  const decide = (approve: boolean) => run(() => decideOutboxAction({ id: o.id, approve }), approve ? APPROVED : "Cancelada. Não segue para a Mia.");
+  const pending = o.status === "por_aprovar" || o.status === "falhou";
+  const scan = o.kind === "envio_junto" || !pending ? { accepts: [], maybe: [] } : scanMiaCost(o.text, o.textPt);
+  const [typed, setTyped] = useState("");
+  const [seen, setSeen] = useState(false);
+  const blocked = o.cost ? !amountConfirmed(typed, o.cost.maxEur) : scan.accepts.length > 0 || (scan.maybe.length > 0 && !seen);
+  const decide = (approve: boolean) => run(() => decideOutboxAction({ id: o.id, approve, confirm: { amount: typed, seen } }), approve ? APPROVED : "Cancelada. Não segue para a Mia.");
   return (
     <li className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
       <p className="text-xs text-muted-foreground">
@@ -205,6 +217,25 @@ export function MiaOutboxCard({ send, message: o, shared = [], open = [] }: { se
         {o.approvedHow === "politica" ? " · seguiu sem sim (regra)" : ""}
         {o.sentAt ? ` · enviada a ${when(o.sentAt)}` : ""}
       </p>
+      {o.cost && (
+        <CostBox amount={o.cost.maxEur} title={pending ? "Vai pagar, no máximo" : "Custo máximo autorizado"}>
+          <p className="text-sm">
+            {o.cost.what} · {o.cost.orders.map((n) => `#${n}`).join(", ")}
+          </p>
+          <p className="text-sm">
+            O que escreveu a {when(o.cost.saidAt)}: &laquo;{o.cost.quote}&raquo;
+          </p>
+          {quoteGaps(o.cost) && <p className="text-sm font-medium text-negative">{quoteGaps(o.cost)}</p>}
+        </CostBox>
+      )}
+      {!o.cost && scan.accepts.length > 0 && (
+        <p className="rounded-lg border-2 border-negative bg-negative/10 p-3 text-sm">
+          <span className="font-semibold text-negative">Aceita um custo sem a sua autorização, e não pode seguir:</span> &laquo;{scan.accepts[0]}&raquo;
+        </p>
+      )}
+      {!o.cost && scan.accepts.length === 0 && scan.maybe.length > 0 && !done && (
+        <MaybeCost sentences={scan.maybe} checked={seen} onChange={setSeen} disabled={busy || !send.canApprove} />
+      )}
       {o.approvalQuote && (
         <p className="rounded-md bg-accent/10 px-2 py-1 text-xs break-words">
           <span className="font-medium">Aprovada por palavras na conversa:</span> &laquo;{o.approvalQuote}&raquo;
@@ -229,10 +260,15 @@ export function MiaOutboxCard({ send, message: o, shared = [], open = [] }: { se
       {o.error && <p className="text-xs text-negative">{o.error}</p>}
       {done && <Done text={done} />}
       {!done && send.canApprove && ["por_aprovar", "falhou", "por_confirmar", "aprovada"].includes(o.status) && (
-        <div className="flex flex-wrap gap-2">
-          {(o.status === "por_aprovar" || o.status === "falhou") && (
-            <button type="button" disabled={busy} onClick={() => decide(true)} className={PRIMARY}>
-              {o.status === "falhou" ? "Tentar outra vez" : "Aprovar e enviar"}
+        <div className="flex flex-wrap items-end gap-2">
+          {pending && o.cost && (
+            <div className="w-full">
+              <TypedAmount label={`Para autorizar, escreva o valor: ${eur(o.cost.maxEur)}`} value={typed} onChange={setTyped} disabled={busy} />
+            </div>
+          )}
+          {pending && (o.cost || scan.accepts.length === 0) && (
+            <button type="button" disabled={busy || blocked} onClick={() => decide(true)} className={PRIMARY}>
+              {o.status === "falhou" ? "Tentar outra vez" : o.cost ? `Autorizar ${eur(o.cost.maxEur)} e enviar` : "Aprovar e enviar"}
             </button>
           )}
           <button type="button" disabled={busy} onClick={() => decide(false)} className={SECONDARY}>

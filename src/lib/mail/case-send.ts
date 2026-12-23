@@ -1,4 +1,5 @@
 import "server-only";
+import { promiseSealOk } from "@/lib/approval-seal";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { assertNotPaused, loadPause } from "@/lib/automation-pause";
@@ -56,6 +57,7 @@ const date = (v: unknown) => (v instanceof Date ? v : null);
 
 function toSendCase(d: Json, resumedAt: Date | null): SendCase {
   const comp = d.compensation as { status?: string } | null | undefined;
+  const promise = d.costPromise as Json | null | undefined;
   return {
     id: String(d._id),
     store: str(d.store),
@@ -74,6 +76,9 @@ function toSendCase(d: Json, resumedAt: Date | null): SendCase {
     openedAt: date(d.openedAt),
     lastCustomerEmailAt: date(d.lastCustomerEmailAt),
     compensationStatus: comp?.status ?? null,
+    promiseAuthorized: promise
+      ? promiseSealOk({ caseId: String(d._id), reply: str(d.proposedReply), maxEur: Number(promise.maxEur), at: date(promise.at) }, str(promise.seal))
+      : false,
     cancelSecondDueAt: date(d.cancelSecondDueAt),
     addressAdjusted: (d.addressAdjusted as SendCase["addressAdjusted"]) ?? null,
     attachments: Array.isArray(d.attachments) ? (d.attachments as SendCase["attachments"]) : [],

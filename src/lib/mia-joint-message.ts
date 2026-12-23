@@ -1,3 +1,4 @@
+import { scanMiaCost } from "@/lib/cost-guard-core";
 import { orderNums, reminderText, type MiaBatchPlan } from "@/lib/cs-mia-batch";
 import { formatMiaItem, withoutGreeting } from "@/lib/mia-message-format";
 import { OUTBOX_MAX_CHARS } from "@/lib/whatsapp-outbox-limits";
@@ -7,7 +8,7 @@ import { OUTBOX_MAX_CHARS } from "@/lib/whatsapp-outbox-limits";
  * lembretes e os pedidos da fila, em pontos numerados, os urgentes primeiro.
  */
 type Lang = "en" | "pt";
-type QueueRow = { id: string; status: string; kind: string; text: string; textPt: string; createdAt: string; reason: string; miaMessageIds: string[] };
+type QueueRow = { id: string; status: string; kind: string; text: string; textPt: string; createdAt: string; reason: string; miaMessageIds: string[]; cost?: unknown };
 
 export type JointItem = {
   /** "f:<id>" (fila do WhatsApp) ou "m:<id>" (pedido em cs_mia_messages). */
@@ -36,27 +37,36 @@ export function isUrgentAsk(en: string): boolean {
   return /\burgent\b|\b(?:cancel|hold)\b|\b(?:chang|correct|updat|replac)\w*\b[^.?!\n]*\b(?:address|part|item|variant|size|colou?r)\b|\bstill (?:be |possible)|\bbefore (?:it|the (?:parcel|package|order)) (?:leaves|ships)|\bnot (?:ship|destroy)\b/i.test(en);
 }
 
+const acceptsCost = (en: string, pt: string) => scanMiaCost(en, pt).accepts.length > 0;
+
+/** Pedidos das rotinas que aceitam um custo: não seguem até serem pedidos de novo com a autorização dele. */
+export function costHeld(plan: Pick<MiaBatchPlan, "fresh" | "reminders">) {
+  return [...plan.fresh, ...plan.reminders].filter((m) => acceptsCost(plan.reminders.includes(m) ? reminderText(m) : m.textEn, m.textPt));
+}
+
 /**
  * Uma mensagem da fila entra na mensagem única, salvo o pedido de envio junto (tem hora limite e regra própria) e as
- * que não têm os mesmos pontos em português e em inglês, porque a numeração deixava de bater certo.
+ * que não têm os mesmos pontos em português e em inglês, porque a numeração deixava de bater certo. As que aceitam um
+ * custo vão sempre à parte, com a sua confirmação do valor.
  */
-export function isJoinable(o: Pick<QueueRow, "status" | "kind" | "text" | "textPt">): boolean {
-  return o.status === "por_aprovar" && o.kind !== "envio_junto" && Boolean(o.textPt.trim()) && pointCount(o.text) === pointCount(o.textPt);
+export function isJoinable(o: Pick<QueueRow, "status" | "kind" | "text" | "textPt" | "cost">): boolean {
+  return !o.cost && !acceptsCost(o.text, o.textPt) && o.status === "por_aprovar" && o.kind !== "envio_junto" && Boolean(o.textPt.trim()) && pointCount(o.text) === pointCount(o.textPt);
 }
 
 /** Tudo o que pode ir na mensagem, pela ordem em que vai: urgentes, mensagens da fila já com pontos, resto, lembretes. */
 export function jointItems(plan: Pick<MiaBatchPlan, "fresh" | "reminders">, queue: QueueRow[]): JointItem[] {
+  const held = new Set(costHeld(plan).map((m) => m.id));
   const items: JointItem[] = [
     ...queue.filter(isJoinable).map((o) => ({
       key: `f:${o.id}`, from: "fila" as const, id: o.id, en: o.text, pt: o.textPt, reason: o.reason, createdAt: o.createdAt,
       urgent: isUrgentAsk(o.text), points: pointCount(o.text), miaIds: o.miaMessageIds,
     })),
-    ...plan.fresh.map((m) => ({
+    ...plan.fresh.filter((m) => !held.has(m.id)).map((m) => ({
       key: `m:${m.id}`, from: "rascunho" as const, id: m.id, en: m.textEn, pt: m.textPt, reason: "", createdAt: m.createdAt,
       urgent: isUrgentAsk(m.textEn), points: 0, miaIds: [m.id],
     })),
     // Depois de uma resposta intermédia da Mia, o lembrete usa o texto de seguimento escrito pela rotina, não a pergunta original.
-    ...plan.reminders.map((m) => ({
+    ...plan.reminders.filter((m) => !held.has(m.id)).map((m) => ({
       key: `m:${m.id}`, from: "lembrete" as const, id: m.id, en: reminderText(m), pt: m.textPt, reason: "", createdAt: m.createdAt,
       urgent: false, points: 0, miaIds: [m.id],
     })),
