@@ -9,6 +9,7 @@ import {
   pendingCasesDigest,
   isReminderTime,
   lisbonDay,
+  applyMentions,
   matchSender,
   normName,
   planReminders,
@@ -55,6 +56,12 @@ export async function teamSenders(wid: Wid, chatJid: string): Promise<{ jid: str
     { $group: { _id: "$senderJid", name: { $last: "$senderName" } } },
   ]);
   return rows.map((r) => ({ jid: r._id, name: r.name ?? "" }));
+}
+
+/** Troca os "@Nome" de um texto para o grupo da equipa pelas menções do WhatsApp. */
+export async function resolveTeamMentions(wid: Wid, teamChatJid: string | null | undefined, text: string, names: string[]) {
+  if (!teamChatJid) return { ok: false as const, error: "O grupo da equipa ainda não está escolhido em Operação > WhatsApp." };
+  return applyMentions(text, names, await teamSenders(wid, teamChatJid));
 }
 
 /** Jid de cada responsável: primeiro o que foi ligado à mão, senão pelo nome no grupo. */

@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   REMINDER_MESSAGES_PER_DAY,
+  applyMentions,
   collectionCountdown,
   pendingCasesDigest,
   matchSender,
@@ -74,6 +75,34 @@ describe("planReminders", () => {
     const r = planReminders({ tasks, now: NOW, sentToday: 2, jids: new Map(), link });
     assert.equal(r.length, REMINDER_MESSAGES_PER_DAY - 2);
     assert.ok(!r.some((m) => m.assigneeKey === "user:0"));
+  });
+});
+
+describe("applyMentions", () => {
+  const senders = [
+    { jid: "1@s", name: "Ana Silva" },
+    { jid: "2@s", name: "João" },
+    { jid: "3@s", name: "João Pedro" },
+  ];
+  it("troca @Nome pelo número e devolve quem avisar", () => {
+    assert.deepEqual(applyMentions("@Ana, falta a #1. Obrigado, @Ana.", ["Ana"], senders), {
+      ok: true,
+      text: "@1, falta a #1. Obrigado, @1.",
+      jids: ["1@s"],
+    });
+    assert.deepEqual(applyMentions("@Ana Silva e @João Pedro", ["@Ana Silva", "João Pedro"], senders), {
+      ok: true,
+      text: "@1 e @3",
+      jids: ["3@s", "1@s"],
+    });
+  });
+  it("não mexe em nomes que só começam igual", () => {
+    assert.equal(applyMentions("@Anabela e @Ana", ["Ana"], senders).ok && (applyMentions("@Anabela e @Ana", ["Ana"], senders) as { text: string }).text, "@Anabela e @1");
+  });
+  it("recusa em vez de adivinhar", () => {
+    assert.equal(applyMentions("@Rita, olá", ["Rita"], senders).ok, false);
+    assert.equal(applyMentions("Ana, olá", ["Ana"], senders).ok, false);
+    assert.equal(applyMentions("@a", ["a", "b", "c", "d", "e", "f"], senders).ok, false);
   });
 });
 

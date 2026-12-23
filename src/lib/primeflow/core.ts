@@ -46,6 +46,32 @@ export const PRODUCT_STATUS = [
   "out-of-stock",
 ] as const;
 
+/** Caminhos que só leem: os únicos em que a chave de edição pode substituir a de leitura. */
+export const isReadPath = (path: string) => /^get-[a-z-]+$/.test(path);
+
+/**
+ * Contingência da chave de leitura: se a PrimeFlow a recusar (401) ou ela faltar no cofre (primary = null), as
+ * leituras repetem-se com a chave de edição. As escritas nunca passam por aqui. O 401 da PrimeFlow também serve
+ * para parâmetros em falta; nesse caso a segunda chave dá a mesma resposta e não conta como contingência.
+ */
+export function withReadFallback(primary: PfCall | null, backup: () => Promise<PfCall | null>, onFallback: () => void): PfCall {
+  let spare: PfCall | null | undefined;
+  let useSpare = !primary;
+  return async (path, body) => {
+    if (!isReadPath(path)) throw new PrimeFlowError(`Pedido recusado: «${path}» não é uma leitura.`);
+    const first = !useSpare && primary ? await primary(path, body) : null;
+    if (first && first.status !== 401) return first;
+    if (spare === undefined) spare = await backup();
+    if (!spare) return first ?? { status: 401, body: { message: "falta a chave de leitura no cofre" } };
+    const second = await spare(path, body);
+    if (second.status === 200) {
+      useSpare = true;
+      onFallback();
+    }
+    return second;
+  };
+}
+
 /** Pedido com uma repetição quando a PrimeFlow está ocupada (429 ou 503: nada foi processado). */
 export async function request(call: PfCall, path: string, body: Json, wait: (ms: number) => Promise<void>): Promise<Json> {
   return obj((await send(call, path, body, wait, false)).data);
@@ -66,7 +92,7 @@ export async function send(call: PfCall, path: string, body: Json, wait: (ms: nu
     if (r.status === 403 && write) {
       throw new PrimeFlowError("A chave da PrimeFlow só tem leitura: o Emanuel tem de criar uma chave de edição em PrimeFlow, Definições, API key, e trocá-la no cofre de acessos da app («PrimeFlow API»).");
     }
-    if (r.status === 401) throw new PrimeFlowError("A PrimeFlow recusou a chave: o Emanuel tem de a rever em PrimeFlow, Definições, API key, e no cofre de acessos da app.");
+    if (r.status === 401) throw new PrimeFlowError(`A PrimeFlow recusou a chave: o Emanuel tem de a rever em PrimeFlow, Definições, API key, e no cofre de acessos da app.${r.body?.message ? ` Resposta: «${str(r.body.message).slice(0, 200)}».` : ""}`);
     if (r.status === 403) throw new PrimeFlowError("A chave da PrimeFlow não tem permissão para isto.");
     if (r.status !== 200 || !r.body || r.body.success === false) {
       throw new PrimeFlowError(`A PrimeFlow respondeu ${r.status}${r.body?.message ? `: ${str(r.body.message).slice(0, 200)}` : ""}. Tentar na execução seguinte.`);

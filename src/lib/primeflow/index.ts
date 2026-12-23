@@ -33,6 +33,7 @@ import {
   productsReport,
   request,
   threadsReport,
+  withReadFallback,
   type PfCall,
   type Part,
   toPart,
@@ -61,7 +62,7 @@ const str = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "nu
 
 /**
  * Há duas chaves no cofre: «PrimeFlow API» (leitura) e «PrimeFlow escrita» (edição). As leituras usam a
- * primeira; só as escritas usam a de edição.
+ * primeira; só as escritas usam a de edição. Exceção: readCall, quando a de leitura é recusada.
  */
 async function apiKey(write = false): Promise<string> {
   await connectToDatabase();
@@ -102,6 +103,25 @@ function liveCall(key: string): PfCall {
       return { status: res.status === 200 ? 502 : res.status, body: null };
     }
   };
+}
+
+const FALLBACK_NOTE = "[Contingência: a PrimeFlow recusou a chave de leitura («PrimeFlow API») e isto foi lido com a de edição. Falta trocar a de leitura no cofre de acessos da app.]";
+
+/** Chamada para leituras, com a chave de edição como contingência (withReadFallback). */
+async function readCall(onFallback: () => void = () => {}): Promise<PfCall> {
+  const live = async (write: boolean) => {
+    try {
+      return liveCall(await apiKey(write));
+    } catch (e) {
+      if (e instanceof PrimeFlowError) return null;
+      throw e;
+    }
+  };
+  const warn = () => {
+    console.warn("PrimeFlow: chave de leitura recusada, leitura feita com a de edição.");
+    onFallback();
+  };
+  return withReadFallback(await live(false), () => live(true), warn);
 }
 
 /** Descarrega uma imagem da conversa (sem a chave: a ligação já vem assinada) e reduz para JPEG. */
@@ -164,7 +184,7 @@ const ORDER_ARGS = { store: { type: "string", enum: Object.keys(SHOP_BY_STORE) }
  * Páginas de 50; para no fim ou em maxPages. complete=false se ficou a meio.
  */
 export async function partsSince(minDate: string, maxPages = 30): Promise<{ parts: Part[]; complete: boolean }> {
-  const call = liveCall(await apiKey());
+  const call = await readCall();
   const parts: Part[] = [];
   for (let page = 1; page <= maxPages; page++) {
     const d = await request(call, "get-orders-for-client", { min_date: minDate, page }, wait);
@@ -178,7 +198,7 @@ export async function partsSince(minDate: string, maxPages = 30): Promise<{ part
 /** Partes de uma encomenda, pelo número da Shopify (só leitura). */
 export async function orderParts(store: string, order: string, gql: StoreGql): Promise<{ parts: Part[]; complete: boolean }> {
   const id = await shopifyId(gql, store, order);
-  return fetchParts(liveCall(await apiKey()), { shopify_order_id: id }, wait);
+  return fetchParts(await readCall(), { shopify_order_id: id }, wait);
 }
 
 export const PRIMEFLOW_TOOLS = [
@@ -400,8 +420,14 @@ async function collectionQuotes(call: PfCall, gql: StoreGql, args: Json): Promis
 }
 
 export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql): Promise<McpResult> {
+  let fellBack = false;
+  const result = await runPrimeFlowTool(name, args, gql, () => (fellBack = true));
+  return fellBack ? { ...result, content: [...result.content, { type: "text", text: FALLBACK_NOTE }] } : result;
+}
+
+async function runPrimeFlowTool(name: string, args: Json, gql: StoreGql, onFallback: () => void): Promise<McpResult> {
   try {
-    const call = liveCall(await apiKey());
+    const call = await readCall(onFallback);
     const writer = async () => {
       await assertNotPaused();
       return liveCall(await apiKey(true));
