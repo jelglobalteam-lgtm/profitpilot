@@ -71,7 +71,16 @@ export const bridgeRequest = z.discriminatedUnion("acao", [
   z.object({
     acao: z.literal("guardar"),
     mensagens: z.array(message).max(500),
-    grupos: z.array(z.object({ jid: z.string().min(3).max(200), nome: z.string().max(300) })).max(1000),
+    grupos: z
+      .array(
+        z.object({
+          jid: z.string().min(3).max(200),
+          nome: z.string().max(300),
+          /** Só do grupo pedido em "membrosDe" no início. */
+          membros: z.array(z.object({ jid: z.string().min(3).max(200), telefone: z.string().max(30) })).max(1100).optional(),
+        }),
+      )
+      .max(1000),
     /** Mensagens que quem as escreveu apagou para todos. */
     apagadas: z.array(z.object({ chatJid: z.string().min(3).max(200), msgId: z.string().min(1).max(200) })).max(200).default([]),
     /** Sessão do WhatsApp (gzip + base64), opaca para a app. Até ~3 MB. */

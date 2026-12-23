@@ -1,4 +1,5 @@
 import { parseLocaleNumber } from "@/lib/parse-number";
+import { isServerWritten } from "@/lib/whatsapp-outbox-limits";
 
 /**
  * Travão dos custos (Emanuel, 23/12/2026 03:51: «preciso de mais rigor quando o dinheiro sai da minha conta»).
@@ -153,7 +154,7 @@ export type MiaConfirmation = {
 
 /** Última porta antes de uma mensagem à Mia ficar aprovada, venha da app ou da conversa. */
 export function miaApprovalBlocker(row: { kind?: string | null; text: string; textPt?: string | null; cost?: { maxEur: number } | null }, c: MiaConfirmation): string | null {
-  if (row.kind === "envio_junto") return null;
+  if (isServerWritten(row.kind)) return null;
   if (row.cost) return amountConfirmed(c.amount, row.cost.maxEur) ? null : `Esta mensagem aceita um custo. Para a aprovar, escreva o valor: ${eur(row.cost.maxEur)}.`;
   const scan = scanMiaCost(row.text, row.textPt ?? "");
   if (scan.accepts.length) return `O texto aceita um custo sem a sua autorização, e não pode seguir: «${scan.accepts[0].slice(0, 160)}».`;

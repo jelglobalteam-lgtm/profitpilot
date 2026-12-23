@@ -6,6 +6,7 @@ import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { documentTexts } from "@/lib/whatsapp-bridge";
+import { resolvePrimeflowMentions } from "@/lib/primeflow-group";
 import { approveSpoken, checkTeamMessage, lastWriteAt, listOutbox, requestOutbox, TEAM_UNREAD, withdrawOutbox } from "@/lib/whatsapp-outbox";
 import { isUnread } from "@/lib/whatsapp-outbox-core";
 import { replyToAsk, teamPending } from "@/lib/team-asks";
@@ -13,6 +14,8 @@ import { REPLY_TYPES, type ReplyType } from "@/lib/team-asks-core";
 import { heldKeys, loadAsked } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash, subjects } from "@/lib/mia-asked-core";
 import { ASKED_RESULTS, restoreAsked, saveAsked } from "@/lib/mia-asked-save";
+import { DAILY_LIST_MAX_ORDERS } from "@/lib/mia-daily-list";
+import { requestDailyList } from "@/lib/mia-daily-list-send";
 import { requestShipTogether } from "@/lib/mia-ship-together-send";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
 import { createTaskFromWhatsApp, resolveTeamMentions, setTaskMention } from "@/lib/team-reminders";
@@ -36,22 +39,23 @@ export const WHATSAPP_TOOLS = [
   {
     name: "whatsapp_send_request",
     description:
-      "Pede uma mensagem para um grupo do WhatsApp: 'destino' = 'mia' (grupo PF x Win Win, agente do fornecedor; por defeito) ou 'equipa' (grupo interno Chefe JEL). " +
+      "Pede uma mensagem para um grupo do WhatsApp: 'destino' = 'mia' (grupo PF x Win Win, agente do fornecedor; por defeito) 'equipa' (grupo interno Chefe JEL) ou 'primeflow' (grupo da PrimeFlow, para pedir ajuda quando a Mia não resolve). " +
+      "PRIMEFLOW: fica SEMPRE 'por_aprovar' e só se aprova na app; em português, por tu, com os factos e as datas, e tem de identificar a pessoa em 'mentions'. " +
       "EQUIPA: sai SEM aprovação na leitura seguinte (decisão do Emanuel 20/12/2026; travão de 30 por dia), por isso só peça o que é para sair já, logo depois de ler o grupo. Obrigatório 'visto_ate', de whatsapp_team_pending: se alguém escrever no grupo depois disso, a mensagem não sai e fica em 'seguradas' até ser conferida com whatsapp_team_check. Para responder a alguém do grupo da equipa, usar whatsapp_team_reply. " +
       "MIA: NÃO aprova; fica 'por_aprovar' até o Emanuel aprovar na app (Operação > WhatsApp) ou por palavras na conversa (whatsapp_mia_approve_spoken). Só se o Emanuel tiver ligado a política 'só o sensível precisa do meu sim', uma mensagem operacional segue sozinha " +
-      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem precisam sempre do sim. Para pedir que segure uma parte e envie a encomenda junta, usar whatsapp_mia_ship_together. A categoria é calculada pelo texto; " +
+      "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem precisam sempre do sim. Para pedir que segure uma parte e envie a encomenda junta, usar whatsapp_mia_ship_together; para a lista do dia, whatsapp_mia_daily_list. A categoria é calculada pelo texto; " +
       "'category' só pode torná-la mais sensível. A ponte envia as aprovadas na leitura seguinte (até 15 min). " +
       "'text': a mensagem como vai ser lida (inglês para a Mia, português para a equipa); à Mia começa logo pelo assunto, sem 'Hi Mia'. 'text_pt': tradução em português (obrigatória para a Mia), que é o que o Emanuel lê ao aprovar. 'reason': porquê, em português, para o Emanuel. " +
       "CUSTOS: um texto que aceita ou autoriza um custo é recusado sem 'cost'. Vai sempre numa mensagem à parte, com o máximo no total em euros ('max_eur'), o que se paga ('what'), as encomendas ('orders') " +
       "e a autorização do Emanuel: palavras exatas ('quote'), data e hora ('said_at', ISO com fuso) e id da mensagem dele ('message_id', cmsg_...). Um clique, uma nota de caso ou um sim a outra coisa não autorizam um custo. Ele aprova escrevendo o valor. " +
       "'mia_message_ids': ids de cs_mia_messages que a mensagem leva (passam a 'enviada' só quando a ponte confirmar o envio). " +
-      "'mentions' (só para a equipa): nomes a identificar com @, ex. [\"Laura\"], cada um escrito no texto como \"@Laura\"; a pessoa recebe a notificação. Um @ no texto sem 'mentions' não avisa ninguém.",
+      "'mentions' (equipa e primeflow): nomes a identificar com @, ex. [\"Laura\"], cada um escrito no texto como \"@Laura\"; a pessoa recebe a notificação. Um @ no texto sem 'mentions' não avisa ninguém.",
     inputSchema: {
       type: "object",
       properties: {
         text: { type: "string" },
         text_pt: { type: "string" },
-        destino: { type: "string", enum: ["mia", "equipa"] },
+        destino: { type: "string", enum: ["mia", "equipa", "primeflow"] },
         reason: { type: "string" },
         category: { type: "string", enum: ["dinheiro", "reembolso", "reclamacao", "operacional"] },
         mia_message_ids: { type: "array", items: { type: "string" } },
@@ -112,9 +116,30 @@ export const WHATSAPP_TOOLS = [
     },
   },
   {
+    name: "whatsapp_mia_daily_list",
+    description:
+      "Lista diária para a Mia: as encomendas de uma loja com várias partes, todas pagas, que ela deve enviar nesse dia, cada uma junta. Sai SEM aprovação (decisão do Emanuel 23/12/2026), só com este formato: " +
+      "«Orders for 24/12 (RivaSylt IT). All parts are paid, please ship each order together:» e os números. Não aceita texto. Indicam-se a loja e os números; o servidor confirma na PrimeFlow, encomenda a encomenda, " +
+      "que há pelo menos duas partes por enviar, todas pagas, nenhuma saída, e escreve o dia e o texto. Fica de fora, com o motivo em 'de_fora', a que não cumprir ou já tiver sido pedida à Mia (pela app ou à mão no grupo). " +
+      "Se uma leitura falhar, nada segue. Uma lista por loja e por dia, por isso juntar tudo antes; não conta para o limite de 3 por dia. O dia é o da China: até às 11:30 de lá é hoje, depois é amanhã. " +
+      "Imediatamente antes de sair, a ponte relê o grupo: o que já lá estiver sai da lista. Sem confirm=true só mostra o texto.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        store: { type: "string", enum: Object.keys(SHOP_BY_STORE) },
+        orders: { type: "array", maxItems: DAILY_LIST_MAX_ORDERS, items: { type: "string", description: "Número da Shopify, ex. #1433" } },
+        reason: { type: "string" },
+        requested_by: { type: "string" },
+        confirm: { type: "boolean" },
+      },
+      required: ["store", "orders", "reason"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "whatsapp_mia_ship_together",
     description:
-      "Pede à Mia que segure uma parte e envie todas as partes de uma encomenda juntas. É a única mensagem à Mia que sai SEM aprovação (decisão do Emanuel 22/12/2026). " +
+      "Pede à Mia que segure uma parte e envie todas as partes de uma encomenda juntas. Sai SEM aprovação (decisão do Emanuel 22/12/2026), como a lista do dia (whatsapp_mia_daily_list). " +
       "Não aceita texto: indicam-se as encomendas ('orders', até 6) e o servidor lê as partes na PrimeFlow, confirma que há pelo menos duas por enviar, que nenhuma saiu e que uma está paga, " +
       "e escreve a mensagem em inglês e português. Se uma encomenda não cumprir, ou se o pedido já foi feito, nada segue e diz porquê. " +
       "Conta para o limite de 3 mensagens por dia sem sim; acima disso fica por aprovar. " +
@@ -287,6 +312,21 @@ const toCost = (c: Json): CostAuthorization => ({
 });
 
 export async function callWhatsAppTool(name: string, args: Json, gql: StoreGql) {
+  if (name === "whatsapp_mia_daily_list") {
+    const reason = String(args.reason ?? "").trim();
+    if (!reason) return text("Falta 'reason' (porquê, para o Emanuel).", true);
+    const r = await requestDailyList(
+      {
+        store: String(args.store ?? ""),
+        orders: (Array.isArray(args.orders) ? args.orders : []).map(String),
+        reason,
+        requestedBy: String(args.requested_by ?? "chefe") || "chefe",
+        confirm: args.confirm === true,
+      },
+      gql,
+    );
+    return text(r.message, !r.ok);
+  }
   if (name === "whatsapp_mia_ship_together") {
     const reason = String(args.reason ?? "").trim();
     if (!reason) return text("Falta 'reason' (porquê, para o Emanuel).", true);
@@ -384,6 +424,7 @@ async function callOutboxTool(name: string, args: Json) {
   await connectToDatabase();
   const bridge = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId teamChatJid").lean();
   if (!bridge) return text("A ponte WhatsApp ainda não foi ligada na app (Operação, WhatsApp).", true);
+  const destino = (["equipa", "primeflow"] as const).find((d) => d === args.destino) ?? "mia";
   const wid = bridge.workspaceId;
   if (name === "whatsapp_outbox") return text(JSON.stringify(await listOutbox(wid), null, 2));
   if (name === "whatsapp_mia_check_pending") return text(JSON.stringify(await pendingChecks(wid), null, 2));
@@ -456,16 +497,16 @@ async function callOutboxTool(name: string, args: Json) {
   let body = String(args.text ?? "");
   let mentions: string[] = [];
   if (names.length) {
-    if (args.destino !== "equipa") return text("'mentions' só serve para o grupo da equipa.", true);
-    const m = await resolveTeamMentions(wid, bridge.teamChatJid, body, names);
+    if (destino === "mia") return text("'mentions' não serve para o grupo da Mia.", true);
+    const m = destino === "primeflow" ? await resolvePrimeflowMentions(wid, body, names) : await resolveTeamMentions(wid, bridge.teamChatJid, body, names);
     if (!m.ok) return text(m.error, true);
     body = m.text;
     mentions = m.jids;
   }
   const cost = args.cost && typeof args.cost === "object" ? toCost(args.cost as Json) : null;
-  if (cost && args.destino === "equipa") return text("'cost' só serve para as mensagens à Mia: no grupo da equipa não se aceitam custos.", true);
+  if (cost && destino === "equipa") return text("'cost' só serve para as mensagens para fora: no grupo da equipa não se aceitam custos.", true);
   let seenAt: Date | undefined;
-  if (args.destino === "equipa" && bridge.teamChatJid) {
+  if (destino === "equipa" && bridge.teamChatJid) {
     seenAt = new Date(String(args.visto_ate ?? ""));
     if (Number.isNaN(seenAt.getTime())) return text("Falta 'visto_ate': ler primeiro o grupo com whatsapp_team_pending e pedir a mensagem logo a seguir. Nada foi enviado.", true);
     if (isUnread({ kind: "", seenAt }, await lastWriteAt(wid, bridge.teamChatJid))) return text(`${TEAM_UNREAD} Nada foi enviado.`, true);
@@ -477,7 +518,7 @@ async function callOutboxTool(name: string, args: Json) {
     text: body,
     mentions,
     textPt: String(args.text_pt ?? ""),
-    destino: args.destino === "equipa" ? "equipa" : "mia",
+    destino,
     reason,
     category: args.category ? String(args.category) : null,
     miaMessageIds: Array.isArray(args.mia_message_ids) ? args.mia_message_ids.map(String) : [],
@@ -485,7 +526,7 @@ async function callOutboxTool(name: string, args: Json) {
   });
   if (!r.ok) return text(r.error, true);
   // Quem pede fica logo a saber que falta comparar: não espera pela rotina.
-  const wait = args.destino !== "equipa" && (await heldKeys(wid)).has(`f:${r.id}`);
+  const wait = destino === "mia" && (await heldKeys(wid)).has(`f:${r.id}`);
   return text(
     JSON.stringify(
       { id: r.id, estado: r.status, categoria: r.category, porque: r.why, ...(wait ? { segurada: `${ASKED_WAIT} Já se escreveu no grupo sobre o mesmo: correr agora whatsapp_mia_check_pending, comparar e gravar com whatsapp_mia_check_save.` } : {}) },

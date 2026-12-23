@@ -13,7 +13,9 @@ import { openAsks, repliesEnabled } from "@/lib/team-asks";
 import { teamSenders } from "@/lib/team-reminders";
 import { loadMiaPanel } from "@/lib/mia-panel-data";
 import { WhatsAppClient, type WaAskView, type WaChatView, type WaPersonView, type WaSentView } from "./whatsapp-client";
+import { loadPrimeflowPanel } from "@/lib/primeflow-panel-data";
 import { MiaPanel } from "./mia-panel";
+import { PrimeflowPanel } from "./primeflow-panel";
 
 export const metadata: Metadata = { title: "WhatsApp · Operação" };
 export const dynamic = "force-dynamic";
@@ -54,7 +56,7 @@ export default async function WhatsAppPage() {
     const name = c.name || "(sem nome)";
     const n = countBy.get(c.jid) ?? 0;
     if (n === 0) continue;
-    const role = c.jid === bridge?.miaChatJid ? "mia" : c.jid === bridge?.teamChatJid ? "equipa" : "";
+    const role = c.jid === bridge?.miaChatJid ? "mia" : c.jid === bridge?.teamChatJid ? "equipa" : bridge?.primeflowChatJid && c.jid === bridge.primeflowChatJid ? "primeflow" : "";
     const prev = byName.get(name.toLowerCase());
     if (!prev || role || n > prev.messages) byName.set(name.toLowerCase(), { jid: c.jid, name, messages: (prev?.messages ?? 0) + n, role });
   }
@@ -77,7 +79,7 @@ export default async function WhatsAppPage() {
         .map((s) => ({ jid: s.jid, name: s.name, heard: heard.has(s.jid) }))
         .sort((a, b) => a.name.localeCompare(b.name, "pt"))
     : [];
-  const mia = await loadMiaPanel({ workspaceId: user.workspaceId, role: user.role });
+  const [mia, primeflow] = await Promise.all([loadMiaPanel({ workspaceId: user.workspaceId, role: user.role }), loadPrimeflowPanel(wid)]);
 
   return (
     <WhatsAppClient
@@ -94,7 +96,12 @@ export default async function WhatsAppPage() {
       asks={asks}
       people={people}
       replies={bridge && (await repliesEnabled(bridge)) ? { on: true, error: bridge.teamWakeError ?? "" } : { on: false, error: "" }}
-      mia={<MiaPanel messages={mia.messages} whatsapp={mia.whatsapp} coverage={mia.coverage} unanswered={mia.unanswered} asked={mia.asked} now={now.toISOString()} />}
+      mia={
+        <>
+          <MiaPanel messages={mia.messages} whatsapp={mia.whatsapp} coverage={mia.coverage} unanswered={mia.unanswered} asked={mia.asked} now={now.toISOString()} />
+          {primeflow && <PrimeflowPanel {...primeflow} canApprove={user.role === "owner"} />}
+        </>
+      }
     />
   );
 }

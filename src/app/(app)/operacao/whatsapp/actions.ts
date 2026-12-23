@@ -15,6 +15,7 @@ import { parseWhatsAppExport } from "@/lib/cs-whatsapp";
 import { tzOffsetMs } from "@/lib/store-timezone";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
+import { primeflowPeople } from "@/lib/primeflow-group";
 import { teamSenders } from "@/lib/team-reminders";
 
 type Result = { ok?: boolean; error?: string };
@@ -116,6 +117,24 @@ export async function setTeamHeardAction(jidRaw: string, on: boolean): Promise<R
   await WhatsAppBridge.updateOne(
     { _id: b._id },
     { ...(on ? { $addToSet: { teamHeardJids: jid } } : { $pull: { teamHeardJids: jid } }), $set: { updatedBy: new mongoose.Types.ObjectId(user.id) } },
+  );
+  revalidatePath("/operacao/whatsapp");
+  return { ok: true };
+}
+
+/** Diz quem é a pessoa a identificar com @ no grupo da PrimeFlow (o WhatsApp só mostra o número de quem nunca lá escreveu). */
+export async function setPrimeflowContactAction(input: { jid: string; name: string }): Promise<Result> {
+  const { user, error } = await admin();
+  if (error) return { error };
+  const jid = String(input?.jid ?? "");
+  const name = String(input?.name ?? "").replace(/[@\s]+/g, " ").trim().slice(0, 60);
+  if (!name) return { error: "Escreva o nome da pessoa." };
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(user.workspaceId);
+  if (!(await primeflowPeople(wid)).some((p) => p.jid === jid)) return { error: "Escolha uma pessoa do grupo da PrimeFlow." };
+  await WhatsAppBridge.updateOne(
+    { key: "default", workspaceId: wid },
+    { $set: { primeflowContact: { jid, name }, updatedBy: new mongoose.Types.ObjectId(user.id) } },
   );
   revalidatePath("/operacao/whatsapp");
   return { ok: true };

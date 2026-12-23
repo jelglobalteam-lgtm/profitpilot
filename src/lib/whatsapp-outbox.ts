@@ -6,6 +6,8 @@ import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { connectToDatabase } from "@/lib/db";
 import { heldKeys, loadAsked } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash } from "@/lib/mia-asked-core";
+import { checkBeforeSend } from "@/lib/mia-daily-list";
+import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 import {
   canApproveSpoken,
   canAutoApprove,
@@ -30,7 +32,8 @@ import type { ReplyType } from "@/lib/team-asks-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
-import { joinedInto } from "@/lib/whatsapp-outbox-limits";
+import { primeflowPeople } from "@/lib/primeflow-group";
+import { isServerWritten, joinedInto } from "@/lib/whatsapp-outbox-limits";
 import { internalNotes, withoutGreeting } from "@/lib/mia-message-format";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 
@@ -41,24 +44,32 @@ type Wid = mongoose.Types.ObjectId;
 /** Ainda não saíram nem foram canceladas: esperam o sim, a ponte ou uma verificação. */
 const OPEN_STATUSES: OutboxStatus[] = ["por_aprovar", "aprovada", "a_enviar", "por_confirmar", "falhou"];
 
-export type OutboxDestino = "mia" | "equipa";
+/** mia = grupo do agente; equipa = grupo interno; primeflow = grupo da PrimeFlow, onde se pede ajuda (sempre com o sim). */
+export type OutboxDestino = "mia" | "equipa" | "primeflow";
 
-type BridgeChats = { miaChatJid?: string | null; teamChatJid?: string | null };
+type BridgeChats = { miaChatJid?: string | null; teamChatJid?: string | null; primeflowChatJid?: string | null };
+
+const GROUP_LABEL: Record<OutboxDestino, string> = { mia: "da Mia", equipa: "da equipa (Chefe JEL)", primeflow: "da PrimeFlow" };
 
 /**
- * Grupos para onde a ponte pode enviar, escolhidos em Operação > WhatsApp: o grupo da Mia ("PF x Win Win")
- * e o grupo interno da equipa ("Chefe JEL", campo teamChatJid do PR 35). Mais nenhum.
+ * Grupos para onde a ponte pode enviar: o do agente ("PF x Win Win"), o interno da equipa ("Chefe JEL")
+ * e o da PrimeFlow. Mais nenhum.
  */
 export function allowedSendChats(b: BridgeChats | null): string[] {
-  return [b?.miaChatJid ?? "", b?.teamChatJid ?? ""].filter(Boolean);
+  return [b?.miaChatJid ?? "", b?.teamChatJid ?? "", b?.primeflowChatJid ?? ""].filter(Boolean);
 }
 
 function chatFor(b: BridgeChats | null, destino: OutboxDestino): string {
-  return (destino === "equipa" ? b?.teamChatJid : b?.miaChatJid) ?? "";
+  return (destino === "equipa" ? b?.teamChatJid : destino === "primeflow" ? b?.primeflowChatJid : b?.miaChatJid) ?? "";
+}
+
+function destinoOf(b: BridgeChats | null, chatJid: string): OutboxDestino {
+  if (b?.teamChatJid && chatJid === b.teamChatJid) return "equipa";
+  return b?.primeflowChatJid && chatJid === b.primeflowChatJid ? "primeflow" : "mia";
 }
 
 /**
- * Pede uma mensagem para o grupo da Mia ou para o grupo da equipa. Fica "por aprovar", exceto com a política do Emanuel
+ * Pede uma mensagem para um dos grupos. Para a PrimeFlow fica sempre "por aprovar". Para a Mia fica "por aprovar", exceto com a política do Emanuel
  * "sensiveis_com_sim" para mensagens operacionais (limite diário). Devolve o estado e o porquê.
  */
 export async function requestOutbox(input: {
@@ -73,11 +84,11 @@ export async function requestOutbox(input: {
   category?: string | null;
   miaMessageIds?: string[];
   /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
-  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "resposta";
+  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta";
   /** Só com kind "resposta": o tipo, até onde o grupo foi lido e a mensagem a citar. */
   reply?: { type: ReplyType; seenAt: Date; quote: { msgId: string; participant: string; text: string } };
   /**
-   * Só para requestShipTogether, que escreve o texto e o confirma na PrimeFlow: a mensagem sai sem o sim.
+   * Só para requestShipTogether e requestDailyList, que escrevem o texto e o confirmam na PrimeFlow: a mensagem sai sem o sim.
    * Nunca passar aqui nada que venha de quem pede.
    */
   verifiedOrderKeys?: string[];
@@ -91,32 +102,38 @@ export async function requestOutbox(input: {
   cost?: CostAuthorization | null;
 }): Promise<{ ok: true; id: string; status: OutboxStatus; category: OutboxCategory; why: string } | { ok: false; error: string }> {
   await connectToDatabase();
-  const toMia = input.destino !== "equipa";
+  const destino: OutboxDestino = input.destino ?? "mia";
+  const toMia = destino === "mia";
+  // Fora da equipa: sem notas internas e com o travão dos custos.
+  const outside = destino !== "equipa";
   const clean = cleanOutboxText(toMia ? withoutGreeting(String(input.text ?? "")) : input.text);
   if (!clean.ok) return clean;
   const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: input.workspaceId }).lean<
     (BridgeChats & { sendPolicy?: string }) | null
   >();
-  const destino: OutboxDestino = input.destino === "equipa" ? "equipa" : "mia";
   const textPt = (toMia ? withoutGreeting(String(input.textPt ?? "")) : String(input.textPt ?? "")).trim().slice(0, 6000);
   if (destino === "mia" && !textPt) return { ok: false, error: "Falta a tradução em português (text_pt): o Emanuel aprova a ler em português." };
-  if (destino === "mia") {
-    // Notas internas das rotinas nunca seguem para a Mia (Chefe, 21/12/2026).
+  if (destino === "primeflow" && !input.mentions?.length)
+    return { ok: false, error: "No grupo da PrimeFlow identifica-se sempre a pessoa: escreva \"@Nome\" no texto e indique o nome em 'mentions'." };
+  if (outside) {
+    // Notas internas das rotinas nunca seguem para fora (Chefe, 21/12/2026).
     const notes = [...internalNotes(clean.text), ...internalNotes(textPt)];
-    if (notes.length) return { ok: false, error: `A mensagem leva notas internas, que não podem ir para a Mia: ${notes.slice(0, 3).join(" | ")}` };
+    if (notes.length) return { ok: false, error: `A mensagem leva notas internas, que não podem sair da empresa: ${notes.slice(0, 3).join(" | ")}` };
   }
   const chatJid = chatFor(b, destino);
   if (!b || !chatJid)
-    return { ok: false, error: `Escolha primeiro o grupo ${destino === "equipa" ? "da equipa (Chefe JEL)" : "da Mia"} em Operação > WhatsApp.` };
-  const shipTogether = destino === "mia" && Boolean(input.verifiedOrderKeys?.length);
-  const cost = toMia ? (input.cost ?? null) : null;
-  if (destino === "mia" && !shipTogether) {
+    return { ok: false, error: `O grupo ${GROUP_LABEL[destino]} ainda não está ligado em Operação > WhatsApp.` };
+  const written = destino === "mia" && isServerWritten(input.kind) && Boolean(input.verifiedOrderKeys?.length);
+  const dailyList = written && input.kind === "lista_diaria";
+  const shipTogether = written && !dailyList;
+  const cost = outside ? (input.cost ?? null) : null;
+  if (outside && !written) {
     const bad = await costBlocker(input.workspaceId, clean.text, textPt, cost);
     if (bad) return { ok: false, error: bad };
   }
   // O texto do pedido de juntar partes fala de pagamento ("once B is paid"), mas é do servidor e operacional.
-  const doubt = !shipTogether && destino === "mia" && scanMiaCost(clean.text, textPt).maybe.length > 0;
-  const category = shipTogether ? "operacional" : effectiveCategory(clean.text, cost || doubt ? "dinheiro" : input.category);
+  const doubt = !written && outside && scanMiaCost(clean.text, textPt).maybe.length > 0;
+  const category = written ? "operacional" : effectiveCategory(clean.text, cost || doubt ? "dinheiro" : input.category);
   const hash = textHash(clean.text);
   const dup = await WhatsAppOutbox.findOne({
     workspaceId: input.workspaceId,
@@ -143,6 +160,9 @@ export async function requestOutbox(input: {
   const set: Record<string, unknown> = {};
   if (input.joins) {
     why = "junta os pedidos por enviar";
+  } else if (destino === "primeflow") {
+    // Nunca sai sozinha, seja qual for a política de envio para a Mia (Emanuel, 23/12/2026).
+    why = "tudo o que vai para o grupo da PrimeFlow precisa dele";
   } else if (destino === "equipa") {
     // Grupo da equipa: sem aprovação (Emanuel, 20/12/2026 23:47), com travão diário.
     const day = lisbonDay(now);
@@ -156,10 +176,10 @@ export async function requestOutbox(input: {
   } else {
     const day = lisbonDay(now);
     const [autoApprovedToday, sentBefore] = await Promise.all([
-      WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, approvedHow: "politica", autoDay: day }),
+      WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, approvedHow: "politica", autoDay: day, kind: { $ne: "lista_diaria" } }),
       WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, status: "enviada" }),
     ]);
-    const auto = canAutoApprove({ policy: b.sendPolicy, category, autoApprovedToday, firstInChat: sentBefore === 0, shipTogether });
+    const auto = canAutoApprove({ policy: b.sendPolicy, category, autoApprovedToday, firstInChat: sentBefore === 0, shipTogether, dailyList });
     why = auto.why;
     if (auto.ok) {
       status = "aprovada";
@@ -243,10 +263,10 @@ export async function decideOutbox(
     WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>(),
   ]);
   if (!row) return changed;
-  const toMia = row.chatJid !== b?.teamChatJid;
-  const blocked = toMia ? miaApprovalBlocker({ ...row, cost: storedCost(row.cost) }, confirm) : null;
+  const outside = destinoOf(b, row.chatJid) !== "equipa";
+  const blocked = outside ? miaApprovalBlocker({ ...row, cost: storedCost(row.cost) }, confirm) : null;
   if (blocked) return { error: blocked };
-  if (toMia && (await heldKeys(workspaceId)).has(`f:${id}`)) return { error: `${ASKED_WAIT} Não precisa de fazer nada.` };
+  if (outside && (await heldKeys(workspaceId)).has(`f:${id}`)) return { error: `${ASKED_WAIT} Não precisa de fazer nada.` };
   const approvedAt = new Date();
   const r = await WhatsAppOutbox.updateOne(
     // O texto e o custo entram no filtro: se mudarem entre a leitura e a gravação, não aprova.
@@ -334,7 +354,7 @@ export async function approveSpoken(
     WhatsAppOutbox.exists({ workspaceId, approvalMessageId: approval.messageId }),
   ]);
   const can = canApproveSpoken({
-    row: { ...row, destino: b?.miaChatJid && row.chatJid === b.miaChatJid ? "mia" : "equipa" },
+    row: { ...row, destino: destinoOf(b, row.chatJid) },
     approval,
     spokenToday,
     messageUsed: Boolean(used),
@@ -409,11 +429,11 @@ export async function releaseHeldMessages(workspaceId: Wid): Promise<{ toApprove
  * Marca as levadas sem notícias e entrega as aprovadas a enviar para um dos grupos, já lido. As da Mia não seguem com uma
  * mensagem nossa por comparar; as da equipa não seguem se alguém escreveu no grupo depois de ele ter sido conferido.
  */
-export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, runId: string, now: Date, destino: OutboxDestino) {
+export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, runId: string, now: Date, destino: OutboxDestino, limit?: number) {
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
   const target = chatFor(b, destino);
   const open = await WhatsAppOutbox.find({ workspaceId: wid, status: { $in: ["aprovada", "a_enviar"] } })
-    .select("status chatJid text textPt cost approvalSeal approvedAt claimedAt mentions kind seenAt")
+    .select("status chatJid text textPt cost approvalSeal approvedAt approvedHow claimedAt mentions kind ref orderKeys seenAt")
     .lean();
   const mentionsById = new Map(open.map((o) => [String(o._id), (o.mentions ?? []) as string[]]));
   const replies = new Set(open.filter((o) => o.kind === "resposta").map((o) => String(o._id)));
@@ -435,13 +455,26 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
   }
   // As respostas no grupo da equipa só saem depois de o grupo ser lido (team-asks.ts), nunca no início.
   const waiting = open.filter((o) => o.status === "aprovada" && o.chatJid === target);
-  const held = !waiting.length ? new Set<string>() : destino === "mia" ? await heldKeys(wid, now) : unread(waiting, await lastWriteAt(wid, target));
-  const picked = pickForRun(rows.filter((r) => !replies.has(r.id) && !held.has(`f:${r.id}`)), allowedSendChats(b).filter((j) => j === target));
+  const asked = destino === "mia" && waiting.length ? await loadAsked(wid, now) : null;
+  const held = destino === "equipa" && waiting.length ? unread(waiting, await lastWriteAt(wid, target)) : new Set((asked?.items ?? []).filter((i) => i.blocking.length).map((i) => i.key));
+  // O que o servidor escreveu não espera por comparação: confere-se aqui com o grupo acabado de ler.
+  if (asked) {
+    const serverIds = new Set(
+      (await WhatsAppOutbox.find({ workspaceId: wid, chatJid: target, kind: { $in: ["envio_junto", "lista_diaria"] }, waMsgId: { $ne: "" } }).select("waMsgId").sort({ createdAt: -1 }).limit(100).lean()).map((o) => o.waMsgId),
+    );
+    const said = asked.group.filter((g) => !g.msgId || !serverIds.has(g.msgId));
+    for (const r of rows) {
+      const o = byId.get(r.id);
+      if (!o || r.status !== "aprovada" || r.chatJid !== target || !isServerWritten(o.kind)) continue;
+      if (!(await passesGroupCheck(o, said, now))) held.add(`f:${r.id}`);
+    }
+  }
+  const picked = pickForRun(rows.filter((r) => !replies.has(r.id) && !held.has(`f:${r.id}`)), allowedSendChats(b).filter((j) => j === target), limit);
   const out: { id: string; chatJid: string; texto: string; mencoes: string[] }[] = [];
   for (const p of picked) {
     const row = byId.get(p.id);
-    // À Mia só segue o que a app aprovou, com o texto e o custo que foram aprovados.
-    if (row && p.chatJid !== b.teamChatJid && !messageSealOk({ id: p.id, chatJid: row.chatJid, text: row.text, textPt: row.textPt, maxEur: row.cost?.maxEur, approvedAt: row.approvedAt }, row.approvalSeal)) {
+    // Para fora só segue o que a app aprovou, com o texto e o custo que foram aprovados.
+    if (row && p.chatJid !== b.teamChatJid && !sealValid(row)) {
       await WhatsAppOutbox.updateOne(
         { _id: p.id, status: "aprovada" },
         { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", why: "mudou depois de aprovada, ou não foi aprovada na app: confirme de novo" } },
@@ -450,10 +483,48 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
     }
     // Só leva o que ainda está "aprovada" (outra execução não a pode levar duas vezes).
     const r = await WhatsAppOutbox.updateOne({ _id: p.id, status: "aprovada" }, { $set: { status: "a_enviar", claimedAt: now, claimedRun: runId } });
-    if (r.modifiedCount) out.push({ id: p.id, chatJid: p.chatJid, texto: p.text, mencoes: mentionsById.get(p.id) ?? [] });
+    if (r.modifiedCount) out.push({ id: p.id, chatJid: p.chatJid, texto: row?.text ?? p.text, mencoes: mentionsById.get(p.id) ?? [] });
   }
   return out;
 }
+
+/**
+ * Compara um pedido escrito pelo servidor com o que já está no grupo e grava o resultado. false = não segue nesta execução.
+ * Uma lista encurtada volta a ser selada e segue já com o texto novo.
+ */
+async function passesGroupCheck(
+  o: { _id: Wid; kind?: string | null; orderKeys?: string[] | null; ref?: string | null; approvedHow?: string | null; approvedAt?: Date | null; approvalSeal?: string | null; chatJid: string; text: string; textPt?: string | null; cost?: StoredCost },
+  said: { at: Date; text: string }[],
+  now: Date,
+): Promise<boolean> {
+  const check = checkBeforeSend(
+    { kind: o.kind ?? "", orderKeys: (o.orderKeys ?? []).map(String), ref: o.ref ?? "", approvedHow: o.approvedHow ?? "" },
+    said,
+    now,
+    (store) => CS_STORE_LABEL[store as CsStoreKey] ?? store,
+  );
+  const mine = { _id: o._id, status: "aprovada" as const, text: o.text };
+  if (check.do === "enviar") return true;
+  if (check.do === "cancelar") {
+    await WhatsAppOutbox.updateOne(mine, { $set: { status: "cancelada", error: check.why } });
+    return false;
+  }
+  if (check.do === "pedir_sim") {
+    await WhatsAppOutbox.updateOne(mine, { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", why: check.why.slice(0, 200) } });
+    return false;
+  }
+  // Só se encurta o que a app selou: um texto mexido na base de dados não pode ganhar aqui um selo novo.
+  if (!sealValid(o)) return true;
+  const next = { text: check.text, textPt: check.textPt, orderKeys: check.keys };
+  const approvalSeal = sealRow(String(o._id), { chatJid: o.chatJid, ...next }, o.approvedAt ?? now);
+  const r = await WhatsAppOutbox.updateOne(mine, { $set: { ...next, hash: textHash(next.text), approvalSeal, why: "lista diária: saíram as que já estavam no grupo" } });
+  if (!r.modifiedCount) return false;
+  Object.assign(o, next, { approvalSeal });
+  return true;
+}
+
+const sealValid = (o: { _id: Wid; chatJid: string; text: string; textPt?: string | null; cost?: StoredCost; approvedAt?: Date | null; approvalSeal?: string | null }) =>
+  messageSealOk({ id: String(o._id), chatJid: o.chatJid, text: o.text, textPt: o.textPt, maxEur: o.cost?.maxEur, approvedAt: o.approvedAt }, o.approvalSeal);
 
 /**
  * Hora de chegada da última coisa escrita por uma pessoa num grupo. Conta também o que se escreve à mão no telemóvel da JEL,
@@ -609,6 +680,7 @@ export async function listOutbox(workspaceId: Wid, limit = 30, destino?: OutboxD
       ])
     : [];
   const nameBy = new Map(names.map((n) => [n._id, n.name]));
+  if (jids.length && b?.primeflowChatJid) for (const p of await primeflowPeople(workspaceId)) if (p.name) nameBy.set(p.jid, p.name);
   return rows.map((r) => ({
     kind: r.kind ?? "",
     why: r.why || defaultWhy(r.category as OutboxCategory, r.status as OutboxStatus),
@@ -627,7 +699,7 @@ export async function listOutbox(workspaceId: Wid, limit = 30, destino?: OutboxD
         }
       : null,
     id: String(r._id),
-    destino: b?.teamChatJid && r.chatJid === b.teamChatJid ? ("equipa" as const) : ("mia" as const),
+    destino: destinoOf(b, r.chatJid),
     textPt: r.textPt ?? "",
     text: r.text,
     category: r.category as OutboxCategory,

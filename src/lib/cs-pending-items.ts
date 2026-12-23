@@ -22,6 +22,7 @@ export const MIA_APPROVAL_HREF = "/operacao/whatsapp#mensagens";
 /** Para onde leva cada linha do quadro: o separador do Atendimento, a página WhatsApp (Mia) ou as Definições (cópias). */
 export function pendingHref(tab: string): string {
   if (tab === "mia") return MIA_APPROVAL_HREF;
+  if (tab === "primeflow") return "/operacao/whatsapp#primeflow";
   if (tab === "copias") return "/definicoes#copias";
   return `/operacao/atendimento?tab=${tab}`;
 }
@@ -41,7 +42,7 @@ export type PendingInput = {
   /** Pedidos à Mia em rascunho (cs_mia_messages). */
   miaDrafts: { id: string; ref: string; text: string; at: string | null }[];
   /** Fila de envio do WhatsApp ainda não enviada nem cancelada. */
-  outbox: { id?: string; status: string; miaMessageIds: string[]; reason: string; text: string; at: string | null }[];
+  outbox: { id?: string; /** Vai para o grupo da PrimeFlow, não para o da Mia. */ primeflow?: boolean; status: string; miaMessageIds: string[]; reason: string; text: string; at: string | null }[];
   /** O que está a ser comparado com o que já se escreveu no grupo ("f:<id>" e "m:<id>"): ainda não espera por ele. */
   held?: ReadonlySet<string>;
   /** Contrapropostas de preço da Mia por aceitar ou recusar. */
@@ -87,9 +88,10 @@ const oldest = (list: { at: string | null }[]) => list.map((x) => x.at).filter((
 export function pendingDecisions(i: PendingInput): PendingBoardData {
   const queued = new Set(i.outbox.flatMap((o) => o.miaMessageIds));
   const mia = [
-    ...i.outbox.filter((o) => o.status === "por_aprovar" && !i.held?.has(`f:${o.id}`)).map((o) => ({ ref: "WhatsApp", text: shortText(o.reason || o.text), at: o.at })),
+    ...i.outbox.filter((o) => !o.primeflow && o.status === "por_aprovar" && !i.held?.has(`f:${o.id}`)).map((o) => ({ ref: "WhatsApp", text: shortText(o.reason || o.text), at: o.at })),
     ...i.miaDrafts.filter((d) => !queued.has(d.id) && !i.held?.has(`m:${d.id}`)).map((d) => ({ ref: d.ref || "Mia", text: shortText(d.text), at: d.at })),
   ].sort(byAt);
+  const primeflow = i.outbox.filter((o) => o.primeflow && o.status === "por_aprovar").map((o) => ({ ref: "WhatsApp", text: shortText(o.reason || o.text), at: o.at })).sort(byAt);
   const payments = i.invoiceMessages.filter(isPaymentIssue);
   const unproven = i.invoiceMessages.filter(isAwaitingProof);
   const otherInvoices = i.invoiceMessages.length - payments.length - unproven.length;
@@ -114,6 +116,7 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
   add("casos", cases, "caso de cliente", "casos de clientes", "aprovar a resposta ou escolher a opção", "casos");
   add("noticias", [...(i.lateNews ?? [])].sort(byAt), "cliente à espera de notícias nossas", "clientes à espera de notícias nossas", "prometemos voltar a escrever e o prazo passou", "casos");
   add("mia", mia, "mensagem à Mia", "mensagens à Mia", "aprovar antes de seguir pelo WhatsApp", "mia");
+  add("primeflow", primeflow, "mensagem à PrimeFlow", "mensagens à PrimeFlow", "aprovar antes de seguir pelo WhatsApp", "primeflow");
   add("contrapropostas", offers, "contraproposta de preço", "contrapropostas de preço", "aceitar ou recusar o preço da Mia", "precos");
   add("confirmar", unproven.map((m) => ({ ref: "Agência", text: shortText(m), at: null })), "pagamento por confirmar", "pagamentos por confirmar", "dizer se já pagou a fatura da agência", "faturas");
   add("pagamentos", payments.map((m) => ({ ref: "Pagar", text: shortText(m), at: null })), "pagamento por fazer", "pagamentos por fazer", "fatura vencida ou saldo da Mia negativo", "faturas");

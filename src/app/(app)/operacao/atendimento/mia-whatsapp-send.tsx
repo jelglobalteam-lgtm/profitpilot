@@ -3,10 +3,12 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { OutboxView } from "@/lib/whatsapp-outbox";
+import { readableMentions } from "@/lib/primeflow-group-core";
 import { sharedOrders } from "@/lib/cs-mia-batch";
 import { buildJoint, repeatedOrders, type JointItem, type OpenPoint } from "@/lib/mia-joint-message";
 import { amountConfirmed, eur, quoteGaps, scanMiaCost } from "@/lib/cost-guard-core";
 import { CostBox, MaybeCost, TypedAmount } from "@/components/cost-confirm";
+import { isServerWritten } from "@/lib/whatsapp-outbox-limits";
 import { HelpTip } from "@/components/help-tip";
 import { approveJointAction, decideOutboxAction } from "./whatsapp-send-actions";
 import { setSendPolicyAction } from "../whatsapp/actions";
@@ -49,7 +51,7 @@ const STATUS: Record<string, { label: string; tone: string }> = {
   falhou: { label: "Falhou", tone: "text-negative" },
   cancelada: { label: "Cancelada", tone: "text-muted-foreground" },
 };
-const KIND: Record<string, string> = { lembrete: "Lembrete de tarefas", tarefa: "Tarefa criada", colecao: "Contagem da coleção", envio_junto: "Enviar partes juntas" };
+const KIND: Record<string, string> = { lembrete: "Lembrete de tarefas", tarefa: "Tarefa criada", colecao: "Contagem da coleção", envio_junto: "Enviar partes juntas", lista_diaria: "Lista diária" };
 
 const CATEGORY: Record<string, string> = { dinheiro: "Dinheiro", reembolso: "Reembolso", reclamacao: "Reclamação", operacional: "Operacional" };
 export const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", dateStyle: "short", timeStyle: "short" });
@@ -198,16 +200,17 @@ export function MiaJointCard({ send, items, unsent }: { send: MiaWhatsAppSend; i
   );
 }
 
-/** Uma mensagem da fila do WhatsApp para a Mia, com os botões que o estado permite. */
-export function MiaOutboxCard({ send, message: o, shared = [], open = [] }: { send: MiaWhatsAppSend; message: OutboxView; shared?: string[]; open?: OpenPoint[] }) {
+/** Uma mensagem da fila do WhatsApp para a Mia ou para a PrimeFlow, com os botões que o estado permite. */
+export function MiaOutboxCard({ send, message: o, shared = [], open = [] }: { send: Pick<MiaWhatsAppSend, "canApprove">; message: OutboxView; shared?: string[]; open?: OpenPoint[] }) {
   const { busy, run, error, done } = useDecision(o.status);
   const st = STATUS[o.status] ?? { label: o.status, tone: "" };
   const pending = o.status === "por_aprovar" || o.status === "falhou";
-  const scan = o.kind === "envio_junto" || !pending ? { accepts: [], maybe: [] } : scanMiaCost(o.text, o.textPt);
+  const scan = isServerWritten(o.kind) || !pending ? { accepts: [], maybe: [] } : scanMiaCost(o.text, o.textPt);
   const [typed, setTyped] = useState("");
   const [seen, setSeen] = useState(false);
   const blocked = o.cost ? !amountConfirmed(typed, o.cost.maxEur) : scan.accepts.length > 0 || (scan.maybe.length > 0 && !seen);
-  const decide = (approve: boolean) => run(() => decideOutboxAction({ id: o.id, approve, confirm: { amount: typed, seen } }), approve ? APPROVED : "Cancelada. Não segue para a Mia.");
+  const decide = (approve: boolean) => run(() => decideOutboxAction({ id: o.id, approve, confirm: { amount: typed, seen } }), approve ? APPROVED : `Cancelada. Não segue para a ${o.destino === "primeflow" ? "PrimeFlow" : "Mia"}.`);
+  const named = Object.values(o.mentionNames);
   return (
     <li className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
       <p className="text-xs text-muted-foreground">
@@ -243,7 +246,12 @@ export function MiaOutboxCard({ send, message: o, shared = [], open = [] }: { se
         </p>
       )}
       <SharedOrdersNote orders={shared} />
-      <WaText text={o.textPt || o.text} />
+      {o.destino === "primeflow" && (
+        <p className="text-xs">
+          <span className="font-medium">Identifica:</span> {named.length ? named.map((n) => `@${n}`).join(", ") : "pessoa sem nome conhecido na app"}
+        </p>
+      )}
+      <WaText text={readableMentions(o.textPt || o.text, o.mentionNames)} />
       {o.textPt && <OriginalText text={o.text} />}
       {open.length > 0 && (
         <p className="text-xs font-medium text-warning">
