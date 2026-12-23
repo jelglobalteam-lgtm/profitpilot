@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sealCompensation } from "@/lib/approval-seal";
-import { approvalPrint, compensationHold, storedCompensationSealed } from "@/lib/compensation-hold";
+import { compensationHold, storedCompensationSealed } from "@/lib/compensation-hold";
 import { groupOf, isPending } from "@/lib/cs-case-groups";
 import { pendingDecisions } from "@/lib/cs-pending-items";
 
@@ -48,12 +48,7 @@ test("Para decidir: compensações paradas numa linha própria, com o total e o 
   assert.equal(pendingDecisions({ ...empty, heldCompensations: [a] }).items[0].hint, "#1: Motivo A.");
 });
 
-test("aprovação dada antes dos selos: vale só para aquele caso, valor e hora", () => {
-  const before = new Set([approvalPrint({ caseId: "1", ...base })]);
-  assert.equal(storedCompensationSealed("1", base, before), true);
-  assert.equal(storedCompensationSealed("1", { ...base, kind: "reembolso" }, before), true);
-  for (const o of [{ amount: 13 }, { percent: 20 }, { confirmedAt: new Date(0) }, { kind: "credito" }, { approvalSeal: "outro" }])
-    assert.equal(storedCompensationSealed("1", { ...base, ...o }, before), false);
-  assert.equal(storedCompensationSealed("2", base, before), false);
+test("sem selo nunca se executa, mesmo aprovada antes de haver selos", () => {
   assert.equal(storedCompensationSealed("1", base), false);
+  assert.equal(storedCompensationSealed("1", { ...base, approvalSeal }), true);
 });
