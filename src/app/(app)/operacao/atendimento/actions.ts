@@ -14,6 +14,7 @@ import { CsCase } from "@/models/CsCase";
 import { CsTemplate } from "@/models/CsTemplate";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsEvent } from "@/models/CsEvent";
+import { templateAutoState } from "@/lib/cs-auto-templates";
 import { CS_QUICK_ACTIONS, type CsStoreKey } from "@/lib/cs-types";
 import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { approvalCheck } from "@/lib/cs-compensation";
@@ -305,6 +306,9 @@ export async function setCsTemplateAutoAction(
   if (!t) return { error: "Template não encontrado." };
   if (t.alwaysManual && p.data.autoSend) {
     return { error: "Reembolsos e casos vermelhos ficam sempre com aprovação obrigatória." };
+  }
+  if (p.data.autoSend && templateAutoState({ number: t.number, autoSend: true, alwaysManual: false, approvedClean: t.approvedClean ?? 0 }) !== "ativo") {
+    return { error: "Este template ainda não pode sair sozinho: faltam as aprovações ou as verificações na app." };
   }
   t.autoSend = p.data.autoSend;
   await t.save();

@@ -1,3 +1,4 @@
+import type { TemplateAutoState } from "@/lib/cs-auto-templates";
 import type { CompensationView } from "@/lib/cs-compensation";
 import type { Outreach } from "@/lib/cs-outreach";
 export const CS_STORES = ["rivasylt-de", "rivasylt-it", "essenza-vera", "monique-amsterdam", "marlow-and-co", "alma-vicentina"] as const;
@@ -178,6 +179,8 @@ export type CsTemplateView = {
   approvedClean: number;
   approvedEdited: number;
   alwaysManual: boolean;
+  /** Se sai mesmo sem aprovação e, se não, porquê (cs-auto-templates.ts). */
+  autoState: TemplateAutoState;
 };
 
 export type CsMiaMessageView = {

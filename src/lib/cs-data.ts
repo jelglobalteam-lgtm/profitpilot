@@ -26,6 +26,7 @@ import type {
   CsIssueType,
   CsDecision,
 } from "@/lib/cs-types";
+import { templateAutoState } from "@/lib/cs-auto-templates";
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -201,6 +202,12 @@ function toTemplateView(d: CsTemplateDoc): CsTemplateView {
     approvedClean: d.approvedClean ?? 0,
     approvedEdited: d.approvedEdited ?? 0,
     alwaysManual: !!d.alwaysManual,
+    autoState: templateAutoState({
+      number: d.number,
+      autoSend: !!d.autoSend,
+      alwaysManual: !!d.alwaysManual,
+      approvedClean: d.approvedClean ?? 0,
+    }),
   };
 }
 
