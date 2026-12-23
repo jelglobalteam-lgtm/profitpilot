@@ -178,6 +178,7 @@ export function applyMentions(
   text: string,
   names: string[],
   senders: { jid: string; name: string }[],
+  missing = (name: string) => `Não encontrei uma só pessoa chamada "${name}" entre quem já escreveu no grupo da equipa.`,
 ): { ok: true; text: string; jids: string[] } | { ok: false; error: string } {
   const wanted = [...new Set(names.map((n) => n.trim().replace(/^@/, "").trim()).filter(Boolean))];
   if (wanted.length > MAX_TEAM_MENTIONS) return { ok: false, error: `No máximo ${MAX_TEAM_MENTIONS} pessoas identificadas por mensagem.` };
@@ -186,7 +187,7 @@ export function applyMentions(
   // Os nomes mais compridos primeiro, para "@Ana Silva" não ser apanhado por "@Ana".
   for (const name of wanted.sort((a, b) => b.length - a.length)) {
     const jid = matchSender(name, senders);
-    if (!jid) return { ok: false, error: `Não encontrei uma só pessoa chamada "${name}" entre quem já escreveu no grupo da equipa.` };
+    if (!jid) return { ok: false, error: missing(name) };
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const at = new RegExp(`@${escaped}(?![\\p{L}\\p{N}])`, "gu");
     const next = out.replace(at, () => `@${jid.split("@")[0]}`);

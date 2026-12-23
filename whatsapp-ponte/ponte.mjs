@@ -33,6 +33,7 @@ import {
   entradaUtil,
   limpo,
   linhaDaMensagem,
+  membrosDoGrupo,
   mensagemApagada,
   parteOcr,
   partesDoZip,
@@ -424,7 +425,7 @@ async function main() {
         }
         try {
           const todos = await sock.groupFetchAllParticipating();
-          for (const g of Object.values(todos)) grupos.set(g.id, { jid: g.id, nome: g.subject ?? "" });
+          for (const g of Object.values(todos)) grupos.set(g.id, { jid: g.id, nome: g.subject ?? "", ...(g.id === inicio.membrosDe ? { membros: membrosDoGrupo(g.participants) } : {}) });
         } catch {
           /* nomes dos grupos ficam para a próxima */
         }

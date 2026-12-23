@@ -28,7 +28,7 @@ export function MiaPanel({ messages, whatsapp, coverage, unanswered, asked, now 
 }
 
 /** Bloco fechado por baixo da lista: só informação, sem nada por aprovar. */
-function Closed({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+export function Closed({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
   return (
     <details className="rounded-lg border border-border bg-surface p-3 text-sm">
       <summary className="cursor-pointer font-medium">
