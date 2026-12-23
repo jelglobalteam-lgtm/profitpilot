@@ -284,7 +284,7 @@ Organização orientada ao lucro (alinhada com o design system — sóbria, sem 
 
 ## Métricas principais (agregadas)
 
-* Faturamento (vendas líquidas — subtotal após descontos, sem envio/IVA, menos reembolsos)
+* Faturamento (vendas líquidas — subtotal após descontos, sem envio/IVA, menos reembolsos). O reembolso só se desconta na parte que o total atual da Shopify ainda não mostra (`orderNetRevenue`)
 * **Net Profit (lucro real)** · **Margem de lucro (%)**
 * **Custos totais** (produto + envio + taxas + anúncios + despesas operacionais)
 * Orders

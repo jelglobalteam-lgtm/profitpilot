@@ -32,6 +32,7 @@ import {
   syncProductCatalogForVariantIds,
   syncAllSoldProductCatalog,
   backfillOrderShippingCountriesForStore,
+  rereadZeroRevenueRefundedOrders,
 } from "@/lib/shopify-sync";
 
 export type ChunkedSyncPhase =
@@ -746,6 +747,7 @@ export async function runChunkedSyncStep(
       if (!incremental || ordersFullResync) {
         await backfillOrderNetRevenueForStore(freshStore._id);
       }
+      await rereadZeroRevenueRefundedOrders(freshStore._id);
       if (await ordersNeedLinePriceBackfill(freshStore._id)) {
         await backfillOrderLinePricesForStore(
           freshStore._id,
