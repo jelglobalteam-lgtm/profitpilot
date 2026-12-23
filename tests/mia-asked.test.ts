@@ -139,5 +139,6 @@ describe("à vista", () => {
   it("com «Parar tudo», ver o que falta conferir continua a funcionar; gravar não", () => {
     assert.ok(toolRunsWhilePaused("whatsapp_mia_check_pending"));
     assert.ok(!toolRunsWhilePaused("whatsapp_mia_check_save"));
+    assert.ok(!toolRunsWhilePaused("whatsapp_team_check"));
   });
 });

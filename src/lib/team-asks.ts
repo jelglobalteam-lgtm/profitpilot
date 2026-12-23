@@ -26,7 +26,7 @@ import {
 import type { BridgeMessageInput } from "@/lib/whatsapp-bridge-core";
 import { SENDS_PER_RUN, lisbonDay } from "@/lib/whatsapp-outbox-core";
 import { loadPause } from "@/lib/automation-pause";
-import { requestOutbox } from "@/lib/whatsapp-outbox";
+import { heldTeamMessages, lastWriteAt, requestOutbox } from "@/lib/whatsapp-outbox";
 import { WhatsAppAsk, type WhatsAppAskDoc } from "@/models/WhatsAppAsk";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
@@ -168,12 +168,6 @@ export async function noteAsks(
   }
 }
 
-/** Hora de chegada da última mensagem de uma pessoa no grupo: o que o Chefe viu até ao momento em que leu. */
-async function lastHumanAt(wid: Wid, chatJid: string): Promise<Date | null> {
-  const m = await WhatsAppMessage.findOne({ workspaceId: wid, chatJid, fromMe: false }).sort({ receivedAt: -1 }).select("receivedAt").lean();
-  return m?.receivedAt ?? null;
-}
-
 /**
  * Pedido da ponte, já com o grupo lido e entregue: leva as respostas prontas (só as escritas depois da última mensagem),
  * avisa o Chefe do que está por tratar e diz se vale a pena ficar ligada.
@@ -186,7 +180,7 @@ export async function teamConversation(b: Bridge, runId: string, now: Date) {
   if (!chatJid || !cred || (await loadPause()).paused) return idle;
   await settle(wid, now);
 
-  const human = await lastHumanAt(wid, chatJid);
+  const human = await lastWriteAt(wid, chatJid);
   const ready = await WhatsAppOutbox.find({ workspaceId: wid, chatJid, kind: "resposta", status: "aprovada" }).sort({ approvedAt: 1 }).lean();
   const enviar: { id: string; chatJid: string; texto: string; citar: { msgId: string; participante: string; texto: string } | null }[] = [];
   for (const r of ready) {
@@ -325,9 +319,10 @@ export async function teamPending(now = new Date()) {
   const wid = toId(b.workspaceId);
   await settle(wid, now);
   // A hora lê-se antes da conversa: o que chegar pelo meio conta como não visto.
-  const seen = (await lastHumanAt(wid, b.teamChatJid)) ?? new Date(0);
-  const [pedidos, rows] = await Promise.all([
+  const seen = (await lastWriteAt(wid, b.teamChatJid)) ?? new Date(0);
+  const [pedidos, held, rows] = await Promise.all([
     openAsks(wid, now),
+    heldTeamMessages(wid, b.teamChatJid),
     WhatsAppMessage.find({ workspaceId: wid, chatJid: b.teamChatJid }).sort({ at: -1 }).limit(40).select("at fromMe senderName kind text fileName").lean(),
   ]);
   return {
@@ -335,6 +330,7 @@ export async function teamPending(now = new Date()) {
     respostas_ligadas: await repliesEnabled(b),
     visto_ate: seen.toISOString(),
     pedidos,
+    seguradas: held.map((h) => ({ id: h.id, pedida_em: h.at.toISOString(), texto: h.text })),
     conversa: rows.reverse().map((m) => ({
       quando: m.at.toISOString(),
       de: m.fromMe ? "JEL" : m.senderName || "(sem nome)",
@@ -369,7 +365,7 @@ export async function replyToAsk(input: {
 
   const seen = new Date(input.seenUntil);
   if (Number.isNaN(seen.getTime())) return { ok: false, message: "Falta 'visto_ate', tal como whatsapp_team_pending o devolveu." };
-  const human = await lastHumanAt(wid, b.teamChatJid);
+  const human = await lastWriteAt(wid, b.teamChatJid);
   if (human && human > seen) return { ok: false, reread: true, message: "Há mensagens novas no grupo que ainda não leu. Nada foi enviado." };
 
   const note = input.note.trim().slice(0, 500);

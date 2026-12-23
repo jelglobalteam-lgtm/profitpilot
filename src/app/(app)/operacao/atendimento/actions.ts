@@ -249,7 +249,7 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
   return { ok: true };
 }
 
-const closeSchema = z.object({ caseId: z.string().min(1), addressAdjusted: z.boolean().optional() });
+const closeSchema = z.object({ caseId: z.string().min(1) });
 
 /** Marca como tratado um caso escalado ou de reembolso, depois de o Emanuel o resolver. */
 export async function closeCsCaseAction(input: z.infer<typeof closeSchema>): Promise<Result> {
@@ -259,23 +259,13 @@ export async function closeCsCaseAction(input: z.infer<typeof closeSchema>): Pro
   if (!p.success || !oid(p.data.caseId)) return { error: "Dados inválidos." };
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
-  const prev = await CsCase.findOne({ _id: p.data.caseId, workspaceId: wid }, { timeline: 1 }).lean();
-  const nextN = ((prev?.timeline as unknown[] | undefined)?.length ?? 0) + 1;
-  const c = await CsCase.findOneAndUpdate(
-    { _id: p.data.caseId, workspaceId: wid },
-    p.data.addressAdjusted
-      ? {
-          $set: { status: "resolvido", addressAdjusted: { done: true, at: new Date(), orderName: "", address: "" } },
-          $push: { timeline: { at: new Date(), n: nextN, summary: "Morada ajustada na PrimeFlow (confirmado pelo Emanuel)" } },
-        }
-      : { $set: { status: "resolvido" } },
-  );
+  const c = await CsCase.findOneAndUpdate({ _id: p.data.caseId, workspaceId: wid }, { $set: { status: "resolvido" } });
   if (!c) return { error: "Caso não encontrado." };
   await CsEvent.create({
     workspaceId: wid,
     caseId: c._id,
     type: "concluido",
-    note: p.data.addressAdjusted ? "Morada ajustada na PrimeFlow" : "",
+    note: "",
     actorId: new mongoose.Types.ObjectId(user.id),
   });
   revalidatePath("/operacao/atendimento");

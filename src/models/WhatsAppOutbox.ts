@@ -25,7 +25,7 @@ const WhatsAppOutboxSchema = new Schema(
     orderKeys: [{ type: String }],
     /** Participantes mencionados (@) na mensagem. */
     mentions: [{ type: String }],
-    /** Só nas respostas: tipo, até onde o grupo tinha sido lido ao escrevê-la, e a mensagem que cita. */
+    /** Só nas respostas: tipo e a mensagem que cita. seenAt vale também para os textos livres para a equipa: até onde o grupo tinha sido lido. */
     replyType: { type: String, enum: ["", "resposta", "a_avaliar", "pergunta", "depende_emanuel"], default: "" },
     seenAt: { type: Date, default: null },
     quote: {

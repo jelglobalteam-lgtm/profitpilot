@@ -9,6 +9,7 @@ import {
   cleanOutboxText,
   effectiveCategory,
   matchSentEcho,
+  isUnread,
   pickForRun,
   staleClaims,
   textHash,
@@ -82,6 +83,20 @@ describe("pickForRun", () => {
     assert.deepEqual(ids, ["2", "5", "6"]);
     assert.ok(!ids.includes("3") && !ids.includes("4"));
     assert.deepEqual(pickForRun(rows, [""]), []);
+  });
+});
+
+describe("isUnread", () => {
+  const seenAt = new Date("2026-01-10T16:55:00Z");
+  const later = new Date("2026-01-10T19:00:00Z");
+  it("um texto livre para a equipa espera se alguém escreveu depois de o grupo ser lido", () => {
+    assert.equal(isUnread({ kind: "", seenAt }, later), true);
+    assert.equal(isUnread({ kind: "", seenAt: later }, later), false);
+    assert.equal(isUnread({ kind: "", seenAt }, null), false);
+  });
+  it("lembretes da app e mensagens sem leitura registada não esperam", () => {
+    assert.equal(isUnread({ kind: "lembrete", seenAt }, later), false);
+    assert.equal(isUnread({ kind: "", seenAt: null }, later), false);
   });
 });
 
