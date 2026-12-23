@@ -74,7 +74,11 @@ export type AutoOrder = {
 export type AutoPart = { status: string; tracking: string; localTracking: string; event: Date | null; eventText: string; day: { day: number; month: number } | null };
 
 /** Emails do cliente em todas as pastas, incluindo o Lixo. `complete` false: não se leu tudo. */
-export type CustomerMail = { complete: boolean; emails: { date: Date; subject: string; text: string }[] };
+export type CustomerMail = {
+  complete: boolean;
+  /** `quoted`: o que vem a partir do texto citado; `files`: traz anexos. */
+  emails: { date: Date; subject: string; text: string; quoted?: string; files?: boolean }[];
+};
 
 export const plain = (s: string) =>
   s
@@ -357,9 +361,9 @@ export function autoMailBlocker(c: SendCase, ctx: AutoContext, t: Thread, mail: 
   const last = latestReceived(t).date.getTime();
   const answered = t.sent.filter((s) => s.date.getTime() > last);
   const tracking = o.fulfillments.flatMap((f) => f.tracking);
-  // No n.º 13 o seguimento prometido repete o rastreio: o que é novo é o estado.
+  // No n.º 13 o seguimento prometido repete o rastreio: o que é novo é o estado. No n.º 1 seria repetir a resposta.
   const delay = ctx.template?.number === 13 && ctx.followUpOpen;
-  if (!delay && answered.some((s) => tracking.some((x) => s.text.includes(x)))) return "já lhe demos este rastreio depois do último email.";
+  if (!delay && t.sent.some((s) => tracking.some((x) => s.text.includes(x)))) return "já lhe demos este rastreio.";
   if (answered.length && !ctx.followUpOpen) return "já respondemos ao último email do cliente.";
-  return mailOffTopic(mail, topicOf(ctx.template?.number ?? 0), c, Math.max(0, ...t.sent.map((s) => s.date.getTime())));
+  return mailOffTopic(mail, topicOf(ctx.template?.number ?? 0), c, t.sent);
 }

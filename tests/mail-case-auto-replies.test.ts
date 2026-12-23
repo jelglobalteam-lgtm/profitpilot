@@ -16,8 +16,8 @@ const REPLY: Record<number, string> = {
 };
 const LAST: Record<number, string> = {
   7: "Buongiorno, vorrei restituire l'articolo e avere il rimborso.",
-  18: "Vorrei annullare l'ordine, l'ho fatto per errore.",
-  5: "Vorrei annullare l'ordine, l'ho fatto per errore.",
+  18: "Vorrei annullare l'ordine, ho ordinato per errore.",
+  5: "Vorrei annullare l'ordine, ho ordinato per errore.",
   49: "",
 };
 const TYPE: Record<number, string> = { 7: "devolucao", 18: "cancelamento", 5: "cancelamento", 49: "alteracao_morada" };
@@ -146,7 +146,7 @@ describe("replyCaseBlocker", () => {
   });
   it("cancelamento: pedir o reembolso da compra é normal; queixa ou outro assunto não", () => {
     for (const n of [5, 18]) {
-      for (const s of ["Annullate l'ordine e rimborsate l'importo sulla carta di credito", "Ho cambiato idea, annullate", "Per errore ne ho presi due, togliete un maglione prima che venga spedito"]) {
+      for (const s of ["Annullate l'ordine e rimborsate l'importo sulla carta di credito", "Per errore ne ho presi due, togliete un maglione prima che venga spedito"]) {
         assert.equal(why(n, { lastEmail: s }), null, s);
       }
       for (const s of ["Annullate o contesto il pagamento", "Annullate, siete dei truffatori"]) assert.match(why(n, { lastEmail: s })!, /ameaçou/, s);
@@ -294,12 +294,21 @@ describe("replyMailBlocker", () => {
     for (const x of EXTRA) {
       for (const n of [5, 7, 18]) assert.ok(why(n, thread(n === 5 ? [FIRST] : []), mail(n, [x])), `#${n} ${x}`);
     }
-    const before = (n: number): CustomerMail => ({ complete: true, emails: [...mail(n).emails, { date: new Date("2026-12-10T08:00:00Z"), subject: "", text: EXTRA[0] }] });
-    const old: [string, string] = ["2026-12-11T08:00:00Z", "Altro"];
-    for (const n of [5, 7, 18]) assert.equal(why(n, thread(n === 5 ? [old, FIRST] : [old]), before(n)), null, `#${n} já respondido`);
+    // Um email nosso pelo meio não prova que lhe respondemos a tudo.
+    const old: CustomerMail = { complete: true, emails: [...mail(7).emails, { date: new Date("2026-12-10T08:00:00Z"), subject: "", text: EXTRA[0] }] };
+    assert.ok(why(7, thread([["2026-12-11T08:00:00Z", "Sul suo ordine #9001"]]), old));
+    assert.ok(why(18, thread(), mail(18, ["Ho cambiato idea"])));
+    const one = (x: Partial<CustomerMail["emails"][number]>): CustomerMail => ({ complete: true, emails: [{ date: WROTE, subject: "", text: LAST[18], ...x }] });
+    const header = "Il giorno 18 dic 2026 alle 09:00 RivaSylt <info@example.com> ha scritto:\n";
+    assert.equal(why(18, thread(), one({ quoted: `${header}> Grazie per il suo ordine` })), null);
+    assert.match(why(18, thread(), one({ quoted: `${header}> Grazie\n\nVorrei la taglia M verde invece` }))!, /por baixo/);
+    assert.match(why(18, thread(), one({ quoted: "Il vostro servizio mi ha scritto:\navete la taglia M?" }))!, /por baixo/);
+    assert.match(why(18, thread(), one({ quoted: "Il maglione blu però lo tengo.\nIl giorno 18 dic 2026 RivaSylt ha scritto:\n> Grazie" }))!, /por baixo/);
+    assert.match(why(18, thread(), one({ files: true }))!, /anexos/);
+    assert.match(why(18, thread(), one({ subject: "Re: ordine 9001, avete la taglia M in verde?" }))!, /assunto/);
     const subject = (s: string): CustomerMail => ({ complete: true, emails: [{ date: WROTE, subject: s, text: LAST[18] }] });
     assert.ok(why(18, thread(), subject("Taglia verde?")));
-    assert.equal(why(18, thread(), subject("Re: Ordine #9001 confermato, ecco i dettagli")), null);
+    assert.equal(why(18, thread(), subject("Re: Ordine #9001 confermato")), null);
   });
   it("a 2.ª só sai 2 h 30 depois de a 1.ª ter mesmo saído, e uma vez", () => {
     assert.match(why(5, thread())!, /não está em Enviados/);
