@@ -19,7 +19,7 @@ import {
   quoteHistoryReport,
   request,
   send,
-  threadsReport,
+  specialRequestsReport,
   toPart,
   withReadFallback,
   type PfCall,
@@ -94,7 +94,8 @@ describe("pedidos", () => {
     assert.equal(t.count(), 2);
   });
   it("404 é lista vazia; 401 diz que é a chave", async () => {
-    assert.equal(threadsReport(await request(seq([404, { success: false }]).call, "x", {}, wait), "disputes"), "Nenhuma disputa nesse estado.");
+    assert.deepEqual(await request(seq([404, { success: false }]).call, "x", {}, wait), {});
+    assert.equal(specialRequestsReport([]), "Nenhuma solicitação especial nesse estado.");
     await assert.rejects(request(seq([401, { success: false }]).call, "x", {}, wait), /chave/);
   });
 });

@@ -172,6 +172,17 @@ export function specialRequestCostBlocker(r: { category: string; description: st
   return bad ? `Este pedido pode ser-nos cobrado (reenvio, troca ou mudança de artigo). ${bad}` : null;
 }
 
+/** Uma disputa também sai logo e pode acabar num envio cobrado: nunca aceita custos e leva sempre as palavras dele, sobre esta encomenda. */
+export function disputeCostBlocker(r: { message: string; order: string; quote: string; saidAt: string; messageId: string }, now: Date): string | null {
+  const scan = scanMiaCost(r.message);
+  if (scan.accepts.length) return `O texto aceita um custo («${scan.accepts[0].slice(0, 160)}»): numa disputa nunca se aceitam custos.`;
+  const bad = checkQuote(r, now);
+  if (bad) return `Uma disputa só se abre com o pedido escrito do Emanuel. ${bad}`;
+  const quoted = orderNumbers(r.quote);
+  const order = r.order.replace(/\D/g, "");
+  return quoted.length && !quoted.includes(order) ? `As palavras dele não falam de #${order}.` : null;
+}
+
 /* ---------------------------------------------------------------- Emails a clientes */
 
 const SHIP_AGAIN =

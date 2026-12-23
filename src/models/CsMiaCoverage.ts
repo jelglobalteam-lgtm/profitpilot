@@ -36,6 +36,11 @@ const CsMiaCoverageSchema = new Schema(
       complete: { type: Boolean, default: true },
       items: { type: [{ _id: false, store: String, order: String, number: String, amount: Number, paid: Boolean, at: String }], default: [] },
     },
+    /** Disputas da PrimeFlow à espera de resposta nossa, refeito no máximo de hora a hora pela ponte. */
+    disputes: {
+      at: { type: Date, default: null },
+      items: { type: [{ _id: false, id: String, number: String, store: String, since: String }], default: [] },
+    },
   },
   { timestamps: true, collection: "cs_mia_coverage" },
 );
