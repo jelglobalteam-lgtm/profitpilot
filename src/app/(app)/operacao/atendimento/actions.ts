@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
+import { compensationHold } from "@/lib/compensation-hold";
 import { sealCompensation, sealPromise } from "@/lib/approval-seal";
 import { eur, scanReplyPromises } from "@/lib/cost-guard-core";
 import { parseLocaleNumber } from "@/lib/parse-number";
@@ -39,7 +40,7 @@ const decideSchema = z.object({
   confirmCompensation: z.boolean().optional(),
   /** Marca "negociada pelo Emanuel": obrigatória para compensações fora do funil ou com base negociada. */
   negotiatedCompensation: z.boolean().optional(),
-  /** Valor da compensação, escrito por ele para a confirmar. */
+  /** Valor da compensação que ele tinha no ecrã ao aprovar. */
   compensationAmount: z.string().max(20).optional(),
   /** Máximo que autoriza gastar com o que a resposta promete (0 = nada). */
   promiseMax: z.string().max(20).optional(),
@@ -66,19 +67,23 @@ export async function decideCsCaseAction(
   const { decision, note, editedReply, confirmCompensation, negotiatedCompensation, compensationAmount, promiseMax } = p.data;
   const approving = decision === "aprovado" || decision === "aprovado_com_edicao";
   const comp = c.compensation;
+  const wasApproved = c.decision === "aprovado" || c.decision === "aprovado_com_edicao";
+  // Confirmada sem o selo da app: não se executa. Aprovar outra vez é o que a destranca.
+  const held = compensationHold(String(c._id), comp) !== null;
+  if (held && wasApproved && !approving) return { error: "Reverta primeiro a aprovação: a compensação deste caso está confirmada." };
   // Já aprovado e ainda por enviar: aprovar outra vez não muda nada, só confunde. A rotina limpa a decisão quando escreve nova proposta.
-  if (approving && c.status === "para_aprovar" && (c.decision === "aprovado" || c.decision === "aprovado_com_edicao")) {
+  if (approving && c.status === "para_aprovar" && wasApproved && !held) {
     return { error: "Este caso já está aprovado e a aguardar envio pela rotina. Não é preciso aprovar outra vez." };
   }
   let check: ReturnType<typeof approvalCheck> | null = null;
-  if (approving && comp?.status === "proposta") {
+  if (approving && comp && (comp.status === "proposta" || held)) {
     check = approvalCheck({
       comp: { kind: comp.kind, percent: comp.percent, amount: comp.amount, baseAmount: comp.baseAmount ?? null },
       store: c.store as CsStoreKey,
       confirmed: confirmCompensation === true,
       negotiated: negotiatedCompensation === true,
       role: user.role,
-      typedAmount: compensationAmount ?? "",
+      seenAmount: compensationAmount ?? "",
     });
     if (check.error !== null) return { error: check.error };
   }
@@ -137,13 +142,14 @@ export async function decideCsCaseAction(
   const count = (c.timeline as unknown[] | undefined)?.length ?? 0;
   const push = entries.length ? { $push: { timeline: { $each: entries.map((summary, i) => ({ at: now, n: count + 1 + i, summary })) } } } : {};
   // O valor entra no filtro: se a rotina mudar a compensação entre a leitura e a gravação, nada fica confirmado.
-  const guard = check ? { "compensation.status": "proposta" as const, "compensation.amount": comp!.amount } : {};
+  const guard = check ? { "compensation.status": comp!.status, "compensation.amount": comp!.amount } : {};
   const saved = await CsCase.updateOne({ _id: c._id, workspaceId: wid, ...guard }, { $set: set, ...push });
   if (!saved.matchedCount) return { error: "A compensação mudou entretanto e nada foi aprovado. Atualize a página." };
 
   // Contadores do template: só aprovações contam. "Sem edição" só quando a proposta não foi rejeitada
   // pelo Emanuel nem revista pelo Chefe desde o último envio (decisão de 19/12/2026); senão conta como editada.
-  if (c.templateId && oid(c.templateId)) {
+  // Confirmar de novo uma aprovação já contada não conta outra vez.
+  if (c.templateId && oid(c.templateId) && !(held && wasApproved)) {
     let field: TemplateCountField | null = null;
     if (decision === "aprovado") {
       const rejections = await CsEvent.find({ workspaceId: wid, caseId: c._id, type: "decisao:rejeitado" }, { createdAt: 1 }).lean();

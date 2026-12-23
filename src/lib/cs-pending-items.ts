@@ -1,3 +1,5 @@
+import { eur } from "@/lib/cost-guard-core";
+
 /** Um exemplo dentro de uma linha do quadro (ex.: "#1364" e a pergunta de decisão). */
 export type PendingDetail = { ref: string; text: string; at: string | null };
 
@@ -32,6 +34,8 @@ export type PendingBoardData = { items: PendingItem[]; notForYou: NotForYou[] };
 export type PendingInput = {
   /** Casos de clientes à espera de aprovação ou de escolha. */
   cases: { ref: string; question: string; at: string | null }[];
+  /** Compensações aprovadas que não se executam até o Emanuel as confirmar de novo. */
+  heldCompensations?: { ref: string; amount: number; reason: string; at: string | null }[];
   /** Clientes a quem prometemos notícias, com o prazo passado e sem resposta preparada a tempo. */
   lateNews?: { ref: string; text: string; at: string | null }[];
   /** Pedidos à Mia em rascunho (cs_mia_messages). */
@@ -97,6 +101,16 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
     if (list.length === 0) return;
     items.push({ key, count: list.length, label: word(list.length, one, many), hint, tab, oldestAt: oldest(list), details: list.slice(0, 5) });
   };
+  const heldComp = [...(i.heldCompensations ?? [])].sort(byAt);
+  const total = eur(heldComp.reduce((sum, c) => sum + c.amount, 0));
+  add(
+    "compensacoes",
+    heldComp.map((c) => ({ ref: c.ref, text: `${eur(c.amount)}. ${c.reason}`, at: c.at })),
+    `compensação parada (${total})`,
+    `compensações paradas (${total})`,
+    heldComp.length === 1 ? `${heldComp[0].ref}: ${heldComp[0].reason}` : "abrir cada caso e confirmar o valor",
+    "casos",
+  );
   add("casos", cases, "caso de cliente", "casos de clientes", "aprovar a resposta ou escolher a opção", "casos");
   add("noticias", [...(i.lateNews ?? [])].sort(byAt), "cliente à espera de notícias nossas", "clientes à espera de notícias nossas", "prometemos voltar a escrever e o prazo passou", "casos");
   add("mia", mia, "mensagem à Mia", "mensagens à Mia", "aprovar antes de seguir pelo WhatsApp", "mia");

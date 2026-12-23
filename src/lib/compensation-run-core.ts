@@ -158,7 +158,7 @@ export async function runCompensation(
   if (!k) return held("o caso não tem compensação.");
   if (!["confirmada", "em_execucao"].includes(k.status)) return held(`a compensação está «${k.status}»; só se executa depois de o Emanuel a confirmar na app.`);
   if (!k.confirmedAt || !k.confirmedBy) return held("não tem o registo da confirmação do Emanuel.");
-  if (!k.sealOk) return held("o valor não é o que o Emanuel confirmou na app, ou não foi confirmado lá: reverter a aprovação no caso e confirmar de novo.");
+  if (!k.sealOk) return held("o valor não é o que o Emanuel confirmou na app, ou não foi confirmado lá: ele abre o caso em Pendentes de si e confirma o valor.");
   if (k.status === "em_execucao" && k.startedAt && now.getTime() - k.startedAt.getTime() < 10 * 60_000) {
     return held("está a ser executada neste momento.");
   }

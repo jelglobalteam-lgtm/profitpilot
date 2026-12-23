@@ -10,6 +10,7 @@ import { loadQuotes } from "@/lib/cs-quote-data";
 import { loadInvoices } from "@/lib/cs-invoice-data";
 import { loadCogsChanges } from "@/lib/cs-cogs-data";
 import { backupIsStale, ownsBackups } from "@/lib/db-backup/service";
+import { compensationHold } from "@/lib/compensation-hold";
 import { openPromise, promiseQuery, type PromiseCase } from "@/lib/cs-promise";
 import { pendingDecisions, type PendingBoardData, type PendingItem } from "@/lib/cs-pending-items";
 
@@ -34,10 +35,13 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const now = new Date();
-  const [cases, promised, miaDrafts, outbox, quotes, cogs, invoices, backup, held] = await Promise.all([
+  const [cases, confirmed, promised, miaDrafts, outbox, quotes, cogs, invoices, backup, held] = await Promise.all([
     CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } })
       .select("orderNumber decisionQuestion updatedAt")
       .lean<{ orderNumber?: string; decisionQuestion?: string; updatedAt?: Date }[]>(),
+    CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "reembolso"] }, decision: { $in: ["aprovado", "aprovado_com_edicao"] }, "compensation.status": "confirmada" })
+      .select("orderNumber decidedAt compensation")
+      .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; decidedAt?: Date; compensation?: { amount: number; status: string; confirmedAt?: Date | null } }[]>(),
     CsCase.find({ ...promiseQuery(now), workspaceId: wid })
       .select("orderNumber customerName decision status proposedReply promiseClosed timeline.at timeline.role timeline.summary timeline.text timeline.emailOriginal")
       .lean<(PromiseCase & { orderNumber?: string; customerName?: string })[]>(),
@@ -57,6 +61,10 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
   return pendingDecisions({
     staleBackup,
     cases: cases.map((c) => ({ ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
+    heldCompensations: confirmed.flatMap((c) => {
+      const reason = compensationHold(String(c._id), c.compensation);
+      return reason ? [{ ref: c.orderNumber || "Caso", amount: c.compensation!.amount, reason, at: iso(c.decidedAt) }] : [];
+    }),
     lateNews: promised.flatMap((c) => {
       const p = openPromise(c, now);
       return p?.state === "escalada" ? [{ ref: c.orderNumber || "Caso", text: `${c.customerName || "Cliente"}: prometemos notícias e ainda não escrevemos.`, at: iso(p.at) }] : [];

@@ -55,6 +55,8 @@ export type CompensationView = {
   executedAt: string | null;
   transactionId: string;
   error: string;
+  /** Confirmada, mas parada até o Emanuel a confirmar de novo: o motivo (compensation-hold.ts). */
+  hold: string | null;
 };
 
 /**
@@ -146,16 +148,16 @@ export function approvalCheck(input: {
   confirmed: boolean;
   negotiated: boolean;
   role: string;
-  /** Valor escrito por ele na confirmação. Tem de ser o que está gravado agora, não só o que a página mostrava. */
-  typedAmount: string;
+  /** Valor que ele tinha no ecrã ao aprovar. Tem de ser o que está gravado agora. */
+  seenAmount: string;
 }): ApprovalCheck {
   const { comp, store, confirmed, negotiated, role } = input;
   if (!confirmed) return { error: "Confirme a compensação proposta antes de aprovar." };
   if (role !== "owner") return { error: "Só o Emanuel (proprietário) pode confirmar uma compensação: sai dinheiro." };
   const bad = compensationError(comp.kind, comp.percent, store);
   if (bad) return { error: bad };
-  if (!amountConfirmed(input.typedAmount, comp.amount)) {
-    return { error: `Para confirmar, escreva o valor exato: ${eur(comp.amount)}. Se a página mostrava outro valor, a compensação mudou: atualize-a.` };
+  if (!amountConfirmed(input.seenAmount, comp.amount)) {
+    return { error: `O valor deste caso mudou para ${eur(comp.amount)} e nada foi aprovado. Atualize a página e confirme o valor.` };
   }
   const kind = normalizeCompensationKind(comp.kind)!;
   if (!needsNegotiation(comp)) return { error: null, kind, negotiated: false };
