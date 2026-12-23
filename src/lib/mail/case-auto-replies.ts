@@ -366,23 +366,22 @@ export function replyMailBlocker(c: SendCase, n: number, t: Thread, mail: Custom
   // A mesma encomenda: ou o nosso email tem o número, ou não tem nenhum.
   const about = (text: string) => text.includes(orderNo) || !/#\d{3,}/.test(text);
 
-  // O que o cliente escreveu depois do nosso email anterior; no n.º 5, a 1.ª resposta só disse que íamos verificar.
-  const other = (after: number) => mailOffTopic(mail, topicOf(n), c, after);
+  const other = () => mailOffTopic(mail, topicOf(n), c, sent);
   const lastSent = sent.at(-1)?.date.getTime() ?? 0;
 
   if (n === 7) {
     if (sent.some((s) => ASKED_PHOTOS.test(tidy(s.text)))) return "já lhe pedimos ou falámos de fotografias.";
-    return lastSent > last ? "já respondemos ao último email do cliente." : other(lastSent);
+    return lastSent > last ? "já respondemos ao último email do cliente." : other();
   }
   if (sent.some((s) => PROCESSED.test(tidy(s.text)) && about(s.text))) return "já lhe dissemos que não é possível cancelar.";
   const first = sent.find((s) => VERIFYING.test(tidy(s.text)) && s.text.includes(orderNo));
   if (n === 18) {
     if (first) return "a 1.ª resposta já saiu.";
     if (now.getTime() < last + FIRST_REPLY_WAIT) return `a 1.ª resposta só sai 4 h depois do email do cliente, a partir de ${fmt(new Date(last + FIRST_REPLY_WAIT))}.`;
-    return lastSent > last ? "já respondemos ao último email do cliente." : other(lastSent);
+    return lastSent > last ? "já respondemos ao último email do cliente." : other();
   }
   if (!first) return "a 1.ª resposta de cancelamento não está em Enviados.";
   if (now.getTime() < first.date.getTime() + SECOND_REPLY_WAIT) return `a 2.ª resposta só sai 2 h 30 depois da 1.ª, a partir de ${fmt(new Date(first.date.getTime() + SECOND_REPLY_WAIT))}.`;
   if (lastSent > first.date.getTime()) return "já saiu outro email depois da 1.ª resposta.";
-  return other(sent[sent.indexOf(first) - 1]?.date.getTime() ?? 0);
+  return other();
 }
