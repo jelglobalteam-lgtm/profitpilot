@@ -36,13 +36,12 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     if (mode === "ligar") return { modo: "ligar", telefone: b.phone };
     // Com «Parar tudo», a ponte só lê: não cria lembretes, não envia e não responde no grupo.
     if ((await loadPause()).paused) {
-      return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar: [], respostas: false, membrosDe: b.primeflowChatJid };
+      return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: false, membrosDe: b.primeflowChatJid };
     }
-    // Mensagens para enviar logo ao ligar, só para o grupo da equipa; as da Mia saem depois de o grupo dela ser lido ("enviar_mia"). Uma falha aqui não trava a leitura.
+    // Nada sai ao ligar: as aprovadas pedem-se depois de os grupos serem lidos ("enviar_lidas"). Uma falha aqui não trava a leitura.
     // Lembretes da equipa de hoje (tarefas e coleções), uma vez por dia a partir das 09:00 de Lisboa.
     await queueTeamReminders(b, now).catch(() => null);
-    const enviar = await claimForRun(b, runId, now, "equipa").catch(() => []);
-    return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar, respostas: await repliesEnabled(b).catch(() => false), membrosDe: b.primeflowChatJid };
+    return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: await repliesEnabled(b).catch(() => false), membrosDe: b.primeflowChatJid };
   }
 
   if (mode === "parado") return { ok: true, ignorado: true };
@@ -165,13 +164,14 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     return { ok: true };
   }
 
-  // Os grupos estão lidos e entregues: só agora se sabe se alguém já lá escreveu o mesmo.
-  if (req.acao === "enviar_mia") {
+  // Os grupos estão lidos e entregues: só agora se sabe se alguém lá escreveu entretanto. Uma falha num grupo não trava os outros.
+  if (req.acao === "enviar_lidas") {
     if (mode !== "ler" || (await loadPause()).paused) return { enviar: [] };
-    const mia = await claimForRun(b, runId, now, "mia");
-    // A ponte envia no máximo SENDS_PER_RUN no total: o que não couber fica para a leitura seguinte.
+    const team = await claimForRun(b, runId, now, "equipa").catch(() => []);
+    const mia = await claimForRun(b, runId, now, "mia").catch(() => []);
+    // Para fora da equipa seguem no máximo SENDS_PER_RUN no total: o que não couber fica para a leitura seguinte.
     const primeflow = await claimForRun(b, runId, now, "primeflow", SENDS_PER_RUN - mia.length).catch(() => []);
-    return { enviar: [...mia, ...primeflow] };
+    return { enviar: [...team, ...mia, ...primeflow] };
   }
 
   if (req.acao === "conversa") return teamConversation(b, runId, now);

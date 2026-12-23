@@ -201,6 +201,11 @@ export function pickForRun(rows: OutboxRow[], allowedChats: string[], limit = SE
     .slice(0, Math.max(0, Math.min(limit, SENDS_PER_RUN)));
 }
 
+/** Texto livre para a equipa ("kind" vazio) escrito antes da última mensagem que chegou ao grupo: espera por nova conferência. */
+export function isUnread(row: { kind?: string | null; seenAt?: Date | null }, lastWrite: Date | null): boolean {
+  return !row.kind && Boolean(row.seenAt && lastWrite && lastWrite > row.seenAt);
+}
+
 /** Levadas pela ponte sem notícias há mais de CLAIM_STALE_MS: passam a "por confirmar" (nunca a "aprovada"). */
 export function staleClaims(rows: OutboxRow[], now: Date): OutboxRow[] {
   return rows.filter((r) => r.status === "a_enviar" && r.claimedAt && now.getTime() - r.claimedAt.getTime() > CLAIM_STALE_MS);

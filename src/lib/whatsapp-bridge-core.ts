@@ -106,8 +106,8 @@ export const bridgeRequest = z.discriminatedUnion("acao", [
     acao: z.literal("conversa"),
   }),
   z.object({
-    /** Grupos lidos e entregues: a app dá as mensagens aprovadas para a Mia e para o grupo da PrimeFlow. */
-    acao: z.literal("enviar_mia"),
+    /** Grupos lidos e entregues: a app dá as mensagens aprovadas para eles. */
+    acao: z.literal("enviar_lidas"),
   }),
   z.object({
     /** Resultado do envio de uma mensagem da fila (whatsapp_outbox). */

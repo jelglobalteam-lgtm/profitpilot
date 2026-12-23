@@ -30,3 +30,11 @@ type AddressCase = { issueType: string; status: string };
 export function addressNeedsManager(c: AddressCase): boolean {
   return c.issueType === "alteracao_morada" && (c.status === "para_aprovar" || c.status === "escalar");
 }
+
+/**
+ * A morada só conta como alterada com a prova: a morada tal como ficou na PrimeFlow, gravada por quem a leu.
+ * O antigo botão «Morada ajustada» gravava «feito» sem morada nenhuma e fechava o caso sem ninguém a confirmar.
+ */
+export function addressProven(a: { done?: boolean | null; address?: string | null } | null | undefined): boolean {
+  return !!a?.done && !!a.address?.trim();
+}
