@@ -39,8 +39,8 @@ const eur = (n: number | null, cur = "EUR") =>
 const day = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" }) : "—";
 
-export function PricesTab({ products, cogsChanges, canEdit }: { products: QuoteProductView[]; cogsChanges: CogsChangeView[]; canEdit: boolean }) {
-  const [filter, setFilter] = useState<Filter>("por_pedir");
+export function PricesTab({ products, cogsChanges, canEdit, initialFilter = "por_pedir" }: { initialFilter?: Filter; products: QuoteProductView[]; cogsChanges: CogsChangeView[]; canEdit: boolean }) {
+  const [filter, setFilter] = useState<Filter>(initialFilter);
   const [openId, setOpenId] = useState<string | null>(null);
   const counts = useMemo(() => {
     const m = new Map<string, number>();

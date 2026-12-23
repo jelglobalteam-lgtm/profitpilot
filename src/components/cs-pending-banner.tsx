@@ -22,8 +22,6 @@ export function waitingFor(at: string | null, now = Date.now()): string | null {
   return `há ${d} ${d === 1 ? "dia" : "dias"}`;
 }
 
-const tabHref = pendingHref;
-
 /** Quadro em todas as páginas com o que precisa de uma decisão do Emanuel. O trabalho das rotinas não aparece aqui. */
 export function CsPendingBanner() {
   const [board, setBoard] = useState<PendingBoardData>(EMPTY);
@@ -56,8 +54,8 @@ export function CsPendingBanner() {
  * Ligação do quadro. Se a página de destino já está aberta, mostra logo o separador (ou o bloco) pedido, sem esperar
  * pelo servidor: antes, tocar numa linha do separador onde já se estava não fazia nada visível.
  */
-function PendingLink({ tab, onClick, title, className, children }: { tab: string; onClick?: () => void; title?: string; className: string; children: ReactNode }) {
-  const href = tabHref(tab);
+function PendingLink({ tab, item, onClick, title, className, children }: { tab: string; /** Linha do quadro: a lista abre só com o que ela conta. */ item?: string; onClick?: () => void; title?: string; className: string; children: ReactNode }) {
+  const href = pendingHref(tab, item);
   return (
     <Link
       href={href}
@@ -153,6 +151,7 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
                 <li key={i.key}>
                   <PendingLink
                     tab={i.tab}
+                    item={i.key}
                     title={`${i.count} ${i.label}: ${i.hint}`}
                     className={cn(
                       TAP_PRESS,
