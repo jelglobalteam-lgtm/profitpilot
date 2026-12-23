@@ -14,7 +14,8 @@ import { after } from "next/server";
 import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
 import { DEFAULT_MIA_GROUP_NAME, DEFAULT_TEAM_GROUP_NAME, groupByName } from "@/lib/mia-chat-bridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
-import { loadPause } from "@/lib/automation-pause";
+import { loadPauses } from "@/lib/automation-pause";
+import { recordRun, snapshotClaudeRuns } from "@/lib/automation-log";
 import { SENDS_PER_RUN } from "@/lib/whatsapp-outbox-core";
 import { configurePrimeflowGroup } from "@/lib/primeflow-group";
 import { claimForRun, reconcileEchoes, reportSend } from "@/lib/whatsapp-outbox";
@@ -31,17 +32,20 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
   const mode = startMode(b, now);
 
   if (req.acao === "inicio") {
+    const pauses = await loadPauses();
+    // Leitura do WhatsApp parada na página Automações. Uma ligação nova pelo telemóvel nunca se trava.
+    if (mode === "ler" && pauses.of("ponte").paused) return { modo: "parado" };
     await WhatsAppBridge.updateOne({ _id: b._id }, { $set: { lastRunAt: now } });
     if (mode === "parado") return { modo: "parado" };
     if (mode === "ligar") return { modo: "ligar", telefone: b.phone };
     // Com «Parar tudo», a ponte só lê: não cria lembretes, não envia e não responde no grupo.
-    if ((await loadPause()).paused) {
+    if (pauses.all.paused) {
       return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: false, membrosDe: b.primeflowChatJid };
     }
     // Nada sai ao ligar: as aprovadas pedem-se depois de os grupos serem lidos ("enviar_lidas"). Uma falha aqui não trava a leitura.
     // Lembretes da equipa de hoje (tarefas e coleções), uma vez por dia a partir das 09:00 de Lisboa.
-    await queueTeamReminders(b, now).catch(() => null);
-    return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: await repliesEnabled(b).catch(() => false), membrosDe: b.primeflowChatJid };
+    if (!pauses.of("equipa_lembretes").paused) await queueTeamReminders(b, now).catch(() => null);
+    return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: !pauses.of("equipa_respostas").paused && (await repliesEnabled(b).catch(() => false)), membrosDe: b.primeflowChatJid };
   }
 
   if (mode === "parado") return { ok: true, ignorado: true };
@@ -166,7 +170,9 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
 
   // Os grupos estão lidos e entregues: só agora se sabe se alguém lá escreveu entretanto. Uma falha num grupo não trava os outros.
   if (req.acao === "enviar_lidas") {
-    if (mode !== "ler" || (await loadPause()).paused) return { enviar: [] };
+    if (mode !== "ler") return { enviar: [] };
+    const pauses = await loadPauses();
+    if (pauses.all.paused || pauses.of("ponte").paused) return { enviar: [] };
     const team = await claimForRun(b, runId, now, "equipa").catch(() => []);
     const mia = await claimForRun(b, runId, now, "mia").catch(() => []);
     // Para fora da equipa seguem no máximo SENDS_PER_RUN no total: o que não couber fica para a leitura seguinte.
@@ -197,13 +203,15 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
   }
   if (req.resultado === "desligado") set.authState = "";
   await WhatsAppBridge.updateOne({ _id: b._id }, { $set: set });
+  const read = req.resultado === "lido" || req.resultado === "ligado";
+  await recordRun("ponte", { runId: runId || now.toISOString(), at: now, ok: read ? 1 : 0, failed: read ? 0 : 1, error: read ? "" : req.erro || `Terminou como «${req.resultado}».` });
   // Faturas, saldos e extratos guardados que ainda não passaram para a conferência. Uma falha aqui não trava a ponte.
   if (req.resultado === "lido") await catchUpMiaFromWhatsApp(b._id, String(b.workspaceId)).catch(() => null);
   // Pacotes por encomenda na PrimeFlow (taxas a dobrar): depois da resposta, no máximo de 6 em 6 horas.
   if (req.resultado === "lido") {
-    // Um a seguir ao outro: leem as mesmas páginas da PrimeFlow.
     const wid = String(b.workspaceId);
-    after(() => refreshParcels(wid).catch(() => null).then(() => refreshReships(wid)).catch(() => null).then(() => refreshDisputes(wid)).catch(() => null));
+    after(() => refreshPrimeflow(wid, now));
+    after(() => snapshotClaudeRuns(wid));
   }
   // Grupos ainda por configurar: escolhidos pelo nome, gravados e com o que já foi lido passado logo para a app.
   if (req.resultado === "lido" && (!b.miaChatJid || !b.teamChatJid)) {
@@ -220,6 +228,21 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
   }
   console.info(`[whatsapp-ponte] execução ${runId}: ${req.resultado}`);
   return { ok: true, modo: next };
+}
+
+/** Consultas à PrimeFlow, uma a seguir à outra: leem as mesmas páginas. Uma falha não trava as seguintes e fica no registo. */
+async function refreshPrimeflow(wid: string, now: Date): Promise<void> {
+  if ((await loadPauses()).of("primeflow_leitura").paused) return;
+  let ok = 0;
+  const errors: string[] = [];
+  for (const [what, refresh] of [["pacotes", refreshParcels], ["reenvios", refreshReships], ["disputas", refreshDisputes]] as const) {
+    try {
+      if (await refresh(wid)) ok++;
+    } catch (e) {
+      errors.push(`${what}: ${e instanceof Error ? e.message : "erro"}`);
+    }
+  }
+  if (ok || errors.length) await recordRun("primeflow_leitura", { runId: now.toISOString(), at: now, ok, failed: errors.length, error: errors.join(" | ") });
 }
 
 /** Escolhe pelo nome o grupo do agente e o grupo interno da equipa que faltarem, grava-os e passa o que já foi lido. */

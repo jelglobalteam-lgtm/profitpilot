@@ -1,8 +1,9 @@
 import mongoose, { Schema } from "mongoose";
 
 /**
- * Botão «Parar tudo» das Definições: um só registo para toda a app, porque o conector das rotinas e a
- * ponte do WhatsApp também são únicos. Sem registo, os automatismos estão ligados.
+ * Botões «Parar» dos automatismos. A chave "default" é o «Parar tudo»; as outras são rotinas paradas uma a uma
+ * (automations-core.ts). Valem para toda a app, porque o conector das rotinas e a ponte do WhatsApp também são
+ * únicos. Sem registo, está ligado.
  */
 const AutomationPauseSchema = new Schema(
   {

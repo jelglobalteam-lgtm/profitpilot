@@ -2,6 +2,7 @@ import "server-only";
 import { promiseSealOk } from "@/lib/approval-seal";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
+import { recordMailCheck } from "@/lib/automation-log";
 import { assertNotPaused, loadPause } from "@/lib/automation-pause";
 import { PROMISE_HOURS, openPromise, promiseQuery, promisesNews } from "@/lib/cs-promise";
 import { resolveMailbox } from "@/lib/mailbox";
@@ -299,7 +300,7 @@ function liveDeps(gql: StoreGql): SendDeps {
     async loadCase(id) {
       if (!mongoose.isValidObjectId(id)) return null;
       const d = await (await cases()).findOne({ _id: new mongoose.Types.ObjectId(id) });
-      return d ? toSendCase(d as Json, (await loadPause()).resumedAt) : null;
+      return d ? toSendCase(d as Json, (await loadPause("emails_envio")).resumedAt) : null;
     },
     async autoGate(c, now) {
       const ctx = await loadAutoContext(c.id);
@@ -394,7 +395,7 @@ function liveDeps(gql: StoreGql): SendDeps {
         const files = await loadAttachments(caseId, attachments);
         raw = await buildRaw(mail, files);
         const box = await cred(mail.from.address);
-        await assertNotPaused();
+        await assertNotPaused("emails_envio");
         return await smtpSend(box, raw, mail.to);
       } catch (e) {
         // smtpSend nunca lança: um erro aqui é anterior ao envio.
@@ -508,7 +509,7 @@ async function autoPending(stores: string[]): Promise<string> {
   if (!docs.length) return "";
   const lines: string[] = [];
   for (const d of docs) {
-    const c = toSendCase(d as Json, (await loadPause()).resumedAt);
+    const c = toSendCase(d as Json, (await loadPause("emails_envio")).resumedAt);
     const ctx = await loadAutoContext(c.id);
     const why = ctx ? databaseBlocker(c, ctx, new Date()) : "não foi possível ler o caso.";
     lines.push(`[${c.id}] ${c.orderNumber || "sem encomenda"} · ${c.customerName} · ${c.store} · ${why ? `FICA PARA APROVAÇÃO: ${why}` : "pode sair sozinha: case_reply_send com auto=true"}`);
@@ -565,7 +566,8 @@ async function pending(args: Json, gql: StoreGql): Promise<McpResult> {
     .limit(100)
     .toArray();
   const now = new Date();
-  const { resumedAt } = await loadPause();
+  const { resumedAt } = await loadPause("emails_envio");
+  await recordMailCheck(now);
   const auto = (await autoPending(stores)) + (await promisesPending(stores, gql, now));
   if (!docs.length) return ok(`Nenhuma resposta aprovada por enviar.${auto}`);
   const lines = docs.map((d) => {
