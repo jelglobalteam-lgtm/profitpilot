@@ -18,6 +18,9 @@ test("números de encomenda: apanha os reais e deixa passar inventados, cores, H
   assert.deepEqual(orderNumbers(`encomenda ${bare}`), [bare]);
   assert.deepEqual(orderNumbers(`{ orderNumber: "${bare}" }`), [bare]);
   assert.deepEqual(orderNumbers(`"order": "${bare}"`), [bare]);
+  for (const s of [`order_number: "${bare}"`, `order_group_id: "${bare}"`, `orderNo: ${bare}`, `orderId:   ${bare}`, `orderTo: ${bare}`, `"${bare}-A"`, `${bare}-B-1`, `encomenda n.º ${bare}`, `encomenda número ${bare}`, `pedido ${bare}`, `commande ${bare}`, `Bestellnummer ${bare}`, `PF-${bare}`, `orders: ["${bare}"]`, `order ${bare}`, `/orders/${bare}`])
+    assert.deepEqual(orderNumbers(s), [bare], s.replace(bare, "NNNN"));
+  assert.deepEqual(orderNumbers("order: 1500, orders: 2500; maxOrders = 5000; z-order: 9999; encomendas: 1000, encomendas (2000); 2026-12-23; ISO-8601; 1500-A4"), []);
   assert.deepEqual(orderNumbers("#1001 #1009-B encomenda 1005"), []);
   assert.deepEqual(orderNumbers("#111827 #11182a #1f2937 #11182aff &#8217; PR #90 encomendas 2026"), []);
   assert.equal(orderNumbers("#" + "1010").length, 1);
@@ -42,6 +45,11 @@ test("cada falta dá o seu erro", () => {
   assert.match(run(control({ "Pedido do Emanuel": "<!-- por preencher -->" }))[0], /Pedido do Emanuel/);
   assert.match(run(control({ Resultado: "FALTA no ponto C1" }))[0], /começar por PASSA/);
   assert.match(run(control({ Resultado: "não passa" }))[0], /começar por PASSA/);
+  assert.match(run(control({ Resultado: "PASSA em C1, FALTA em C2" }))[0], /sem nenhum FALTA/);
+  assert.match(run(control({ Resultado: "PASSA ou FALTA" }))[0], /sem nenhum FALTA/);
+  assert.match(run(control({ "Pedido do Emanuel": "-" }))[0], /Pedido do Emanuel/);
+  assert.deepEqual(run(control({ "Commit visto": "1234567, depois abc1234" })), []);
+  assert.deepEqual(run(control().replace("## Controlo", "## **Controlo:**")), []);
   assert.match(run(control({ "Por testar": "" }))[0], /Por testar/);
   assert.match(run(control({ "Commit visto": "" }))[0], /falta o «Commit visto»/);
   assert.match(run(control({ "Commit visto": "1234567" }))[0], /não é o último do ramo/);
@@ -53,6 +61,7 @@ test("ecrãs pedem a web-design-guidelines com resultado", () => {
   assert.match(run(control(), screen)[0], /ecrãs alterados/);
   assert.match(run(control({ "Ecrã (web-design-guidelines)": "" }), screen)[0], /ecrãs alterados/);
   assert.deepEqual(run(control({ "Ecrã (web-design-guidelines)": "3 pontos, corrigidos" }), screen), []);
+  assert.match(run(control({ "Ecrã (web-design-guidelines)": "ainda não passada" }), screen)[0], /ecrãs alterados/);
   assert.deepEqual(run(control({ "Ecrã": "web-design-guidelines: sem nada a corrigir" }), screen), []);
 });
 
