@@ -18,7 +18,7 @@ test("números de encomenda: apanha os reais e deixa passar inventados, cores, H
   assert.deepEqual(orderNumbers(`encomenda ${bare}`), [bare]);
   assert.deepEqual(orderNumbers(`{ orderNumber: "${bare}" }`), [bare]);
   assert.deepEqual(orderNumbers(`"order": "${bare}"`), [bare]);
-  for (const s of [`order_number: "${bare}"`, `order_group_id: "${bare}"`, `orderNo: ${bare}`, `orderId:   ${bare}`, `orderTo: ${bare}`, `"${bare}-A"`, `${bare}-B-1`, `encomenda n.º ${bare}`, `encomenda número ${bare}`, `pedido ${bare}`, `commande ${bare}`, `Bestellnummer ${bare}`, `PF-${bare}`, `orders: ["${bare}"]`, `order ${bare}`, `/orders/${bare}`])
+  for (const s of [`order_number: "${bare}"`, `order_group_id: "${bare}"`, `orderNo: ${bare}`, `orderId:   ${bare}`, `orderTo: ${bare}`, `"${bare}-A"`, `${bare}-B-1`, `encomenda n.º ${bare}`, `encomenda número ${bare}`, `pedido ${bare}`, `commande ${bare}`, `Bestellnummer ${bare}`, `PF-${bare}`, `orders: ["${bare}"]`, `order ${bare}`, `encomendas ${bare}`, `Bestellungen ${bare}`, `ordini ${bare}`, `/orders/${bare}`])
     assert.deepEqual(orderNumbers(s), [bare], s.replace(bare, "NNNN"));
   assert.deepEqual(orderNumbers("order: 1500, orders: 2500; maxOrders = 5000; z-order: 9999; encomendas: 1000, encomendas (2000); 2026-12-23; ISO-8601; 1500-A4"), []);
   assert.deepEqual(orderNumbers("#1001 #1009-B encomenda 1005"), []);

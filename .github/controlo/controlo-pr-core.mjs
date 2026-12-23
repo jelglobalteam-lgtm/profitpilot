@@ -7,22 +7,23 @@ const HASH = /(?<![&\w])#\s?([0-9A-Za-z]+)/g;
 const COLOUR = /^([0-9a-f]{6}|[0-9a-f]{8})$/i;
 /** Sem cardinal, só conta quando o que está à volta diz que é uma encomenda. */
 const NAMED = [
-  // «1234-A», «PF-1234»
+  // «1001-A», «PF-1001»
   /(?<![\w.,/#-])(\d{4,5})-[A-Z](?![A-Za-z0-9])/g,
   /\bPF-(\d{4,})/g,
-  // orderNumber: 1234, order_group_id: "1234", orderTo = 1234
+  // orderNumber: 1001, order_group_id: "1001", orderTo = 1001
   /\border[_-]?(?:numbers?|names?|no|nr|to|from|(?:group)?[_-]?id|group)["'`]?\s*[:=(,[]*\s*["'`[]*(\d{4,5})(?!\d)/gi,
-  // encomenda 1234, pedido n.º 1234, commande 1234, Bestellnummer: 1234
+  // encomenda 1001, pedido n.º 1001, commande 1001, Bestellnummer: 1001
   /(?<![\p{L}-])(?:encomenda|pedido|order|commande|bestellung|bestelling|bestellnummer|bestelnummer|ordine|pedidos?|encomendas|orders)\s*(?:n\.?\s?[ºo°]\.?|n[uú]mero|number|nummer|nr\.?|no\.?)\s*:?\s*["'`(]*(\d{4,5})(?!\d)/giu,
   /(?<![\p{L}-])(?:encomenda|pedido|commande|bestellung|bestelling|bestellnummer|bestelnummer|ordine)["'`]?[\s:=(["'`]{1,6}(\d{4,5})(?!\d|[.,]\d)/giu,
-  // No plural e em «order», só com aspas, espaço simples ou barra: «order: 1500» e «encomendas: 2000» são quantidades
+  // No plural e em «order», só com aspas, um espaço ou uma barra: com dois pontos («encomendas: 2000») é uma quantidade
   /(?<![\p{L}-])(?:encomendas|pedidos|orders?)["'`]?[\s:=([,]{0,5}["'`](\d{4,5})(?!\d)/giu,
-  /(?<![\p{L}-])(?:order |orders\/)(\d{4,5})(?!\d|[.,]\d)/giu,
+  /(?<![\p{L}-])(?:order |orders\/|(?:encomendas|pedidos|bestellungen|bestellingen|ordini) )(\d{4,5})(?!\d|[.,]\d)/giu,
 ];
 
 /**
  * Números de encomenda que o texto traz, sem os inventados. Não contam as cores (#1f2937), o HTML (&#8217;)
- * nem os anos. Um número sozinho entre aspas não se distingue de outro valor: esse fica para o controlador.
+ * nem os anos. Um número sozinho entre aspas não se distingue de outro valor: esse fica para o controlador,
+ * tal como um número de seis algarismos, igual a uma cor.
  */
 export function orderNumbers(text) {
   const found = [];
