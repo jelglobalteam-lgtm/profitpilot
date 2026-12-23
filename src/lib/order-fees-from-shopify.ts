@@ -263,7 +263,7 @@ export async function applyOrderFeesFromTransactions(
     shopifyId: orderNode.id,
   })
     .select(
-      "orderDate totalPrice subtotal refunded shipping cogs manualCogs financialStatus",
+      "orderDate totalPrice subtotal refunded netRevenue shipping cogs manualCogs financialStatus",
     )
     .lean();
   if (!dbOrder) return null;
@@ -277,7 +277,8 @@ export async function applyOrderFeesFromTransactions(
   const shipping = num(dbOrder.shipping);
   const manualCogs = dbOrder.manualCogs ?? null;
   const cogsForBase = manualCogs != null ? manualCogs : num(dbOrder.cogs);
-  const netRevenue = orderNetRevenue({ subtotal, totalPrice, refunded });
+  const netRevenue =
+    dbOrder.netRevenue ?? orderNetRevenue({ subtotal, totalPrice, refunded });
 
   const summed = sumSuccessfulTransactionFees(orderNode.transactions);
   const paymentGateway = resolvePrimaryPaymentGateway(orderNode.transactions);
@@ -417,7 +418,7 @@ export async function applyOrderFeesFromShopify(
 
   const orders = await Order.find(mergePaidOrderFilter(orderFilter))
     .select(
-      "shopifyId orderDate totalPrice subtotal refunded shipping cogs manualCogs fees feesSource financialStatus",
+      "shopifyId orderDate totalPrice subtotal refunded netRevenue shipping cogs manualCogs fees feesSource financialStatus",
     )
     .lean();
 
@@ -435,7 +436,8 @@ export async function applyOrderFeesFromShopify(
     const shipping = num(order.shipping);
     const manualCogs = order.manualCogs ?? null;
     const cogsForBase = manualCogs != null ? manualCogs : num(order.cogs);
-    const netRevenue = orderNetRevenue({ subtotal, totalPrice, refunded });
+    const netRevenue =
+      order.netRevenue ?? orderNetRevenue({ subtotal, totalPrice, refunded });
 
     const shopifyId = String(order.shopifyId);
     const hasRealFee = hasAccount && storeFeeMap.has(shopifyId);

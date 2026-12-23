@@ -1,7 +1,7 @@
 import "server-only";
 import type { AnyBulkWriteOperation } from "mongoose";
 import { Types } from "mongoose";
-import { orderNetRevenue } from "@/lib/order-revenue";
+import { orderNetRevenue, orderRefundedAmount } from "@/lib/order-revenue";
 import { backfillOrderNetRevenueForStore } from "@/lib/order-backfill";
 import {
   backfillOrderLinePricesForStore,
@@ -1329,6 +1329,7 @@ export async function syncOrdersPage(
         currentSubtotalPriceSet { shopMoney { amount } }
         currentTotalDiscountsSet { shopMoney { amount } }
         totalRefundedSet { shopMoney { amount } }
+        netPaymentSet { shopMoney { amount } }
         refunds(first: 50) {
           id
           createdAt
@@ -1364,6 +1365,7 @@ export async function syncOrdersPage(
     currentSubtotalPriceSet: Money;
     currentTotalDiscountsSet: Money;
     totalRefundedSet: Money;
+    netPaymentSet: Money;
     refunds: Array<{
       id: string;
       createdAt: string;
@@ -1536,9 +1538,17 @@ export async function syncOrdersPage(
       );
       const totalPrice = num(o.currentTotalPriceSet?.shopMoney.amount);
       const subtotal = num(o.currentSubtotalPriceSet?.shopMoney.amount);
-      const refunded = num(o.totalRefundedSet?.shopMoney.amount);
+      const refunded = orderRefundedAmount(
+        num(o.totalRefundedSet?.shopMoney.amount),
+        (o.refunds ?? []).map((r) => num(r.totalRefundedSet?.shopMoney.amount)),
+      );
       const shipping = num(o.totalShippingPriceSet?.shopMoney.amount);
-      const netRevenue = orderNetRevenue({ subtotal, totalPrice, refunded });
+      const netRevenue = orderNetRevenue({
+        subtotal,
+        totalPrice,
+        refunded,
+        netPayment: o.netPaymentSet ? num(o.netPaymentSet.shopMoney.amount) : null,
+      });
       const feesForBase = existingFees.get(o.id) ?? 0;
 
       const manualCogs = revertCogs
@@ -1727,6 +1737,38 @@ export async function fetchAndUpsertOrderById(
   };
 }
 
+/**
+ * Encomendas pagas com reembolso que ficaram com vendas a zero: volta a lê-las na
+ * Shopify, porque o desconto do reembolso podia ter sido feito duas vezes.
+ */
+export async function rereadZeroRevenueRefundedOrders(
+  storeId: Types.ObjectId,
+  opts?: { limit?: number },
+): Promise<number> {
+  const orders = await Order.find({
+    storeId,
+    financialStatus: { $regex: /^(paid|partially_refunded)$/i },
+    cancelledAt: null,
+    refunded: { $gt: 0 },
+    subtotal: { $gt: 0 },
+    netRevenue: { $lte: 0 },
+  })
+    .sort({ orderDate: -1 })
+    .limit(opts?.limit ?? 5)
+    .select("shopifyId")
+    .lean();
+  let reread = 0;
+  for (const o of orders) {
+    try {
+      await fetchAndUpsertOrderById(String(storeId), o.shopifyId);
+      reread += 1;
+    } catch (e) {
+      console.error("[sync] reler encomenda com reembolso", e);
+    }
+  }
+  return reread;
+}
+
 const REMOVED_LINES_BATCH = 50;
 
 /**
@@ -1911,6 +1953,7 @@ async function syncOrders(
   }
 
   await backfillOrderNetRevenueForStore(store._id);
+  await rereadZeroRevenueRefundedOrders(store._id);
   if (await ordersNeedLinePriceBackfill(store._id)) {
     await backfillOrderLinePricesForStore(store._id, domain, token);
   }

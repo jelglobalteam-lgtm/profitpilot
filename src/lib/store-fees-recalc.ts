@@ -58,7 +58,7 @@ export async function recalculateStoreOrderFees(
     }),
   )
     .select(
-      "orderDate totalPrice subtotal refunded shipping cogs manualCogs",
+      "orderDate totalPrice subtotal refunded netRevenue shipping cogs manualCogs",
     )
     .lean();
 
@@ -82,11 +82,8 @@ export async function recalculateStoreOrderFees(
     const subtotal = num(order.subtotal);
     const refunded = num(order.refunded);
     const shipping = num(order.shipping);
-    const netRevenue = orderNetRevenue({
-      subtotal,
-      totalPrice,
-      refunded,
-    });
+    const netRevenue =
+      order.netRevenue ?? orderNetRevenue({ subtotal, totalPrice, refunded });
 
     const amountsBase = await buildOrderAmountsBase(
       {
