@@ -1,7 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
-import { compensationSealOk } from "@/lib/approval-seal";
+import { storedCompensationSealed } from "@/lib/compensation-hold";
 import { assertNotPaused } from "@/lib/automation-pause";
 import { runCompensation, type CompCase, type CompDeps, type CompOrder, type ShopResult } from "@/lib/compensation-run-core";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
@@ -95,6 +95,7 @@ function deps(gql: StoreGql): CompDeps {
         customerEmail: String(d.customerEmail ?? ""),
         customerName: String(d.customerName ?? ""),
         deletedAt: date(d.deletedAt),
+        openedAt: date(d.openedAt),
         compensation: k
           ? {
               // "reembolso" (nome que as rotinas também escrevem) executa-se como reembolso_parcial.
@@ -108,17 +109,7 @@ function deps(gql: StoreGql): CompDeps {
               confirmedBy: k.confirmedBy ? String(k.confirmedBy) : null,
               attempts: Number(k.attempts ?? 0),
               startedAt: date(k.startedAt),
-              sealOk: compensationSealOk(
-                {
-                  caseId: id,
-                  kind: normalizeCompensationKind(String(k.kind)) ?? String(k.kind),
-                  percent: Number(k.percent),
-                  amount: Number(k.amount),
-                  baseAmount: typeof k.baseAmount === "number" ? k.baseAmount : null,
-                  confirmedAt: date(k.confirmedAt),
-                },
-                typeof k.approvalSeal === "string" ? k.approvalSeal : "",
-              ),
+              sealOk: storedCompensationSealed(id, k),
             }
           : null,
       };

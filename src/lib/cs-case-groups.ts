@@ -8,7 +8,9 @@ import type { CsCaseView, CsStatus } from "@/lib/cs-types";
 
 export type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "pendente" | "moradas" | "cancelamentos" | "ameaca";
 
-type GroupCase = Pick<CsCaseView, "status" | "decision" | "proposedReply" | "issueType" | "threat">;
+type GroupCase = Pick<CsCaseView, "status" | "decision" | "proposedReply" | "issueType" | "threat"> & {
+  compensation?: { hold: string | null } | null;
+};
 
 /**
  * Caso sem proposta: a rotina deixou o texto de aviso no lugar da resposta. O trabalho é da rotina, não do Emanuel
@@ -22,6 +24,8 @@ export function isPlaceholder(c: Pick<CsCaseView, "proposedReply">): boolean {
 export function groupOf(c: GroupCase): CaseGroup {
   const decidable = c.status === "para_aprovar" || c.status === "reembolso";
   if (decidable && (c.decision === "aprovado" || c.decision === "aprovado_com_edicao")) {
+    // Compensação parada à espera dele: nem se executa nem o email sai, por isso o caso continua a ser do Emanuel.
+    if (c.compensation?.hold) return c.status;
     return "aprovado";
   }
   if (decidable && c.decision === "rejeitado") return "rejeitado";

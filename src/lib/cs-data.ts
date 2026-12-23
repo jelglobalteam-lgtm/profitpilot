@@ -7,6 +7,7 @@ import { CsTemplate, type CsTemplateDoc } from "@/models/CsTemplate";
 import { CsCaseImage } from "@/models/CsCaseImage";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { normalizeCompensationKind, type CompensationStatus } from "@/lib/cs-compensation";
+import { compensationHold } from "@/lib/compensation-hold";
 import { plainText } from "@/lib/cs-case-search";
 import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 import { addressNoticeWindow } from "@/lib/cs-address";
@@ -134,6 +135,7 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
           executedAt: d.compensation.executedAt ? new Date(d.compensation.executedAt).toISOString() : null,
           transactionId: d.compensation.transactionId ?? "",
           error: d.compensation.error ?? "",
+          hold: compensationHold(String(d._id), d.compensation),
         }
       : null,
     pfDispute: d.pfDispute

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { amountConfirmed, checkCostAuthorization, miaApprovalBlocker, moneyMutations, quoteGaps, scanMiaCost, scanReplyPromises, specialRequestCostBlocker, spokenAmount, type CostAuthorization } from "../src/lib/cost-guard-core.ts";
+import { amountConfirmed, checkCostAuthorization, costInCase, miaApprovalBlocker, moneyMutations, quoteGaps, scanMiaCost, scanReplyPromises, specialRequestCostBlocker, spokenAmount, type CostAuthorization } from "../src/lib/cost-guard-core.ts";
 
 const accepts = (en: string, pt = "") => scanMiaCost(en, pt).accepts.length > 0;
 const maybe = (en: string, pt = "") => scanMiaCost(en, pt).maybe.length > 0;
@@ -140,4 +140,46 @@ test("aprovação por palavras: só com o valor dito", () => {
   assert.equal(spokenAmount("Sim, 15 € está aprovado", 15), "15");
   assert.equal(spokenAmount("Sim, aprovado", 15), null);
   assert.equal(spokenAmount("Sim, 15 €", null), null);
+});
+
+test("emails: falar do transportador ou de um envio pago pelo cliente não é um gasto nosso", () => {
+  for (const s of [
+    "Per concordare una nuova consegna può contattare direttamente il corriere:",
+    "Il corriere aveva programmato una nuova consegna per lunedì.",
+    "Il pacco ripartirà per la nuova consegna.",
+    "Possiamo organizzare una nuova spedizione, con un costo di 7,50 €.",
+  ]) assert.deepEqual(scanReplyPromises(s), [], s);
+  for (const s of [
+    "Le invieremo una nuova giacca, senza alcun costo per lei.",
+    "Organizziamo una nuova spedizione con un costo di 7,50 € a nostro carico.",
+    "Chiediamo noi una nuova consegna a quell'indirizzo.",
+    "Le invieremo un nuovo paio e può contattare direttamente il corriere per la consegna.",
+    "Le spediremo un nuovo articolo e per organizzare la consegna il corriere la contatterà.",
+    "Abbiamo organizzato il reinvio del pacco e per la nuova consegna riceverà un nuovo codice.",
+    "Procederemo con una nuova spedizione con un costo di 7 € che copriremo noi.",
+    "Per la nuova spedizione il costo è a carico nostro.",
+    "Una nuova spedizione partirà domani: per organizzare la consegna sarà contattata dal corriere.",
+    "Ho organizzato una nuova spedizione e il corriere la contatterà per concordare la consegna.",
+    "Verrà effettuata una nuova spedizione e il corriere ha programmato la consegna per lunedì.",
+    "Riceverà una nuova spedizione e per concordare la consegna il corriere la può contattare.",
+  ]) assert.equal(scanReplyPromises(s).length, 1, s);
+});
+
+test("o máximo já escrito no caso usa-se sem o perguntar", () => {
+  assert.equal(costInCase("Reenviamos? CUSTO: até 7,50 €. Falta a morada."), 7.5);
+  assert.equal(costInCase("Sem custo. Respondemos assim?"), 0);
+  assert.equal(costInCase("CUSTO: até 7,50 €, ou custo de 15 € com expresso."), null);
+  for (const s of [
+    "Custa dinheiro: 12,40 €. O cliente aceitou o reembolso.",
+    "Sem custo. Se quiser reenviar, custa 30 €.",
+    "Sem custo. A Mia pede 10 dólares.",
+    "CUSTO: até 7,50 €. Por cada par, e são 3.",
+    "Não autorizar CUSTO: até 7,50 €.",
+    "CUSTO: até 40 € + 7,50 € de portes.",
+    "CUSTO: até 5 € a 12 €.",
+    "CUSTO: até 7,50 €. Mais 12 € se for expresso.",
+    "O cliente recusou o custo de 9,90 €.",
+    "CUSTO se decidir reenviar: até 21,75 €.",
+  ]) assert.equal(costInCase(s), null, s);
+  for (const s of ["", "Respondemos assim?", "O cliente pagou 80,00 €.", "O reenvio é sem custo?"]) assert.equal(costInCase(s), null, s);
 });
