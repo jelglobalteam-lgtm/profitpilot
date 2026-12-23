@@ -1,7 +1,7 @@
 /**
  * PrimeFlow pela API de clientes (https://primeflowapp.com/client-api), para as rotinas não precisarem do
- * navegador. As escritas (morada de envio, «morada confirmada», pedidos especiais, pedir e aceitar cotações)
- * só se gravam com confirm=true. Pagamentos, carregamentos, cancelamentos e disputas ficam fora daqui.
+ * navegador. As escritas (morada de envio, «morada confirmada», pedidos especiais, pedir cotações)
+ * só se gravam com confirm=true. Aceitar cotações, pagamentos, carregamentos, cancelamentos e disputas ficam fora daqui.
  */
 
 type Json = Record<string, unknown>;
@@ -519,28 +519,7 @@ export function quoteHistoryReport(d: Json): string {
     .join("\n\n");
 }
 
-/** Encontra a cotação a aceitar no histórico e descreve a troca (preço atual contra o novo). */
-export function acceptPreview(d: Json, productId: number, quotationId: number): { text: string; error: string } {
-  const r = list(d.quotation_requests).find((x) => num(x.product_id) === productId);
-  if (!r) return { text: "", error: `O produto ${productId} não tem cotações na PrimeFlow.` };
-  const quotes = list(r.quotations);
-  const q = quotes.find((x) => num(x.quotation_id) === quotationId);
-  if (!q) return { text: "", error: `A cotação ${quotationId} não é do produto ${productId} (há ${quotes.map((x) => str(x.quotation_id)).join(", ") || "nenhuma"}).` };
-  const approvedId = str(r.approved_quotation_id);
-  if (approvedId && num(approvedId) === quotationId) return { text: "", error: `A cotação ${quotationId} já é a aceite deste produto.` };
-  const current = quotes.find((x) => str(x.quotation_id) === approvedId);
-  return {
-    text: [
-      `MEXE EM DINHEIRO: aceitar fixa o preço que passamos a pagar por cada encomenda deste produto.`,
-      `[produto ${productId}] ${str(r.product_name)} (${str(r.store_name)})`,
-      `Nova: ${quotationLine(q, "").trim()}`,
-      current ? `Atual: ${quotationLine(current, approvedId).trim()}` : "Atual: nenhuma cotação aceite.",
-    ].join("\n"),
-    error: "",
-  };
-}
-
-/** Resposta por produto do request-quotation e do accept-quotation. */
+/** Resposta por produto do request-quotation. */
 export function perProductReport(body: Json, done: string): string {
   const rows = list(body.data);
   if (!rows.length) return body.success === false ? `A PrimeFlow recusou: ${str(body.message) || "sem motivo"}.` : done;

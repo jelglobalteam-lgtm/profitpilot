@@ -15,7 +15,6 @@ import {
   bypassOrderIds,
   addressMismatches,
   SPECIAL_CATEGORY,
-  acceptPreview,
   addressPlanReport,
   bypassReport,
   perProductReport,
@@ -52,7 +51,7 @@ import { conversationImages, imagesContent, readLimited, type ImageLoader } from
 /**
  * Ferramentas primeflow_* do conector MCP. A chave vem do cofre de acessos e nunca sai nas respostas.
  * Escrevem, e só com confirm=true: primeflow_update_address, primeflow_address_ok, primeflow_special_request_create,
- * primeflow_quote_request e primeflow_quote_accept (esta mexe em dinheiro: fixa o preço que pagamos).
+ * primeflow_quote_request. Aceitar cotações fixa o preço que pagamos e faz-se só no site da PrimeFlow, por uma pessoa.
  */
 
 type Json = Record<string, unknown>;
@@ -306,7 +305,7 @@ export const PRIMEFLOW_TOOLS = [
   {
     name: "primeflow_quote_history",
     description:
-      "PrimeFlow: cotações de até 50 produtos, com a aceite, cada fornecedor (id da cotação, nível, taxas, disputas) e o preço por unidade por país. Só leitura. Dá o quotation_id para primeflow_quote_accept.",
+      "PrimeFlow: cotações de até 50 produtos, com a aceite, cada fornecedor (id da cotação, nível, taxas, disputas) e o preço por unidade por país. Só leitura: aceitar faz-se no site da PrimeFlow.",
     inputSchema: { type: "object", properties: { product_ids: { type: "array", items: { type: "number" } } }, required: ["product_ids"] },
   },
   {
@@ -329,13 +328,6 @@ export const PRIMEFLOW_TOOLS = [
         first: { type: "number" },
       },
     },
-  },
-  {
-    name: "primeflow_quote_accept",
-    description:
-      "PrimeFlow: ACEITA a cotação de um fornecedor para um produto. MEXE EM DINHEIRO: fixa o preço que passamos a pagar por cada encomenda desse produto. " +
-      "Um produto de cada vez; a cotação tem de existir em primeflow_quote_history. Sem confirm=true mostra a nova contra a atual. Recusar ofertas não existe na API.",
-    inputSchema: { type: "object", properties: { product_id: { type: "number" }, quotation_id: { type: "number" }, confirm: { type: "boolean" } }, required: ["product_id", "quotation_id"] },
   },
   {
     name: "primeflow_special_requests",
@@ -480,16 +472,9 @@ export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql)
       }
       case "primeflow_collection_quotes":
         return ok(await collectionQuotes(call, gql, args));
-      case "primeflow_quote_accept": {
-        const productId = Math.floor(Number(args.product_id));
-        const quotationId = Math.floor(Number(args.quotation_id));
-        if (!productId || !quotationId) return fail("Indique 'product_id' e 'quotation_id' (vêm de primeflow_quote_history).");
-        const preview = acceptPreview(await request(call, "get-quotation-history", { product_ids: [productId], is_required_bid: 1 }, wait), productId, quotationId);
-        if (preview.error) return fail(preview.error);
-        if (args.confirm !== true) return ok(`PRÉ-VISUALIZAÇÃO (nada aceite).\n${preview.text}\nRepita com confirm=true.`);
-        const r = await send(await writer(), "accept-quotation", { quotations: [{ product_id: productId, quotation_id: quotationId }] }, wait);
-        return ok(`${perProductReport(r, "Cotação aceite.")}\n${preview.text}`);
-      }
+      // Fechada: fica só a recusa, para quem ainda tenha a ferramenta na lista perceber o que fazer.
+      case "primeflow_quote_accept":
+        return fail("O conector já não aceita cotações: aceitar fixa o preço que pagamos. Quem as aceita é a Laura, no site da PrimeFlow. Nada foi aceite.");
       case "primeflow_orders": {
         const filter: Json = {};
         const status = str(args.status);
