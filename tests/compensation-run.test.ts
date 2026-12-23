@@ -22,6 +22,7 @@ function makeCase(k: Partial<Comp> = {}, over: Partial<CompCase> = {}): CompCase
     customerEmail: "Cliente@example.com",
     customerName: "Cliente",
     deletedAt: null,
+    openedAt: new Date("2026-12-10T09:00:00Z"),
     compensation: {
       kind: "reembolso_parcial",
       percent: 10,
@@ -177,6 +178,23 @@ describe("runCompensation", () => {
     assert.equal(other.log.status, "confirmada");
     const same = makeDeps(c, makeOrder(), undefined, [{ id: "C2", amount: 41.22 }]);
     assert.equal((await run(same.deps)).done, true);
+  });
+});
+
+describe("crédito que o cliente já recebeu", () => {
+  const c = makeCase({ kind: "credito", percent: 50, amount: 41.22 });
+  it("não se dá segunda vez, nem sem conseguir ler os anteriores", async () => {
+    const twice = makeDeps(c, makeOrder(), undefined, [{ id: "C1", amount: 41.22 }]);
+    assert.match((await run(twice.deps)).message, /já recebeu um crédito/);
+    const blind = makeDeps(c, makeOrder());
+    blind.deps.readCredits = async () => { throw new Error("sem permissão"); };
+    assert.match((await run(blind.deps)).message, /não foi possível ver/);
+    for (const x of [twice, blind]) assert.deepEqual([x.log.calls, x.log.status], [[], "confirmada"]);
+  });
+  it("sem crédito anterior desse valor, executa uma vez", async () => {
+    const ok = makeDeps(c, makeOrder(), undefined, [{ id: "C1", amount: 10 }]);
+    assert.equal((await run(ok.deps)).done, true);
+    assert.deepEqual(ok.log.calls, ["credit"]);
   });
 });
 

@@ -43,6 +43,8 @@ const decideSchema = z.object({
   negotiatedCompensation: z.boolean().optional(),
   /** Valor da compensação que ele tinha no ecrã ao aprovar. */
   compensationAmount: z.string().max(20).optional(),
+  /** Tipo, percentagem e base que ele tinha no ecrã (compensationKey). */
+  compensationSeen: z.string().max(80).optional(),
   /** Máximo que autoriza gastar com o que a resposta promete (0 = nada). */
   promiseMax: z.string().max(20).optional(),
 });
@@ -65,7 +67,7 @@ export async function decideCsCaseAction(
   const c = await CsCase.findOne({ _id: p.data.caseId, workspaceId: wid });
   if (!c) return { error: "Caso não encontrado." };
 
-  const { decision, note, editedReply, confirmCompensation, negotiatedCompensation, compensationAmount, promiseMax } = p.data;
+  const { decision, note, editedReply, confirmCompensation, negotiatedCompensation, compensationAmount, compensationSeen, promiseMax } = p.data;
   const approving = decision === "aprovado" || decision === "aprovado_com_edicao";
   const comp = c.compensation;
   const wasApproved = c.decision === "aprovado" || c.decision === "aprovado_com_edicao";
@@ -85,6 +87,7 @@ export async function decideCsCaseAction(
       negotiated: negotiatedCompensation === true,
       role: user.role,
       seenAmount: compensationAmount ?? "",
+      seenKey: compensationSeen ?? "",
     });
     if (check.error !== null) return { error: check.error };
   }
@@ -143,7 +146,7 @@ export async function decideCsCaseAction(
   const count = (c.timeline as unknown[] | undefined)?.length ?? 0;
   const push = entries.length ? { $push: { timeline: { $each: entries.map((summary, i) => ({ at: now, n: count + 1 + i, summary })) } } } : {};
   // O valor entra no filtro: se a rotina mudar a compensação entre a leitura e a gravação, nada fica confirmado.
-  const guard = check ? { "compensation.status": comp!.status, "compensation.amount": comp!.amount } : {};
+  const guard = check ? { "compensation.status": comp!.status, "compensation.amount": comp!.amount, "compensation.kind": comp!.kind, "compensation.percent": comp!.percent } : {};
   const saved = await CsCase.updateOne({ _id: c._id, workspaceId: wid, ...guard }, { $set: set, ...push });
   if (!saved.matchedCount) return { error: "A compensação mudou entretanto e nada foi aprovado. Atualize a página." };
 

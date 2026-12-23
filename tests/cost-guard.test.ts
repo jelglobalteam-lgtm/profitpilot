@@ -153,13 +153,26 @@ test("emails: falar do transportador ou de um envio pago pelo cliente não é um
     "Le invieremo una nuova giacca, senza alcun costo per lei.",
     "Organizziamo una nuova spedizione con un costo di 7,50 € a nostro carico.",
     "Chiediamo noi una nuova consegna a quell'indirizzo.",
+    "Le invieremo un nuovo paio e può contattare direttamente il corriere per la consegna.",
+    "Le spediremo un nuovo articolo e per organizzare la consegna il corriere la contatterà.",
+    "Abbiamo organizzato il reinvio del pacco e per la nuova consegna riceverà un nuovo codice.",
+    "Procederemo con una nuova spedizione con un costo di 7 € che copriremo noi.",
+    "Riceverà una nuova spedizione e per concordare la consegna il corriere la può contattare.",
   ]) assert.equal(scanReplyPromises(s).length, 1, s);
 });
 
 test("o máximo já escrito no caso usa-se sem o perguntar", () => {
   assert.equal(costInCase("Reenviamos? CUSTO: até 7,50 €. Falta a morada."), 7.5);
-  assert.equal(costInCase("Custa dinheiro: 12,40 €. O cliente aceitou."), 12.4);
   assert.equal(costInCase("Sem custo. Respondemos assim?"), 0);
   assert.equal(costInCase("CUSTO: até 7,50 €, ou custo de 15 € com expresso."), null);
+  for (const s of [
+    "Custa dinheiro: 12,40 €. O cliente aceitou o reembolso.",
+    "Sem custo. Se quiser reenviar, custa 30 €.",
+    "CUSTO: até 40 € + 7,50 € de portes.",
+    "CUSTO: até 5 € a 12 €.",
+    "CUSTO: até 7,50 €. Mais 12 € se for expresso.",
+    "O cliente recusou o custo de 9,90 €.",
+    "CUSTO se decidir reenviar: até 21,75 €.",
+  ]) assert.equal(costInCase(s), null, s);
   for (const s of ["", "Respondemos assim?", "O cliente pagou 80,00 €.", "O reenvio é sem custo?"]) assert.equal(costInCase(s), null, s);
 });

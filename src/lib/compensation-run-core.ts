@@ -13,6 +13,7 @@ export type CompCase = {
   customerEmail: string;
   customerName: string;
   deletedAt: Date | null;
+  openedAt: Date | null;
   compensation: {
     kind: CompensationKind;
     percent: number;
@@ -186,6 +187,17 @@ export async function runCompensation(
       await deps.finish(c, "falhada", { error: blocked.why, summary: `${what} não executado: ${blocked.why}` }, now);
     }
     return held(blocked.why);
+  }
+  // Um reembolso repetido vê-se na encomenda; um crédito só se vê na conta do cliente.
+  if (k.kind === "credito") {
+    let given: Array<{ id: string; amount: number }>;
+    try {
+      given = await deps.readCredits(c, o, c.openedAt ?? new Date(0));
+    } catch (e) {
+      return held(`não foi possível ver se o crédito já tinha sido dado (${e instanceof Error ? e.message : "sem resposta"}).`);
+    }
+    const same = given.find((x) => near(x.amount, k.amount));
+    if (same) return held(`o cliente já recebeu um crédito de ${money(same.amount, o.currency)} depois de o caso abrir (${same.id}): decide o Emanuel.`);
   }
   if (input.confirm !== true) {
     return { done: false, preview: true, message: `PRÉ-VISUALIZAÇÃO (nada executado) ${label}: ${what}, confirmado pelo Emanuel. O cliente recebe a notificação da Shopify. Repetir com confirm=true.` };

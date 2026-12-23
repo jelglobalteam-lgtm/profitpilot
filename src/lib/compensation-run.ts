@@ -95,6 +95,7 @@ function deps(gql: StoreGql): CompDeps {
         customerEmail: String(d.customerEmail ?? ""),
         customerName: String(d.customerName ?? ""),
         deletedAt: date(d.deletedAt),
+        openedAt: date(d.openedAt),
         compensation: k
           ? {
               // "reembolso" (nome que as rotinas também escrevem) executa-se como reembolso_parcial.

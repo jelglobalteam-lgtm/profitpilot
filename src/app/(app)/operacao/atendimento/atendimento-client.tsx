@@ -6,7 +6,7 @@ import { parseLocaleNumber } from "@/lib/parse-number";
 import { HelpTip } from "@/components/help-tip";
 import { MailReadLine } from "./mail-read-line";
 import type { MailboxReadSummary } from "@/lib/mailbox-read-summary";
-import { compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
+import { approvalLabel, compensationKey, compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowUpRight,
@@ -1492,6 +1492,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       negotiatedCompensation: confirmCompensation && negotiated,
       // O valor que estava no ecrã: se o do caso mudou entretanto, o servidor recusa.
       compensationAmount: confirmCompensation && comp ? comp.amount.toFixed(2) : undefined,
+      compensationSeen: confirmCompensation && comp ? compensationKey(comp) : undefined,
       promiseMax: !promises.length ? undefined : promiseCost !== null ? String(promiseCost) : promiseMax.trim() || "0",
     });
   const mustNegotiate = !!comp && needsNegotiation(comp);
@@ -1506,14 +1507,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
   const typedMax = parseLocaleNumber(promiseMax);
   const typedMaxOk = !promiseMax.trim() || (typedMax !== null && typedMax >= 0);
   const verb = edited ? "Aprovar com edição" : heldApproval ? "Confirmar" : "Aprovar";
-  const approveLabel =
-    needsConfirm && comp
-      ? comp.kind === "cancelamento"
-        ? `${verb} e cancelar a encomenda`
-        : `${verb} ${comp.kind === "credito" ? "e dar crédito de" : "e reembolsar"} ${eur(comp.amount)}`
-      : promiseCost
-        ? `${verb} até ${eur(promiseCost)}`
-        : verb;
+  const approveLabel = approvalLabel(verb, needsConfirm ? comp : null, promiseCost);
   const canRevert = (groupOf(c) === "aprovado" || heldApproval || c.decision === "nao_responder") && !compBusy;
 
   return (
@@ -1576,7 +1570,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
           )}
           <p className="text-muted-foreground">
             {comp.status === "proposta" && "Por confirmar: só é executada depois de aprovar."}
-            {hold && `Parada à espera de si. ${hold} Nada foi pago e o email ao cliente não sai. Confirme-a no botão em baixo.`}
+            {hold && `Parada à espera de si. ${hold} A app não a executa e o email ao cliente não sai. ${canDecide ? "Confirme-a no botão em baixo." : "O caso já está fechado, por isso não se confirma aqui."}`}
             {comp.status === "confirmada" && !hold && "Confirmado: a rotina executa no Shopify na próxima execução."}
             {comp.status === "em_execucao" && "A executar."}
             {comp.status === "executada" && `Executado${comp.transactionId ? ` (${comp.transactionId})` : ""}.`}
@@ -1764,7 +1758,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
                 }}
                 className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
               >
-                {promises.length > 0 && promiseCost === null ? (typedMax ? `Aprovar até ${eur(typedMax)}` : "Aprovar sem custo para nós") : "Sim, confirmo"}
+                {approvalLabel(verb, needsConfirm ? comp : null, !promises.length ? null : (promiseCost ?? typedMax ?? 0))}
               </button>
             </div>
           </div>

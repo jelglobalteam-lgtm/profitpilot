@@ -201,6 +201,10 @@ const STANDARD_SHIPPING = /(?:la (?:spedizione|consegna) è gratuita|spedizione 
 const NOT_OURS =
   /(?:per (?:concordare|organizzare|fissare)[^.]{0,60}(?:contatt|puo|può)|contattar\p{L}* (?:direttamente|il corriere|iMile)|il corriere (?:aveva|ha) (?:programmato|previsto)|per la nuova (?:consegna|spedizione)|con un costo di \d)/iu;
 
+/** Somos nós a enviar («invieremo», «procederemo», «abbiamo organizzato»), ou o cliente vai receber: conta sempre, fale ou não do transportador. */
+const WE_SHIP =
+  /(?<![\p{L}])(?!(?:possiamo|siamo)(?![\p{L}]))\p{L}+(?:remo|iamo)(?![\p{L}])|(?<![\p{L}])(?:noi|rispedi\p{L}*|reinvi\p{L}*|rinvi\p{L}*|spedit[oaie]|inviat[oaie]|ricever\p{L}+)(?![\p{L}])/iu;
+
 /**
  * Frases de um email que prometem algo que nos custa dinheiro. Um reembolso com compensação confirmada tem a sua
  * própria confirmação do valor e não conta aqui.
@@ -209,21 +213,24 @@ export function scanReplyPromises(body: string, compensationStatus: string | nul
   const covered = ["confirmada", "em_execucao", "executada"].includes(compensationStatus ?? "");
   return sentences(body.replace(/https?:\/\/\S+/g, " ")).filter((s) => {
     const refund = REFUND_NOW.test(s) && !covered && !CONDITIONAL.test(s);
-    const ship = SHIP_AGAIN.test(s) && (ON_US.test(s) || !NOT_OURS.test(s)) && !(CONDITIONAL.test(s) && !ON_US.test(s));
+    const ship = SHIP_AGAIN.test(s) && (ON_US.test(s) || WE_SHIP.test(s) || !NOT_OURS.test(s)) && !(CONDITIONAL.test(s) && !ON_US.test(s));
     const free = ON_US.test(s) && !STANDARD_SHIPPING.test(s);
     if (free && !NEGATED.test(s)) return true;
     return (refund || ship) && !NEGATED.test(s);
   });
 }
 
-/** O máximo que o próprio caso já indica («CUSTO: até 7,50 €», «Custa dinheiro: 7,50 €», «Sem custo»), ou null se não diz nenhum. */
+/**
+ * O máximo que o próprio caso já indica, ou null se não o diz sem margem para dúvidas (e então pergunta-se).
+ * Só vale «CUSTO: até 7,50 €», com esse valor e essa menção a custos sozinhos no texto, ou «Sem custo.» sem valores.
+ * «Custa dinheiro: X €» fica de fora: é o valor da própria compensação.
+ */
 export function costInCase(question: string): number | null {
-  const found = [...question.matchAll(/(?:\bcusto:?\s*(?:de\s+)?(?:até\s+)?|\bcusta dinheiro:?\s*(?:até\s+)?)(\d+(?:[.,]\d+)*)\s*€/giu)]
-    .map((m) => parseLocaleNumber(m[1]))
-    .filter((n): n is number => n !== null);
-  // Dois valores diferentes: não se escolhe por ele.
-  if (new Set(found).size > 1) return null;
-  return found[0] ?? (/^\s*sem custos?(?: para nós)?\s*[.:]/iu.test(question) ? 0 : null);
+  if ((question.match(/(?<![\p{L}])cust/giu) ?? []).length !== 1) return null;
+  const amounts = question.match(/€|(?<![\p{L}])(?:eur|euros?)(?![\p{L}])/giu) ?? [];
+  if (!amounts.length) return /^\s*sem custos?(?: para nós)?\s*\./iu.test(question) ? 0 : null;
+  const m = /(?<![\p{L}])CUSTO:\s*até\s+(\d+(?:[.,]\d{1,2})?)\s*€(?=\s*(?:\.|$))/u.exec(question);
+  return m && amounts.length === 1 ? parseLocaleNumber(m[1]) : null;
 }
 
 /* ---------------------------------------------------------------- Shopify pelo conector */
