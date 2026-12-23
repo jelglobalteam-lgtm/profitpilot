@@ -116,10 +116,14 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
   const rows =
     sort === "units" ? data.rows : [...data.rows].sort((a, b) => difficulty(b) - difficulty(a));
   const belowMin = t.roas != null && t.roasBreakEven != null && t.roas < t.roasBreakEven;
-  // Com o gasto de hoje a zero, um «lucro» seria falso: diz-se antes dos números.
+  // Sem o gasto em anúncios, um «lucro» seria falso.
+  const resultUnknown = t.roas == null && (data.todayWithoutAdSpend || data.daysWithoutAdSpend > 0);
+  const totalBer = (v: number | null) => (v != null && t.unitsMissingCost > 0 ? `> ${fmtRatio(v)}` : fmtRatio(v));
   const notices = [
+    data.adsReadFailing &&
+      "A leitura automática dos anúncios está a falhar. Ver a ligação da conta em Anúncios.",
     data.todayWithoutAdSpend &&
-      `O gasto em anúncios de hoje ainda está a zero (última leitura: ${readTime(data.adsReadAt)}). O ROAS e o lucro deste período estão melhores do que a realidade.`,
+      `O gasto em anúncios de hoje ainda está a zero (última leitura: ${readTime(data.adsReadAt)}). O ROAS e o lucro deste período ainda não o contam.`,
     data.daysWithoutAdSpend > 0 &&
       `${count(data.daysWithoutAdSpend, "dia", "dias")} sem gasto em anúncios registado. O ROAS e o lucro podem estar errados.`,
     !data.costsByProductAvailable &&
@@ -151,8 +155,8 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
             {data.periodLabel} · {count(t.orders, "encomenda", "encomendas")}, {count(t.units, "artigo", "artigos")}
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Encomendas: {data.ordersLive ? "chegam em direto" : `lidas a ${readTime(data.ordersReadAt)}`} · Anúncios:
-            lidos a {readTime(data.adsReadAt)}
+            Encomendas: {data.ordersLive ? "chegam em direto" : `lidas a ${readTime(data.ordersReadAt)}`} · Anúncios:{" "}
+            {data.adsReadAt ? `lidos a ${readTime(data.adsReadAt)}` : "sem conta ligada"}
           </p>
         </div>
         <button
@@ -189,18 +193,18 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
         />
         <Kpi
           label="ROAS mínimo"
-          value={fmtRatio(t.roasBreakEven)}
+          value={totalBer(t.roasBreakEven)}
           hint="Para começar a dar lucro"
           help="BER real × (1 + comissão da agência ÷ gasto em anúncios). Se o ROAS real ficar abaixo deste número, a loja perde dinheiro."
         />
         <Kpi
-          label={t.result < 0 ? "Prejuízo" : "Lucro"}
-          value={money(t.result)}
-          hint="Antes de subscrições"
+          label={t.result < 0 && !resultUnknown ? "Prejuízo" : "Lucro"}
+          value={resultUnknown ? "por saber" : money(t.result)}
+          hint={resultUnknown ? "Falta o gasto em anúncios" : "Antes de subscrições"}
           help="Faturação menos custo dos produtos, taxa da UE, taxas de pagamento, anúncios e comissão da agência. Não desconta Shopify nem outras ferramentas."
-          tone={t.result < 0 ? "negative" : "positive"}
+          tone={resultUnknown ? undefined : t.result < 0 ? "negative" : "positive"}
         />
-        <Kpi label="BER real" value={fmtRatio(t.berReal)} hint="Com o preço pago e as taxas" />
+        <Kpi label="BER real" value={totalBer(t.berReal)} hint="Com o preço pago e as taxas" />
         <Kpi label="Faturação" value={money(t.revenue)} hint="Já com descontos e reembolsos" />
         <Kpi label="Custo dos produtos" value={money(t.productCost)} hint={`Mais ${money(t.euFees)} de taxa da UE`} />
       </div>
@@ -353,8 +357,8 @@ function ProductCards({ rows, storeRoas, money }: ListProps) {
 }
 
 function ProductTable({ rows, storeRoas, money }: ListProps) {
-  const th = "border-b border-border px-3 py-2 text-right font-medium whitespace-nowrap";
-  const td = "border-b border-border px-3 py-2 text-right tabular-nums whitespace-nowrap";
+  const th = "border-b border-border px-2 py-2 text-right align-bottom font-medium";
+  const td = "border-b border-border px-2 py-2 text-right tabular-nums whitespace-nowrap";
   return (
     <div className="hidden overflow-x-auto rounded-lg border border-border bg-surface md:block">
       <table className="w-full text-sm">
@@ -390,7 +394,7 @@ function ProductTable({ rows, storeRoas, money }: ListProps) {
         <tbody>
           {rows.map((r) => (
             <tr key={r.key} className="hover:bg-muted">
-              <td className="max-w-[300px] border-b border-border px-4 py-2 font-medium">
+              <td className="max-w-[260px] border-b border-border px-4 py-2 font-medium">
                 <Sensitive className="block truncate">{r.title}</Sensitive>
                 <MissingCost row={r} />
               </td>

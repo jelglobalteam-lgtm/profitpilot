@@ -60,6 +60,7 @@ export type StoreBerAnalysis = BerAnalysis & {
   /** Última leitura das encomendas e do gasto em anúncios (ISO). */
   ordersReadAt: string | null;
   adsReadAt: string | null;
+  adsReadFailing: boolean;
 };
 
 type LeanLine = {
@@ -249,9 +250,9 @@ export async function buildStoreBerAnalysis(
   });
 
   const [ad, lastWebhook] = await Promise.all([
-    AdAccount.findOne({ storeId: store._id, deletedAt: null, status: "active" })
+    AdAccount.findOne({ storeId: store._id, deletedAt: null })
       .sort({ lastSyncAt: -1 })
-      .select("lastSyncAt")
+      .select("lastSyncAt status")
       .lean(),
     WebhookEvent.findOne({ storeId: store._id }).sort({ processedAt: -1 }).select("processedAt").lean(),
   ]);
@@ -275,6 +276,7 @@ export async function buildStoreBerAnalysis(
       dayKeys.includes(today) && !adRows.some((r) => r.dateKey === today && (r.amount ?? 0) > 0),
     ordersLive: webhookAt > Date.now() - ORDERS_LIVE_MS,
     ordersReadAt: ordersReadAt ? new Date(ordersReadAt).toISOString() : null,
+    adsReadFailing: ad?.status === "error",
     adsReadAt: ad?.lastSyncAt ? new Date(ad.lastSyncAt).toISOString() : null,
   };
 }
