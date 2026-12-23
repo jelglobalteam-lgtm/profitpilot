@@ -27,6 +27,8 @@ No iPhone: Dispositivos associados, "JEL ProfitPilot", Terminar sessão. Na app:
 ## Regras
 - Envia só mensagens da fila `whatsapp_outbox` com estado "aprovada", e só para o grupo da Mia
   escolhido em Operação > WhatsApp; no máximo 3 por execução, com pausa entre elas.
+  As da Mia só saem depois de o grupo dela estar lido: se alguém lá escreveu à mão sobre o mesmo, a app segura a mensagem
+  até o Claude comparar as duas (`src/lib/mia-asked-core.ts`).
 - Quem aprova é o Emanuel na app. Com a política "Só o sensível precisa do meu sim" (ligada por ele),
   mensagens operacionais do Chefe seguem sozinhas (máx. 3 por dia); dinheiro, reembolsos, reclamações
   e a 1.ª mensagem num grupo precisam sempre do sim.

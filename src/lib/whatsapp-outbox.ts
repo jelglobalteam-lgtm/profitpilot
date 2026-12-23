@@ -4,6 +4,8 @@ import { messageSealOk, sealMessage } from "@/lib/approval-seal";
 import { checkCostAuthorization, miaApprovalBlocker, scanMiaCost, spokenAmount, type CostAuthorization, type MiaConfirmation } from "@/lib/cost-guard-core";
 import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { connectToDatabase } from "@/lib/db";
+import { heldKeys, loadAsked } from "@/lib/mia-asked";
+import { ASKED_WAIT, askedHash } from "@/lib/mia-asked-core";
 import {
   canApproveSpoken,
   canAutoApprove,
@@ -237,8 +239,10 @@ export async function decideOutbox(
     WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>(),
   ]);
   if (!row) return changed;
-  const blocked = row.chatJid === b?.teamChatJid ? null : miaApprovalBlocker({ ...row, cost: storedCost(row.cost) }, confirm);
+  const toMia = row.chatJid !== b?.teamChatJid;
+  const blocked = toMia ? miaApprovalBlocker({ ...row, cost: storedCost(row.cost) }, confirm) : null;
   if (blocked) return { error: blocked };
+  if (toMia && (await heldKeys(workspaceId)).has(`f:${id}`)) return { error: `${ASKED_WAIT} Não precisa de fazer nada.` };
   const approvedAt = new Date();
   const r = await WhatsAppOutbox.updateOne(
     // O texto e o custo entram no filtro: se mudarem entre a leitura e a gravação, não aprova.
@@ -254,7 +258,8 @@ const costFilter = (c: StoredCost) => (c ? { "cost.maxEur": c.maxEur } : { cost:
 const sealRow = (id: string, r: { chatJid: string; text: string; textPt?: string | null; cost?: StoredCost }, approvedAt: Date) =>
   sealMessage({ id, chatJid: r.chatJid, text: r.text, textPt: r.textPt, maxEur: r.cost?.maxEur, approvedAt });
 
-async function releaseJoined(workspaceId: Wid, id: string) {
+/** Desfaz a mensagem única `id`: o que ela juntou da fila volta à lista. */
+export async function releaseJoined(workspaceId: Wid, id: string) {
   await WhatsAppOutbox.updateMany({ workspaceId, status: "cancelada", error: joinedInto(id) }, { $set: { status: "por_aprovar", error: "", cancelledBy: null } });
 }
 
@@ -274,6 +279,9 @@ export async function approveJoint(
   const blocked = miaApprovalBlocker(input, confirm);
   if (blocked) return { error: blocked };
   const joins = input.outboxIds.map((id) => new mongoose.Types.ObjectId(id));
+  const asked = await loadAsked(workspaceId);
+  const parts = new Set([...input.outboxIds.map((id) => `f:${id}`), ...input.miaIds.map((id) => `m:${id}`)]);
+  if (asked.items.some((i) => i.blocking.length && parts.has(i.key))) return { error: `${ASKED_WAIT} Atualize a página: o que já está conferido pode seguir.` };
   const made = await requestOutbox({
     workspaceId,
     text: input.text,
@@ -284,6 +292,10 @@ export async function approveJoint(
     joins,
   });
   if (!made.ok) return { error: made.error };
+  // Cada pedido que leva está conferido: a mensagem única só volta a esperar pelo que se escrever a partir daqui.
+  const own = await WhatsAppOutbox.findById(made.id).select("text textPt").lean();
+  const until = asked.group.at(-1)?.at;
+  if (own && until) await WhatsAppOutbox.updateOne({ _id: made.id }, { $set: { asked: { until, at: new Date(), by: "app", hash: askedHash(own) } } });
   const taken = await WhatsAppOutbox.updateMany(
     { _id: { $in: joins }, workspaceId, status: "por_aprovar" },
     { $set: { status: "cancelada", error: joinedInto(made.id) } },
@@ -328,6 +340,8 @@ export async function approveSpoken(
   // Com um custo, as palavras dele têm de trazer o valor; se só pode haver um custo, vê-se e confirma-se na app.
   const blocked = miaApprovalBlocker({ ...row, cost: storedCost(row.cost) }, { amount: spokenAmount(approval.quote, row.cost?.maxEur) });
   if (blocked) return { ok: false, error: `${blocked} Por palavras, só com o valor escrito por ele; o resto aprova-se na app.` };
+  if ((await heldKeys(workspaceId)).has(`f:${id}`))
+    return { ok: false, error: `${ASKED_WAIT} Correr whatsapp_mia_check_pending, comparar e gravar com whatsapp_mia_check_save; se não estiver perguntado, aprovar a seguir.` };
   // O texto entra no filtro: se mudar entre a leitura e a gravação, não aprova.
   const r = await WhatsAppOutbox.updateOne(
     { _id: id, workspaceId, status: "por_aprovar", text: row.text, textPt: row.textPt, ...costFilter(row.cost) },
@@ -387,9 +401,13 @@ export async function releaseHeldMessages(workspaceId: Wid): Promise<{ toApprove
   return { toApprove: back.modifiedCount, dropped: dropped?.modifiedCount ?? 0 };
 }
 
-/** Início de uma execução da ponte: marca as levadas sem notícias e entrega as aprovadas a enviar. */
-export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, runId: string, now: Date) {
+/**
+ * Marca as levadas sem notícias e entrega as aprovadas a enviar para um dos grupos. As da equipa saem no início da
+ * execução; as da Mia só depois de o grupo dela estar lido, e nenhuma segue com uma mensagem nossa por comparar.
+ */
+export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, runId: string, now: Date, destino: OutboxDestino) {
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
+  const target = chatFor(b, destino);
   const open = await WhatsAppOutbox.find({ workspaceId: wid, status: { $in: ["aprovada", "a_enviar"] } })
     .select("status chatJid text textPt cost approvalSeal approvedAt claimedAt mentions kind")
     .lean();
@@ -412,7 +430,8 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
     );
   }
   // As respostas no grupo da equipa só saem depois de o grupo ser lido (team-asks.ts), nunca no início.
-  const picked = pickForRun(rows.filter((r) => !replies.has(r.id)), allowedSendChats(b));
+  const held = destino === "mia" && rows.some((r) => r.status === "aprovada" && r.chatJid === target) ? await heldKeys(wid, now) : new Set<string>();
+  const picked = pickForRun(rows.filter((r) => !replies.has(r.id) && !held.has(`f:${r.id}`)), allowedSendChats(b).filter((j) => j === target));
   const out: { id: string; chatJid: string; texto: string; mencoes: string[] }[] = [];
   for (const p of picked) {
     const row = byId.get(p.id);
@@ -479,6 +498,8 @@ async function markSent(wid: Wid, id: string, waMsgId: string, now: Date) {
     { _id: { $in: msgs.map((m) => m._id) }, status: { $in: ["rascunho", "enviada"] } },
     { $set: { status: "enviada" }, $inc: { sentCount: 1 } },
   );
+  // Seguiu mesmo: o que antes se tinha tirado por já estar perguntado deixa de se poder repor.
+  await CsMiaMessage.updateMany({ _id: { $in: msgs.map((m) => m._id) }, "asked.result": { $in: ["ja_perguntado", "em_parte"] } }, { $set: { "asked.result": "" } });
   for (const m of msgs) {
     if (m.caseId) await markCaseAskedMia(wid, m.caseId, now, "pelo WhatsApp");
   }

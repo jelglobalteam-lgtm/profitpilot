@@ -36,10 +36,10 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     if ((await loadPause()).paused) {
       return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar: [], respostas: false };
     }
-    // Mensagens aprovadas para enviar nesta execução (só os grupos da Mia e da equipa). Uma falha aqui não trava a leitura.
+    // Mensagens para enviar logo ao ligar, só para o grupo da equipa; as da Mia saem depois de o grupo dela ser lido ("enviar_mia"). Uma falha aqui não trava a leitura.
     // Lembretes da equipa de hoje (tarefas e coleções), uma vez por dia a partir das 09:00 de Lisboa.
     await queueTeamReminders(b, now).catch(() => null);
-    const enviar = await claimForRun(b, runId, now).catch(() => []);
+    const enviar = await claimForRun(b, runId, now, "equipa").catch(() => []);
     return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar, respostas: await repliesEnabled(b).catch(() => false) };
   }
 
@@ -162,6 +162,9 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     );
     return { ok: true };
   }
+
+  // O grupo da Mia está lido e entregue: só agora se sabe se alguém já lá escreveu o mesmo.
+  if (req.acao === "enviar_mia") return { enviar: mode === "ler" && !(await loadPause()).paused ? await claimForRun(b, runId, now, "mia") : [] };
 
   if (req.acao === "conversa") return teamConversation(b, runId, now);
 

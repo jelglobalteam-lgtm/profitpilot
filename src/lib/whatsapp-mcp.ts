@@ -9,6 +9,9 @@ import { documentTexts } from "@/lib/whatsapp-bridge";
 import { approveSpoken, listOutbox, requestOutbox, withdrawOutbox } from "@/lib/whatsapp-outbox";
 import { replyToAsk, teamPending } from "@/lib/team-asks";
 import { REPLY_TYPES, type ReplyType } from "@/lib/team-asks-core";
+import { heldKeys, loadAsked } from "@/lib/mia-asked";
+import { ASKED_WAIT, askedHash, subjects } from "@/lib/mia-asked-core";
+import { ASKED_RESULTS, restoreAsked, saveAsked } from "@/lib/mia-asked-save";
 import { requestShipTogether } from "@/lib/mia-ship-together-send";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
 import { createTaskFromWhatsApp, resolveTeamMentions, setTaskMention } from "@/lib/team-reminders";
@@ -199,6 +202,52 @@ export const WHATSAPP_TOOLS = [
     },
   },
   {
+    name: "whatsapp_mia_check_pending",
+    description:
+      "Tudo o que está por enviar à Mia (rascunhos, lembretes e fila) ao lado do que já se escreveu à mão no grupo dela, para ver se já foi perguntado. O Emanuel e a Laura escrevem lá sem passar pela app. Só leitura. " +
+      "Compara-se pelo SENTIDO: o mesmo número de encomenda não prova que a pergunta é a mesma, e a mesma pergunta pode estar no grupo sem número. " +
+      "'por_enviar' traz o texto, a 'impressao', 'segurado' (não segue enquanto não for conferido) e 'mensagens_sobre_o_mesmo' (ids das mensagens do grupo ainda por comparar). 'sem_encomenda' = a app não consegue segurar este sozinha: comparar com todas as mensagens. " +
+      "'mensagens_do_grupo' são só as nossas, dos últimos 14 dias. Gravar o resultado de cada um com whatsapp_mia_check_save, com o 'visto_ate' daqui. Nunca perguntar ao Emanuel se já perguntou.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "whatsapp_mia_check_save",
+    description:
+      "Grava a comparação de cada pedido à Mia com o que já se escreveu no grupo. 'visto_ate' e 'impressao' vêm de whatsapp_mia_check_pending. 'resultado': " +
+      "por_perguntar (o grupo não pergunta isto: fica livre para seguir); " +
+      "ja_perguntado (o grupo já pergunta tudo: sai da lista, conta como enviado à hora dessa mensagem e o caso fica a aguardar a Mia); " +
+      "em_parte (só uma parte: 'texto' e 'texto_pt' ficam com o que falta, sem encomendas novas; numa mensagem única da app, desfaz-se e confere-se cada pedido). " +
+      "Nos dois últimos, 'mensagem' (id da mensagem do grupo) e 'motivo' (o que ela já pergunta, em português; o Emanuel vê-o na app). Na dúvida, por_perguntar: repetir uma pergunta é menos grave do que perdê-la. " +
+      "'repor': chaves de pedidos retirados por engano, a devolver à lista. Nunca envia nem aprova nada.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        visto_ate: { type: "string" },
+        itens: {
+          type: "array",
+          maxItems: 30,
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              impressao: { type: "string" },
+              resultado: { type: "string", enum: [...ASKED_RESULTS] },
+              mensagem: { type: "string" },
+              motivo: { type: "string" },
+              texto: { type: "string" },
+              texto_pt: { type: "string" },
+            },
+            required: ["id", "impressao", "resultado"],
+            additionalProperties: false,
+          },
+        },
+        repor: { type: "array", maxItems: 30, items: { type: "string" } },
+        requested_by: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "whatsapp_outbox",
     description: "Fila de mensagens a enviar pela ponte WhatsApp (últimas 30): estado (por_aprovar, aprovada, a_enviar, enviada, por_confirmar, falhou, cancelada), categoria, quem pediu, porquê e 'impressao' do texto. Só leitura.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -232,7 +281,7 @@ export async function callWhatsAppTool(name: string, args: Json, gql: StoreGql) 
     );
     return text(r.message, !r.ok);
   }
-  if (["whatsapp_send_request", "whatsapp_outbox", "whatsapp_outbox_withdraw", "whatsapp_mia_approve_spoken"].includes(name)) return callOutboxTool(name, args);
+  if (["whatsapp_send_request", "whatsapp_outbox", "whatsapp_outbox_withdraw", "whatsapp_mia_approve_spoken", "whatsapp_mia_check_pending", "whatsapp_mia_check_save"].includes(name)) return callOutboxTool(name, args);
   if (name === "whatsapp_team_pending") {
     const p = await teamPending();
     return p.ok ? text(JSON.stringify(p, null, 2)) : text(p.error, true);
@@ -317,6 +366,41 @@ async function callOutboxTool(name: string, args: Json) {
   if (!bridge) return text("A ponte WhatsApp ainda não foi ligada na app (Operação, WhatsApp).", true);
   const wid = bridge.workspaceId;
   if (name === "whatsapp_outbox") return text(JSON.stringify(await listOutbox(wid), null, 2));
+  if (name === "whatsapp_mia_check_pending") return text(JSON.stringify(await pendingChecks(wid), null, 2));
+  if (name === "whatsapp_mia_check_save") {
+    const by = String(args.requested_by ?? "chefe") || "chefe";
+    const itens = (Array.isArray(args.itens) ? (args.itens as Json[]) : []).slice(0, 30);
+    const repor = (Array.isArray(args.repor) ? args.repor : []).slice(0, 30).map(String);
+    if (!itens.length && !repor.length) return text("Indique 'itens' ou 'repor'.", true);
+    const lines: string[] = [];
+    let failed = false;
+    if (itens.length) {
+      const r = await saveAsked(wid, {
+        seenUntil: String(args.visto_ate ?? ""),
+        by,
+        items: itens.map((i) => ({
+          key: String(i?.id ?? ""),
+          fingerprint: String(i?.impressao ?? ""),
+          result: String(i?.resultado ?? ""),
+          groupId: String(i?.mensagem ?? ""),
+          reason: String(i?.motivo ?? ""),
+          text: String(i?.texto ?? ""),
+          textPt: String(i?.texto_pt ?? ""),
+        })),
+      });
+      if ("error" in r) return text(r.error, true);
+      for (const x of r) {
+        if (!x.result.ok) failed = true;
+        lines.push(`${x.key}: ${x.result.ok ? x.result.message : `NÃO GRAVADO. ${x.result.error}`}`);
+      }
+    }
+    for (const key of repor) {
+      const r = await restoreAsked(wid, key, by);
+      if (r.error) failed = true;
+      lines.push(`${key}: ${r.error ? `NÃO REPOSTO. ${r.error}` : "Reposto: voltou à lista por aprovar."}`);
+    }
+    return text(lines.join("\n"), failed);
+  }
   if (name === "whatsapp_mia_approve_spoken") {
     const a = await approveSpoken(
       wid,
@@ -362,6 +446,39 @@ async function callOutboxTool(name: string, args: Json) {
     requestedBy: String(args.requested_by ?? "chefe") || "chefe",
   });
   if (!r.ok) return text(r.error, true);
-  return text(JSON.stringify({ id: r.id, estado: r.status, categoria: r.category, porque: r.why }, null, 2));
+  // Quem pede fica logo a saber que falta comparar: não espera pela rotina.
+  const wait = args.destino !== "equipa" && (await heldKeys(wid)).has(`f:${r.id}`);
+  return text(
+    JSON.stringify(
+      { id: r.id, estado: r.status, categoria: r.category, porque: r.why, ...(wait ? { segurada: `${ASKED_WAIT} Já se escreveu no grupo sobre o mesmo: correr agora whatsapp_mia_check_pending, comparar e gravar com whatsapp_mia_check_save.` } : {}) },
+      null,
+      2,
+    ),
+  );
+}
+
+async function pendingChecks(wid: Parameters<typeof loadAsked>[0]) {
+  const s = await loadAsked(wid);
+  return {
+    grupo_lido_ate: s.readAt?.toISOString() ?? null,
+    visto_ate: (s.group.at(-1)?.at ?? new Date()).toISOString(),
+    por_enviar: s.items.map((i) => {
+      const about = subjects(i.text);
+      return {
+        id: i.key,
+        tipo: i.key.startsWith("f:") ? `fila (${i.status})` : i.reminder ? "lembrete" : "rascunho",
+        criado: i.createdAt.toISOString(),
+        ultimo_envio: i.sentAt?.toISOString(),
+        texto: i.text,
+        texto_pt: i.textPt,
+        impressao: askedHash(i),
+        segurado: i.blocking.length > 0,
+        segurado_desde: i.since?.toISOString(),
+        mensagens_sobre_o_mesmo: i.blocking.map((m) => m.id),
+        sem_encomenda: !about.orders.length && !about.tracking.length ? true : undefined,
+      };
+    }),
+    mensagens_do_grupo: s.group.map((m) => ({ id: m.id, quando: m.at.toISOString(), de: m.from, texto: m.text })),
+  };
 }
 

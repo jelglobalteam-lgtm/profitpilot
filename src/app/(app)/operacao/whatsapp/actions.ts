@@ -176,7 +176,7 @@ export async function importMiaExportAction(input: { text: string; ours?: string
     return { senders: [...counts].map(([name, count]) => ({ name, count, ours: known.has(norm(name)) || /\bjel\b/i.test(name) })) };
   }
 
-  const r = await ingestMiaChat(wid, pick(input.ours.map(String)), BRIDGE_MIA_SENDER, { source: "importacao" });
+  const r = await ingestMiaChat(wid, pick(input.ours.map(String)), BRIDGE_MIA_SENDER);
   revalidatePath("/operacao/whatsapp");
   revalidatePath("/operacao/atendimento");
   return { ok: true, saved: r?.saved ?? 0, until: r?.until ?? readUntil?.toISOString() };

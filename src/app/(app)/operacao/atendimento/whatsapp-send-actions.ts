@@ -8,6 +8,7 @@ import { approveJoint, decideOutbox } from "@/lib/whatsapp-outbox";
 import type { MiaConfirmation } from "@/lib/cost-guard-core";
 import { loadMiaPanel } from "@/lib/mia-panel-data";
 import { planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
+import { restoreAsked } from "@/lib/mia-asked-save";
 import { buildJoint, jointItems } from "@/lib/mia-joint-message";
 
 type Result = { ok?: boolean; error?: string; status?: string };
@@ -28,8 +29,9 @@ export async function approveJointAction(input: { keys: string[]; text: string; 
   revalidatePath("/operacao/whatsapp");
   revalidatePath("/operacao/atendimento");
   // A página pode estar aberta há horas: só se aprova se o texto visto ainda for o atual (nada já enviado, mudado ou na fila).
-  const { messages, whatsapp } = await loadMiaPanel({ workspaceId: String(user.workspaceId), role: user.role });
-  const items = jointItems(planMiaBatch(messages, Date.now(), queuedMiaIds(whatsapp.outbox)), whatsapp.outbox);
+  const { messages, whatsapp, asked } = await loadMiaPanel({ workspaceId: String(user.workspaceId), role: user.role });
+  const held = new Set(asked.held.map((h) => h.key));
+  const items = jointItems(planMiaBatch(messages, Date.now(), queuedMiaIds(whatsapp.outbox)), whatsapp.outbox).filter((i) => !held.has(i.key));
   const current = buildJoint(items, new Set((input.keys ?? []).map(String)));
   if (!current.text || current.text !== input.text || current.textPt !== input.textPt)
     return { error: "Os pedidos mudaram desde que abriu a página, e nada foi enviado. Veja o texto atualizado antes de aprovar; se não mudar, atualize a página." };
@@ -44,6 +46,16 @@ export async function decideOutboxAction(input: { id: string; approve: boolean; 
   const { user, error } = await owner();
   if (error) return { error };
   const r = await decideOutbox(new mongoose.Types.ObjectId(user.workspaceId), String(input.id ?? ""), user.id, Boolean(input.approve), input.confirm);
+  revalidatePath("/operacao/whatsapp");
+  revalidatePath("/operacao/atendimento");
+  return r;
+}
+
+/** Repõe na lista um pedido retirado por já ter sido perguntado no grupo. */
+export async function restoreAskedAction(key: string): Promise<Result> {
+  const { user, error } = await owner();
+  if (error) return { error };
+  const r = await restoreAsked(new mongoose.Types.ObjectId(user.workspaceId), String(key ?? ""), user.name || "emanuel");
   revalidatePath("/operacao/whatsapp");
   revalidatePath("/operacao/atendimento");
   return r;

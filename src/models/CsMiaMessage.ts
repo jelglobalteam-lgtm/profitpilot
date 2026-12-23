@@ -1,4 +1,5 @@
 import mongoose, { Schema } from "mongoose";
+import { MiaAskedSchema } from "@/models/MiaAsked";
 
 const CsMiaMessageSchema = new Schema(
   {
@@ -29,6 +30,8 @@ const CsMiaMessageSchema = new Schema(
      * ler o conteúdo. Uma resposta intermédia ("vamos verificar") devolve o pedido a "enviada" (ficheiro 09).
      */
     replyReviewed: { type: Boolean, default: null },
+    /** Comparação com o que já se escreveu à mão no grupo (mia-asked.ts). result: "ja_perguntado" | "em_parte" | "reposto" | "". */
+    asked: { type: MiaAskedSchema, default: null },
     deletedAt: { type: Date, default: null },
   },
   { timestamps: true, collection: "cs_mia_messages" },

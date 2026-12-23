@@ -7,20 +7,22 @@ import type { CsMiaMessageView } from "@/lib/cs-types";
 import { miaUninterpreted } from "@/lib/mia-coverage";
 import { buildJoint, costHeld, isJoinable, jointItems, type OpenPoint } from "@/lib/mia-joint-message";
 import { isJoined } from "@/lib/whatsapp-outbox-limits";
+import type { AskedPanel } from "@/lib/mia-panel-data";
+import { MiaAskedHeld, MiaRemovedCard } from "../atendimento/mia-asked-cards";
 import { MiaJointCard, MiaOutboxCard, MiaPolicySelect, type MiaWhatsAppSend } from "../atendimento/mia-whatsapp-send";
 import { MiaSendGuard, type MiaCoverageView } from "../atendimento/mia-send-guard";
 
-type PanelProps = { messages: CsMiaMessageView[]; whatsapp: MiaWhatsAppSend; coverage: MiaCoverageView; unanswered: OpenPoint[]; now: string };
+type PanelProps = { messages: CsMiaMessageView[]; whatsapp: MiaWhatsAppSend; coverage: MiaCoverageView; unanswered: OpenPoint[]; asked: AskedPanel; now: string };
 
 /**
  * "Mensagens por aprovar": o único sítio da app onde se aprova o que segue para a Mia (Emanuel e Chefe, 21/12/2026).
  * Fora da app, só por palavras na conversa (whatsapp_mia_approve_spoken, 22/12/2026).
  * O separador Mia do Atendimento e a linha "mensagem à Mia" do Para decidir trazem para aqui (#mensagens).
  */
-export function MiaPanel({ messages, whatsapp, coverage, unanswered, now }: PanelProps) {
+export function MiaPanel({ messages, whatsapp, coverage, unanswered, asked, now }: PanelProps) {
   return (
     <MiaSendGuard coverage={coverage}>
-      <MiaPanelBody messages={messages} whatsapp={whatsapp} coverage={coverage} unanswered={unanswered} now={now} />
+      <MiaPanelBody messages={messages} whatsapp={whatsapp} coverage={coverage} unanswered={unanswered} asked={asked} now={now} />
     </MiaSendGuard>
   );
 }
@@ -38,20 +40,23 @@ function Closed({ title, count, children }: { title: string; count?: number; chi
   );
 }
 
-function MiaPanelBody({ messages, whatsapp, coverage, unanswered, now }: PanelProps) {
+function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: PanelProps) {
   const { outbox } = whatsapp;
   const plan = planMiaBatch(messages, new Date(now).getTime(), queuedMiaIds(outbox));
   // Uma só mensagem com tudo o que está por enviar, venha das rotinas ou da fila (Emanuel, 22/12/2026).
-  const items = jointItems(plan, outbox);
+  // O que está a ser comparado com o grupo não entra na mensagem nem se aprova até lá.
+  const held = new Set(asked.held.map((h) => h.key));
+  const removed = new Set(asked.removed.map((r) => r.key));
+  const items = jointItems(plan, outbox).filter((i) => !held.has(i.key));
   const joint = buildJoint(items);
   const costly = costHeld(plan);
   const forUser = plan.held.filter((h) => h.forUser);
   // À parte: o envio junto e o que não se consegue numerar. Uma só mensagem da fila mostra-se como está.
   const alone = items.length === 1 && items[0].from === "fila";
-  const toApprove = outbox.filter((o) => o.status === "por_aprovar" && (alone || !isJoinable(o)));
-  const problems = outbox.filter((o) => o.status === "falhou" || o.status === "por_confirmar");
-  const onTheWay = outbox.filter((o) => o.status === "aprovada" || o.status === "a_enviar");
-  const done = outbox.filter((o) => o.status === "enviada" || (o.status === "cancelada" && !isJoined(o))).slice(0, 10);
+  const toApprove = outbox.filter((o) => o.status === "por_aprovar" && !held.has(`f:${o.id}`) && (alone || !isJoinable(o)));
+  const problems = outbox.filter((o) => (o.status === "falhou" && !held.has(`f:${o.id}`)) || o.status === "por_confirmar");
+  const onTheWay = outbox.filter((o) => (o.status === "aprovada" && !held.has(`f:${o.id}`)) || o.status === "a_enviar");
+  const done = outbox.filter((o) => (o.status === "enviada" && !removed.has(`f:${o.id}`)) || (o.status === "cancelada" && !isJoined(o))).slice(0, 10);
   // Pontos já enviados sem resposta que não têm um pedido das rotinas a acompanhá-los.
   const tracked = new Set([...plan.waiting, ...plan.reminders, ...plan.fresh, ...plan.held.map((h) => h.message)].flatMap((m) => orderNums(m.textEn)));
   const loose = unanswered.filter((p) => p.orders.some((n) => !tracked.has(n)));
@@ -93,6 +98,7 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, now }: PanelPr
           ))}
         </ul>
       )}
+      <MiaAskedHeld asked={asked} />
       {costly.length > 0 && (
         <div className="space-y-1 rounded-lg border-2 border-negative bg-negative/10 p-3 text-sm">
           <p className="font-semibold text-negative">Retidos: aceitam um custo que não autorizou</p>
@@ -132,6 +138,15 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, now }: PanelPr
               <p key={`${p.messageId}-${p.n}`} className="line-clamp-3 whitespace-pre-line text-muted-foreground">{p.text}</p>
             ))}
           </div>
+        </Closed>
+      )}
+      {asked.removed.length > 0 && (
+        <Closed title="Retiradas: já perguntadas no grupo" count={asked.removed.length}>
+          <ul className="space-y-3">
+            {asked.removed.map((r) => (
+              <MiaRemovedCard key={r.key} ask={r} canRestore={whatsapp.canApprove} />
+            ))}
+          </ul>
         </Closed>
       )}
       {done.length > 0 && (

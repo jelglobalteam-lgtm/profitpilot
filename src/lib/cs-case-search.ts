@@ -47,7 +47,7 @@ function fold(nfc: string): string {
 }
 
 /** Texto de um campo, seja qual for a forma em que ficou gravado. */
-function plainText(raw: unknown): string {
+export function plainText(raw: unknown): string {
   if (typeof raw === "string") return raw;
   if (raw === null || raw === undefined) return "";
   if (typeof raw === "object") return Object.values(raw).map(plainText).filter(Boolean).join(" ");

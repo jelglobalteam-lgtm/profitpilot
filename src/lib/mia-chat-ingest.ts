@@ -1,7 +1,6 @@
 import "server-only";
 import mongoose from "mongoose";
 import { linkMiaReplies, parseMiaInvoiceNotes, type WhatsAppMessage as ChatMessage } from "@/lib/cs-whatsapp";
-import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { isInvoiceInScope } from "@/lib/cs-invoices";
 import { BRIDGE_MIA_SENDER, miaChatFromBridge, miaChatKey, repeatedMessages, type BridgeChatRow } from "@/lib/mia-chat-bridge";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
@@ -11,11 +10,11 @@ import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { CsMiaInvoiceNote } from "@/models/CsMiaInvoiceNote";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 
-export type MiaIngestResult = { imported: number; saved: number; linked: number; markedSent: number; until: string; missingInvoices: string[] };
+export type MiaIngestResult = { imported: number; saved: number; linked: number; until: string; missingInvoices: string[] };
 
 /**
  * Grava mensagens da conversa com a Mia, venham da exportação (.txt) ou da ponte WhatsApp:
- * conversa em cs_mia_chat (sem duplicar), respostas novas da Mia, rascunhos que já foram enviados,
+ * conversa em cs_mia_chat (sem duplicar), respostas novas da Mia,
  * respostas ligadas aos pedidos, até onde a conversa está lida e as faturas anunciadas.
  * `miaName` é o remetente que conta como Mia (comparado sem maiúsculas).
  */
@@ -23,7 +22,6 @@ export async function ingestMiaChat(
   wid: mongoose.Types.ObjectId,
   messages: ChatMessage[],
   miaName: string,
-  opts: { source: "importacao" | "ponte" } = { source: "importacao" },
 ): Promise<MiaIngestResult | null> {
   if (messages.length === 0) return null;
   const name = miaName.trim().toLowerCase();
@@ -62,29 +60,8 @@ export async function ingestMiaChat(
       fromMia.map((m) => ({ workspaceId: wid, direction: "pedido", status: "respondida", reply: m.text, reviewed: false, createdAt: m.at })),
     );
   }
-  // As nossas mensagens na conversa: um rascunho cuja encomenda já foi citada depois de o criar passa a enviado.
-  const fromMe = messages.filter((m) => !isMia(m));
-  const via = opts.source === "ponte" ? "lida pela ponte WhatsApp" : "importada";
-  let markedSent = 0;
-  if (fromMe.length) {
-    const drafts = await CsMiaMessage.find({ workspaceId: wid, status: "rascunho", deletedAt: null })
-      .select("textEn textPt createdAt caseId")
-      .lean();
-    const sent = linkMiaReplies(
-      fromMe.map((m) => ({ text: m.text, at: m.at })),
-      drafts.map((d) => ({ id: String(d._id), text: `${d.textEn ?? ""} ${d.textPt ?? ""}`, sentAt: d.createdAt as Date })),
-    );
-    for (const l of sent) {
-      await CsMiaMessage.updateOne(
-        { _id: l.questionId, workspaceId: wid },
-        { $set: { status: "enviada", updatedAt: l.at }, $inc: { sentCount: 1 } },
-        { timestamps: false },
-      );
-      const d = drafts.find((x) => String(x._id) === l.questionId);
-      if (d?.caseId) await markCaseAskedMia(wid, d.caseId, l.at, `(detetado na conversa ${via})`);
-    }
-    markedSent = sent.length;
-  }
+  // Um rascunho cuja encomenda já se citou no grupo não passa aqui a enviado: o número não prova que a pergunta é a mesma.
+  // Fica segurado até o Claude os comparar (mia-asked.ts).
   // Liga as respostas que citam o número da encomenda aos pedidos já enviados e sem resposta.
   // Sem ler o conteúdo: fica replyReviewed false e a rotina decide se responde mesmo ou se é só "vamos verificar".
   let linked = 0;
@@ -130,7 +107,7 @@ export async function ingestMiaChat(
     }
     if (n.balance != null) await CsInvoice.updateOne({ _id: found._id }, { $set: { miaBalance: n.balance } });
   }
-  return { imported: fromMia.length, saved, linked, markedSent, until: last.toISOString(), missingInvoices: [...new Set(missing)] };
+  return { imported: fromMia.length, saved, linked, until: last.toISOString(), missingInvoices: [...new Set(missing)] };
 }
 
 /**
@@ -157,5 +134,5 @@ export async function ingestMiaBridge(
   // Quem escreve no grupo interno nesta mesma leitura também é da equipa.
   for (const r of rows ?? []) if (r.chatJid === cfg.teamChatJid && !r.fromMe && r.senderJid) teamJids.push(r.senderJid);
   const msgs = miaChatFromBridge(source, { chatJid: cfg.miaChatJid, teamJids });
-  return msgs.length ? ingestMiaChat(wid, msgs, BRIDGE_MIA_SENDER, { source: "ponte" }) : null;
+  return msgs.length ? ingestMiaChat(wid, msgs, BRIDGE_MIA_SENDER) : null;
 }

@@ -52,7 +52,7 @@ const STATUS: Record<string, { label: string; tone: string }> = {
 const KIND: Record<string, string> = { lembrete: "Lembrete de tarefas", tarefa: "Tarefa criada", colecao: "Contagem da coleção", envio_junto: "Enviar partes juntas" };
 
 const CATEGORY: Record<string, string> = { dinheiro: "Dinheiro", reembolso: "Reembolso", reclamacao: "Reclamação", operacional: "Operacional" };
-const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", dateStyle: "short", timeStyle: "short" });
+export const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", dateStyle: "short", timeStyle: "short" });
 
 type ActionResult = { ok?: boolean; error?: string };
 
@@ -61,7 +61,7 @@ type ActionResult = { ok?: boolean; error?: string };
  * vezes o navegador só a mostra na interação seguinte, e o botão ficava preso com a aprovação já gravada.
  * `key` muda quando o cartão passa a mostrar outra coisa: a confirmação antiga deixa de contar.
  */
-function useDecision(key: string) {
+export function useDecision(key: string) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ key: string; error?: string; done?: string } | null>(null);
@@ -85,12 +85,12 @@ function useDecision(key: string) {
 
 const APPROVED = "Aprovada. Sai na próxima leitura (até 15 minutos).";
 
-function Done({ text }: { text: string }) {
+export function Done({ text }: { text: string }) {
   return <p role="status" className="rounded-md bg-accent/10 px-2 py-2 text-sm font-medium">{text}</p>;
 }
 
 const PRIMARY = "min-h-11 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50";
-const SECONDARY = "min-h-11 rounded-lg border border-border px-4 py-2 text-sm font-medium disabled:opacity-50";
+export const SECONDARY = "min-h-11 rounded-lg border border-border px-4 py-2 text-sm font-medium disabled:opacity-50";
 
 /** Aviso de que a mesma encomenda está noutra mensagem ainda por enviar. */
 function SharedOrdersNote({ orders }: { orders: string[] }) {
