@@ -196,13 +196,13 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
           label="ROAS mínimo"
           value={totalBer(t.roasBreakEven)}
           hint="Para começar a dar lucro"
-          help="BER real × (1 + comissão da agência ÷ gasto em anúncios). Se o ROAS real ficar abaixo deste número, a loja perde dinheiro."
+          help="Já conta o custo dos produtos, a taxa da UE, as taxas de pagamento, os descontos, os reembolsos feitos até agora e a comissão da agência. Não conta Shopify, aplicações, chargebacks, reenvios nem a taxa de pacotes extra: para pagar também isso, o ROAS tem de ficar acima deste número."
         />
         <Kpi
           label={t.result < 0 && !resultUnknown ? "Prejuízo" : "Lucro"}
           value={resultUnknown ? "por saber" : money(t.result)}
-          hint={resultUnknown ? "Falta o gasto em anúncios" : "Antes de subscrições"}
-          help="Faturação menos custo dos produtos, taxa da UE, taxas de pagamento, anúncios e comissão da agência. Não desconta Shopify nem outras ferramentas."
+          hint={resultUnknown ? "Falta o gasto em anúncios" : "Ainda sem Shopify e outros custos"}
+          help="Faturação, já sem reembolsos, menos custo dos produtos, taxa da UE, taxas de pagamento, anúncios e comissão da agência. Não desconta Shopify, aplicações, chargebacks, reenvios nem a taxa de pacotes extra."
           tone={resultUnknown ? undefined : t.result < 0 ? "negative" : "positive"}
         />
         <Kpi label="BER real" value={totalBer(t.berReal)} hint="Com o preço pago e as taxas" />

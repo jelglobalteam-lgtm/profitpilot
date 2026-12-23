@@ -1781,6 +1781,8 @@ export async function backfillRemovedLinesForStore(
         updateOne: {
           filter: { _id: o._id, removedLines: { $exists: false } },
           update: { $set: { removedLines: removedOrderLines(byId.get(o.shopifyId) ?? []) } },
+          // Só acrescenta a lista: nem a data de alteração da encomenda muda.
+          timestamps: false,
         },
       })) as AnyBulkWriteOperation[] as never,
       { ordered: false },
