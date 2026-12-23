@@ -108,7 +108,7 @@ describe("o que cada botão trava", () => {
   it("«Parar tudo» para o que envia e não o que só lê", () => {
     for (const k of ["emails_envio", "compensacoes", "mia", "mia_lista", "primeflow_grupo", "primeflow_escrita", "equipa_avisos", "equipa_lembretes", "equipa_respostas", "shopify_escrita"])
       assert.equal(effectivePause(k, all, RUNNING).paused, true, k);
-    for (const k of ["ponte", "primeflow_leitura", "controlo_falhas", "sync_vendas", "sync_anuncios", "caixa_rivasylt"])
+    for (const k of ["ponte", "primeflow_leitura", "controlo_falhas", "sync_vendas", "sync_anuncios", "caixa_rivasylt", "copia"])
       assert.equal(effectivePause(k, all, RUNNING).paused, false, k);
   });
   it("uma chave desconhecida fica travada pelo «Parar tudo»", () => assert.equal(effectivePause("nova", all, RUNNING).paused, true));
@@ -171,6 +171,9 @@ describe("resultado de uma alteração", () => {
     assert.equal(writeOutcome(go, out(perProductReport({ success: false, message: "x" }, "Cotação pedida."))), "erro");
     assert.equal(writeOutcome(go, out(perProductReport({ data: [{ product_id: 1, success: true }] }, "Cotação pedida."))), "ok");
     assert.equal(writeOutcome(go, out(bypassReport({}, []))), "erro");
+    assert.equal(writeOutcome(go, out(bypassReport({ ids: [1] }, []))), "ok");
+    assert.equal(writeOutcome(go, out(`${bypassReport({ ids: [1] }, [])}\n[Contingência: lido com a outra chave]`)), "ok");
+    assert.equal(writeOutcome(go, out(bypassReport({ ids: [1], error: [{ message: "Order not found", ids: [2] }] }, []))), "erro");
     assert.equal(writeOutcome(go, out(addressPlanReport({ error: "", writes: [], skipped: [] }, false))), null);
   });
 });

@@ -226,11 +226,11 @@ export async function loadAutomations(workspace: string, now = new Date()): Prom
     // A procura de falhas corre mesmo com a leitura do WhatsApp parada: conta a partir da sua última vez.
     const next = nextRun(r.schedule, now, r.key === "controlo_falhas" ? (last ?? lastBridge) : lastBridge);
     // As mensagens dependem da leitura do WhatsApp: sem mensagens prontas, não estão atrasadas.
+    const bridgeStopped = r.schedule.kind === "ponte" && r.key !== "ponte" && r.key !== "controlo_falhas" && pauses.of("ponte").paused;
     // Os emails só se atrasam quando ninguém foi ver se havia algum para enviar.
-    const late = r.key === "emails_envio" ? isLate(r, total?.last ?? null, now) : r.source !== "dados" && isLate(r, last, now);
+    const late = r.key === "emails_envio" ? isLate(r, total?.last ?? null, now) : !bridgeStopped && r.source !== "dados" && isLate(r, last, now);
     const known = last !== null || ok !== null;
     const state: RoutineState = p?.paused || ends ? "parada" : off ? "por_ligar" : r.source === "nenhuma" || !known ? "sem_registo" : late ? "atrasada" : "ligada";
-    const bridgeStopped = r.schedule.kind === "ponte" && r.key !== "ponte" && r.key !== "controlo_falhas" && pauses.of("ponte").paused;
     return {
       key: r.key,
       group: r.group,

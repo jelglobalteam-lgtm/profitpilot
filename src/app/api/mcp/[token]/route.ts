@@ -346,8 +346,8 @@ async function callTool(name: string, args: Json) {
 async function runLogged(routine: string, name: string, args: Json) {
   const log = async (ok: boolean, error = "") => {
     if (routine !== "primeflow_escrita" && routine !== "shopify_escrita") return;
-    // Estas só guardam textos na app: ainda não mudaram nada nas lojas.
-    if (["collection_import_start", "collection_import_save", "collection_translation_save"].includes(name)) return;
+    // Estas só guardam textos ou começam uma importação pedida por alguém: ainda não mudaram nada nas lojas.
+    if (["collection_import_start", "collection_import_run", "collection_import_save", "collection_translation_save"].includes(name)) return;
     await recordRun(routine, { runId: randomUUID(), at: new Date(), ok: ok ? 1 : 0, failed: ok ? 0 : 1, note: name, error });
   };
   try {

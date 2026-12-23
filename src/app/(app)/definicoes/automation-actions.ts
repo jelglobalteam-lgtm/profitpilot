@@ -27,7 +27,7 @@ export async function setAutomationsPausedAction(paused: boolean, routine?: stri
     const { toApprove, dropped } = await resumeAutomations(user.workspaceId, user.name, routine);
     revalidatePath("/", "layout");
     const notes = [
-      toApprove && `${plural(toApprove, "mensagem para a Mia voltou", "mensagens para a Mia voltaram")} a pedir o seu sim, em Operação, WhatsApp.`,
+      toApprove && `${plural(toApprove, "mensagem voltou", "mensagens voltaram")} a pedir o seu sim, em Operação, WhatsApp.`,
       dropped && `${plural(dropped, "mensagem antiga para o grupo da equipa foi cancelada", "mensagens antigas para o grupo da equipa foram canceladas")}.`,
     ].filter(Boolean);
     return { message: [routine ? "Retomada." : "Tudo retomado. O que parou uma a uma continua parado.", ...notes].join(" ") };

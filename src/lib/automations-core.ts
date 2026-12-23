@@ -210,7 +210,7 @@ export const ROUTINES: Routine[] = [
     every: "Quando alguém escreve ao Chefe no grupo",
     schedule: { kind: "quando", when: "Quando alguém escrever" },
     source: "dados",
-    stop: { withAll: true, resume: "Os pedidos que ficaram por responder voltam a ser avaliados.", stops: "As respostas no grupo. O Claude deixa de ser acordado, por isso também não gasta uso.", keeps: "Os pedidos ficam registados e são tratados depois de retomar." },
+    stop: { withAll: true, resume: "Os pedidos das últimas 24 horas que ficaram por responder voltam a ser avaliados.", stops: "As respostas no grupo. O Claude deixa de ser acordado, por isso também não gasta uso.", keeps: "Os pedidos ficam registados e são tratados depois de retomar." },
   },
   {
     key: "ponte",
@@ -334,7 +334,8 @@ const later = (a: Date | null, b: Date | null) => (!a ? b : !b ? a : a > b ? a :
 /** Junta o «Parar tudo» com o botão da rotina. O próprio ganha no aviso, para se saber qual retomar. */
 export function effectivePause(key: string, all: PauseState, own: PauseState): PauseState {
   const r = routineOf(key);
-  const global = r?.stop?.withAll === false ? null : all;
+  // Uma rotina conhecida sem «withAll» (só lê, ou não tem botão, como a cópia) não para; uma chave desconhecida para.
+  const global = r && !r.stop?.withAll ? null : all;
   const resumedAt = later(global?.resumedAt ?? null, own.resumedAt);
   if (own.paused) return { ...own, resumedAt, routine: r?.label ?? key };
   if (global?.paused) return { ...global, resumedAt };
@@ -372,6 +373,8 @@ export function writeOutcome(args: Record<string, unknown>, result: { isError?: 
   const text = result.content.map((c) => ("text" in c ? String(c.text) : "")).join("\n");
   // Resposta da PrimeFlow sem nada para gravar: não foi feito nenhum pedido.
   if (!result.isError && /^(Nada a gravar\.|Nenhuma parte em erro de morada|A encomenda não está na PrimeFlow)/.test(text)) return null;
+  // No «morada confirmada», cada linha a seguir à primeira é uma parte que falhou (menos o aviso entre parênteses retos).
+  if (/^Morada confirmada na PrimeFlow: .*\n[^\s[]/.test(text)) return "erro";
   if (/: NÃO feito|A PrimeFlow (recusou|não confirmou)/.test(text)) return "erro";
   return result.isError || /"(\w*[uU]serErrors|errors)":\s*\[\s*[{"]|"error":\s*["{]/.test(text) ? "erro" : "ok";
 }
