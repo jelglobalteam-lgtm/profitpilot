@@ -5,12 +5,17 @@
  */
 
 const HOUR = 3_600_000;
-/** Uma mensagem por comparar há mais do que isto é uma falha e segura o que está para seguir para a Mia. */
+const STEP = HOUR / 4;
+/** Horas de Lisboa em que há quem compare: a primeira e a última leitura da conversa são às 8:05 e às 22:05. */
+const DAY = { from: 8, to: 22 };
+/** Uma mensagem por comparar há mais do que isto, contado nessas horas, é uma falha e segura o que está para seguir para a Mia. */
 export const RULES_LATE_MS = 4 * HOUR;
-/** As mensagens anteriores foram comparadas à mão, uma a uma, a 23/12/2026. */
-export const RULES_FROM = new Date("2026-12-23T13:41:00Z");
+/** O travão nunca prende uma mensagem aprovada mais do que isto: se ninguém comparar, ela segue e a falha continua no controlo. */
+export const RULES_HOLD_MS = 2 * HOUR;
+/** As mensagens escritas e recebidas antes foram comparadas à mão, uma a uma, a 23/12/2026. */
+export const RULES_FROM = new Date("2026-12-23T14:00:00Z");
 
-export const RULES_WAIT = "Espera que se compare o que a Mia escreveu com as nossas regras. Não precisa de fazer nada.";
+export const RULES_WAIT = "Espera que se compare o que a Mia escreveu com as nossas regras. Segue, no máximo, 2 horas depois de aprovada. Não precisa de fazer nada.";
 
 export const RULE_KINDS = ["regra", "caso", "nada"] as const;
 export const RULE_RESULTS = ["igual", "completa", "contradiz"] as const;
@@ -26,9 +31,22 @@ export function uncheckedMessages(messages: MiaMessage[], done: Iterable<string>
   return messages.filter((m) => !seen.has(m.msgId)).sort((a, b) => a.at.getTime() - b.at.getTime());
 }
 
+const lisbonHour = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", hour: "2-digit", hourCycle: "h23" });
+const inDay = (t: number) => {
+  const h = Number(lisbonHour.format(t));
+  return h >= DAY.from && h < DAY.to;
+};
+
+/** Já passou o prazo, sem contar a noite? Conta-se em quartos de hora e pára assim que passa. */
+function overdue(from: number, now: number): boolean {
+  let counted = 0;
+  for (let t = from; t < now && counted <= RULES_LATE_MS; t += STEP) if (inDay(t)) counted += Math.min(STEP, now - t);
+  return counted > RULES_LATE_MS;
+}
+
 /** Atrasadas: contam a partir da hora em que a app as recebeu, porque a ponte pode ter estado parada. */
 export function lateMessages(unchecked: MiaMessage[], now: Date): MiaMessage[] {
-  return unchecked.filter((m) => now.getTime() - (m.seenAt ?? m.at).getTime() > RULES_LATE_MS);
+  return unchecked.filter((m) => overdue((m.seenAt ?? m.at).getTime(), now.getTime()));
 }
 
 /**
@@ -36,6 +54,11 @@ export function lateMessages(unchecked: MiaMessage[], now: Date): MiaMessage[] {
  */
 export function holdsSends(late: MiaMessage[], started: boolean): boolean {
   return started && late.length > 0;
+}
+
+/** Com o travão ligado, esta mensagem ainda espera? Conta desde a aprovação. */
+export function waitsForRules(approvedAt: Date | null | undefined, now: Date): boolean {
+  return Boolean(approvedAt) && now.getTime() - approvedAt!.getTime() < RULES_HOLD_MS;
 }
 
 export type RuleVerdict = { msgId: string; kind: string; compared?: string; ours?: string; source?: string };

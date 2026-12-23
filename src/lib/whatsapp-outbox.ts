@@ -9,7 +9,7 @@ import { outboxRoutine } from "@/lib/automations-core";
 import { heldKeys, loadAsked } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash } from "@/lib/mia-asked-core";
 import { loadRules } from "@/lib/mia-rules";
-import { RULES_WAIT } from "@/lib/mia-rules-core";
+import { RULES_WAIT, waitsForRules } from "@/lib/mia-rules-core";
 import { checkBeforeSend } from "@/lib/mia-daily-list";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 import {
@@ -477,10 +477,10 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
   const waiting = open.filter((o) => o.status === "aprovada" && o.chatJid === target);
   const asked = destino === "mia" && waiting.length ? await loadAsked(wid, now) : null;
   const held = destino === "equipa" && waiting.length ? unread(waiting, await lastWriteAt(wid, target)) : new Set((asked?.items ?? []).filter((i) => i.blocking.length).map((i) => i.key));
-  // Com uma mensagem dela por comparar com as nossas regras, nada do que se escreveu para ela sai: a regra pode ter mudado.
+  // Com uma mensagem dela por comparar com as nossas regras, o que se escreveu para ela espera até 2 horas: a regra pode ter mudado.
   // O sim do Emanuel mantém-se e a mensagem segue na leitura a seguir à comparação.
   if (destino === "mia" && waiting.length) {
-    const wait = (await loadRules(wid, now)).hold ? waiting.filter((o) => !isServerWritten(o.kind)).map((o) => o._id) : [];
+    const wait = (await loadRules(wid, now)).hold ? waiting.filter((o) => !isServerWritten(o.kind) && waitsForRules(o.approvedAt, now)).map((o) => o._id) : [];
     for (const id of wait) held.add(`f:${String(id)}`);
     if (wait.length) await WhatsAppOutbox.updateMany({ _id: { $in: wait }, status: "aprovada" }, { $set: { error: RULES_WAIT } });
     await WhatsAppOutbox.updateMany({ workspaceId: wid, _id: { $nin: wait }, status: "aprovada", error: RULES_WAIT }, { $set: { error: "" } });

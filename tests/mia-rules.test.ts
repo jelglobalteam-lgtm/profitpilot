@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { answersAbout, checkVerdict, holdsSends, lateMessages, searchTerms, uncheckedMessages, type MiaMessage } from "@/lib/mia-rules-core";
+import { answersAbout, checkVerdict, holdsSends, lateMessages, searchTerms, waitsForRules, uncheckedMessages, type MiaMessage } from "@/lib/mia-rules-core";
 import { CHECK_IDS, ruleFindings } from "@/lib/failure-checks-core";
 import { toolRunsWhilePaused } from "@/lib/automation-pause-core";
 
@@ -18,9 +18,26 @@ describe("mensagens da Mia por comparar", () => {
   });
 
   it("só é atraso ao fim de 4 h, contadas de quando a app recebeu", () => {
-    const rows = [msg("a", 1), msg("b", 1, { seenAt: at(5) }), msg("c", 2, { seenAt: null })];
-    assert.deepEqual(lateMessages(rows, at(5)).map((m) => m.msgId), []);
-    assert.deepEqual(lateMessages(rows, at(6.5)).map((m) => m.msgId), ["a", "c"]);
+    const rows = [msg("a", 9), msg("b", 9, { seenAt: at(13) }), msg("c", 10, { seenAt: null })];
+    assert.deepEqual(lateMessages(rows, at(13)).map((m) => m.msgId), []);
+    assert.deepEqual(lateMessages(rows, at(14.5)).map((m) => m.msgId), ["a", "c"]);
+  });
+
+  it("a noite não conta, porque ninguém compara das 22:00 às 8:00 de Lisboa", () => {
+    // Escrita às 2:00, às 7:59 e às 21:00: só passam as 4 h depois das 12:00 (a das 21:00, depois das 11:00 do dia seguinte).
+    assert.deepEqual(lateMessages([msg("a", 2)], at(12)), []);
+    assert.equal(lateMessages([msg("a", 2)], at(12.1)).length, 1);
+    assert.deepEqual(lateMessages([msg("b", 21)], at(24 + 11)), []);
+    assert.equal(lateMessages([msg("b", 21)], at(24 + 11.1)).length, 1);
+    // No verão são 8:00 em Lisboa às 7:00 UTC.
+    const july = (h: number) => new Date(Date.UTC(2026, 6, 10, 0) + h * 3_600_000);
+    assert.equal(lateMessages([msg("c", 0, { at: july(2), seenAt: july(2) })], july(11.1)).length, 1);
+  });
+
+  it("uma mensagem aprovada nunca espera mais de 2 h", () => {
+    assert.ok(waitsForRules(at(10), at(11.9)));
+    assert.ok(!waitsForRules(at(10), at(12)));
+    assert.ok(!waitsForRules(null, at(12)));
   });
 
   it("só segura os envios depois de a comparação ter começado a ser gravada", () => {

@@ -22,7 +22,7 @@ const MAX_GAPS = 20;
 
 export const CHECKS = {
   mia_contradiz: { source: "regras", label: "A Mia contradiz uma regra nossa", action: "Decidir em 24 h qual das duas vale, corrigir a regra e fechar com whatsapp_mia_rules_save. Até lá não escrever sobre esse tema." },
-  mia_por_comparar: { source: "regras", label: "Mensagens da Mia por comparar com as nossas regras há mais de 4 h", action: "Correr whatsapp_mia_rules_pending, comparar uma a uma e gravar com whatsapp_mia_rules_save. Até lá não sai nenhuma mensagem escrita para ela." },
+  mia_por_comparar: { source: "regras", label: "Mensagens da Mia por comparar com as nossas regras há mais de 4 h (sem contar das 22:00 às 8:00)", action: "Correr whatsapp_mia_rules_pending, comparar uma a uma e gravar com whatsapp_mia_rules_save. Até lá, o que se escreve para ela espera até 2 h depois de aprovado." },
   promessa: { source: "casos", label: "Promessa ao cliente sem notícias há mais de 48 h", action: "Ver se a resposta já existe. Se existe, propor o email; se não, perguntar à Mia hoje." },
   pergunta_escondida: { source: "casos", label: "Pergunta para o Emanuel fora do quadro «Para decidir»", action: "Se ainda faz sentido, levá-la ao Emanuel. Se não, pôr de lado." },
   seguimento_fechado_cedo: { source: "casos", label: "Seguimento dado por feito logo depois de prometer", action: "Ler o último email. Se a promessa continua por cumprir, tratar como promessa aberta." },
