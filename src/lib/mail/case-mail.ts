@@ -10,6 +10,7 @@ import {
   withClient,
   type MailboxCred,
 } from "@/lib/mail/imap-tools";
+import { isPhotoAttachment } from "@/lib/mail/photos";
 import type { CustomerMail } from "@/lib/mail/case-auto-core";
 import type { Composed, SentMessage, SmtpResult, Thread, ThreadMessage } from "@/lib/mail/case-send-core";
 
@@ -48,13 +49,16 @@ function referencesOf(m: FetchMessageObject): string[] {
   return raw.match(/<[^<>\s]+>/g) ?? [];
 }
 
-async function textOf(c: ImapFlow, m: FetchMessageObject): Promise<string> {
-  if ((m.size ?? 0) > MAX_TEXT_SOURCE) return "";
+async function contentOf(c: ImapFlow, m: FetchMessageObject): Promise<{ latest: string; quoted: string; files: boolean }> {
+  const none = { latest: "", quoted: "", files: false };
+  if ((m.size ?? 0) > MAX_TEXT_SOURCE) return none;
   const one = await c.fetchOne(String(m.uid), { uid: true, source: true }, { uid: true });
-  if (!one || !one.source) return "";
+  if (!one || !one.source) return none;
   const parsed = await parseSource(one.source);
-  return splitQuoted(bodyText(parsed)).latest;
+  const files = parsed.attachments.some((a) => a.contentDisposition === "attachment" || !a.contentType.startsWith("image/") || isPhotoAttachment(a));
+  return { ...splitQuoted(bodyText(parsed)), files };
 }
+const textOf = async (c: ImapFlow, m: FetchMessageObject) => (await contentOf(c, m)).latest;
 
 function sentFolder(list: ListResponse[]) {
   return resolveFolder(list, "Enviados") ?? resolveFolder(list, "Sent");
@@ -143,9 +147,9 @@ export async function readCustomerMail(cred: MailboxCred, email: string): Promis
         if (found.length >= CUSTOMER_MAIL_LIMIT) complete = false;
         for (const m of found) {
           if (!isFrom(m, email)) continue;
-          const text = await textOf(c, m);
+          const { latest: text, quoted, files } = await contentOf(c, m);
           if (!text.trim()) complete = false;
-          emails.push({ date: dateOf(m), subject: m.envelope?.subject ?? "", text });
+          emails.push({ date: dateOf(m), subject: m.envelope?.subject ?? "", text, quoted, files });
         }
       } finally {
         lock.release();
