@@ -3,7 +3,8 @@ import { isPending } from "@/lib/cs-case-groups";
 
 /**
  * Procura do ecrã Casos (pedido do Emanuel de 23/12/2026): por número de encomenda, cliente, rastreio, artigo ou texto dos emails.
- * Procura em todos os casos já carregados, em qualquer filtro e loja, sem idas à base de dados.
+ * Procura nos casos já carregados, sem idas à base de dados. O ecrã limita os resultados ao filtro escolhido, e só alarga
+ * a todos os casos quando o Emanuel o pede (23/12/2026: "se eu procurar 1384 no pendentes de si só quero encontrar o 1384").
  */
 
 type SearchCase = Pick<
@@ -60,6 +61,11 @@ export function searchWords(query: string): string[] {
     .split(/\s+/)
     .map((w) => w.replace(/^#+/, ""))
     .filter(Boolean);
+}
+
+/** A palavra é um número de encomenda? Sozinho, qualquer número curto; com outras palavras (mocassins 42), só com 4 ou 5 algarismos. */
+function isOrderWord(word: string, alone: boolean): boolean {
+  return alone ? /^\d{1,5}$/.test(word) : /^\d{4,5}$/.test(word);
 }
 
 export function buildCaseSearch<C extends SearchCase>(cases: C[]): CaseSearchEntry<C>[] {
@@ -120,10 +126,12 @@ function excerpt(f: Field, at: number, length: number): NonNullable<CaseSearchHi
 /**
  * Casos com todas as palavras escritas. Primeiro a encomenda exata, depois encomenda, cliente, artigo ou envio, e por fim o texto dos emails;
  * em cada grupo, os que esperam o Emanuel vêm à frente. Dentro disso mantém-se a ordem da lista.
+ * Com `ownOrder`, um número de encomenda só encontra os casos dessa encomenda, sem os que apenas a mencionam.
  */
-export function searchCases<C extends SearchCase>(index: CaseSearchEntry<C>[], query: string): CaseSearchHit<C>[] {
+export function searchCases<C extends SearchCase>(index: CaseSearchEntry<C>[], query: string, { ownOrder = false } = {}): CaseSearchHit<C>[] {
   const words = searchWords(query);
   if (words.length === 0) return [];
+  const numbersOnly = words.every((w) => /^\d+$/.test(w));
   const hits: { hit: CaseSearchHit<C>; score: number }[] = [];
   for (const { c, fields } of index) {
     // Cada palavra conta no melhor campo onde aparece; a linha explica a palavra encontrada mais fundo.
@@ -131,9 +139,12 @@ export function searchCases<C extends SearchCase>(index: CaseSearchEntry<C>[], q
     let all = true;
     for (const word of words) {
       let best: { f: Field; at: number; word: string } | null = null;
+      const asOrder = ownOrder && isOrderWord(word, numbersOnly);
       for (const f of fields) {
+        if (asOrder && f.rank !== 0) continue;
         if (best && f.rank >= best.f.rank) continue;
-        const at = indexIn(f, word);
+        // Pelo início do número: 138 encontra a 1384 enquanto se escreve, mas 1384 não encontra a 11384.
+        const at = asOrder ? f.folded.search(new RegExp(`(?<!\\d)${word}`)) : indexIn(f, word);
         if (at >= 0) best = { f, at, word };
       }
       if (!best) {

@@ -80,3 +80,26 @@ test("campos gravados como lista, objeto, número ou vazios não rebentam e proc
   const oddIndex = buildCaseSearch([odd]);
   for (const q of ["9077", "reembolso", "cupao"]) assert.equal(searchCases(oddIndex, q).length, 1, q);
 });
+
+test("no filtro escolhido, um número só encontra a própria encomenda, sem quem a menciona", () => {
+  const own = (q: string) => searchCases(index, q, { ownOrder: true }).map((h) => h.c.id);
+  assert.deepEqual(own("9001"), ["fechado"]);
+  assert.deepEqual(own("#9001"), ["fechado"]);
+  assert.deepEqual(own("9031"), ["duas"]);
+  assert.deepEqual(own("90"), ["pendente", "duas", "fechado"]);
+  assert.deepEqual(own("42"), []);
+  // Nome, email e rastreio procuram-se como antes.
+  assert.deepEqual(own("jose"), ["fechado"]);
+  assert.deepEqual(own("anna trocar"), ["pendente"]);
+  assert.deepEqual(own("mocassins 42"), ["pendente"]);
+  assert.deepEqual(own("irmã 9001"), []);
+  assert.deepEqual(own("123456789"), ["texto"]);
+});
+
+test("o número completo não traz encomendas maiores que o contêm", () => {
+  const two = buildCaseSearch([make("maior", { orderNumber: "#19001" }), make("certa", { orderNumber: "#9001" })]);
+  assert.deepEqual(searchCases(two, "9001", { ownOrder: true }).map((h) => h.c.id), ["certa"]);
+  assert.deepEqual(searchCases(two, "900", { ownOrder: true }).map((h) => h.c.id), ["certa"]);
+  const bigger = buildCaseSearch([make("maior", { orderNumber: "#19001" })]);
+  assert.deepEqual(searchCases(bigger, "9001", { ownOrder: true }), []);
+});
