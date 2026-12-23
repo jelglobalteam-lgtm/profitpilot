@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/** O servidor só volta a ler o gasto em anúncios de 30 em 30 minutos, salvo no botão. */
-const ADS_EVERY_MS = 30 * 60_000;
+/** Com a página aberta, mostra de novo o que já está na base de dados. */
+const REFRESH_MS = 30 * 60_000;
 const ORDERS_MAX_AGE_MS = 30 * 60_000;
 /** Uma sincronização normal fecha em poucos passos; isto só evita um ciclo sem fim. */
 const MAX_STEPS = 60;
@@ -28,7 +28,7 @@ async function syncOrders(storeId: string) {
 }
 
 /**
- * Traz o gasto em anúncios de hoje ao abrir a página e de meia em meia hora.
+ * O gasto em anúncios lê-se à 1:00 e só volta a pedir-se no botão (Emanuel, 23/12/2026 22:35).
  * As encomendas só se pedem quando a loja não as recebe sozinha, ou no botão.
  */
 export function useFreshStoreData(opts: {
@@ -51,13 +51,18 @@ export function useFreshStoreData(opts: {
     async (manual: boolean) => {
       if (running.current) return;
       running.current = true;
-      setRefreshing(true);
-      setError(null);
       const o = latest.current.orders;
       const age = o?.readAt ? Date.now() - Date.parse(o.readAt) : Infinity;
       const needOrders = manual || (o != null && !o.live && age > ORDERS_MAX_AGE_MS);
+      if (!manual && !needOrders) {
+        await latest.current.onFresh();
+        running.current = false;
+        return;
+      }
+      setRefreshing(true);
+      setError(null);
       const results = await Promise.allSettled([
-        post(adsUrl, { store: storeId, force: manual }),
+        manual ? post(adsUrl, { store: storeId, force: true }) : null,
         needOrders ? syncOrders(storeId) : null,
       ]);
       const failed = results.find((r) => r.status === "rejected");
@@ -75,10 +80,13 @@ export function useFreshStoreData(opts: {
   const ready = orders !== undefined;
   useEffect(() => {
     if (!ready) return;
-    const first = setTimeout(() => void run(false), 0);
+    const first = setTimeout(() => {
+      const o = latest.current.orders;
+      if (o && !o.live) void run(false);
+    }, 0);
     const again = setInterval(() => {
       if (document.visibilityState === "visible") void run(false);
-    }, ADS_EVERY_MS);
+    }, REFRESH_MS);
     return () => {
       clearTimeout(first);
       clearInterval(again);

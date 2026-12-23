@@ -76,7 +76,7 @@ export function BerDetailTable({ data, rows }: { data: StoreBerAnalysis; rows: B
     {
       label: "Taxa UE",
       tone: "cost",
-      uses: ["prime", "real", "listed", "agency"],
+      uses: ["real", "listed", "agency"],
       value: (r) => money(r.unitEuFee),
       total: money(t.euFees),
       source: "Por pacote",
@@ -88,6 +88,14 @@ export function BerDetailTable({ data, rows }: { data: StoreBerAnalysis; rows: B
       value: (r) => money(r.productUe.price),
       total: money(t.currentListRevenue),
       source: "Shopify (hoje)",
+    },
+    {
+      label: "Taxa UE inteira",
+      tone: "prime",
+      uses: ["prime"],
+      value: () => money(t.priceEuFee),
+      total: money(t.priceEuFee * t.units),
+      source: "Por artigo",
     },
     {
       label: "Margem un.",
@@ -318,7 +326,7 @@ export function BerDetailTable({ data, rows }: { data: StoreBerAnalysis; rows: B
       <div className="space-y-1.5 text-xs text-muted-foreground">
         {(
           [
-            ["prime", "BER produto + UE", "Preço de hoje ÷ (preço de hoje − custo − taxa UE)"],
+            ["prime", "BER produto + UE", "Preço de hoje ÷ (preço de hoje − custo − taxa UE inteira)"],
             ["real", "BER real", "Preço pago ÷ (preço pago − custo − taxa UE − taxas pagamento)"],
             ["listed", "BER ao preço de hoje", "Preço de hoje ÷ (preço de hoje − custo − taxa UE − taxas pagamento)"],
             ["agency", "BER real + agência", "Preço pago ÷ (preço pago − custo − taxa UE − taxas − comissão agência)"],
@@ -334,7 +342,7 @@ export function BerDetailTable({ data, rows }: { data: StoreBerAnalysis; rows: B
         <p>
           Os pontos em cada coluna mostram em que BER esse valor entra. O preço pago já tem os descontos. As taxas de
           pagamento e a comissão da agência repartem-se pela faturação; a taxa da UE é por pacote e reparte-se pelos
-          artigos da encomenda.
+          artigos da encomenda. Só no BER produto + UE conta inteira em cada artigo, porque a encomenda pode levar só um.
           {t.unassignedOrders > 0 &&
             ` Os totais incluem os custos de ${t.unassignedOrders} encomenda(s) devolvida(s) por inteiro, que não têm linha.`}
           {data.ordersWithEstimatedFees > 0 &&

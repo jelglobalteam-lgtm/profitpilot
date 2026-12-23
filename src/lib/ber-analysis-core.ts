@@ -1,13 +1,15 @@
 /**
  * Análise BER por produto (cálculo puro, sem acesso à BD).
  *
- * Quatro leituras do BER, todas com o mesmo custo de produto e a mesma taxa UE:
+ * Quatro leituras do BER, todas com o mesmo custo de produto:
  *  - Produto + UE  → preço de hoje ÷ (preço de hoje − custo − taxa UE)
  *  - Real          → preço pago ÷ (preço pago − custo − taxa UE − taxas pagamento)
  *  - Preço de hoje → preço de hoje ÷ (preço de hoje − custo − taxa UE − taxas pagamento)
  *  - Real + agência → preço pago ÷ (preço pago − custo − taxa UE − taxas − comissão)
  *
- * A taxa UE é por pacote (encomenda) e reparte-se pelos artigos dessa encomenda.
+ * A taxa UE é por pacote (encomenda) e reparte-se pelos artigos dessa encomenda, porque foi isso
+ * que se pagou. A exceção é «Produto + UE», o BER da regra de preço: aí conta inteira em cada
+ * unidade, porque o preço tem de aguentar a encomenda de um só artigo.
  * Taxas de pagamento e comissão de agência não existem ao produto: repartem-se
  * pela faturação.
  */
@@ -53,6 +55,8 @@ export type BerAnalysisInput = {
   agencyFee: number;
   /** Comissão ÷ gasto a usar enquanto o período não tem gasto (ex.: 0,1). */
   usualAgencyRate?: number;
+  /** Taxa UE inteira por unidade, para o BER da regra de preço, moeda base. */
+  priceEuFee: number;
 };
 
 type Block = {
@@ -71,7 +75,7 @@ export type BerAnalysisRow = {
   unitsMissingCost: number;
   unitCost: number;
   unitEuFee: number;
-  /** Preço de hoje, sem taxas de pagamento. */
+  /** Preço de hoje, sem taxas de pagamento e com a taxa UE inteira em cada unidade. */
   productUe: { price: number; margin: number; ber: number | null };
   /** Preço pago pelo cliente. */
   real: Block;
@@ -89,6 +93,8 @@ export type BerAnalysisTotals = {
   revenue: number;
   productCost: number;
   euFees: number;
+  /** Taxa UE inteira por unidade, usada só no BER «Produto + UE». */
+  priceEuFee: number;
   paymentFees: number;
   /** Faturação − custo − taxa UE − taxas pagamento. */
   grossMargin: number;
@@ -185,9 +191,9 @@ export function computeBerAnalysis(input: BerAnalysisInput): BerAnalysis {
 
     const realFees = p.paymentFees / u;
     const realMargin = paid - unitCost - unitEuFee - realFees;
-    const productUeMargin = listed - unitCost - unitEuFee;
+    const productUeMargin = listed - unitCost - input.priceEuFee;
     const listedFees = listed * feeRate;
-    const listedMargin = productUeMargin - listedFees;
+    const listedMargin = listed - unitCost - unitEuFee - listedFees;
     const unitAgency = soldRevenue > 0 ? (agencyFee * (p.paidRevenue / soldRevenue)) / u : 0;
     const agencyMargin = realMargin - unitAgency;
 
@@ -233,9 +239,10 @@ export function computeBerAnalysis(input: BerAnalysisInput): BerAnalysis {
   const grossMargin = revenue - productCost - euFees - paymentFees;
   const currentListRevenue = sum((p) => p.currentListRevenue);
   // Os blocos ao preço de hoje falam só dos artigos vendidos.
-  const productUeMargin = currentListRevenue - soldCost - soldEuFees;
+  const units = sum((p) => p.units);
+  const productUeMargin = currentListRevenue - soldCost - input.priceEuFee * units;
   const listedFees = rows.reduce((s, r) => s + r.listed.fees * r.units, 0);
-  const listedMargin = productUeMargin - listedFees;
+  const listedMargin = currentListRevenue - soldCost - soldEuFees - listedFees;
   const realWithAgencyMargin = grossMargin - agencyFee;
   const berReal = ber(revenue, grossMargin);
 
@@ -243,11 +250,12 @@ export function computeBerAnalysis(input: BerAnalysisInput): BerAnalysis {
     rows,
     totals: {
       orders: input.orders,
-      units: sum((p) => p.units),
+      units,
       unitsMissingCost: sum((p) => p.unitsMissingCost),
       revenue,
       productCost,
       euFees,
+      priceEuFee: input.priceEuFee,
       paymentFees,
       grossMargin,
       grossMarginPct: pct(grossMargin, revenue),
