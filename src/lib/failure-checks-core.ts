@@ -36,6 +36,7 @@ export const CHECKS = {
   por_expedir: { source: "encomendas", label: "Encomenda paga e por expedir há mais de 3 dias", action: "Saber a causa na PrimeFlow." },
   reenvio_cobrado: { source: "custos", label: "Artigo já enviado que voltou a aparecer na PrimeFlow", action: "Ver se é um reenvio que devia ser sem custo. Se nos cobrou, avisar logo o Emanuel e preparar a reclamação." },
   fatura_com_extra: { source: "faturas", label: "Fatura da Mia com uma taxa fora do normal", action: "Ver se o Emanuel autorizou esse custo por escrito. Se não, avisá-lo e pedir o crédito." },
+  disputa_por_responder: { source: "disputas", label: "Disputa na PrimeFlow à espera de resposta nossa", action: "Ler a conversa e responder no site da PrimeFlow: sem resposta nossa a disputa fica parada. Se for para desistir, pôr de lado." },
   rotina_sem_regras: { source: "rotinas", label: "Rotina sem prova de que leu as regras", action: "Falha grave: rever o que essa execução gravou e lançá-la de novo dentro do projeto." },
   rotina_parada: { source: "rotinas", label: "Rotina que não correu ou não acabou", action: "Ver a última execução e lançar de novo o que faltou." },
   pontos_por_avaliar: { source: "pontos", label: "Pontos de melhoria há mais de 7 dias sem decisão", action: "O Chefe avalia; ao Emanuel só chega o que é decisão dele." },
@@ -210,6 +211,12 @@ export function orderFindings(o: OrderFact, now: Date): Finding[] {
 export function reshipFindings(r: Reship): Finding[] {
   const state = r.paid ? (r.amount > 0 ? `paga por nós, ${eur(r.amount)}` : "paga, sem valor") : r.amount > 0 ? `por pagar, ${eur(r.amount)}` : "sem preço";
   return [finding("reenvio_cobrado", `${r.store}|${r.number}|${r.paid ? "paga" : "por_pagar"}|${r.amount}`, `#${r.number} (${state})`, r.store, new Date(`${r.at || "1970-01-01"}T00:00:00Z`))];
+}
+
+/** Disputas em que falta a nossa resposta. A data da última mensagem entra na chave: uma mensagem nova volta a avisar. */
+export function disputeFindings(d: { id: string; number: string; store: string; since: string }): Finding[] {
+  const at = new Date(`${d.since.replace(" ", "T")}Z`);
+  return [finding("disputa_por_responder", d.id || `${d.store}|${d.number}`, `#${d.number}`, d.store, Number.isNaN(at.getTime()) ? null : at)];
 }
 
 /** Taxas fora do imposto normal nas faturas da Mia dos últimos 30 dias. */

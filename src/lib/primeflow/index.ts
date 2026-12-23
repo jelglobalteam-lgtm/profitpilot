@@ -1,10 +1,11 @@
 import "server-only";
-import { specialRequestCostBlocker } from "@/lib/cost-guard-core";
+import { disputeCostBlocker, specialRequestCostBlocker } from "@/lib/cost-guard-core";
 import { connectToDatabase } from "@/lib/db";
 import { assertNotPaused } from "@/lib/automation-pause";
 import { decrypt } from "@/lib/crypto";
 import { WorkspaceAccessCredential } from "@/models/WorkspaceAccessCredential";
-import { fail, ok, type McpResult } from "@/lib/mail/imap-tools";
+import { readEmailPhotos } from "@/lib/mail/case-photos";
+import { MailError, fail, ok, type McpResult } from "@/lib/mail/imap-tools";
 import { photoToJpeg } from "@/lib/mail/photos";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
 import {
@@ -32,7 +33,7 @@ import {
   partLine,
   productsReport,
   request,
-  threadsReport,
+  specialRequestsReport,
   withReadFallback,
   type PfCall,
   type Part,
@@ -47,12 +48,28 @@ import {
   todayIn,
   type CollectionPlan,
 } from "@/lib/primeflow/collection-quotes";
+import { MAX_DISPUTE_PHOTOS, cropPhoto, joinPhotos, parseCrop } from "@/lib/primeflow/dispute-photo";
+import {
+  DISPUTE_ISSUE,
+  DISPUTE_SOLUTION,
+  DISPUTE_TYPES,
+  HISTORY_FROM,
+  disputesReport,
+  fetchThreads,
+  mergeDisputes,
+  openDisputeBlocker,
+  openSpecials,
+  pastDisputes,
+  planDispute,
+  waitingDisputes,
+  type WaitingDispute,
+} from "@/lib/primeflow/disputes";
 import { conversationImages, imagesContent, readLimited, type ImageLoader } from "@/lib/primeflow/conversation-images";
 
 /**
  * Ferramentas primeflow_* do conector MCP. A chave vem do cofre de acessos e nunca sai nas respostas.
  * Escrevem, e só com confirm=true: primeflow_update_address, primeflow_address_ok, primeflow_special_request_create,
- * primeflow_quote_request. Aceitar cotações fixa o preço que pagamos e faz-se só no site da PrimeFlow, por uma pessoa.
+ * primeflow_dispute_create, primeflow_quote_request. Aceitar cotações fixa o preço que pagamos e faz-se só no site da PrimeFlow, por uma pessoa.
  */
 
 type Json = Record<string, unknown>;
@@ -201,6 +218,93 @@ export async function orderParts(store: string, order: string, gql: StoreGql): P
   return fetchParts(await readCall(), { shopify_order_id: id }, wait);
 }
 
+/** Disputas à espera de resposta nossa, desde sempre (só leitura), para o controlo de falhas. */
+export async function disputesWaitingForUs(): Promise<WaitingDispute[]> {
+  const call = await readCall();
+  const lists = [];
+  for (const type of ["open", "action-required", "declined"]) lists.push(await fetchThreads(call, "disputes", type, wait));
+  return waitingDisputes(mergeDisputes(lists));
+}
+
+/** Fotografias pedidas, dos emails da caixa, pela ordem dada. Uma que falte trava tudo: depois já não se junta nenhuma. */
+async function disputePhotos(mailbox: string, wanted: Json[]): Promise<Buffer[]> {
+  if (!wanted.length) return [];
+  if (!mailbox) throw new PrimeFlowError("Indique 'mailbox', a caixa onde estão os emails das fotografias.");
+  const { resolveMailbox } = await import("@/lib/mailbox");
+  const cred = await resolveMailbox(mailbox);
+  const out: Buffer[] = [];
+  const emails = new Map<string, Awaited<ReturnType<typeof readEmailPhotos>>>();
+  for (const w of wanted) {
+    const uid = Math.floor(Number(w.uid));
+    if (!(uid > 0)) throw new PrimeFlowError("Cada fotografia precisa do 'uid' do email.");
+    const folder = str(w.folder) || "INBOX";
+    const key = `${folder}|${uid}`;
+    const all = emails.get(key) ?? (await readEmailPhotos(cred, folder, uid, 2400));
+    emails.set(key, all);
+    const index = str(w.index) ? Number(w.index) : null;
+    const crop = w.crop === undefined || w.crop === null ? null : parseCrop(w.crop);
+    if (w.crop && !crop) throw new PrimeFlowError("'crop' são quatro percentagens: esquerda, topo, direita e fundo da zona a manter, ex. [0, 10, 100, 80].");
+    if (crop && index === null) throw new PrimeFlowError("Para cortar uma fotografia com 'crop', indique qual é com 'index'.");
+    const chosen = index === null ? all : all.filter((p) => p.index === index);
+    if (!chosen.length) {
+      throw new PrimeFlowError(`Email ${uid} em ${folder}: ${index === null ? "não tem fotografias" : `o anexo ${index} não é uma fotografia (há ${all.map((p) => p.index).join(", ") || "nenhuma"})`}.`);
+    }
+    for (const p of chosen) {
+      if (!p.dataUrl) throw new PrimeFlowError(`Email ${uid}: não foi possível abrir a fotografia ${p.index}.`);
+      const photo = Buffer.from(p.dataUrl.slice(p.dataUrl.indexOf(",") + 1), "base64");
+      out.push(crop ? await cropPhoto(photo, crop) : photo);
+    }
+  }
+  if (out.length > MAX_DISPUTE_PHOTOS) throw new PrimeFlowError(`São ${out.length} fotografias e cabem ${MAX_DISPUTE_PHOTOS}: escolha as melhores com 'index'.`);
+  return out;
+}
+
+async function createDispute(call: PfCall, writer: () => Promise<PfCall>, gql: StoreGql, args: Json): Promise<McpResult> {
+  const id = await shopifyId(gql, str(args.store), str(args.order));
+  const { parts } = await fetchParts(call, { shopify_order_id: id }, wait);
+  const wanted = Array.isArray(args.photos) ? (args.photos as Json[]) : [];
+  const plan = planDispute(parts, {
+    parts: Array.isArray(args.parts) ? args.parts.map(str) : [],
+    issue: str(args.issue),
+    solution: str(args.solution),
+    message: str(args.message),
+    otherReason: str(args.other_reason),
+    photos: wanted.length,
+  });
+  if (!plan.body) return fail(plan.error);
+  const texts = [str(args.message), str(args.other_reason)].filter(Boolean).join("\n");
+  const blocked = disputeCostBlocker({ message: texts, order: str(args.order), quote: str(args.quote), saidAt: str(args.said_at), messageId: str(args.message_id) }, new Date());
+  if (blocked) return fail(blocked);
+
+  const openDisputes = async () => mergeDisputes([await fetchThreads(call, "disputes", "open", wait), await fetchThreads(call, "disputes", "action-required", wait)]);
+  const already = openDisputeBlocker(plan.chosen, await openDisputes());
+  if (already) return fail(already);
+  const special = openSpecials(plan.chosen, await fetchThreads(call, "special_requests", "open", wait), str(args.message));
+  if (special.error) return fail(special.error);
+
+  const photos = await disputePhotos(str(args.mailbox), wanted);
+  const image = photos.length ? await joinPhotos(photos) : null;
+  const what =
+    `Disputa «${str(args.issue)}», solução «${str(args.solution)}», para ${plan.chosen.map((p) => `${p.number} (${p.status}, ${p.item})`).join("; ")}:\n${str(plan.body.dispute_conversion)}` +
+    `${plan.body.others_reason ? `\nMotivo escrito: ${str(plan.body.others_reason)}` : ""}\n${photos.length ? `Fotografias: ${photos.length}, numa só imagem.` : "Sem fotografias."}${special.note ? `\n${special.note}` : ""}`;
+
+  if (args.confirm !== true) {
+    const past = pastDisputes(plan.chosen, [...(await fetchThreads(call, "disputes", "declined", wait)), ...(await fetchThreads(call, "disputes", "approved", wait))]);
+    const preview = ok(`PRÉ-VISUALIZAÇÃO (nada aberto). ${what}${past ? `\nATENÇÃO, já houve disputa: ${past}.` : ""}\nVeja a imagem e repita com confirm=true.`);
+    return image ? { ...preview, content: [...preview.content, { type: "image", data: image.toString("base64"), mimeType: "image/jpeg" }] } : preview;
+  }
+
+  if (image) plan.body.attachment = { name: `${plan.chosen[0].number.replace(/[^\w-]/g, "")}.jpg`, data: image.toString("base64") };
+  try {
+    await send(await writer(), "create-dispute", plan.body, wait);
+  } catch (e) {
+    return fail(`A disputa pode não ter ficado aberta: ${e instanceof Error ? e.message : "erro"}\nAntes de repetir, veja em primeflow_disputes se já lá está.`);
+  }
+  // A disputa já foi: uma falha a conferir não pode parecer uma falha a abrir.
+  const seen = await openDisputes().then((rows) => Boolean(openDisputeBlocker(plan.chosen, rows)), () => false);
+  return ok(`Aberta na PrimeFlow. ${what}\n${seen ? "Conferido: já aparece nas disputas abertas." : "Ainda não aparece nas disputas abertas: confirmar em primeflow_disputes e não voltar a abrir."}`);
+}
+
 export const PRIMEFLOW_TOOLS = [
   {
     name: "primeflow_order",
@@ -273,8 +377,44 @@ export const PRIMEFLOW_TOOLS = [
   },
   {
     name: "primeflow_disputes",
-    description: "PrimeFlow: disputas (open, action-required, declined, approved) com a última resposta do fornecedor. Só leitura.",
-    inputSchema: { type: "object", properties: { type: { type: "string", enum: ["open", "action-required", "declined", "approved"] }, page: { type: "number" } } },
+    description:
+      "PrimeFlow: disputas (open, action-required, declined, approved, ou all) com a última mensagem e o aviso «ESPERA RESPOSTA NOSSA» quando o fornecedor escreveu por último ou recusou sem resposta nossa. " +
+      "Por defeito as abertas, desde sempre; min_date limita. Só leitura: responder ou cancelar faz-se no site.",
+    inputSchema: { type: "object", properties: { type: { type: "string", enum: [...DISPUTE_TYPES, "all"] }, min_date: DATE } },
+  },
+  {
+    name: "primeflow_dispute_create",
+    description:
+      "PrimeFlow: ABRE uma disputa ao fornecedor, para pedir um reembolso ou um novo envio (algo correu mal com a encomenda). Comprovativos, rastreio local e alterações antes do envio não são disputa. " +
+      "Só com as palavras do Emanuel a pedi-la: 'quote', 'said_at' (ISO com fuso) e 'message_id' (cmsg_...). Um texto que aceita um custo é recusado, e também se a parte já tiver uma disputa aberta. Com uma solicitação especial aberta (não se consegue cancelar), a mensagem tem de dizer que a disputa a substitui. " +
+      "Artigo errado, danificado, medidas erradas e má qualidade precisam de fotografias, tiradas dos emails do cliente (mail_search dá a pasta e o uid) e juntas numa só imagem, até 6. " +
+      "Devolvido ao remetente e artigos em falta: issue=outro com other_reason. Depois de aberta, responder, juntar fotografias ou cancelar só no site. Sem confirm=true só mostra o pedido e a imagem.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...ORDER_ARGS,
+        parts: { type: "array", items: { type: "string" }, description: "Partes, ex. 1454-A-1; 1454-A apanha todas as linhas dessa letra" },
+        issue: { type: "string", enum: Object.keys(DISPUTE_ISSUE) },
+        solution: { type: "string", enum: Object.keys(DISPUTE_SOLUTION) },
+        message: { type: "string", description: "Mensagem ao fornecedor, em inglês, tal como vai" },
+        other_reason: { type: "string", description: "Só com issue=outro, em inglês, ex. Returned to sender" },
+        mailbox: { type: "string", description: "Caixa dos emails das fotografias, ex. info@rivasylt.it" },
+        photos: {
+          type: "array",
+          description: "Emails com as fotografias, pela ordem em que devem aparecer. Sem 'index' vão todas as desse email.",
+          items: {
+            type: "object",
+            properties: { uid: { type: "number" }, folder: { type: "string", description: "Caminho da pasta (por defeito INBOX)" }, index: { type: "number", description: "Número do anexo em mail_read" }, crop: { type: "array", items: { type: "number" }, description: "Zona a manter, em % [esquerda, topo, direita, fundo], para tirar caras, moradas e etiquetas" } },
+            required: ["uid"],
+          },
+        },
+        quote: { type: "string" },
+        said_at: { type: "string" },
+        message_id: { type: "string" },
+        confirm: { type: "boolean" },
+      },
+      required: ["store", "order", "parts", "issue", "solution", "message", "quote", "said_at", "message_id"],
+    },
   },
   {
     name: "primeflow_update_address",
@@ -351,8 +491,8 @@ export const PRIMEFLOW_TOOLS = [
   },
   {
     name: "primeflow_special_requests",
-    description: "PrimeFlow: solicitações especiais abertas ou fechadas, com a última mensagem. Só leitura.",
-    inputSchema: { type: "object", properties: { type: { type: "string", enum: ["open", "closed"] }, page: { type: "number" } } },
+    description: "PrimeFlow: solicitações especiais abertas (por defeito) ou fechadas, desde sempre, com a resposta do fornecedor; min_date limita. Só leitura.",
+    inputSchema: { type: "object", properties: { type: { type: "string", enum: ["open", "closed"] }, min_date: DATE } },
   },
 ];
 
@@ -551,14 +691,20 @@ async function runPrimeFlowTool(name: string, args: Json, gql: StoreGql, onFallb
         const images = await imagesContent(conversationImages(d, str(args.supplier)), Number(args.image_from) || 1, loadImage(maxPx));
         return { content: [...text.content, ...images], isError: false };
       }
-      case "primeflow_disputes":
-        return ok(threadsReport(await request(call, "get-disputes", { dispute_type: str(args.type) || "open", page }, wait), "disputes"));
+      case "primeflow_disputes": {
+        const type = str(args.type) || "open";
+        const lists = [];
+        for (const t of type === "all" ? DISPUTE_TYPES : [type]) lists.push(await fetchThreads(call, "disputes", t, wait, str(args.min_date) || HISTORY_FROM));
+        return ok(disputesReport(mergeDisputes(lists)));
+      }
+      case "primeflow_dispute_create":
+        return await createDispute(call, writer, gql, args);
       case "primeflow_special_requests":
-        return ok(threadsReport(await request(call, "get-special-requests", { request_type: str(args.type) || "open", page }, wait), "special_requests"));
+        return ok(specialRequestsReport(await fetchThreads(call, "special_requests", str(args.type) || "open", wait, str(args.min_date) || HISTORY_FROM)));
       default:
         return fail(`Ferramenta desconhecida: ${name}`);
     }
   } catch (e) {
-    return fail(e instanceof PrimeFlowError ? e.message : `Não foi possível falar com a PrimeFlow (${e instanceof Error ? e.message : "erro"}).`);
+    return fail(e instanceof PrimeFlowError || e instanceof MailError ? e.message : `Não foi possível falar com a PrimeFlow (${e instanceof Error ? e.message : "erro"}).`);
   }
 }

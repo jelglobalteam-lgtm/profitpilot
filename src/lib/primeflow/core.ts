@@ -1,7 +1,8 @@
 /**
  * PrimeFlow pela API de clientes (https://primeflowapp.com/client-api), para as rotinas não precisarem do
  * navegador. As escritas (morada de envio, «morada confirmada», pedidos especiais, pedir cotações)
- * só se gravam com confirm=true. Aceitar cotações, pagamentos, carregamentos, cancelamentos e disputas ficam fora daqui.
+ * só se gravam com confirm=true. Aceitar cotações, pagamentos, carregamentos e cancelamentos ficam fora daqui.
+ * As disputas estão em disputes.ts.
  */
 
 type Json = Record<string, unknown>;
@@ -301,33 +302,30 @@ export function productsReport(d: Json): string {
   return `${num(d.total) || rows.length} produto(s)${rows.length > 100 ? " (primeiros 100)" : ""}:\n${lines.join("\n")}`;
 }
 
-/** Disputas e solicitações especiais têm a mesma forma: encomenda com uma lista de pedidos e a conversa. */
-export function threadsReport(d: Json, key: "disputes" | "special_requests"): string {
-  const rows = list(d[key]);
-  if (!rows.length) return key === "disputes" ? "Nenhuma disputa nesse estado." : "Nenhuma solicitação especial nesse estado.";
+/** Solicitações especiais: encomenda com uma lista de pedidos e a resposta do fornecedor, se já houver. */
+export function specialRequestsReport(rows: Json[]): string {
+  if (!rows.length) return "Nenhuma solicitação especial nesse estado.";
   const out: string[] = [];
   for (const o of rows) {
-    const inner = list(o[key]);
+    const inner = list(o.special_requests);
     for (const x of inner.length ? inner : [o]) {
-      const talk = list(x.dispute_conversation ?? x.conversation);
-      const last = talk[talk.length - 1];
+      const last = list(x.conversation)[0];
       out.push(
         [
           `${str(o.app_order_detail_number) || str(o.order_number) || `encomenda ${str(o.order_id)}`} (${str(o.store_name)})`,
           str(o.product_title),
-          str(x.dispute_issue) || str(x.category),
-          str(x.requested_dispute_solution) ? `pedido: ${str(x.requested_dispute_solution)}` : "",
-          str(x.dispute_status) || str(x.status),
-          str(x.resolution_status) ? `resolução: ${str(x.resolution_status)}` : "",
-          num(x.dispute_amount) ? `${num(x.dispute_amount)} ${str(x.amount_type) || str(x.currency)}` : "",
-          last ? `última mensagem${last.sender_role ? ` (${str(last.sender_role)})` : ""}: ${(str(last.message) || str(last.description)).replace(/\s+/g, " ").slice(0, 300)}` : "",
+          str(x.special_request_category),
+          str(x.special_request_created_at) ? `pedida ${str(x.special_request_created_at).slice(0, 10)}` : "",
+          str(x.request_status),
+          str(x.request_text) ? `texto: ${str(x.request_text).replace(/\s+/g, " ").slice(0, 300)}` : "",
+          last ? `resposta${last.sender_role ? ` (${str(last.sender_role)})` : ""}: ${str(last.message).replace(/\s+/g, " ").slice(0, 300)}` : "",
         ]
           .filter(Boolean)
           .join(" · "),
       );
     }
   }
-  return `${num(d.total) || out.length} registo(s):\n${out.join("\n")}`;
+  return `${out.length} registo(s):\n${out.join("\n")}`;
 }
 
 export function conversationReport(d: Json): string {
