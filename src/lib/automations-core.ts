@@ -42,6 +42,8 @@ const QUEUED = "O que já estiver aprovado fica guardado na fila.";
 const ASK_AGAIN = "As mensagens que ficaram na fila voltam a pedir o seu sim: nada sai de rajada.";
 const DROPPED = "As mensagens que ficaram na fila são canceladas, porque já passaram.";
 const NEXT_TIME = "Volta a correr na próxima vez marcada.";
+/** Dia em que se viu no Claude que estas tarefas estão ligadas. Atualizar sempre que se confirmar outra vez. */
+export const CLOUD_CHECKED = "23/12";
 const IN_CLAUDE = { text: "Só se para no Claude: a app não consegue desligar esta tarefa.", href: CLAUDE_ROUTINES_URL, link: "Abrir as tarefas no Claude" };
 const lisbon = (...times: string[]): Schedule => ({ kind: "horas", times, tz: "Europe/Lisbon" });
 
@@ -307,7 +309,7 @@ export const ROUTINES: Routine[] = [
     source: "registo",
     graceMin: 90,
     stop: null,
-    noStop: { text: "Liga-se nas Definições, no separador Cópias.", href: "/definicoes", link: "Abrir as Definições" },
+    noStop: { text: "Liga-se e desliga-se nas Definições, no separador Cópias.", href: "/definicoes", link: "Abrir as Definições" },
   },
   claude("supply_chain", "Supply Chain", "Confere moradas, cotações, alfândega e entregas, e prepara os pedidos à Mia.", lisbon("07:30"), "Todos os dias às 7:30", "registo"),
   // Quando não há nada para rever, esta tarefa não grava a hora: não se pode dizer que se atrasou.
@@ -472,6 +474,9 @@ export type InboxRun = { startedAt?: Date | null; finishedAt?: Date | null; note
 
 /** A tarefa acorda na mesma com «Parar tudo», lê o aviso e termina. */
 export const wakesAndEnds = (r: Routine) => r.key.startsWith("caixa_") || r.group === G.claude;
+
+/** Tarefa do Claude, na nuvem: a app não consegue ler lá se está ligada. */
+export const inCloud = (r: Routine) => wakesAndEnds(r) || r.key === "emails_envio";
 
 /** Execução de uma caixa pelo que a tarefa deixou gravado. null = ainda a meio. */
 export function inboxRunOutcome(r: InboxRun, now: Date): { at: Date; ok: boolean; error: string } | null {
