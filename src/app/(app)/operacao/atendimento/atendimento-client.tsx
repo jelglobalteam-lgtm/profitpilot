@@ -636,7 +636,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase, only, onLeaveOnly
       </div>
       {/* Telemóvel, durante a procura ou numa lista do «Para decidir»: o nome do filtro lê-se inteiro (a loja só aparece se houver uma escolhida, noutra linha). */}
       <div className={cn("flex items-center gap-2", (searching || only) && store !== "all" && "flex-wrap sm:flex-nowrap")}>
-        <h2 ref={titleRef} tabIndex={-1} className={cn("flex min-w-0 flex-1 items-baseline gap-2 text-base font-semibold outline-none sm:text-lg", (searching || only) && store !== "all" && "basis-full sm:basis-0")}>
+        <h2 ref={titleRef} tabIndex={-1} className={cn("flex min-w-0 flex-1 items-baseline gap-2 text-base font-semibold sm:text-lg", FOCUS_RING, (searching || only) && store !== "all" && "basis-full sm:basis-0")}>
           <span className="truncate">{searching && everywhere ? "Todos os casos" : scopeLabel}</span>
           <span role="status" className={cn("shrink-0 text-sm font-normal text-muted-foreground tabular-nums sm:inline", !searching && !only && "hidden")}>
             {list.length} {list.length === 1 ? "caso" : "casos"}

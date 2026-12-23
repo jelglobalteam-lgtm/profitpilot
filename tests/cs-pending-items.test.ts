@@ -110,9 +110,9 @@ test("cada linha de casos abre só os casos que conta, e nenhum caso está em du
   const at = "2026-12-23T20:00:00.000Z";
   const { items } = pendingDecisions({
     ...base,
-    cases: Array.from({ length: 7 }, (_, n) => ({ id: `c${n}`, ref: "#9001", question: "", at })),
-    heldCompensations: [{ id: "k1", ref: "#9002", amount: 5, reason: "", at }],
-    lateNews: [{ id: "n1", ref: "#9003", text: "", at }, { id: "c0", ref: "#9001", text: "", at }],
+    cases: Array.from({ length: 7 }, (_, n) => ({ id: `c${n}`, ref: "#1001", question: "", at })),
+    heldCompensations: [{ id: "k1", ref: "#1002", amount: 5, reason: "", at }],
+    lateNews: [{ id: "n1", ref: "#1003", text: "", at }, { id: "c0", ref: "#1001", text: "", at }],
   });
   for (const i of items) assert.equal(i.caseIds?.length, i.count, i.key);
   const ids = items.flatMap((i) => i.caseIds ?? []);
