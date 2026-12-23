@@ -1,5 +1,5 @@
 import "server-only";
-import { REPEAT_DAYS, berAlertText, pickAlerts } from "@/lib/ber-alert-core";
+import { ALERT_FILTER_BER, REPEAT_DAYS, berAlertText, pickAlerts } from "@/lib/ber-alert-core";
 import { loadSoldCells } from "@/lib/ber-pricing";
 import { connectToDatabase } from "@/lib/db";
 import { appPublicBaseUrl } from "@/lib/shopify-webhook";
@@ -10,9 +10,9 @@ import { BerAlertSent } from "@/models/BerAlertSent";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 
-const tableLink = (storeId: string) => `${appPublicBaseUrl() ?? DEFAULT_APP_URL}/produtos/ber/precos?store=${storeId}&period=7d&regra=ber`;
+const tableLink = (storeId: string) => `${appPublicBaseUrl() ?? DEFAULT_APP_URL}/produtos/ber/precos?store=${storeId}&period=7d&regra=ber&ber=${ALERT_FILTER_BER}`;
 
-/** Uma vez por dia: põe na fila do grupo da equipa os produtos novos com BER acima de 2. Só avisa, nunca muda preços. */
+/** Uma vez por dia: se houver produtos novos com BER acima de 2, põe na fila do grupo da equipa quantos são e a ligação. Só avisa, nunca muda preços. */
 export async function queueBerAlert(now = new Date()): Promise<{ queued: number; failedStores: number }> {
   await connectToDatabase();
   const bridge = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId teamChatJid").lean();
@@ -28,8 +28,8 @@ export async function queueBerAlert(now = new Date()): Promise<{ queued: number;
     (await WhatsAppOutbox.find({ _id: { $in: sent.map((s) => s.outboxId) }, status: { $in: ["cancelada", "falhou"] } }).select("_id").lean()).map((o) => String(o._id)),
   );
   const alerted = sent.filter((s) => !lost.has(String(s.outboxId))).map((s) => ({ ...s, storeId: String(s.storeId) }));
-  const { alerts, noCost } = pickAlerts(cells, alerted, now);
-  const text = berAlertText(alerts, noCost, tableLink);
+  const alerts = pickAlerts(cells, alerted, now);
+  const text = berAlertText(alerts, tableLink);
   if (!text) return { queued: 0, failedStores: failed };
 
   const r = await requestOutbox({ workspaceId, destino: "equipa", text, requestedBy: "precos", reason: `Produtos com BER acima de 2 (${alerts.length})`, kind: "ber", ref });

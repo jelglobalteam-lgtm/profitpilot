@@ -218,7 +218,7 @@ export const ROUTINES: Routine[] = [
     key: "equipa_ber",
     group: G.equipa,
     label: "Aviso de preços com BER alto",
-    does: "Procura os produtos vendidos nos últimos 7 dias com BER acima de 2 e avisa o grupo da equipa, com o preço sugerido. Não muda preços.",
+    does: "Procura os produtos vendidos nos últimos 7 dias com BER acima de 2 e diz ao grupo da equipa quantos são, com a ligação para a tabela. Não muda preços.",
     unit: "verificações",
     every: "Todos os dias às 8:30 (9:30 no verão)",
     schedule: { kind: "horas", times: ["08:30"], tz: "UTC" },
