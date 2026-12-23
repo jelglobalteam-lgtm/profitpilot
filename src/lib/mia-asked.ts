@@ -27,12 +27,18 @@ export type AskedRow = AskedItem & {
 
 export type AskedState = { readAt: Date | null; group: GroupMessage[]; items: AskedRow[] };
 
+/** Quem escreve no grupo da equipa também é o nosso lado no grupo da Mia. */
+export async function miaTeamJids(wid: Wid, teamChatJid?: string | null): Promise<string[]> {
+  if (!teamChatJid) return [];
+  return (await WhatsAppMessage.distinct("senderJid", { workspaceId: wid, chatJid: teamChatJid, fromMe: false })).filter(Boolean);
+}
+
 /** O que escrevemos no grupo da Mia: o número da JEL e quem também escreve no grupo da equipa (o Emanuel e a Laura). */
 async function ourMessages(wid: Wid, b: { miaChatJid: string; teamChatJid?: string | null }, now: Date): Promise<GroupMessage[]> {
   const since = new Date(now.getTime() - ASKED_WINDOW_MS);
-  const team = b.teamChatJid ? await WhatsAppMessage.distinct("senderJid", { workspaceId: wid, chatJid: b.teamChatJid, fromMe: false }) : [];
+  const team = await miaTeamJids(wid, b.teamChatJid);
   const [read, chat] = await Promise.all([
-    WhatsAppMessage.find({ workspaceId: wid, chatJid: b.miaChatJid, at: { $gt: since }, text: { $nin: ["", null] }, $or: [{ fromMe: true }, { senderJid: { $in: team.filter(Boolean) } }] })
+    WhatsAppMessage.find({ workspaceId: wid, chatJid: b.miaChatJid, at: { $gt: since }, text: { $nin: ["", null] }, $or: [{ fromMe: true }, { senderJid: { $in: team } }] })
       .select("msgId at receivedAt fromMe senderName text")
       .lean(),
     CsMiaChat.find({ workspaceId: wid, from: "emanuel", at: { $gt: since } }).select("at text key").lean(),

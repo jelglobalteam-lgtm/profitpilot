@@ -1,0 +1,92 @@
+/**
+ * Cada mensagem nova da Mia compara-se com as nossas regras (23/12/2026), para uma resposta que muda uma regra não ficar
+ * tratada como sendo só de um caso. Quem compara é o Claude; aqui só se conta o que falta
+ * comparar, para que uma mensagem por ler nunca passe em silêncio. Funções puras; os dados leem-se em mia-rules.ts.
+ */
+
+const HOUR = 3_600_000;
+/** Uma mensagem por comparar há mais do que isto é uma falha e segura o que está para seguir para a Mia. */
+export const RULES_LATE_MS = 4 * HOUR;
+/** As mensagens anteriores foram comparadas à mão, uma a uma, a 23/12/2026. */
+export const RULES_FROM = new Date("2026-12-23T13:41:00Z");
+
+export const RULES_WAIT = "Espera que se compare o que a Mia escreveu com as nossas regras. Não precisa de fazer nada.";
+
+export const RULE_KINDS = ["regra", "caso", "nada"] as const;
+export const RULE_RESULTS = ["igual", "completa", "contradiz"] as const;
+export type RuleKind = (typeof RULE_KINDS)[number];
+export type RuleResult = (typeof RULE_RESULTS)[number];
+
+/** Mensagem do lado do fornecedor no grupo. seenAt: quando a app a recebeu. */
+export type MiaMessage = { msgId: string; at: Date; seenAt: Date | null; kind: string; text: string; file?: string; docStatus?: string };
+
+/** As que ainda ninguém comparou, da mais antiga para a mais recente. Contam-se pelo id, nunca pela hora. */
+export function uncheckedMessages(messages: MiaMessage[], done: Iterable<string>): MiaMessage[] {
+  const seen = new Set(done);
+  return messages.filter((m) => !seen.has(m.msgId)).sort((a, b) => a.at.getTime() - b.at.getTime());
+}
+
+/** Atrasadas: contam a partir da hora em que a app as recebeu, porque a ponte pode ter estado parada. */
+export function lateMessages(unchecked: MiaMessage[], now: Date): MiaMessage[] {
+  return unchecked.filter((m) => now.getTime() - (m.seenAt ?? m.at).getTime() > RULES_LATE_MS);
+}
+
+/**
+ * Segura os envios à Mia? Só depois de a comparação ter começado a ser gravada na app: antes disso ninguém a podia soltar.
+ */
+export function holdsSends(late: MiaMessage[], started: boolean): boolean {
+  return started && late.length > 0;
+}
+
+export type RuleVerdict = { msgId: string; kind: string; compared?: string; ours?: string; source?: string };
+export type RuleRecord = { kind: RuleKind; compared: RuleResult | ""; ours: string; source: string };
+
+/** Uma "regra" só fica gravada com o resultado da comparação e a nossa frase: dizer que se leu não chega. */
+export function checkVerdict(v: RuleVerdict): { ok: true; record: RuleRecord } | { ok: false; error: string } {
+  const kind = RULE_KINDS.find((k) => k === v.kind);
+  if (!kind) return { ok: false, error: `'classe' tem de ser ${RULE_KINDS.join(", ")}.` };
+  const ours = String(v.ours ?? "").trim().slice(0, 1000);
+  const source = String(v.source ?? "").trim().slice(0, 200);
+  if (kind !== "regra") {
+    if (v.compared) return { ok: false, error: "'comparacao' só se usa com a classe 'regra'. Se a mensagem traz uma regra, a classe é 'regra', mesmo que também resolva um caso." };
+    return { ok: true, record: { kind, compared: "", ours: "", source: "" } };
+  }
+  const compared = RULE_RESULTS.find((r) => r === v.compared);
+  if (!compared) return { ok: false, error: `Uma 'regra' precisa de 'comparacao': ${RULE_RESULTS.join(", ")}.` };
+  if (compared !== "completa" && (!ours || !source)) return { ok: false, error: "Faltam 'nossa_frase' e 'onde': a nossa regra, palavra por palavra, e o ficheiro onde está." };
+  return { ok: true, record: { kind, compared, ours, source } };
+}
+
+const plain = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/\s+/g, " ")
+    .toLowerCase()
+    .trim();
+
+/** Termos que servem para procurar; sem nenhum, a procura não se faz, para um "0" nunca parecer "ela não respondeu". */
+export const searchTerms = (terms: string[]): string[] => terms.map(plain).filter((t) => t.length > 1);
+
+export type Answer = { at: Date; text: string };
+
+/**
+ * O que a Mia já escreveu sobre um tema, da mais recente para a mais antiga. Chega um dos termos, e quem tiver mais termos não
+ * passa à frente: em duas respostas contrárias vale a última. A mesma mensagem guardada pelas duas vias conta uma vez.
+ */
+export function answersAbout(messages: Answer[], terms: string[], limit: number): { total: number; found: Answer[] } {
+  const wanted = searchTerms(terms);
+  if (!wanted.length) return { total: 0, found: [] };
+  const out: Answer[] = [];
+  const seen = new Set<string>();
+  for (const m of [...messages].sort((a, b) => b.at.getTime() - a.at.getTime())) {
+    const t = plain(m.text);
+    if (!wanted.some((w) => t.includes(w))) continue;
+    const key = `${Math.floor(m.at.getTime() / 60_000)}|${t}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(m);
+  }
+  return { total: out.length, found: out.slice(0, limit) };
+}

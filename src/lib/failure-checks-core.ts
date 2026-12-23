@@ -6,6 +6,7 @@
 
 import { ASKED_LATE_MS, subjects } from "@/lib/mia-asked-core";
 import { eur } from "@/lib/cost-guard-core";
+import type { MiaMessage } from "@/lib/mia-rules-core";
 import { extraInvoiceLines, type Reship } from "@/lib/reship-watch";
 
 const MIN = 60_000;
@@ -20,6 +21,8 @@ const RESOLVED_KEPT_MS = 2 * DAY;
 const MAX_GAPS = 20;
 
 export const CHECKS = {
+  mia_contradiz: { source: "regras", label: "A Mia contradiz uma regra nossa", action: "Decidir em 24 h qual das duas vale, corrigir a regra e fechar com whatsapp_mia_rules_save. Até lá não escrever sobre esse tema." },
+  mia_por_comparar: { source: "regras", label: "Mensagens da Mia por comparar com as nossas regras há mais de 4 h", action: "Correr whatsapp_mia_rules_pending, comparar uma a uma e gravar com whatsapp_mia_rules_save. Até lá não sai nenhuma mensagem escrita para ela." },
   promessa: { source: "casos", label: "Promessa ao cliente sem notícias há mais de 48 h", action: "Ver se a resposta já existe. Se existe, propor o email; se não, perguntar à Mia hoje." },
   pergunta_escondida: { source: "casos", label: "Pergunta para o Emanuel fora do quadro «Para decidir»", action: "Se ainda faz sentido, levá-la ao Emanuel. Se não, pôr de lado." },
   seguimento_fechado_cedo: { source: "casos", label: "Seguimento dado por feito logo depois de prometer", action: "Ler o último email. Se a promessa continua por cumprir, tratar como promessa aberta." },
@@ -146,6 +149,14 @@ export function askedFindings(m: { key: string; text: string; since: D }, now: D
   if (!m.since || now.getTime() - ms(m.since) <= ASKED_LATE_MS) return [];
   const orders = subjects(m.text).orders.map((n) => `#${n}`).join(", ");
   return [finding("mia_por_conferir", m.key, orders || "Mensagem sem encomenda", "", m.since)];
+}
+
+/** As atrasadas contam como uma só falha, com a data da mais antiga; cada contradição por decidir é uma falha. */
+export function ruleFindings(r: { late: MiaMessage[]; contradictions: { msgId: string; at: Date; source: string }[] }): Finding[] {
+  const out = r.contradictions.map((c) => finding("mia_contradiz", c.msgId, `Mensagem de ${hhmm(c.at)} (${c.source})`, "", c.at));
+  const n = r.late.length;
+  if (n) out.push(finding("mia_por_comparar", "grupo", n === 1 ? "1 mensagem" : `${n} mensagens`, "", r.late[0].at));
+  return out;
 }
 
 export type OutboxFact = {
