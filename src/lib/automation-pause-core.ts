@@ -33,6 +33,7 @@ const READ_ONLY_TOOLS = new Set([
   "primeflow_collection_quotes",
   "whatsapp_messages",
   "whatsapp_outbox",
+  "whatsapp_mia_check_pending",
   "whatsapp_team_pending",
 ]);
 

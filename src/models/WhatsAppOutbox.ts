@@ -1,4 +1,5 @@
 import mongoose, { Schema } from "mongoose";
+import { MiaAskedSchema } from "@/models/MiaAsked";
 
 /**
  * Mensagens a enviar pela ponte WhatsApp (v1: só para o grupo da Mia).
@@ -24,7 +25,7 @@ const WhatsAppOutboxSchema = new Schema(
     orderKeys: [{ type: String }],
     /** Participantes mencionados (@) na mensagem. */
     mentions: [{ type: String }],
-    /** Só nas respostas: tipo, até onde o grupo tinha sido lido ao escrevê-la, e a mensagem que cita. */
+    /** Só nas respostas: tipo e a mensagem que cita. seenAt vale também para os textos livres para a equipa: até onde o grupo tinha sido lido. */
     replyType: { type: String, enum: ["", "resposta", "a_avaliar", "pergunta", "depende_emanuel"], default: "" },
     seenAt: { type: Date, default: null },
     quote: {
@@ -71,6 +72,8 @@ const WhatsAppOutboxSchema = new Schema(
     sentAt: { type: Date, default: null },
     waMsgId: { type: String, default: "" },
     error: { type: String, default: "" },
+    /** Comparação com o que já se escreveu à mão no grupo (mia-asked.ts). result: "ja_perguntado" | "em_parte" | "reposto" | "". */
+    asked: { type: MiaAskedSchema, default: null },
     cancelledBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true, collection: "whatsapp_outbox" },

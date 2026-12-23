@@ -94,7 +94,7 @@ export default async function WhatsAppPage() {
       asks={asks}
       people={people}
       replies={bridge && (await repliesEnabled(bridge)) ? { on: true, error: bridge.teamWakeError ?? "" } : { on: false, error: "" }}
-      mia={<MiaPanel messages={mia.messages} whatsapp={mia.whatsapp} coverage={mia.coverage} unanswered={mia.unanswered} now={now.toISOString()} />}
+      mia={<MiaPanel messages={mia.messages} whatsapp={mia.whatsapp} coverage={mia.coverage} unanswered={mia.unanswered} asked={mia.asked} now={now.toISOString()} />}
     />
   );
 }

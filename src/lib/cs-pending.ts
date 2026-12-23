@@ -2,6 +2,7 @@ import "server-only";
 import mongoose from "mongoose";
 import type { CurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
+import { heldKeys } from "@/lib/mia-asked";
 import { CsCase } from "@/models/CsCase";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
@@ -33,7 +34,7 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const now = new Date();
-  const [cases, promised, miaDrafts, outbox, quotes, cogs, invoices, backup] = await Promise.all([
+  const [cases, promised, miaDrafts, outbox, quotes, cogs, invoices, backup, held] = await Promise.all([
     CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } })
       .select("orderNumber decisionQuestion updatedAt")
       .lean<{ orderNumber?: string; decisionQuestion?: string; updatedAt?: Date }[]>(),
@@ -45,11 +46,12 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
       .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; textPt?: string; textEn?: string; createdAt?: Date }[]>(),
     WhatsAppOutbox.find({ workspaceId: wid, status: { $nin: ["enviada", "cancelada"] } })
       .select("status miaMessageIds reason textPt text createdAt")
-      .lean<{ status: string; miaMessageIds?: mongoose.Types.ObjectId[]; reason?: string; textPt?: string; text?: string; createdAt?: Date }[]>(),
+      .lean<{ _id: mongoose.Types.ObjectId; status: string; miaMessageIds?: mongoose.Types.ObjectId[]; reason?: string; textPt?: string; text?: string; createdAt?: Date }[]>(),
     loadQuotes(user),
     loadCogsChanges(user),
     loadInvoices(user.workspaceId),
     backupIsStale(),
+    heldKeys(wid, now),
   ]);
   const staleBackup = backup.stale && (await ownsBackups(user)) ? { at: backup.since } : null;
   return pendingDecisions({
@@ -60,7 +62,9 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
       return p?.state === "escalada" ? [{ ref: c.orderNumber || "Caso", text: `${c.customerName || "Cliente"}: prometemos notícias e ainda não escrevemos.`, at: iso(p.at) }] : [];
     }),
     miaDrafts: miaDrafts.map((d) => ({ id: String(d._id), ref: d.orderNumber ?? "", text: d.textPt || d.textEn || "", at: iso(d.createdAt) })),
+    held,
     outbox: outbox.map((o) => ({
+      id: String(o._id),
       status: o.status,
       miaMessageIds: (o.miaMessageIds ?? []).map(String),
       reason: o.reason ?? "",

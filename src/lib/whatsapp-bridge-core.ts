@@ -97,6 +97,10 @@ export const bridgeRequest = z.discriminatedUnion("acao", [
     acao: z.literal("conversa"),
   }),
   z.object({
+    /** Grupos lidos e entregues: a app dá as mensagens aprovadas para eles. */
+    acao: z.literal("enviar_lidas"),
+  }),
+  z.object({
     /** Resultado do envio de uma mensagem da fila (whatsapp_outbox). */
     acao: z.literal("enviado"),
     id: z.string().regex(/^[a-f0-9]{24}$/),

@@ -34,13 +34,12 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     if (mode === "ligar") return { modo: "ligar", telefone: b.phone };
     // Com «Parar tudo», a ponte só lê: não cria lembretes, não envia e não responde no grupo.
     if ((await loadPause()).paused) {
-      return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar: [], respostas: false };
+      return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: false };
     }
-    // Mensagens aprovadas para enviar nesta execução (só os grupos da Mia e da equipa). Uma falha aqui não trava a leitura.
+    // Nada sai ao ligar: as aprovadas pedem-se depois de os grupos serem lidos ("enviar_lidas"). Uma falha aqui não trava a leitura.
     // Lembretes da equipa de hoje (tarefas e coleções), uma vez por dia a partir das 09:00 de Lisboa.
     await queueTeamReminders(b, now).catch(() => null);
-    const enviar = await claimForRun(b, runId, now).catch(() => []);
-    return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar, respostas: await repliesEnabled(b).catch(() => false) };
+    return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: await repliesEnabled(b).catch(() => false) };
   }
 
   if (mode === "parado") return { ok: true, ignorado: true };
@@ -161,6 +160,14 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
       { $set: { docParts: parts, docTotal: req.total } },
     );
     return { ok: true };
+  }
+
+  // Os grupos estão lidos e entregues: só agora se sabe se alguém lá escreveu entretanto. Uma falha num grupo não trava o outro.
+  if (req.acao === "enviar_lidas") {
+    if (mode !== "ler" || (await loadPause()).paused) return { enviar: [] };
+    const team = await claimForRun(b, runId, now, "equipa").catch(() => []);
+    const mia = await claimForRun(b, runId, now, "mia").catch(() => []);
+    return { enviar: [...team, ...mia] };
   }
 
   if (req.acao === "conversa") return teamConversation(b, runId, now);

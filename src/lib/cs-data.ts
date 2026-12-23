@@ -7,6 +7,7 @@ import { CsTemplate, type CsTemplateDoc } from "@/models/CsTemplate";
 import { CsCaseImage } from "@/models/CsCaseImage";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { normalizeCompensationKind, type CompensationStatus } from "@/lib/cs-compensation";
+import { plainText } from "@/lib/cs-case-search";
 import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 import { addressNoticeWindow } from "@/lib/cs-address";
 import { customerWroteIn, lastCustomerAt, lastSentAt } from "@/lib/cs-contact";
@@ -210,10 +211,10 @@ export function toMiaView(d: CsMiaMessageDoc): CsMiaMessageView {
     direction: isMiaAsk(d) ? "pergunta" : "pedido",
     status: d.status as CsMiaMessageView["status"],
     caseId: d.caseId ? String(d.caseId) : null,
-    textPt: d.textPt ?? "",
-    textEn: d.textEn ?? "",
-    reply: d.reply ?? "",
-    followUp: d.followUp ?? "",
+    textPt: plainText(d.textPt),
+    textEn: plainText(d.textEn),
+    reply: plainText(d.reply),
+    followUp: plainText(d.followUp),
     sentCount: typeof d.sentCount === "number" ? d.sentCount : 0,
     reviewed: d.reviewed !== false,
     replyReviewed: typeof d.replyReviewed === "boolean" ? d.replyReviewed : null,

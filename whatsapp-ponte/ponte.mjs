@@ -11,8 +11,8 @@
  *      Enquanto alguém espera a primeira resposta, ou a conversa continua, a ponte fica ligada (máx. 25 min);
  *   4. devolve à app o estado da sessão (a app guarda-o cifrado) e desliga-se.
  *
- * Envio: a app entrega no passo 1 as mensagens já aprovadas (fila whatsapp_outbox, só o grupo da Mia,
- * no máximo 3 por execução); a ponte envia-as depois de ligar e avisa a app de cada uma. Nunca reenvia
+ * Envio: as mensagens aprovadas pedem-se à app só depois de os grupos estarem lidos e entregues, porque alguém pode lá ter
+ * escrito entretanto. No máximo 3 por grupo de cada vez, e a app é avisada de cada uma. A ponte nunca reenvia
  * sozinha uma mensagem de que não teve confirmação. Não escreve conteúdo das mensagens nos registos (o repositório é público).
  */
 import { gzipSync, gunzipSync } from "node:zlib";
@@ -182,28 +182,50 @@ async function main() {
       /* referência inválida: fica sem ler */
     }
   }
-  // Mensagens aprovadas na app para enviar (só o grupo da Mia). Enviadas uma vez, depois de ligar.
-  const porEnviar = Array.isArray(inicio.enviar) ? inicio.enviar.slice(0, 3) : [];
+  /** Mensagens aprovadas que a app entregou nesta execução. */
+  const porEnviar = [];
   let enviadas = 0;
-  let envioFeito = false;
-  let envio = null;
-  /** Envia as mensagens aprovadas, uma de cada vez, com pausa entre elas, e avisa a app de cada uma. */
-  const enviarAprovadas = async () => {
-    if (envioFeito || !porEnviar.length) return;
-    envioFeito = true;
-    for (const [i, e] of porEnviar.entries()) {
+  /** Ids do que esta execução enviou. O resto que apareça como nosso foi escrito à mão no telemóvel da JEL. */
+  const nossas = new Set();
+  const chegouAo = (chatJid) => [...fila.values()].some((l) => l.chatJid === chatJid && !nossas.has(l.msgId));
+  /**
+   * Envia uma de cada vez, com pausa entre elas, e avisa a app de cada uma. Se chegou alguma coisa ao grupo entretanto,
+   * a mensagem volta à app para ser conferida. Devolve quantas voltaram.
+   */
+  const enviarLista = async (lista) => {
+    let voltaram = 0;
+    for (const [i, e] of lista.entries()) {
       if (i > 0) await espera(4000 + Math.floor(Math.random() * 4000));
+      if (!aberto || chegouAo(e.chatJid)) {
+        e.tentada = true;
+        voltaram++;
+        await app("enviado", { id: e.id, voltar: true }).catch(() => null);
+        continue;
+      }
       e.tentada = true;
       try {
         const mentions = Array.isArray(e.mencoes) ? e.mencoes.filter((j) => typeof j === "string" && j.includes("@")).slice(0, 10) : [];
         const r = await sock.sendMessage(e.chatJid, mentions.length ? { text: String(e.texto), mentions } : { text: String(e.texto) });
         enviadas++;
+        if (r?.key?.id) nossas.add(r.key.id);
         await app("enviado", { id: e.id, waMsgId: r?.key?.id ?? "" }).catch(() => log("Envio feito mas a app não confirmou: fica por confirmar."));
       } catch (err) {
         await app("enviado", { id: e.id, erro: String(err?.message ?? err).slice(0, 300) }).catch(() => null);
       }
       ultimaAtividade = Date.now();
     }
+    return voltaram;
+  };
+  /** Só com os grupos lidos e entregues. Se chegar alguma coisa a meio, tenta outra vez depois de a entregar. */
+  let tentativas = modoLigar ? 0 : 3;
+  const enviarAprovadas = async () => {
+    const lido = pendentesRecebidas || Date.now() - abertoEm > 60_000;
+    if (!tentativas || !aberto || !lido || fila.size || Date.now() - ultimaMensagem < 3000) return;
+    tentativas--;
+    const r = await app("enviar_lidas");
+    const lista = Array.isArray(r.enviar) ? r.enviar : [];
+    porEnviar.push(...lista);
+    if (!(await enviarLista(lista))) tentativas = 0;
   };
   // Respostas no grupo da equipa (só com a chave da tarefa na app).
   const respostas = !modoLigar && inicio.respostas === true;
@@ -227,7 +249,7 @@ async function main() {
     for (const [i, e] of (r.enviar ?? []).entries()) {
       if (i > 0) await espera(4000 + Math.floor(Math.random() * 4000));
       // Releitura no instante do envio: chegou alguma coisa ao grupo desde a última entrega?
-      const mudou = !aberto || [...fila.values()].some((l) => l.chatJid === e.chatJid && !l.fromMe) || [...apagadas.values()].some((l) => l.chatJid === e.chatJid);
+      const mudou = !aberto || chegouAo(e.chatJid) || [...apagadas.values()].some((l) => l.chatJid === e.chatJid);
       if (mudou) {
         await app("enviado", { id: e.id, voltar: true }).catch(() => null);
         continue;
@@ -239,6 +261,7 @@ async function main() {
       try {
         const m = await sock.sendMessage(e.chatJid, { text: String(e.texto) }, quoted ? { quoted } : {});
         enviadas++;
+        if (m?.key?.id) nossas.add(m.key.id);
         await app("enviado", { id: e.id, waMsgId: m?.key?.id ?? "" }).catch(() => log("Envio feito mas a app não confirmou: fica por confirmar."));
       } catch (err) {
         await app("enviado", { id: e.id, erro: String(err?.message ?? err).slice(0, 300) }).catch(() => null);
@@ -405,10 +428,6 @@ async function main() {
         } catch {
           /* nomes dos grupos ficam para a próxima */
         }
-        if (!modoLigar && sessao.state.creds.registered) {
-          envio = enviarAprovadas().catch((e) => log("Envio interrompido:", e?.message ?? e));
-          await envio;
-        }
       }
       if (u.connection === "close") {
         aberto = false;
@@ -427,6 +446,8 @@ async function main() {
     await espera(1000);
     if (Date.now() - ultimaEntrega > 10_000) {
       await entregar().catch((e) => log("Entrega falhou, tento outra vez:", e.message));
+      // Antes dos anexos, que podem demorar minutos a ler.
+      await enviarAprovadas().catch((e) => log("Envio interrompido:", e?.message ?? e));
       if (aberto) await entregarDocumentos();
       if (respostas) {
         await conversa().catch((e) => {
@@ -437,13 +458,13 @@ async function main() {
       ultimaEntrega = Date.now();
     }
     if (respostas && (ficar || (!conversas && Date.now() - comeco < 120_000))) continue;
+    if (tentativas && aberto && Date.now() - comeco < 150_000) continue;
     const registado = sessao.state.creds.registered;
     if (aberto && registado && pendentesRecebidas && Date.now() - ultimaAtividade > SOSSEGO_MS) break;
     if (aberto && registado && !modoLigar && Date.now() - comeco > 90_000 && Date.now() - ultimaAtividade > SOSSEGO_MS) break;
   }
 
   if (aberto && documentos.size) await entregarDocumentos();
-  if (envio) await envio;
   // Mensagens que nem se tentou enviar (sem ligação): voltam para a execução seguinte.
   for (const e of porEnviar.filter((x) => !x.tentada)) await app("enviado", { id: e.id, voltar: true }).catch(() => null);
   terminando = true;

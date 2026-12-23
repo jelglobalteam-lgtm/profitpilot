@@ -37,7 +37,9 @@ export type PendingInput = {
   /** Pedidos à Mia em rascunho (cs_mia_messages). */
   miaDrafts: { id: string; ref: string; text: string; at: string | null }[];
   /** Fila de envio do WhatsApp ainda não enviada nem cancelada. */
-  outbox: { status: string; miaMessageIds: string[]; reason: string; text: string; at: string | null }[];
+  outbox: { id?: string; status: string; miaMessageIds: string[]; reason: string; text: string; at: string | null }[];
+  /** O que está a ser comparado com o que já se escreveu no grupo ("f:<id>" e "m:<id>"): ainda não espera por ele. */
+  held?: ReadonlySet<string>;
   /** Contrapropostas de preço da Mia por aceitar ou recusar. */
   counterOffers: { title: string; at: string | null }[];
   /** Mensagens dos avisos de faturas (só as que pedem dinheiro ao Emanuel chegam ao quadro). */
@@ -81,8 +83,8 @@ const oldest = (list: { at: string | null }[]) => list.map((x) => x.at).filter((
 export function pendingDecisions(i: PendingInput): PendingBoardData {
   const queued = new Set(i.outbox.flatMap((o) => o.miaMessageIds));
   const mia = [
-    ...i.outbox.filter((o) => o.status === "por_aprovar").map((o) => ({ ref: "WhatsApp", text: shortText(o.reason || o.text), at: o.at })),
-    ...i.miaDrafts.filter((d) => !queued.has(d.id)).map((d) => ({ ref: d.ref || "Mia", text: shortText(d.text), at: d.at })),
+    ...i.outbox.filter((o) => o.status === "por_aprovar" && !i.held?.has(`f:${o.id}`)).map((o) => ({ ref: "WhatsApp", text: shortText(o.reason || o.text), at: o.at })),
+    ...i.miaDrafts.filter((d) => !queued.has(d.id) && !i.held?.has(`m:${d.id}`)).map((d) => ({ ref: d.ref || "Mia", text: shortText(d.text), at: d.at })),
   ].sort(byAt);
   const payments = i.invoiceMessages.filter(isPaymentIssue);
   const unproven = i.invoiceMessages.filter(isAwaitingProof);

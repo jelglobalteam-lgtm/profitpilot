@@ -1,7 +1,9 @@
 import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
+import { loadAsked } from "@/lib/mia-asked";
 import {
+  askedFindings,
   caseFindings,
   emptyReport,
   invoiceFindings,
@@ -176,10 +178,15 @@ async function readReships(wid: Wid, now: Date): Promise<Finding[]> {
   return r.items.flatMap((i) => reshipFindings({ store: i.store ?? "", order: i.order ?? "", number: i.number ?? "", amount: i.amount ?? 0, paid: Boolean(i.paid), at: i.at ?? "" }));
 }
 
+async function readAsked(wid: Wid, now: Date): Promise<Finding[]> {
+  return (await loadAsked(wid, now)).items.flatMap((i) => askedFindings({ key: i.key, text: i.text, since: i.since }, now));
+}
+
 const READERS: Record<CheckSource, (wid: Wid, now: Date) => Promise<Finding[]>> = {
   casos: readCases,
   mia: readMia,
   fila: readOutbox,
+  conferir: readAsked,
   encomendas: readOrders,
   custos: readReships,
   faturas: readInvoices,
@@ -241,7 +248,7 @@ export const FAILURE_TOOLS = [
   {
     name: "failure_checks",
     description:
-      "Controlo de falhas silenciosas: promessas a clientes sem notícias, perguntas escondidas, respostas aprovadas que não saíram, mensagens à Mia por enviar ou sem fecho, " +
+      "Controlo de falhas silenciosas: promessas a clientes sem notícias, perguntas escondidas, respostas aprovadas que não saíram, mensagens à Mia por enviar, sem fecho ou seguradas por conferir, " +
       "compensações presas, reenvios que apareceram na PrimeFlow (com o preço, se nos cobraram), taxas fora do normal nas faturas da Mia, vendas com custo zero, encomendas por expedir, rotinas paradas ou sem prova de terem lido as regras e pontos por avaliar. A app corre-o a cada leitura da ponte (15 em 15 minutos), sem Claude. " +
       "Devolve a frase para o resumo das 18:00, os avisos (incluindo quando o próprio controlo não correu ou não leu uma parte) e a lista com o que fazer. " +
       "Se estiver parado, corre-o agora e avisa na mesma. Só leitura dos dados. É para o Chefe: não é o quadro «Para decidir» do Emanuel.",

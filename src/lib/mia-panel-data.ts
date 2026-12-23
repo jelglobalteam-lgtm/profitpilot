@@ -1,10 +1,12 @@
 import "server-only";
 import mongoose from "mongoose";
+import { plainText } from "@/lib/cs-case-search";
 import { connectToDatabase } from "@/lib/db";
 import { toMiaView } from "@/lib/cs-data";
 import { listOutbox } from "@/lib/whatsapp-outbox";
 import { MIA_ASKS, planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
 import type { MiaCoverageData } from "@/lib/mia-coverage";
+import { loadAsked, removedAsks } from "@/lib/mia-asked";
 import { openPoints } from "@/lib/mia-joint-message";
 import { CsMiaChat } from "@/models/CsMiaChat";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
@@ -40,7 +42,7 @@ const OPEN_POINT_DAYS = 7;
 export async function loadMiaPanel(user: { workspaceId: string; role: string }) {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
-  const [docs, coverage, bridge, said] = await Promise.all([
+  const [docs, coverage, bridge, said, asked, removed] = await Promise.all([
     CsMiaMessage.find({ workspaceId: wid, deletedAt: null, ...MIA_ASKS })
       .sort({ createdAt: -1 })
       .limit(200)
@@ -49,6 +51,8 @@ export async function loadMiaPanel(user: { workspaceId: string; role: string }) 
     WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("mode miaChatJid sendPolicy").lean(),
     // O que a Mia escreveu nos últimos dias, para ver que pontos ficaram sem resposta.
     CsMiaChat.find({ workspaceId: wid, from: "mia", at: { $gt: new Date(Date.now() - OPEN_POINT_DAYS * 86_400_000) } }).select("at text").lean<{ at: Date; text: string }[]>(),
+    loadAsked(wid),
+    removedAsks(wid),
   ]);
   const whatsapp = {
     available: Boolean(bridge?.miaChatJid) && bridge?.mode === "ler",
@@ -60,19 +64,31 @@ export async function loadMiaPanel(user: { workspaceId: string; role: string }) 
   const since = Date.now() - OPEN_POINT_DAYS * 86_400_000;
   const unanswered = openPoints(
     whatsapp.outbox.filter((o) => o.status === "enviada" && o.sentAt && Date.parse(o.sentAt) > since),
-    said.map((r) => ({ at: r.at.toISOString(), text: r.text })),
+    said.map((r) => ({ at: r.at.toISOString(), text: plainText(r.text) })),
   );
-  return { messages: docs.map(toMiaView), coverage, whatsapp, unanswered };
+  return {
+    messages: docs.map(toMiaView),
+    coverage,
+    whatsapp,
+    unanswered,
+    asked: {
+      readAt: asked.readAt?.toISOString() ?? null,
+      held: asked.items.filter((i) => i.blocking.length).map((i) => ({ key: i.key, text: i.textPt || i.text, approved: i.status === "aprovada" })),
+      removed,
+    },
+  };
 }
 
+export type AskedPanel = Awaited<ReturnType<typeof loadMiaPanel>>["asked"];
+
 /** Número do contador do separador Mia: o que espera o seu sim (pedidos da mensagem junta e mensagens da fila por aprovar). */
-export function miaToApprove(messages: CsMiaMessageView[], outbox: { status: string; miaMessageIds: string[] }[], now = Date.now()): number {
+export function miaToApprove(messages: CsMiaMessageView[], outbox: { id: string; status: string; miaMessageIds: string[] }[], held: ReadonlySet<string>, now = Date.now()): number {
   const { fresh, reminders } = planMiaBatch(messages, now, queuedMiaIds(outbox));
-  return fresh.length + reminders.length + outbox.filter((o) => o.status === "por_aprovar").length;
+  return [...fresh, ...reminders].filter((m) => !held.has(`m:${m.id}`)).length + outbox.filter((o) => o.status === "por_aprovar" && !held.has(`f:${o.id}`)).length;
 }
 
 /** Só o número para o contador do separador Mia no Atendimento. */
 export async function loadMiaPanelCount(user: { workspaceId: string; role: string }): Promise<number> {
-  const { messages, whatsapp } = await loadMiaPanel(user);
-  return miaToApprove(messages, whatsapp.outbox);
+  const { messages, whatsapp, asked } = await loadMiaPanel(user);
+  return miaToApprove(messages, whatsapp.outbox, new Set(asked.held.map((h) => h.key)));
 }
