@@ -106,7 +106,7 @@ describe("não correu à hora", () => {
 describe("o que cada botão trava", () => {
   const all = stopped("2026-12-23T10:00:00Z");
   it("«Parar tudo» para o que envia e não o que só lê", () => {
-    for (const k of ["emails_envio", "compensacoes", "mia", "mia_lista", "primeflow_grupo", "primeflow_escrita", "equipa_avisos", "equipa_lembretes", "equipa_respostas", "shopify_escrita"])
+    for (const k of ["emails_envio", "compensacoes", "mia", "mia_lista", "primeflow_grupo", "primeflow_escrita", "equipa_avisos", "equipa_lembretes", "equipa_ber", "equipa_respostas", "shopify_escrita"])
       assert.equal(effectivePause(k, all, RUNNING).paused, true, k);
     for (const k of ["ponte", "primeflow_leitura", "controlo_falhas", "sync_vendas", "sync_anuncios", "caixa_rivasylt", "copia"])
       assert.equal(effectivePause(k, all, RUNNING).paused, false, k);
