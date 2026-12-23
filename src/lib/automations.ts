@@ -3,7 +3,9 @@ import mongoose from "mongoose";
 import { loadPauses } from "@/lib/automation-pause";
 import { pauseTime } from "@/lib/automation-pause-core";
 import {
+  CLOUD_CHECKED,
   ROUTINES,
+  inCloud,
   inboxRunOutcome,
   isLate,
   nextRun,
@@ -34,6 +36,10 @@ export type RoutineState = "ligada" | "parada" | "atrasada" | "por_ligar" | "sem
 export type LogLine = { at: string; text: string; failed: boolean };
 export type RoutineView = Pick<Routine, "key" | "group" | "label" | "does" | "unit" | "every" | "stop" | "noStop"> & {
   state: RoutineState;
+  /** Corre na nuvem, no Claude: dia em que se confirmou lá que está ligada. */
+  cloud: string | null;
+  /** false = não deixa na app nenhuma prova de que correu. */
+  records: boolean;
   /** Quem parou e quando; global = foi o «Parar tudo». */
   paused: { text: string; global: boolean } | null;
   /** null = a app não tem registo. */
@@ -241,10 +247,12 @@ export async function loadAutomations(workspace: string, now = new Date()): Prom
       stop: r.stop,
       noStop: r.noStop,
       state,
+      cloud: inCloud(r) ? CLOUD_CHECKED : null,
+      records: r.source !== "nenhuma",
       paused: p?.paused ? { text: `${p.pausedByName ? `por ${p.pausedByName} ` : ""}${p.pausedAt ? `a ${pauseTime(p.pausedAt)}` : ""}`.trim(), global: !p.routine } : ends ? { text: "pelo «Parar tudo»: a tarefa ainda acorda, lê o aviso e termina", global: true } : null,
       ok,
       failed,
-      last: last ? sinceLabel(last, now) : r.source === "dados" ? "Ainda nenhuma" : "Sem registo",
+      last: last ? sinceLabel(last, now) : r.source === "dados" ? "Ainda nenhuma" : r.source === "nenhuma" ? "Ainda não grava resultados aqui" : "Ainda nenhuma",
       next: p?.paused || ends ? "Quando retomar" : off ? "Quando a ligar" : bridgeStopped ? "Quando retomar a leitura do WhatsApp" : r.schedule.kind === "quando" ? r.schedule.when : next ? untilLabel(next, now) : "Sem hora marcada",
       waiting: outbox.waiting.get(r.key) ?? 0,
       log,

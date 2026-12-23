@@ -12,7 +12,7 @@ const STATE: Record<RoutineState, { label: string; dot: string; tone: string }> 
   parada: { label: "Parada", dot: "bg-negative", tone: "font-medium text-negative" },
   atrasada: { label: "Não correu à hora", dot: "bg-warning", tone: "font-medium text-warning" },
   por_ligar: { label: "Por ligar", dot: "bg-muted-foreground", tone: "text-muted-foreground" },
-  sem_registo: { label: "Sem registo", dot: "bg-muted-foreground", tone: "text-muted-foreground" },
+  sem_registo: { label: "Ligada, ainda sem execuções", dot: "bg-positive", tone: "text-muted-foreground" },
 };
 
 const GRID = "md:grid md:grid-cols-[minmax(0,1fr)_5.5rem_4.5rem_8.5rem_9.5rem_6.5rem] md:gap-3";
@@ -85,7 +85,9 @@ function Row({ r, canStop }: { r: RoutineView; canStop: boolean }) {
   const [confirming, setConfirming] = useState(false);
   const [result, setResult] = useState<AutomationResult>({});
   const [pending, start] = useTransition();
-  const s = STATE[r.state];
+  // A app não lê no Claude se a tarefa está ligada: diz quando isso se confirmou, em vez de o adivinhar.
+  const inCloud = r.cloud !== null && (r.state === "ligada" || r.state === "sem_registo");
+  const s = inCloud ? { ...STATE.ligada, label: `Ligada, na nuvem (confirmado a ${r.cloud})` } : STATE[r.state];
   const ownStop = r.paused && !r.paused.global;
   const panel = `rotina-${r.key}`;
 
@@ -194,9 +196,14 @@ function Row({ r, canStop }: { r: RoutineView; canStop: boolean }) {
         <div id={panel} className="mt-3 space-y-3 rounded-lg bg-muted/50 p-3 text-sm">
           <p>{r.does}</p>
           <p className="text-muted-foreground">
-            {r.every}. {r.ok === null ? "A app não tem registo de quantas vezes correu." : `Conta: ${r.unit}.${r.failed === null ? " Os erros não ficam registados." : ""}`}
+            {r.every}. {!r.records ? "Ainda não grava resultados aqui, por isso não há números." : r.ok === null ? "Ainda não há nenhuma execução registada." : `Conta: ${r.unit}.${r.failed === null ? " Os erros não ficam registados." : ""}`}
             {r.waiting > 0 && ` ${r.waiting} ${r.waiting === 1 ? "pronta" : "prontas"} a sair.`}
           </p>
+          {r.cloud && (
+            <p>
+              Corre na nuvem, no Claude: não precisa do seu computador ligado. A app não consegue ler lá se está ligada. A {r.cloud} confirmámos no Claude que estava.
+            </p>
+          )}
           {r.paused && <p className="text-negative">Parada {r.paused.text}.</p>}
           {r.stop && !confirming && <StopFacts stop={r.stop} />}
           {r.noStop && (
@@ -234,7 +241,7 @@ function NoRecord() {
   return (
     <span className="text-muted-foreground">
       <span aria-hidden>–</span>
-      <span className="sr-only">Sem registo</span>
+      <span className="sr-only">Ainda sem resultados</span>
     </span>
   );
 }
