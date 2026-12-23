@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   caseFindings,
+  SENT_ENTRY,
   emptyReport,
   mergeReport,
   miaFindings,
@@ -55,6 +56,16 @@ describe("controlo de falhas: casos", () => {
     const c = kase({ status: "a_aguardar_fornecedor", decision: "aprovado", decidedAt: ago(3), question: "Reenviar?" });
     assert.deepEqual(checks(caseFindings(c, NOW)), ["pergunta_escondida"]);
     assert.deepEqual(caseFindings(kase({ status: "para_aprovar", question: "Reenviar?" }), NOW), []);
+  });
+  it("aprovada fora dos estados de envio aparece logo, sem esperar 2 h", () => {
+    const c = { decision: "aprovado", decidedAt: ago(0.5), sentAt: ago(30), customerAt: null };
+    assert.deepEqual(checks(caseFindings(kase({ ...c, status: "a_aguardar_fornecedor" }), NOW)), ["aprovada_presa"]);
+    assert.deepEqual(caseFindings(kase({ ...c, status: "para_aprovar" }), NOW), []);
+  });
+  it("só um email ao cliente conta como envio, não o pedido à Mia", () => {
+    const sent = (t: string) => new RegExp(SENT_ENTRY, "is").test(t);
+    for (const t of ["Resposta aprovada enviada pela ligação de email, no mesmo fio.", "Message sent successfully", "Resposta enviada ao cliente.\nPedido à Mia por responder."]) assert.equal(sent(t), true, t);
+    for (const t of ["Pedido enviado à Mia pelo WhatsApp. A aguardar resposta.", "Pedido enviado à Mia (detetado na conversa importada).", "Rotina: resposta aprovada não enviada, falta a compensação.", "Não foi enviada resposta."]) assert.equal(sent(t), false, t);
   });
   it("aprovada que não saiu, também sem nenhum envio anterior", () => {
     const c = { status: "a_aguardar_fornecedor", decision: "aprovado", decidedAt: ago(3), customerAt: null };

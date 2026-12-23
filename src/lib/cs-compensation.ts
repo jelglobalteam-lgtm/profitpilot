@@ -1,3 +1,4 @@
+import { amountConfirmed } from "@/lib/cost-guard-core";
 import type { CsStoreKey } from "@/lib/cs-types";
 
 /** Compensações que a rotina pode executar no Shopify, depois de o Emanuel as confirmar na app. */
@@ -145,11 +146,17 @@ export function approvalCheck(input: {
   confirmed: boolean;
   negotiated: boolean;
   role: string;
+  /** Valor escrito por ele na confirmação. Tem de ser o que está gravado agora, não só o que a página mostrava. */
+  typedAmount: string;
 }): ApprovalCheck {
   const { comp, store, confirmed, negotiated, role } = input;
   if (!confirmed) return { error: "Confirme a compensação proposta antes de aprovar." };
+  if (role !== "owner") return { error: "Só o Emanuel (proprietário) pode confirmar uma compensação: sai dinheiro." };
   const bad = compensationError(comp.kind, comp.percent, store);
   if (bad) return { error: bad };
+  if (!amountConfirmed(input.typedAmount, comp.amount)) {
+    return { error: `Para confirmar, escreva o valor exato: ${eur(comp.amount)}. Se a página mostrava outro valor, a compensação mudou: atualize-a.` };
+  }
   const kind = normalizeCompensationKind(comp.kind)!;
   if (!needsNegotiation(comp)) return { error: null, kind, negotiated: false };
   const baseBad = negotiatedBaseError(comp);
@@ -157,6 +164,5 @@ export function approvalCheck(input: {
   if (!negotiated) {
     return { error: "Esta compensação está fora do funil: marque «Negociada por mim» na confirmação para a aprovar." };
   }
-  if (role !== "owner") return { error: "Só o Emanuel (proprietário) pode aprovar uma compensação negociada fora do funil." };
   return { error: null, kind, negotiated: true };
 }

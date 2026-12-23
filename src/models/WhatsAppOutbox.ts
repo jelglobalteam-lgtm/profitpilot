@@ -43,6 +43,14 @@ const WhatsAppOutboxSchema = new Schema(
     requestedBy: { type: String, default: "" },
     /** Porque se envia (aparece ao Emanuel ao aprovar). */
     reason: { type: String, default: "" },
+    /** Custo que a mensagem aceita, com as palavras do Emanuel que o autorizam (cost-guard-core.ts). null = nenhum. */
+    cost: {
+      type: new Schema(
+        { maxEur: Number, what: String, orders: [String], quote: String, saidAt: Date, messageId: String },
+        { _id: false },
+      ),
+      default: null,
+    },
     /** Pedidos à Mia (cs_mia_messages) que esta mensagem leva; passam a "enviada" só quando a ponte confirma. */
     miaMessageIds: [{ type: Schema.Types.ObjectId, ref: "CsMiaMessage" }],
     /** Aprovação: utilizador da app ("emanuel"), "politica" quando seguiu sozinha, ou "conversa" por palavras dele no chat do projeto. */
@@ -54,6 +62,8 @@ const WhatsAppOutboxSchema = new Schema(
     approvalMessageId: { type: String, default: "" },
     approvalBy: { type: String, default: "" },
     approvedAt: { type: Date, default: null },
+    /** Selo da app sobre o texto e o custo aprovados (approval-seal.ts): sem ele, a mensagem à Mia não sai. */
+    approvalSeal: { type: String, default: "" },
     /** Dia de Lisboa da aprovação automática (limite diário). */
     autoDay: { type: String, default: "" },
     claimedAt: { type: Date, default: null },

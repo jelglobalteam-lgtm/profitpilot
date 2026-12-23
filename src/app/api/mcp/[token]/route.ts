@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { assertNotPaused, loadPause } from "@/lib/automation-pause";
 import { pauseNotice, toolRunsWhilePaused } from "@/lib/automation-pause-core";
+import { moneyMutations } from "@/lib/cost-guard-core";
 import { connectToDatabase } from "@/lib/db";
 import { getStoreCredentials } from "@/lib/shopify-sync";
 import {
@@ -425,7 +426,13 @@ async function runTool(name: string, args: Json) {
         wanted.includes(s.name.toLowerCase()),
     );
     if (!targets.length) return text("Nenhuma loja corresponde.", true);
-    const isMutation = /^\s*mutation\b/i.test(query.replace(/#.*$/gm, ""));
+    const isMutation = /\bmutation\b/i.test(query.replace(/#.*$/gm, ""));
+    const money = moneyMutations(query);
+    if (money.length)
+      return text(
+        `RECUSADO: ${money.join(", ")} mexe em dinheiro e não se faz por aqui (Emanuel, 23/12/2026). Reembolsos, créditos e cancelamentos propõem-se no caso, o Emanuel confirma o valor na app e só depois se usa case_compensation_run.`,
+        true,
+      );
     if (isMutation && args.confirm !== true) {
       return text(
         `PRÉ-VISUALIZAÇÃO (nada executado). Lojas: ${targets

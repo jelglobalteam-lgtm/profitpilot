@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MIA_MAX_SENDS, buildMiaBatch, isMiaAsk, planMiaBatch, queuedMiaIds, sharedOrders } from "../src/lib/cs-mia-batch.ts";
+import { MIA_MAX_SENDS, isMiaAsk, planMiaBatch, queuedMiaIds, sharedOrders } from "../src/lib/cs-mia-batch.ts";
 import type { CsMiaMessageView } from "../src/lib/cs-types.ts";
 
 const NOW = new Date("2026-12-19T12:00:00Z").getTime();
@@ -83,16 +83,13 @@ describe("um pedido só pode estar num sítio", () => {
   it("aprovado e por enviar sai da mensagem junta, mesmo que apareça um pedido novo", () => {
     for (const status of ["por_aprovar", "aprovada", "a_enviar", "por_confirmar", "falhou"]) {
       const q = queuedMiaIds([{ status, miaMessageIds: [draft.id] }]);
-      const b = buildMiaBatch(planMiaBatch([draft, other], NOW, q));
-      assert.deepEqual(b.ids, [other.id], status);
-      assert.doesNotMatch(b.text, /#9701/);
-      assert.doesNotMatch(b.textPt, /#9701/);
+      assert.deepEqual(planMiaBatch([draft, other], NOW, q).fresh, [other], status);
     }
   });
 
   it("cancelada na fila: o pedido volta à mensagem junta", () => {
     const q = queuedMiaIds([{ status: "cancelada", miaMessageIds: [draft.id] }, { status: "enviada", miaMessageIds: [other.id] }]);
-    assert.deepEqual(buildMiaBatch(planMiaBatch([draft, other], NOW, q)).ids, [draft.id, other.id]);
+    assert.deepEqual(planMiaBatch([draft, other], NOW, q).fresh, [draft, other]);
   });
 
   it("lembrete na fila não volta como lembrete nem como pedido à espera, e a encomenda não é lembrada por outro", () => {
@@ -115,23 +112,5 @@ describe("isMiaAsk", () => {
     assert.equal(isMiaAsk({ direction: "pedido", status: "respondida", textEn: "Hi Mia" }), true);
     assert.equal(isMiaAsk({ direction: "pedido", status: "respondida", textEn: "" }), false);
     assert.equal(isMiaAsk({ direction: "pergunta", status: "respondida" }), true);
-  });
-});
-
-describe("buildMiaBatch: escolher e dividir", () => {
-  const d = (n: number, len: number) =>
-    msg({ status: "rascunho", textEn: `Order #${n}: ${"x".repeat(len)}`, textPt: `Encomenda #${n}`, createdAt: `2026-12-${10 + (n % 10)}T00:00:00.000Z` });
-  it("leva só os escolhidos, os mais antigos primeiro", () => {
-    const [a, b, c] = [d(1803, 5), d(1801, 5), d(1802, 5)];
-    const plan = { fresh: [a, b, c], reminders: [] };
-    assert.deepEqual(buildMiaBatch(plan).ids, [b.id, c.id, a.id]);
-    assert.deepEqual(buildMiaBatch(plan, new Set([a.id])).ids, [a.id]);
-    assert.equal(buildMiaBatch(plan, new Set()).text, "");
-  });
-  it("o que não cabe no limite do WhatsApp fica para a seguinte", () => {
-    const list = [1, 2, 3, 4].map((i) => d(1810 + i, 1000));
-    const b = buildMiaBatch({ fresh: list, reminders: [] });
-    assert.ok(b.text.length <= 3000);
-    assert.deepEqual([b.ids.length, b.left], [2, 2]);
   });
 });

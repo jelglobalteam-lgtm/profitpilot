@@ -5,6 +5,9 @@ import { revalidatePath } from "next/cache";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
+import { sealCompensation, sealPromise } from "@/lib/approval-seal";
+import { eur, scanReplyPromises } from "@/lib/cost-guard-core";
+import { parseLocaleNumber } from "@/lib/parse-number";
 import { connectToDatabase } from "@/lib/db";
 import { roleRank } from "@/lib/rbac";
 import { CsCase } from "@/models/CsCase";
@@ -12,6 +15,7 @@ import { CsTemplate } from "@/models/CsTemplate";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsEvent } from "@/models/CsEvent";
 import { CS_QUICK_ACTIONS, type CsStoreKey } from "@/lib/cs-types";
+import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { approvalCheck } from "@/lib/cs-compensation";
 import { templateCountField, type TemplateCountField } from "@/lib/cs-template-count";
 
@@ -35,6 +39,10 @@ const decideSchema = z.object({
   confirmCompensation: z.boolean().optional(),
   /** Marca "negociada pelo Emanuel": obrigatória para compensações fora do funil ou com base negociada. */
   negotiatedCompensation: z.boolean().optional(),
+  /** Valor da compensação, escrito por ele para a confirmar. */
+  compensationAmount: z.string().max(20).optional(),
+  /** Máximo que autoriza gastar com o que a resposta promete (0 = nada). */
+  promiseMax: z.string().max(20).optional(),
 });
 
 /**
@@ -55,7 +63,7 @@ export async function decideCsCaseAction(
   const c = await CsCase.findOne({ _id: p.data.caseId, workspaceId: wid });
   if (!c) return { error: "Caso não encontrado." };
 
-  const { decision, note, editedReply, confirmCompensation, negotiatedCompensation } = p.data;
+  const { decision, note, editedReply, confirmCompensation, negotiatedCompensation, compensationAmount, promiseMax } = p.data;
   const approving = decision === "aprovado" || decision === "aprovado_com_edicao";
   const comp = c.compensation;
   // Já aprovado e ainda por enviar: aprovar outra vez não muda nada, só confunde. A rotina limpa a decisão quando escreve nova proposta.
@@ -70,13 +78,26 @@ export async function decideCsCaseAction(
       confirmed: confirmCompensation === true,
       negotiated: negotiatedCompensation === true,
       role: user.role,
+      typedAmount: compensationAmount ?? "",
     });
     if (check.error !== null) return { error: check.error };
   }
+  // Uma resposta que promete um reenvio, um gasto nosso ou um reembolso só se aprova com o máximo que ele autoriza.
+  const now = new Date();
+  const reply = decision === "aprovado_com_edicao" && editedReply ? editedReply : (c.proposedReply ?? "");
+  const promises = approving ? scanReplyPromises(reply, check ? "confirmada" : (comp?.status ?? null)) : [];
+  let costPromise: { maxEur: number; sentences: string[]; at: Date; seal: string } | null = null;
+  if (promises.length) {
+    if (user.role !== "owner") return { error: "Só o Emanuel (proprietário) pode aprovar uma resposta que promete algo que nos custa dinheiro." };
+    const max = parseLocaleNumber(promiseMax);
+    if (max === null || max < 0) return { error: `A resposta promete algo que pode custar dinheiro («${promises[0].slice(0, 160)}»). Escreva o máximo que autoriza, ou 0.` };
+    costPromise = { maxEur: max, sentences: promises, at: now, seal: sealPromise({ caseId: String(c._id), reply, maxEur: max, at: now }) };
+  }
   const set: Record<string, unknown> = {
     decision,
+    costPromise,
     managerNote: note,
-    decidedAt: new Date(),
+    decidedAt: now,
     decidedBy: new mongoose.Types.ObjectId(user.id),
   };
   if (decision === "aprovado_com_edicao" && editedReply) set.proposedReply = editedReply;
@@ -89,10 +110,13 @@ export async function decideCsCaseAction(
       : null;
   if (check && check.error === null) {
     set["compensation.status"] = "confirmada";
-    set["compensation.confirmedAt"] = new Date();
+    set["compensation.confirmedAt"] = now;
     set["compensation.confirmedBy"] = new mongoose.Types.ObjectId(user.id);
     // Grava o nome certo do tipo ("reembolso" passa a reembolso_parcial).
     set["compensation.kind"] = check.kind;
+    set["compensation.approvalSeal"] = sealCompensation({
+      caseId: String(c._id), kind: check.kind, percent: comp!.percent, amount: comp!.amount, baseAmount: comp!.baseAmount ?? null, confirmedAt: now,
+    });
     if (check.negotiated) {
       set["compensation.negotiatedAt"] = new Date();
       set["compensation.negotiatedBy"] = new mongoose.Types.ObjectId(user.id);
@@ -106,10 +130,16 @@ export async function decideCsCaseAction(
     set.emailFiledAt = null;
   } else set.status = c.status === "reembolso" ? "reembolso" : "para_aprovar";
   // updateOne evita a validação do documento inteiro (dados antigos) a bloquear a decisão.
-  const push = negotiatedEntry
-    ? { $push: { timeline: { at: new Date(), n: ((c.timeline as unknown[] | undefined)?.length ?? 0) + 1, summary: negotiatedEntry } } }
-    : {};
-  await CsCase.updateOne({ _id: c._id, workspaceId: wid }, { $set: set, ...push });
+  const promiseEntry = costPromise
+    ? `Custo autorizado pelo Emanuel na app para o que esta resposta promete: ${costPromise.maxEur ? `até ${eur(costPromise.maxEur)}` : "nenhum (0 €)"}.`
+    : null;
+  const entries = [negotiatedEntry, promiseEntry].filter((e): e is string => Boolean(e));
+  const count = (c.timeline as unknown[] | undefined)?.length ?? 0;
+  const push = entries.length ? { $push: { timeline: { $each: entries.map((summary, i) => ({ at: now, n: count + 1 + i, summary })) } } } : {};
+  // O valor entra no filtro: se a rotina mudar a compensação entre a leitura e a gravação, nada fica confirmado.
+  const guard = check ? { "compensation.status": "proposta" as const, "compensation.amount": comp!.amount } : {};
+  const saved = await CsCase.updateOne({ _id: c._id, workspaceId: wid, ...guard }, { $set: set, ...push });
+  if (!saved.matchedCount) return { error: "A compensação mudou entretanto e nada foi aprovado. Atualize a página." };
 
   // Contadores do template: só aprovações contam. "Sem edição" só quando a proposta não foi rejeitada
   // pelo Emanuel nem revista pelo Chefe desde o último envio (decisão de 19/12/2026); senão conta como editada.
@@ -170,7 +200,7 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
     return { error: "A compensação já está a ser executada ou foi executada; já não é possível reverter aqui." };
   }
 
-  const set: Record<string, unknown> = { decision: null, decidedAt: null, decidedBy: null, managerNote: "", templateCountedAs: "" };
+  const set: Record<string, unknown> = { decision: null, decidedAt: null, decidedBy: null, costPromise: null, managerNote: "", templateCountedAs: "" };
   if (c.decision === "nao_responder") {
     set.status = "para_aprovar";
     set.emailFiledAt = null;
@@ -180,6 +210,7 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
     set["compensation.status"] = "proposta";
     set["compensation.confirmedAt"] = null;
     set["compensation.confirmedBy"] = null;
+    set["compensation.approvalSeal"] = "";
     // A marca "negociada pelo Emanuel" também se desfaz: volta a ser pedida na próxima aprovação.
     set["compensation.negotiatedAt"] = null;
     set["compensation.negotiatedBy"] = null;
@@ -345,18 +376,10 @@ export async function setCsMiaStatusAction(
     { _id: p.data.id, workspaceId: new mongoose.Types.ObjectId(user.workspaceId) },
     { $set: { status: p.data.status } },
   );
-  // Ao enviar à Mia, o caso passa a aguardar o fornecedor.
+  // Ao enviar à Mia, o caso passa a aguardar o fornecedor (salvo com uma resposta ao cliente ainda por sair).
   if (p.data.status === "enviada") {
     const msg = await CsMiaMessage.findById(p.data.id).select("caseId").lean();
-    if (msg?.caseId) {
-      const c = await CsCase.findOne({ _id: msg.caseId, workspaceId: new mongoose.Types.ObjectId(user.workspaceId) }).select("timeline").lean();
-      if (c) {
-        await CsCase.updateOne(
-          { _id: msg.caseId },
-          { $set: { status: "a_aguardar_fornecedor" }, $push: { timeline: { at: new Date(), n: ((c.timeline ?? []).length as number) + 1, summary: "Pedido enviado à Mia. A aguardar resposta." } } },
-        );
-      }
-    }
+    if (msg?.caseId) await markCaseAskedMia(new mongoose.Types.ObjectId(user.workspaceId), msg.caseId, new Date());
   }
   revalidatePath("/operacao/atendimento");
   return { ok: true };
@@ -417,14 +440,7 @@ export async function sendMiaBatchAction(input: { ids: string[] }): Promise<Resu
   const msgs = await CsMiaMessage.find({ _id: { $in: ids }, workspaceId: wid }).select("caseId").lean();
   await CsMiaMessage.updateMany({ _id: { $in: msgs.map((m) => m._id) }, workspaceId: wid }, { $set: { status: "enviada" }, $inc: { sentCount: 1 } });
   for (const m of msgs) {
-    if (!m.caseId) continue;
-    const c = await CsCase.findOne({ _id: m.caseId, workspaceId: wid }).select("timeline").lean();
-    if (c) {
-      await CsCase.updateOne(
-        { _id: m.caseId },
-        { $set: { status: "a_aguardar_fornecedor" }, $push: { timeline: { at: new Date(), n: ((c.timeline ?? []).length as number) + 1, summary: "Pedido enviado à Mia. A aguardar resposta." } } },
-      );
-    }
+    if (m.caseId) await markCaseAskedMia(wid, m.caseId, new Date());
   }
   revalidatePath("/operacao/atendimento");
   return { ok: true };
