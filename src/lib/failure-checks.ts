@@ -1,5 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
+import { launchIssues } from "@/lib/automation-launch";
+import { launchPause } from "@/lib/automation-launch-core";
 import { recordRun } from "@/lib/automation-log";
 import { loadPauses } from "@/lib/automation-pause";
 import { connectToDatabase } from "@/lib/db";
@@ -25,6 +27,7 @@ import {
   type FailureSummary,
   type Finding,
   type OrderFact,
+  launchFindings,
 } from "@/lib/failure-checks-core";
 import { CsCase } from "@/models/CsCase";
 import { CsInvoice } from "@/models/CsInvoice";
@@ -152,9 +155,15 @@ async function readRoutines(wid: Wid, now: Date): Promise<Finding[]> {
   // inboxRun é gravado pelas rotinas e não está no esquema do modelo: lê-se com aggregate.
   type Run = { startedAt?: Date; finishedAt?: Date; rulesReadAt?: Date; note?: string };
   const [doc] = await CsMiaCoverage.aggregate<{ inboxRun?: Record<string, Run> }>([{ $match: { workspaceId: wid } }, { $project: { inboxRun: 1 } }, { $limit: 1 }]);
-  return Object.entries(doc?.inboxRun ?? {}).flatMap(([store, r]) =>
-    routineFindings({ store, startedAt: r.startedAt, finishedAt: r.finishedAt, rulesReadAt: r.rulesReadAt, note: r.note ?? "" }, now),
-  );
+  const pauses = await loadPauses();
+  return Object.entries(doc?.inboxRun ?? {}).flatMap(([store, r]) => {
+    const found = routineFindings({ store, startedAt: r.startedAt, finishedAt: r.finishedAt, rulesReadAt: r.rulesReadAt, note: r.note ?? "" }, now);
+    // Parada de propósito, ou retomada há pouco, não falhou: dizer que não correu levava alguém a lançá-la de novo.
+    const p = launchPause(pauses.all, pauses.of(`caixa_${store}`));
+    const finished = r.startedAt && r.finishedAt && r.finishedAt >= r.startedAt;
+    const waiting = finished && p.resumedAt && r.startedAt! < p.resumedAt && now.getTime() - p.resumedAt.getTime() < 17 * 3_600_000;
+    return p.paused || waiting ? found.filter((f) => f.check !== "rotina_parada") : found;
+  });
 }
 
 async function readReviewItems(wid: Wid, now: Date): Promise<Finding[]> {
@@ -201,6 +210,7 @@ const READERS: Record<CheckSource, (wid: Wid, now: Date) => Promise<Finding[]>> 
   disputas: readDisputes,
   faturas: readInvoices,
   rotinas: readRoutines,
+  arranques: async (_wid, now) => (await launchIssues(now)).flatMap(launchFindings),
   pontos: readReviewItems,
 };
 

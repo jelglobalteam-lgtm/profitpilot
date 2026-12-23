@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { launchDue } from "@/lib/automation-launch";
 import { recordRun } from "@/lib/automation-log";
 import { fetchAndUpsertOrderById } from "@/lib/shopify-sync";
 import {
@@ -10,7 +11,7 @@ import {
 } from "@/lib/shopify-webhook";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /**
  * Webhooks Shopify (HMAC + idempotência).
@@ -54,6 +55,9 @@ export async function POST(request: Request) {
   if (!claimed) {
     return NextResponse.json({ ok: true, duplicate: true });
   }
+
+  // Segundo relógio das tarefas lançadas pela app, para o dia em que a ponte do WhatsApp falhe.
+  after(() => launchDue());
 
   let payload: Record<string, unknown>;
   try {

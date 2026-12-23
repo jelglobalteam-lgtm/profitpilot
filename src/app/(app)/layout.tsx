@@ -16,6 +16,8 @@ import { listPendingInvitationsForUser } from "@/lib/invitations";
 import { PendingInvitesBanner } from "@/components/pending-invites-banner";
 import { AutomationPauseBanner } from "@/components/automation-pause-banner";
 import { automationsBelongTo, loadPause } from "@/lib/automation-pause";
+import { launchIssues } from "@/lib/automation-launch";
+import { LaunchIssuesBanner } from "@/components/launch-issues-banner";
 import { pauseTime } from "@/lib/automation-pause-core";
 import { CsPendingBanner } from "@/components/cs-pending-banner";
 import { AppViewModeShell } from "@/components/app-view-mode-shell";
@@ -63,7 +65,10 @@ export default async function AppLayout({
       : 0;
 
   const pause = await loadPause();
-  const showPause = pause.paused && (await automationsBelongTo(user.workspaceId));
+  const automations = await automationsBelongTo(user.workspaceId);
+  const showPause = pause.paused && automations;
+  // Um aviso que não se consegue ler não pode impedir a app de abrir.
+  const notLaunched = automations ? await launchIssues().catch(() => []) : [];
 
   const initialAppViewMode = await getAppViewModeForUser(
     user.id,
@@ -95,6 +100,7 @@ export default async function AppLayout({
           {showPause && pause.pausedAt && (
             <AutomationPauseBanner since={pauseTime(pause.pausedAt)} byName={pause.pausedByName} />
           )}
+          {notLaunched.length > 0 && <LaunchIssuesBanner labels={notLaunched.map((i) => i.label)} />}
           <CsPendingBanner />
           <main className="min-w-0 flex-1 p-4 pb-24 sm:p-5 lg:p-6 lg:pb-6">
             <PullToRefresh>{children}</PullToRefresh>

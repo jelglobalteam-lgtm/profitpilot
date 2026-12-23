@@ -34,8 +34,8 @@ export function AutomationPauseCard({ paused, since, byName, showLink = true }: 
         <HelpTip label="O que para">
           Param os emails aos clientes, as mensagens para a Mia e para o grupo da equipa, os lembretes, os reembolsos e
           créditos, os pedidos na PrimeFlow, as importações e as alterações nas lojas feitas pelas rotinas. A leitura de
-          vendas, anúncios e mensagens continua, porque não envia nada. As tarefas do Claude continuam a acordar à hora
-          marcada: para não gastarem uso, desligue-as também no Claude.
+          vendas, anúncios e mensagens continua, porque não envia nada. As tarefas do Claude que
+          a app lança nem chegam a arrancar; as outras ainda acordam à hora marcada, leem o aviso e terminam.
         </HelpTip>
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
