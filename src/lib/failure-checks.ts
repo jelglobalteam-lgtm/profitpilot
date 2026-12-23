@@ -1,5 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
+import { recordRun } from "@/lib/automation-log";
+import { loadPause } from "@/lib/automation-pause";
 import { connectToDatabase } from "@/lib/db";
 import { loadAsked } from "@/lib/mia-asked";
 import {
@@ -244,9 +246,18 @@ export async function runFailureChecks(workspaceId: string, now = new Date()): P
 
 /** Chamado a cada leitura da ponte, depois da resposta. */
 export async function runFailureChecksForBridge(): Promise<void> {
-  await connectToDatabase();
+  if ((await loadPause("controlo_falhas")).paused) return;
   const b = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId").lean();
-  if (b) await runFailureChecks(String(b.workspaceId));
+  if (!b) return;
+  const at = new Date();
+  const log = (error: string) => recordRun("controlo_falhas", { runId: at.toISOString(), at, ok: error ? 0 : 1, failed: error ? 1 : 0, error });
+  try {
+    const { errors } = await runFailureChecks(String(b.workspaceId), at);
+    await log(errors.length ? `Não leu: ${errors.map((e) => e.source).join(", ")}.` : "");
+  } catch (e) {
+    await log(e instanceof Error ? e.message : "erro");
+    throw e;
+  }
 }
 
 type Json = Record<string, unknown>;

@@ -1,5 +1,6 @@
 import "server-only";
 import { connectToDatabase } from "@/lib/db";
+import { AdAccount } from "@/models/AdAccount";
 import { Store } from "@/models/Store";
 import { loadSyncAdAccountsForStore } from "@/lib/ad-accounts";
 import { syncAdSpendIfDue } from "@/lib/ad-intraday-sync";
@@ -9,6 +10,8 @@ let running = false;
 
 export type AdBackgroundSyncResult = {
   stores: number;
+  /** Lojas cuja leitura falhou: as outras continuam. */
+  failed: number;
   intradaySynced: number;
   intradayThrottled: number;
   backfillDays: number;
@@ -24,6 +27,7 @@ export async function runDueAdSyncs(): Promise<AdBackgroundSyncResult> {
   if (running) {
     return {
       stores: 0,
+      failed: 0,
       intradaySynced: 0,
       intradayThrottled: 0,
       backfillDays: 0,
@@ -34,6 +38,7 @@ export async function runDueAdSyncs(): Promise<AdBackgroundSyncResult> {
 
   const result: AdBackgroundSyncResult = {
     stores: 0,
+    failed: 0,
     intradaySynced: 0,
     intradayThrottled: 0,
     backfillDays: 0,
@@ -66,8 +71,11 @@ export async function runDueAdSyncs(): Promise<AdBackgroundSyncResult> {
           maxDays: 14,
         });
         result.backfillDays += backfill.synced;
-      } catch {
-        /* continua nas outras lojas */
+        // Uma conta que não respondeu não lança erro: fica escrito na conta.
+        if (await AdAccount.exists({ storeId: store._id, deletedAt: null, status: { $ne: "disconnected" }, lastSyncError: { $nin: [null, ""] } })) result.failed++;
+      } catch (e) {
+        console.error("[anúncios]", storeId, e instanceof Error ? e.message : e);
+        result.failed++;
       }
     }
   } finally {

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logCron } from "@/lib/automation-log";
 import { runDueAdSyncs } from "@/lib/ad-background-sync";
 import { timingSafeStringEqual } from "@/lib/timing-safe";
 
@@ -27,7 +28,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
   }
 
-  const result = await runDueAdSyncs();
+  const result = await logCron("sync_anuncios", runDueAdSyncs, (r) => ({ ok: r.stores - r.failed, failed: r.failed }));
+  if (!result) return NextResponse.json({ ok: true, paused: true });
   return NextResponse.json(
     { ok: true, ...result },
     { headers: { "Cache-Control": "no-store" } },

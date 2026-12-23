@@ -565,7 +565,7 @@ async function runPrimeFlowTool(name: string, args: Json, gql: StoreGql, onFallb
   try {
     const call = await readCall(onFallback);
     const writer = async () => {
-      await assertNotPaused();
+      await assertNotPaused("primeflow_escrita");
       return liveCall(await apiKey(true));
     };
     const productIds = (max: number) => {

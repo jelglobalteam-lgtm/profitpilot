@@ -25,7 +25,7 @@ import {
 } from "@/lib/team-asks-core";
 import type { BridgeMessageInput } from "@/lib/whatsapp-bridge-core";
 import { SENDS_PER_RUN, lisbonDay } from "@/lib/whatsapp-outbox-core";
-import { loadPause } from "@/lib/automation-pause";
+import { loadPauses } from "@/lib/automation-pause";
 import { heldTeamMessages, lastWriteAt, requestOutbox } from "@/lib/whatsapp-outbox";
 import { WhatsAppAsk, type WhatsAppAskDoc } from "@/models/WhatsAppAsk";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
@@ -177,7 +177,9 @@ export async function teamConversation(b: Bridge, runId: string, now: Date) {
   const chatJid = b.teamChatJid;
   const wid = toId(b.workspaceId);
   const cred = chatJid ? await wakeCredential(wid) : null;
-  if (!chatJid || !cred || (await loadPause()).paused) return idle;
+  if (!chatJid || !cred) return idle;
+  const pauses = await loadPauses();
+  if (pauses.of("equipa_respostas").paused || pauses.of("ponte").paused) return idle;
   await settle(wid, now);
 
   const human = await lastWriteAt(wid, chatJid);
