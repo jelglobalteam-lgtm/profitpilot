@@ -10,7 +10,7 @@ import { replyToAsk, teamPending } from "@/lib/team-asks";
 import { REPLY_TYPES, type ReplyType } from "@/lib/team-asks-core";
 import { requestShipTogether } from "@/lib/mia-ship-together-send";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
-import { createTaskFromWhatsApp, setTaskMention } from "@/lib/team-reminders";
+import { createTaskFromWhatsApp, resolveTeamMentions, setTaskMention } from "@/lib/team-reminders";
 
 /** Ferramentas MCP sobre a ponte WhatsApp: ler mensagens, pedir uma mensagem para o grupo da Mia e ver a fila de envio. */
 export const WHATSAPP_TOOLS = [
@@ -37,7 +37,8 @@ export const WHATSAPP_TOOLS = [
       "(máx. 3 por dia); dinheiro, reembolsos, reclamações e a 1.ª mensagem precisam sempre do sim. Para pedir que segure uma parte e envie a encomenda junta, usar whatsapp_mia_ship_together. A categoria é calculada pelo texto; " +
       "'category' só pode torná-la mais sensível. A ponte envia as aprovadas na leitura seguinte (até 15 min). " +
       "'text': a mensagem como vai ser lida (inglês para a Mia, português para a equipa); à Mia começa logo pelo assunto, sem 'Hi Mia'. 'text_pt': tradução em português (obrigatória para a Mia), que é o que o Emanuel lê ao aprovar. 'reason': porquê, em português, para o Emanuel. " +
-      "'mia_message_ids': ids de cs_mia_messages que a mensagem leva (passam a 'enviada' só quando a ponte confirmar o envio).",
+      "'mia_message_ids': ids de cs_mia_messages que a mensagem leva (passam a 'enviada' só quando a ponte confirmar o envio). " +
+      "'mentions' (só para a equipa): nomes a identificar com @, ex. [\"Laura\"], cada um escrito no texto como \"@Laura\"; a pessoa recebe a notificação. Um @ no texto sem 'mentions' não avisa ninguém.",
     inputSchema: {
       type: "object",
       properties: {
@@ -47,6 +48,7 @@ export const WHATSAPP_TOOLS = [
         reason: { type: "string" },
         category: { type: "string", enum: ["dinheiro", "reembolso", "reclamacao", "operacional"] },
         mia_message_ids: { type: "array", items: { type: "string" } },
+        mentions: { type: "array", items: { type: "string" } },
         requested_by: { type: "string" },
       },
       required: ["text", "reason"],
@@ -286,7 +288,7 @@ export async function callWhatsAppTool(name: string, args: Json, gql: StoreGql) 
 
 async function callOutboxTool(name: string, args: Json) {
   await connectToDatabase();
-  const bridge = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId").lean();
+  const bridge = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId teamChatJid").lean();
   if (!bridge) return text("A ponte WhatsApp ainda não foi ligada na app (Operação, WhatsApp).", true);
   const wid = bridge.workspaceId;
   if (name === "whatsapp_outbox") return text(JSON.stringify(await listOutbox(wid), null, 2));
@@ -310,9 +312,20 @@ async function callOutboxTool(name: string, args: Json) {
     const w = await withdrawOutbox(wid, String(args.id ?? ""), String(args.requested_by ?? "chefe") || "chefe", reason);
     return w.ok ? text("Retirada da fila. Não foi enviada.") : text(w.error, true);
   }
+  const names = Array.isArray(args.mentions) ? args.mentions.map(String).filter((n) => n.trim()) : [];
+  let body = String(args.text ?? "");
+  let mentions: string[] = [];
+  if (names.length) {
+    if (args.destino !== "equipa") return text("'mentions' só serve para o grupo da equipa.", true);
+    const m = await resolveTeamMentions(wid, bridge.teamChatJid, body, names);
+    if (!m.ok) return text(m.error, true);
+    body = m.text;
+    mentions = m.jids;
+  }
   const r = await requestOutbox({
     workspaceId: wid,
-    text: String(args.text ?? ""),
+    text: body,
+    mentions,
     textPt: String(args.text_pt ?? ""),
     destino: args.destino === "equipa" ? "equipa" : "mia",
     reason,
