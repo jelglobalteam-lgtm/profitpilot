@@ -53,6 +53,9 @@ const toNumber = (s: string) => (/^\d+([.,]\d+)?$/.test(s.trim()) ? Number(s.tri
 const toText = (n: number) => n.toFixed(2).replace(".", ",");
 const keyOf = (c: Pick<PricingCell, "storeId" | "productId">) => `${c.storeId}|${c.productId}`;
 const priceOf = (c: PricingCell) => Math.min(...c.points.map((p) => p.price));
+/** Um dos 3 primeiros da coleção, ainda dentro do BER que aí se aceita. */
+const cheapOnPurpose = (c: PricingCell, check: PriceCheck | null) =>
+  c.topIn.length > 0 && check?.ber != null && Math.round(check.ber * 100) / 100 <= TOP3_MAX_BER;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 const button =
@@ -121,6 +124,8 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
   const [text, setText] = useState<RuleText>(DEFAULT_RULE);
   const [typed, setTyped] = useState<Record<string, string>>(Number.isFinite(linkPrice) ? { [linkKey]: toText(linkPrice) } : {});
   const [picked, setPicked] = useState<Record<string, boolean>>(Number.isFinite(linkPrice) ? { [linkKey]: true } : {});
+  /** Botão usado em cada produto: dois botões podem dar o mesmo preço. */
+  const [via, setVia] = useState<Record<string, string>>({});
   const [results, setResults] = useState<Record<string, PriceChangeResult>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
@@ -216,30 +221,44 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
   })();
   const marginLocal = data.currency !== "EUR" && valid ? eurToStore(rule.marginEur, data.currency) : null;
 
-  const setPrice = (key: string, value: string) => {
+  const setPrice = (key: string, value: string, label = "") => {
+    setVia((x) => ({ ...x, [key]: label }));
     setTyped((t) => ({ ...t, [key]: value }));
     setPicked((p) => ({ ...p, [key]: value.trim() !== "" }));
   };
-  /** Preenche os produtos à vista com o mesmo botão. Quem já cumpre fica como está. */
-  const fillAll = (label: string) => {
-    const raise = shown
+  /**
+   * Preenche os produtos à vista com o mesmo botão. Quem já cumpre fica como está, e no BER também
+   * ficam os 3 primeiros de cada coleção até 1,85, que são mais baratos de propósito.
+   */
+  const fillAll = (label: string, byBer: boolean) => {
+    const seen = shown
       .flatMap(({ row }) => [row as PricingCell, ...row.others])
       .map((c) => ({ c, v: view(c) }))
       .filter(({ c, v }) => c.active && matches(c, v))
-      .flatMap(({ c, v }) => {
+      .map(({ c, v }) => {
         const o = v.options.find((x) => x.label === label);
-        return o && !o.ok ? [{ key: v.key, price: o.price, refused: refusePrice(c.points, o.price, c.euFee) != null }] : [];
+        const below = o != null && !o.ok;
+        const kept = below && byBer && cheapOnPurpose(c, v.check);
+        return { key: v.key, price: below && !kept ? o.price : null, kept, refused: below && refusePrice(c.points, o.price, c.euFee) != null };
       });
-    const ready = raise.filter((x) => !x.refused);
-    const refused = raise.length - ready.length;
-    setTyped((t) => ({ ...t, ...Object.fromEntries(raise.map((x) => [x.key, toText(x.price)])) }));
-    setPicked((p) => ({ ...p, ...Object.fromEntries(ready.map((x) => [x.key, true])) }));
+    const raise = seen.filter((x) => x.price != null);
+    const refused = raise.filter((x) => x.refused).length;
+    const kept = seen.filter((x) => x.kept).length;
+    // O que outro botão tinha preenchido sai; o que foi escrito à mão num produto que não sobe fica.
+    const drop = new Set(seen.filter((x) => x.price == null && via[x.key]).map((x) => x.key));
+    const without = <T,>(m: Record<string, T>) => Object.fromEntries(Object.entries(m).filter(([k]) => !drop.has(k)));
+    setTyped((t) => ({ ...without(t), ...Object.fromEntries(raise.map((x) => [x.key, toText(x.price!)])) }));
+    setPicked((p) => ({ ...without(p), ...Object.fromEntries(raise.map((x) => [x.key, !x.refused])) }));
+    setVia((x) => ({ ...without(x), ...Object.fromEntries(raise.map((y) => [y.key, label])) }));
     setNotice(
-      raise.length === 0
-        ? `Todos os que estão à vista já cumprem ${label}.`
-        : refused > 0
-          ? `${plural(refused, "produto fica por escolher", "produtos ficam por escolher")}: veja o motivo a vermelho em cada um.`
-          : null,
+      [
+        raise.length === 0 && kept === 0 && `Todos os que estão à vista já cumprem ${label}.`,
+        kept > 0 &&
+          `${plural(kept, "produto fica", "produtos ficam")} como ${kept === 1 ? "está" : "estão"}, por ${kept === 1 ? "ser um dos" : "serem dos"} 3 primeiros da coleção com BER até ${fmtRatio(TOP3_MAX_BER)}.`,
+        refused > 0 && `${plural(refused, "produto fica por escolher", "produtos ficam por escolher")}: veja o motivo a vermelho em cada um.`,
+      ]
+        .filter(Boolean)
+        .join(" ") || null,
     );
   };
   const pick = (key: string, on: boolean) => setPicked((p) => ({ ...p, [key]: on }));
@@ -284,6 +303,7 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
     if (ok < list.length) setText((t) => ({ ...t, mode: "todos" }));
     setPicked({});
     setTyped({});
+    setVia({});
     setReviewing(false);
     setBusy(false);
     await refreshPrices();
@@ -409,7 +429,7 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-muted-foreground">Subir todos os que estão à vista para</span>
           {priceChoices(rule).map((o) => (
-            <button key={o.label} type="button" className={button} onClick={() => fillAll(o.label)}>
+            <button key={o.label} type="button" className={button} onClick={() => fillAll(o.label, o.rule.mode === "ber")}>
               {o.label}
             </button>
           ))}
@@ -447,12 +467,12 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
         )}
         {shown.map(({ row, view: v }) => (
           <div key={v.key} className="rounded-xl border border-border bg-surface [contain-intrinsic-size:auto_220px] [content-visibility:auto] min-[1440px]:rounded-none min-[1440px]:border-x-0 min-[1440px]:border-t-0 min-[1440px]:last:border-b-0 min-[1440px]:[contain-intrinsic-size:auto_80px]">
-            <Cell cell={row} view={v} mode={mode} canEdit={data.canEdit} picked={Boolean(picked[v.key])} result={results[v.key]} onPick={pick} onPrice={setPrice} />
+            <Cell cell={row} view={v} mode={mode} canEdit={data.canEdit} picked={Boolean(picked[v.key])} via={via[v.key]} result={results[v.key]} onPick={pick} onPrice={setPrice} />
             {row.others.map((c) => {
               const ov: View = view(c);
               return (
                 <div key={ov.key} className="border-t border-border/60 bg-muted/40">
-                  <Cell cell={c} view={ov} mode={mode} linked canEdit={data.canEdit} picked={Boolean(picked[ov.key])} result={results[ov.key]} onPick={pick} onPrice={setPrice} />
+                  <Cell cell={c} view={ov} mode={mode} linked canEdit={data.canEdit} picked={Boolean(picked[ov.key])} via={via[ov.key]} result={results[ov.key]} onPick={pick} onPrice={setPrice} />
                 </div>
               );
             })}
@@ -504,7 +524,7 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
         <div className="fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex w-[min(94vw,640px)] items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3 shadow-sm lg:bottom-4">
           <span className="text-sm font-medium">{plural(selection.length, "preço escolhido", "preços escolhidos")}</span>
           <span className="flex gap-2">
-            <button type="button" className={button} onClick={() => { setPicked({}); setTyped({}); }}>Limpar</button>
+            <button type="button" className={button} onClick={() => { setPicked({}); setTyped({}); setVia({}); }}>Limpar</button>
             <button type="button" className={primary} onClick={() => setReviewing(true)}>Rever</button>
           </span>
         </div>
@@ -613,9 +633,10 @@ type CellProps = {
   linked?: boolean;
   canEdit: boolean;
   picked: boolean;
+  via?: string;
   result?: PriceChangeResult;
   onPick: (key: string, on: boolean) => void;
-  onPrice: (key: string, value: string) => void;
+  onPrice: (key: string, value: string, label?: string) => void;
 };
 
 function Stat({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
@@ -627,7 +648,7 @@ function Stat({ label, children, className }: { label: string; children: React.R
   );
 }
 
-function Cell({ cell: c, view: v, mode, linked, canEdit, picked, result, onPick, onPrice }: CellProps) {
+function Cell({ cell: c, view: v, mode, linked, canEdit, picked, via, result, onPick, onPrice }: CellProps) {
   const money = (n: number) => formatCurrency(n, c.currency);
   const costs = c.points.map((p) => p.cost).filter((n): n is number => Boolean(n));
   const cost = costs.length ? Math.max(...costs) : null;
@@ -660,7 +681,7 @@ function Cell({ cell: c, view: v, mode, linked, canEdit, picked, result, onPick,
           )}
           {c.topIn.length > 0 && (
             <span className="block text-xs text-muted-foreground">
-              Nos 3 primeiros de {c.topIn.slice(0, 2).join(" e ")}: aceita-se BER até {fmtRatio(TOP3_MAX_BER)}
+              Nos 3 primeiros de {c.topIn.slice(0, 2).join(" e ")}: pode ficar com BER até {fmtRatio(TOP3_MAX_BER)}
             </span>
           )}
           {result && <span className={cn("block text-xs", result.ok ? "text-positive" : "text-negative")}>{result.message}</span>}
@@ -676,13 +697,13 @@ function Cell({ cell: c, view: v, mode, linked, canEdit, picked, result, onPick,
             <span className="block text-xs font-normal text-muted-foreground">até {money(max)}</span>
           )}
         </Stat>
-        <Stat label="BER" className={bad(mode !== "margem" && check?.highBer)}>{check ? (check.ber != null ? fmtRatio(check.ber) : "sem margem") : "—"}</Stat>
+        <Stat label="BER" className={bad(mode !== "margem" && check?.highBer && !cheapOnPurpose(c, check))}>{check ? (check.ber != null ? fmtRatio(check.ber) : "sem margem") : "—"}</Stat>
         <Stat label="Margem" className={bad(mode !== "ber" && check?.lowMargin)}>{check ? money(check.margin) : "—"}</Stat>
         <Stat label="ROAS mínimo">{fmtRatio(check?.roas ?? null)}</Stat>
         <div className="col-span-3 flex flex-wrap gap-1.5 min-[1440px]:col-span-1 min-[1440px]:flex-col">
           {canEdit &&
             v.options.map((o) => {
-              const chosen = !o.ok && v.price === o.price;
+              const chosen = !o.ok && v.price === o.price && (!via || via === o.label);
               return (
                 <button
                   key={o.label}
@@ -690,7 +711,7 @@ function Cell({ cell: c, view: v, mode, linked, canEdit, picked, result, onPick,
                   aria-pressed={chosen}
                   aria-label={`Passar ${c.title} em ${c.storeName} para ${o.label}: ${o.ok ? "já cumpre" : money(o.price)}`}
                   disabled={o.ok}
-                  onClick={() => onPrice(v.key, chosen ? "" : toText(o.price))}
+                  onClick={() => onPrice(v.key, chosen ? "" : toText(o.price), chosen ? "" : o.label)}
                   className={cn(
                     "flex min-h-10 flex-1 items-center justify-between gap-2 rounded-lg border border-border px-2 text-xs tabular-nums focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 min-[1440px]:min-h-8 min-[1440px]:flex-none",
                     chosen ? "bg-accent text-accent-foreground" : "bg-surface hover:bg-muted",
