@@ -167,6 +167,36 @@ export function matchSender(name: string, senders: { jid: string; name: string }
   return byFirst.length === 1 ? byFirst[0].jid : "";
 }
 
+/** Número máximo de pessoas identificadas numa mensagem para o grupo da equipa. */
+export const MAX_TEAM_MENTIONS = 5;
+
+/**
+ * Identifica pessoas num texto para o grupo da equipa: troca cada "@Nome" pelo número, que é o que o WhatsApp transforma
+ * em menção, e devolve os participantes a avisar. Falha em vez de adivinhar: um "@Nome" sem correspondência não avisa ninguém.
+ */
+export function applyMentions(
+  text: string,
+  names: string[],
+  senders: { jid: string; name: string }[],
+): { ok: true; text: string; jids: string[] } | { ok: false; error: string } {
+  const wanted = [...new Set(names.map((n) => n.trim().replace(/^@/, "").trim()).filter(Boolean))];
+  if (wanted.length > MAX_TEAM_MENTIONS) return { ok: false, error: `No máximo ${MAX_TEAM_MENTIONS} pessoas identificadas por mensagem.` };
+  let out = text;
+  const jids: string[] = [];
+  // Os nomes mais compridos primeiro, para "@Ana Silva" não ser apanhado por "@Ana".
+  for (const name of wanted.sort((a, b) => b.length - a.length)) {
+    const jid = matchSender(name, senders);
+    if (!jid) return { ok: false, error: `Não encontrei uma só pessoa chamada "${name}" entre quem já escreveu no grupo da equipa.` };
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const at = new RegExp(`@${escaped}(?![\\p{L}\\p{N}])`, "gu");
+    const next = out.replace(at, () => `@${jid.split("@")[0]}`);
+    if (next === out) return { ok: false, error: `O texto não tem "@${name}": escreva-o onde a pessoa deve ser identificada.` };
+    out = next;
+    if (!jids.includes(jid)) jids.push(jid);
+  }
+  return { ok: true, text: out, jids };
+}
+
 /** Uma coleção nova por loja de 7 em 7 dias (Emanuel, 20/12/2026 23:24). */
 export const COLLECTION_CYCLE_DAYS = 7;
 /** A contagem no grupo começa 4 dias antes. */
