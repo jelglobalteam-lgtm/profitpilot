@@ -26,10 +26,21 @@ async function reconvertStoreOrders(store: StoreDoc, storeCurrency: string): Pro
     )
     .lean();
 
+  // Isto só corre uma vez: com câmbio aproximado, mais vale parar e tentar depois.
+  const checked = new Set<string>();
+  const requireRealRate = async (currency: string, dateKey: string) => {
+    const key = `${currency}|${dateKey}`;
+    if (checked.has(key)) return;
+    const { usedFallback } = await convertToBaseCurrency(1, currency, baseCurrency, dateKey);
+    if (usedFallback) throw new Error(`Sem câmbio ${currency}→${baseCurrency} para ${dateKey}.`);
+    checked.add(key);
+  };
+
   const ops: AnyBulkWriteOperation[] = [];
   for (const o of orders) {
     const currency = (o.currency || storeCurrency).toUpperCase();
     const manualCogs = o.manualCogs ?? null;
+    await requireRealRate(currency, dateKeyInTimezone(new Date(o.orderDate), tz));
     const amountsBase = await buildOrderAmountsBase(
       {
         subtotal: o.subtotal,
@@ -48,11 +59,13 @@ async function reconvertStoreOrders(store: StoreDoc, storeCurrency: string): Pro
     );
     const $set: Record<string, unknown> = { amountsBase };
     for (const [i, line] of (o.refundLines ?? []).entries()) {
+      const refundDay = dateKeyInTimezone(new Date(line.refundedAt), tz);
+      await requireRealRate(currency, refundDay);
       const { amountBase } = await convertToBaseCurrency(
         line.amount ?? 0,
         currency,
         baseCurrency,
-        dateKeyInTimezone(new Date(line.refundedAt), tz),
+        refundDay,
       );
       $set[`refundLines.${i}.amountBase`] = amountBase;
     }
@@ -80,7 +93,7 @@ export async function applyShopCurrency(
   const updated = { ...store, currency: next } as StoreDoc;
   await reconvertStoreOrders(updated, next);
   // Sem `since`: as taxas estimadas dependem da moeda da loja e refazem-se todas.
-  await applyOrderFeesFromShopify(updated, domain, accessToken);
+  await applyOrderFeesFromShopify(updated, domain, accessToken, { strict: true });
   await ProductCost.updateMany({ storeId: store._id }, { $set: { currency: next } });
   await Store.updateOne({ _id: store._id }, { $set: { currency: next } });
   try {

@@ -53,6 +53,8 @@ import { countSoldVariantsMissingCost, countMissingCogsByDay } from "@/lib/cogs"
 import { ranksProductsByUnits, isCogsMode, type CogsMode } from "@/lib/cogs-modes";
 import { ManualAdSpend } from "@/models/ManualAdSpend";
 import { DailyMetric } from "@/models/DailyMetric";
+import { moneyToBase } from "@/lib/fx";
+import { paymentsBalanceCurrency } from "@/lib/store-currency-rules";
 import {
   resolvePeriodForStore,
   orderDateMatchInTimezone,
@@ -2521,7 +2523,7 @@ export async function buildWorkspaceSummary(
     ...NON_ARCHIVED_STORE_FILTER,
   })
     .select(
-      "name shopDomain displayUrl paymentsBalance importStartDate createdAt analyticsSessionCountry analyticsSessionCountries ianaTimezone lastSessionMetricsError cogsMode cogsDayFromKey cogsModePriorToDayForce workspaceId operationStatus operationKilledAt status collectionTestCycleDays collectionReminderDaysBefore",
+      "name shopDomain displayUrl currency paymentsBalance paymentsPayoutCurrency importStartDate createdAt analyticsSessionCountry analyticsSessionCountries ianaTimezone lastSessionMetricsError cogsMode cogsDayFromKey cogsModePriorToDayForce workspaceId operationStatus operationKilledAt status collectionTestCycleDays collectionReminderDaysBefore",
     )
     .lean();
 
@@ -3391,7 +3393,12 @@ export async function buildWorkspaceSummary(
       },
     ];
 
-    const payoutAmount = scoped.paymentsBalance ?? 0;
+    const payoutAmount = await moneyToBase(
+      scoped.paymentsBalance ?? 0,
+      paymentsBalanceCurrency(scoped, currency),
+      currency,
+      dateKeyInTimezone(new Date(), normalizeStoreTimezone(scoped.ianaTimezone)),
+    );
 
     const incomingStatuses = new Set([
       "scheduled",
