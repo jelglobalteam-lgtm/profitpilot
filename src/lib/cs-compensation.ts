@@ -1,4 +1,4 @@
-import { amountConfirmed } from "@/lib/cost-guard-core";
+import { amountConfirmed, eur as euros } from "@/lib/cost-guard-core";
 import type { CsStoreKey } from "@/lib/cs-types";
 
 /** Compensações que a rotina pode executar no Shopify, depois de o Emanuel as confirmar na app. */
@@ -55,6 +55,8 @@ export type CompensationView = {
   executedAt: string | null;
   transactionId: string;
   error: string;
+  /** Confirmada, mas parada até o Emanuel a confirmar de novo: o motivo (compensation-hold.ts). */
+  hold: string | null;
 };
 
 /**
@@ -131,6 +133,20 @@ export function confirmationText(
   return `Tem a certeza que quer emitir ${what} de ${c.percent}%${base} (${eur(c.amount)}) na encomenda ${orderNumber}?`;
 }
 
+/** O que ele viu além do valor: tipo, percentagem e base. O servidor compara com o que está gravado. */
+export const compensationKey = (c: NegotiableComp) => [normalizeCompensationKind(c.kind) ?? c.kind, c.percent, c.baseAmount ?? ""].join("|");
+
+/**
+ * Texto do botão que aprova. Leva sempre o valor da compensação que esse toque autoriza, e o que se autoriza a mais
+ * pela resposta. promise: undefined = a resposta não promete nada (ou ainda se vai perguntar); 0 = sem custo.
+ */
+export function approvalLabel(verb: string, comp: { kind: string; amount: number } | null, promise?: number | null): string {
+  if (!comp) return promise == null ? verb : promise ? `${verb} até ${euros(promise)}` : `${verb} sem custo para nós`;
+  const what =
+    comp.kind === "cancelamento" ? `cancelar a encomenda, com reembolso de ${euros(comp.amount)}` : `${comp.kind === "credito" ? "dar crédito de" : "reembolsar"} ${euros(comp.amount)}`;
+  return `${verb} e ${what}${promise ? `, mais até ${euros(promise)} de custo` : ""}`;
+}
+
 export type ApprovalCheck =
   | { error: string }
   | { error: null; kind: CompensationKind; negotiated: boolean };
@@ -146,16 +162,21 @@ export function approvalCheck(input: {
   confirmed: boolean;
   negotiated: boolean;
   role: string;
-  /** Valor escrito por ele na confirmação. Tem de ser o que está gravado agora, não só o que a página mostrava. */
-  typedAmount: string;
+  /** Valor que ele tinha no ecrã ao aprovar. Tem de ser o que está gravado agora. */
+  seenAmount: string;
+  /** compensationKey do que ele tinha no ecrã. */
+  seenKey: string;
 }): ApprovalCheck {
   const { comp, store, confirmed, negotiated, role } = input;
   if (!confirmed) return { error: "Confirme a compensação proposta antes de aprovar." };
   if (role !== "owner") return { error: "Só o Emanuel (proprietário) pode confirmar uma compensação: sai dinheiro." };
   const bad = compensationError(comp.kind, comp.percent, store);
   if (bad) return { error: bad };
-  if (!amountConfirmed(input.typedAmount, comp.amount)) {
-    return { error: `Para confirmar, escreva o valor exato: ${eur(comp.amount)}. Se a página mostrava outro valor, a compensação mudou: atualize-a.` };
+  if (!amountConfirmed(input.seenAmount, Number(comp.amount.toFixed(2)))) {
+    return { error: `O valor deste caso mudou para ${eur(comp.amount)} e nada foi aprovado. Atualize a página e confirme o valor.` };
+  }
+  if (input.seenKey !== compensationKey(comp)) {
+    return { error: `A compensação deste caso mudou para «${compensationLabel({ ...comp, kind: normalizeCompensationKind(comp.kind)! })}, ${comp.percent}%» e nada foi aprovado. Atualize a página e confirme.` };
   }
   const kind = normalizeCompensationKind(comp.kind)!;
   if (!needsNegotiation(comp)) return { error: null, kind, negotiated: false };

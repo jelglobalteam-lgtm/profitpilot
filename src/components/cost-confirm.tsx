@@ -4,8 +4,8 @@ import { useId, type ReactNode } from "react";
 import { eur } from "@/lib/cost-guard-core";
 
 /**
- * O dinheiro antes do texto (Emanuel, 23/12/2026: «às vezes aprovo as coisas sem ler»). Um custo confirma-se a escrever o
- * valor; o botão de aprovar fica preso até lá. O servidor volta a conferir.
+ * O dinheiro antes do texto (Emanuel, 23/12/2026: «às vezes aprovo as coisas sem ler»). Nas mensagens à Mia, um
+ * custo confirma-se a escrever o valor; nos reembolsos a clientes basta um toque (19:42 do mesmo dia). O servidor volta a conferir.
  */
 export function CostBox({ amount, title, children }: { amount: number; title: string; children?: ReactNode }) {
   return (
@@ -34,6 +34,21 @@ export function TypedAmount({ label, value, onChange, disabled }: { label: strin
         onChange={(e) => onChange(e.target.value)}
         className="min-h-11 w-full max-w-48 rounded-lg border border-border bg-background px-3 text-base tabular-nums"
       />
+    </div>
+  );
+}
+
+/** O que o email promete ao cliente e nos pode custar dinheiro. */
+export function PromiseBox({ sentences, children }: { sentences: string[]; children?: ReactNode }) {
+  return (
+    <div className="space-y-2 rounded-lg border-2 border-negative bg-negative/10 p-3">
+      <p className="text-sm font-semibold text-negative">Promete ao cliente:</p>
+      <ul className="list-disc space-y-1 pl-5 text-sm">
+        {sentences.map((s) => (
+          <li key={s}>{s}</li>
+        ))}
+      </ul>
+      {children}
     </div>
   );
 }
