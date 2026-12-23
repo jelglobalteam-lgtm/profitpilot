@@ -4,6 +4,10 @@ import { decrypt } from "@/lib/crypto";
 import { WorkspaceAccessCredential } from "@/models/WorkspaceAccessCredential";
 import { Store } from "@/models/Store";
 import { READ_TOOLS, recordMailboxRead } from "@/lib/mailbox-reads";
+import { loadPause } from "@/lib/automation-pause";
+import { pauseNotice } from "@/lib/automation-pause-core";
+import { mailboxRoutine } from "@/lib/automations-core";
+import { storesOfMailbox } from "@/lib/mail/case-send-core";
 import {
   BLOCKED_MAILBOX,
   MAIL_TOOLS,
@@ -139,6 +143,10 @@ export async function callMailTool(name: string, args: Json): Promise<McpResult>
     if (e instanceof MailError) return fail(e.message);
     return fail(`Erro ao ler as credenciais da caixa: ${e instanceof Error ? e.message : "desconhecido"}`);
   }
+  // Leitura desta caixa parada na página Automações. Procurar e abrir um email continuam: outras tarefas precisam deles.
+  const routine = name === "mail_list" || name === "mail_folders" ? mailboxRoutine(storesOfMailbox(cred.address)) : null;
+  const pause = routine ? await loadPause(routine) : null;
+  if (pause?.paused) return fail(pauseNotice(pause));
   const result = await runMailTool(cred, name, args);
   if (READ_TOOLS.has(name) && !result.isError) {
     await recordMailboxRead(cred.workspaceId, cred.address, cred.storeName);

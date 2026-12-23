@@ -4,6 +4,8 @@ import { messageSealOk, sealMessage } from "@/lib/approval-seal";
 import { checkCostAuthorization, miaApprovalBlocker, scanMiaCost, spokenAmount, type CostAuthorization, type MiaConfirmation } from "@/lib/cost-guard-core";
 import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { connectToDatabase } from "@/lib/db";
+import { loadPauses } from "@/lib/automation-pause";
+import { outboxRoutine } from "@/lib/automations-core";
 import { heldKeys, loadAsked } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash } from "@/lib/mia-asked-core";
 import { checkBeforeSend } from "@/lib/mia-daily-list";
@@ -63,7 +65,7 @@ function chatFor(b: BridgeChats | null, destino: OutboxDestino): string {
   return (destino === "equipa" ? b?.teamChatJid : destino === "primeflow" ? b?.primeflowChatJid : b?.miaChatJid) ?? "";
 }
 
-function destinoOf(b: BridgeChats | null, chatJid: string): OutboxDestino {
+export function destinoOf(b: BridgeChats | null, chatJid: string): OutboxDestino {
   if (b?.teamChatJid && chatJid === b.teamChatJid) return "equipa";
   return b?.primeflowChatJid && chatJid === b.primeflowChatJid ? "primeflow" : "mia";
 }
@@ -408,18 +410,31 @@ export async function withdrawOutbox(workspaceId: Wid, id: string, by: string, r
 /**
  * Ao retomar depois de «Parar tudo», as aprovadas que não saíram não seguem de seguida. As da Mia voltam a pedir o sim;
  * as do grupo da equipa são canceladas (os lembretes já passaram, e um pedido por responder volta a ser avaliado).
+ * Com `only`, mexe só nas mensagens da rotina que se retomou.
  */
-export async function releaseHeldMessages(workspaceId: Wid): Promise<{ toApprove: number; dropped: number }> {
+export async function releaseHeldMessages(
+  workspaceId: Wid,
+  only?: (destino: OutboxDestino, kind: string) => boolean,
+): Promise<{ toApprove: number; dropped: number }> {
   const b = await WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>();
+  const mine = only
+    ? {
+        _id: {
+          $in: (await WhatsAppOutbox.find({ workspaceId, status: "aprovada" }).select("chatJid kind").lean())
+            .filter((o) => only(destinoOf(b, o.chatJid), o.kind ?? ""))
+            .map((o) => o._id),
+        },
+      }
+    : {};
   const team = b?.teamChatJid || null;
   const dropped = team
     ? await WhatsAppOutbox.updateMany(
-        { workspaceId, chatJid: team, status: "aprovada" },
-        { $set: { status: "cancelada", error: "Ficou na fila enquanto tudo esteve parado: não saiu." } },
+        { ...mine, workspaceId, chatJid: team, status: "aprovada" },
+        { $set: { status: "cancelada", error: "Ficou na fila enquanto os envios estiveram parados: não saiu." } },
       )
     : null;
   const back = await WhatsAppOutbox.updateMany(
-    { workspaceId, status: "aprovada" },
+    { ...mine, workspaceId, status: "aprovada" },
     { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", autoDay: "", why: "esteve parada: confirme que ainda faz sentido" } },
   );
   return { toApprove: back.modifiedCount, dropped: dropped?.modifiedCount ?? 0 };
@@ -432,9 +447,12 @@ export async function releaseHeldMessages(workspaceId: Wid): Promise<{ toApprove
 export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, runId: string, now: Date, destino: OutboxDestino, limit?: number) {
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
   const target = chatFor(b, destino);
-  const open = await WhatsAppOutbox.find({ workspaceId: wid, status: { $in: ["aprovada", "a_enviar"] } })
+  const queued = await WhatsAppOutbox.find({ workspaceId: wid, status: { $in: ["aprovada", "a_enviar"] } })
     .select("status chatJid text textPt cost approvalSeal approvedAt approvedHow claimedAt mentions kind ref orderKeys seenAt")
     .lean();
+  // As aprovadas de uma rotina parada ficam na fila, sem se lhes tocar.
+  const pauses = await loadPauses();
+  const open = queued.filter((o) => o.status !== "aprovada" || !pauses.of(outboxRoutine(destinoOf(b, o.chatJid), o.kind)).paused);
   const mentionsById = new Map(open.map((o) => [String(o._id), (o.mentions ?? []) as string[]]));
   const replies = new Set(open.filter((o) => o.kind === "resposta").map((o) => String(o._id)));
   const rows: OutboxRow[] = open.map((o) => ({

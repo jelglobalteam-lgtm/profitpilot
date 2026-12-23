@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import { CirclePause, CirclePlay } from "lucide-react";
 import { HelpTip } from "@/components/help-tip";
@@ -8,7 +9,7 @@ import { setAutomationsPausedAction, type AutomationResult } from "@/app/(app)/d
 const btn = "rounded-lg px-4 py-2.5 text-sm font-medium disabled:opacity-60";
 
 /** Botão «Parar tudo», com confirmação no próprio cartão. */
-export function AutomationPauseCard({ paused, since, byName }: { paused: boolean; since: string; byName: string }) {
+export function AutomationPauseCard({ paused, since, byName, showLink = true }: { paused: boolean; since: string; byName: string; showLink?: boolean }) {
   const [confirming, setConfirming] = useState(false);
   const [result, setResult] = useState<AutomationResult>({});
   const [pending, start] = useTransition();
@@ -45,7 +46,15 @@ export function AutomationPauseCard({ paused, since, byName }: { paused: boolean
           </>
         ) : (
           <>
-            <span className="font-medium text-positive">Ligados.</span> Pode parar tudo de uma vez.
+            Pode parar tudo de uma vez.
+          </>
+        )}
+        {showLink && (
+          <>
+            {" "}
+            <Link href="/operacao/automacoes" className="font-medium text-accent hover:underline">
+              Ver cada uma e parar só uma
+            </Link>
           </>
         )}
       </p>

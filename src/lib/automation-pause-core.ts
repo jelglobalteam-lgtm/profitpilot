@@ -1,6 +1,13 @@
 /** Regras do botão «Parar tudo», sem base de dados, para se poderem testar. */
 
-export type PauseState = { paused: boolean; pausedAt: Date | null; pausedByName: string; resumedAt: Date | null };
+export type PauseState = {
+  paused: boolean;
+  pausedAt: Date | null;
+  pausedByName: string;
+  resumedAt: Date | null;
+  /** Nome da rotina, quando o que está parado é só ela e não tudo. */
+  routine?: string;
+};
 
 export const RUNNING: PauseState = { paused: false, pausedAt: null, pausedByName: "", resumedAt: null };
 
@@ -50,6 +57,13 @@ export function pauseTime(d: Date): string {
 
 /** Aviso que o conector devolve a quem o chama com tudo parado. */
 export function pauseNotice(s: PauseState): string {
+  const who = `${s.pausedByName ? ` por ${s.pausedByName}` : ""}${s.pausedAt ? ` a ${pauseTime(s.pausedAt)}` : ""}`;
+  if (s.routine)
+    return (
+      `ROTINA PARADA: «${s.routine}»${who}, na página Automações da app. Não é uma falha de acesso. ` +
+      "Só esta parte está parada e só volta quando alguém a retomar nessa página. Não faça este trabalho por outra via nem volte a tentar. " +
+      "Se esta é a tarefa agendada dessa rotina, termine já. Se é outra tarefa, continue com o resto."
+    );
   return (
     `AUTOMATISMOS PARADOS${s.pausedByName ? ` por ${s.pausedByName}` : ""}${s.pausedAt ? ` a ${pauseTime(s.pausedAt)}` : ""}, no botão «Parar tudo» da app. ` +
     "Nada se envia nem se altera até alguém retomar nas Definições. " +

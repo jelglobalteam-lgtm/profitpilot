@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { recordRun } from "@/lib/automation-log";
 import { fetchAndUpsertOrderById } from "@/lib/shopify-sync";
 import {
   claimWebhookEvent,
@@ -90,6 +91,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, skipped: "topic" });
   } catch (e) {
     console.error("[webhook/shopify]", topic, e);
+    await recordRun("encomendas_webhook", { runId: webhookId || new Date().toISOString(), at: new Date(), ok: 0, failed: 1, note: topic, error: e instanceof Error ? e.message : "erro" });
     // 200 para não tempestade de retries em erros transitórios de negócio
     return NextResponse.json({
       ok: false,
