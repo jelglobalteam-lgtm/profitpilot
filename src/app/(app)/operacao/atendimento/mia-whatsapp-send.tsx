@@ -86,7 +86,7 @@ export function useDecision(key: string) {
   return { busy, run, error: result?.error ?? null, done: result?.key === key ? (result.done ?? null) : null };
 }
 
-const APPROVED = "Aprovada. Sai na próxima leitura (até 15 minutos).";
+const APPROVED = "Aprovada. Sai na próxima leitura (até 15 minutos), salvo se aparecer aqui que está à espera.";
 
 export function Done({ text }: { text: string }) {
   return <p role="status" className="rounded-md bg-accent/10 px-2 py-2 text-sm font-medium">{text}</p>;
@@ -255,7 +255,8 @@ export function MiaJointCard({ send, items, unsent, place }: { send: MiaWhatsApp
 /** Uma mensagem da fila do WhatsApp para a Mia ou para a PrimeFlow, com os botões que o estado permite. */
 export function MiaOutboxCard({ send, message: o, shared = [], open = [], place }: { send: Pick<MiaWhatsAppSend, "canApprove">; message: OutboxView; shared?: string[]; open?: OpenPoint[]; place?: MiaMessagePlace }) {
   const { busy, run, error, done } = useDecision(o.status);
-  const st = STATUS[o.status] ?? { label: o.status, tone: "" };
+  const waits = o.status === "aprovada" && Boolean(o.error);
+  const st = waits ? { label: "Aprovada, à espera", tone: "text-accent" } : (STATUS[o.status] ?? { label: o.status, tone: "" });
   const pending = o.status === "por_aprovar" || o.status === "falhou";
   const scan = isServerWritten(o.kind) || !pending ? { accepts: [], maybe: [] } : scanMiaCost(o.text, o.textPt);
   const [typed, setTyped] = useState("");
@@ -317,7 +318,7 @@ export function MiaOutboxCard({ send, message: o, shared = [], open = [], place 
           {o.status === "por_aprovar" && o.why && <p className="mt-1">Precisa do seu sim porque {o.why}.</p>}
         </details>
       )}
-      {o.error && <p className="text-xs text-negative">{o.error}</p>}
+      {o.error && <p className={`text-xs ${waits ? "text-muted-foreground" : "text-negative"}`}>{o.error}</p>}
       {done && <Done text={done} />}
       {!done && send.canApprove && ["por_aprovar", "falhou", "por_confirmar", "aprovada"].includes(o.status) && (
         <div className="flex flex-wrap items-end gap-2">

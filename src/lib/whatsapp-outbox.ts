@@ -256,8 +256,9 @@ export async function decideOutbox(
   if (!approve) {
     const r = await WhatsAppOutbox.updateOne(
       { _id: id, workspaceId, status: { $in: ["por_aprovar", "aprovada", "por_confirmar", "falhou"] } },
-      { $set: { status: "cancelada", cancelledBy: uid, error: "" } },
+      { $set: { status: "cancelada", cancelledBy: uid } },
     );
+    await WhatsAppOutbox.updateOne({ _id: id, workspaceId, status: "cancelada", error: RULES_WAIT }, { $set: { error: "" } });
     // Cancelar a mensagem única devolve à lista as mensagens da fila que ela juntou: nenhum pedido se perde.
     if (r.modifiedCount) await releaseJoined(workspaceId, id);
     return r.modifiedCount ? { ok: true } : changed;
@@ -480,7 +481,15 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
   // Com uma mensagem dela por comparar com as nossas regras, o que se escreveu para ela espera até 2 horas: a regra pode ter mudado.
   // O sim do Emanuel mantém-se e a mensagem segue na leitura a seguir à comparação.
   if (destino === "mia" && waiting.length) {
-    const wait = (await loadRules(wid, now)).hold ? waiting.filter((o) => !isServerWritten(o.kind) && waitsForRules(o.approvedAt, now)).map((o) => o._id) : [];
+    // Se não se conseguir ler, espera como se houvesse atraso: as 2 horas e as escritas pelo servidor continuam a valer.
+    const hold = await loadRules(wid, now).then(
+      (s) => s.hold,
+      (e) => {
+        console.error("Regras da Mia por ler:", e instanceof Error ? e.message : e);
+        return true;
+      },
+    );
+    const wait = hold ? waiting.filter((o) => !isServerWritten(o.kind) && waitsForRules(o.approvedAt, now)).map((o) => o._id) : [];
     for (const id of wait) held.add(`f:${String(id)}`);
     if (wait.length) await WhatsAppOutbox.updateMany({ _id: { $in: wait }, status: "aprovada" }, { $set: { error: RULES_WAIT } });
     await WhatsAppOutbox.updateMany({ workspaceId: wid, _id: { $nin: wait }, status: "aprovada", error: RULES_WAIT }, { $set: { error: "" } });

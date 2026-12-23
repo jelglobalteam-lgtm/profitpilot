@@ -105,8 +105,8 @@ async function readOutbox(wid: Wid, now: Date): Promise<Finding[]> {
     status: { $ne: "cancelada" },
     $or: [{ status: { $ne: "enviada" } }, { sentAt: { $gt: new Date(now.getTime() - 7 * 86_400_000) } }],
   })
-    .select("status category kind createdAt approvedAt sentAt miaMessageIds")
-    .lean<{ _id: Wid; status: string; category: string; kind?: string; createdAt?: Date; approvedAt?: Date | null; sentAt?: Date | null; miaMessageIds?: Wid[] }[]>();
+    .select("status category kind createdAt approvedAt sentAt miaMessageIds error")
+    .lean<{ _id: Wid; status: string; category: string; kind?: string; createdAt?: Date; approvedAt?: Date | null; sentAt?: Date | null; miaMessageIds?: Wid[]; error?: string }[]>();
   const ids = rows.flatMap((r) => r.miaMessageIds ?? []);
   const open = new Set(
     ids.length ? (await CsMiaMessage.find({ _id: { $in: ids }, deletedAt: null, status: { $ne: "respondida" } }).select("_id").lean()).map((m) => String(m._id)) : [],
@@ -118,6 +118,7 @@ async function readOutbox(wid: Wid, now: Date): Promise<Finding[]> {
         status: r.status,
         category: r.category,
         kind: r.kind ?? "",
+        error: r.error ?? "",
         createdAt: r.createdAt,
         approvedAt: r.approvedAt,
         sentAt: r.sentAt,

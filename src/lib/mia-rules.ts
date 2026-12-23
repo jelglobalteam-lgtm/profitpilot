@@ -40,7 +40,7 @@ async function miaMessages(wid: Wid, since: Date | null): Promise<MiaMessage[]> 
   const repeated = repeatedMessages(rows, stored);
   const seen = new Set(stored.map((m) => miaChatKey(m.at, "mia", m.text)));
   rows.forEach((r, i) => {
-    if (!repeated.has(i) && !seen.has(miaChatKey(r.at, "mia", r.text))) out.push({ msgId: `ficheiro:${String(chat[i]._id)}`, at: r.at, seenAt: null, kind: "texto", text: r.text });
+    if (!repeated.has(i) && !seen.has(miaChatKey(r.at, "mia", r.text))) out.push({ msgId: `ficheiro:${String(chat[i]._id)}`, at: r.at, seenAt: chat[i]._id.getTimestamp(), kind: "texto", text: r.text });
   });
   return out;
 }
@@ -88,7 +88,7 @@ export async function saveRuleChecks(wid: Wid, items: RuleVerdict[], by: string)
         throw e;
       });
       if (!saved) {
-        out.push({ id: v.msgId, ok: false, message: "Já está gravada como contradição: fecha-se em 'decididas', mesmo que tenha sido engano." });
+        out.push({ id: v.msgId, ok: false, message: "Já está gravada como contradição e não se altera. Se ainda estiver por decidir, fecha-se em 'decididas', mesmo que tenha sido engano." });
         continue;
       }
       out.push({ id: v.msgId, ok: true, message: c.record.compared === "contradiz" ? "Gravada como contradição: fica à cabeça do controlo até ser decidida." : "Gravada." });

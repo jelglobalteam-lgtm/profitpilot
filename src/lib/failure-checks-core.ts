@@ -6,7 +6,7 @@
 
 import { ASKED_LATE_MS, subjects } from "@/lib/mia-asked-core";
 import { eur } from "@/lib/cost-guard-core";
-import type { MiaMessage } from "@/lib/mia-rules-core";
+import { RULES_WAIT, type MiaMessage } from "@/lib/mia-rules-core";
 import { extraInvoiceLines, type Reship } from "@/lib/reship-watch";
 
 const MIN = 60_000;
@@ -169,6 +169,7 @@ export type OutboxFact = {
   sentAt: D;
   /** Pedidos à Mia que a mensagem levou e que continuam sem resposta; null quando não leva nenhum. */
   openMiaMessages: number | null;
+  error?: string;
 };
 
 export function outboxFindings(o: OutboxFact, now: Date): Finding[] {
@@ -179,7 +180,8 @@ export function outboxFindings(o: OutboxFact, now: Date): Finding[] {
   const stuck =
     o.status === "falhou" ||
     o.status === "por_confirmar" ||
-    (["aprovada", "a_enviar"].includes(o.status) && t - ms(o.approvedAt) > HOUR) ||
+    // Segurada pela comparação com as regras espera até 2 h, e essa falha já se mostra à parte.
+    (["aprovada", "a_enviar"].includes(o.status) && t - ms(o.approvedAt) > (o.error === RULES_WAIT ? 3 : 1) * HOUR) ||
     (o.status === "por_aprovar" && t - ms(o.createdAt) > DAY);
   if (stuck) return [finding("fila_whatsapp", o.id, ref, "", at)];
   const age = t - ms(o.sentAt);
