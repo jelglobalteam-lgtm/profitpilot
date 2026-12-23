@@ -5,7 +5,7 @@ import { disputeCostBlocker } from "../src/lib/cost-guard-core.ts";
 import { disputeFindings } from "../src/lib/failure-checks-core.ts";
 import { toPart, type PfCall } from "../src/lib/primeflow/core.ts";
 import { cropPhoto, joinPhotos, parseCrop } from "../src/lib/primeflow/dispute-photo.ts";
-import { disputesReport, fetchThreads, mergeDisputes, openDisputeBlocker, openSpecials, pastDisputes, planDispute, REPLACES_SPECIAL, waitingDisputes, waitingSince } from "../src/lib/primeflow/disputes.ts";
+import { disputesReport, fetchThreads, mergeDisputes, openDisputeBlocker, openSpecials, pastDisputes, planDispute, REPLACES_SPECIAL, siblingDisputes, waitingDisputes, waitingSince } from "../src/lib/primeflow/disputes.ts";
 
 const wait = async () => {};
 const part = (id: string, number: string, over: Record<string, unknown> = {}) =>
@@ -60,6 +60,18 @@ describe("abrir uma disputa", () => {
     assert.equal(openDisputeBlocker([b], [row()]), "");
     assert.equal(openDisputeBlocker([a], [row({ order_id: "99", store_name: "loja-b" })]), "", "o mesmo número noutra loja é outra encomenda");
     assert.notEqual(openDisputeBlocker([a], mergeDisputes([[row({ disputes: null })]])), "");
+  });
+  it("duas letras com o mesmo id de encomenda são partes diferentes (1147-A e 1147-B)", () => {
+    const a = part("21", "1147-A-1", { order_group_id: "50" });
+    const b = part("22", "1147-B-2", { order_group_id: "50" });
+    const open = [row({ order_id: "50", app_order_detail_number: "1147-A" })];
+    assert.match(openDisputeBlocker([a], open), /1147-A/);
+    assert.match(openDisputeBlocker([a, b], open), /1147-A/);
+    assert.equal(openDisputeBlocker([b], open), "");
+    assert.match(siblingDisputes([b], open), /disputa aberta para 1147-A: confirme/);
+    assert.equal(siblingDisputes([a], open), "");
+    assert.deepEqual(openSpecials([b], open, input.message), { error: "", note: "" });
+    assert.match(openDisputeBlocker([b], [row({ order_id: "50", app_order_detail_number: "" })]), /encomenda 50/, "sem número na lista, na dúvida trava");
   });
   it("com solicitação especial aberta, só se a mensagem disser que a substitui", () => {
     const [a, , b] = parts;

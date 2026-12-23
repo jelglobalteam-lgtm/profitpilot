@@ -10,6 +10,7 @@
 import { promisesNews } from "@/lib/cs-promise";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import { templateAutoState } from "@/lib/cs-auto-templates";
+import { mailOffTopic, offTopic, topicOf } from "@/lib/mail/case-auto-topic";
 import { lastKnownEmail, latestReceived, type SendCase, type Thread, type TimelineEntry } from "@/lib/mail/case-send-core";
 
 /** Os templates que este ficheiro verifica; os outros estão em case-auto-replies.ts. */
@@ -48,6 +49,8 @@ export type AutoContext = {
   discountGiven: boolean;
   /** Último email do cliente, como está no caso (original e tradução). */
   lastEmail: string;
+  /** Só o original, sem a tradução: é nele que se vê se o cliente pede mais alguma coisa. */
+  lastOriginal: string;
   /** O caso já tem fotografias do cliente. */
   hasPhotos?: boolean;
   own: AutoCaseText;
@@ -230,7 +233,9 @@ export function autoCaseBlocker(c: SendCase, ctx: AutoContext): string | null {
   if (Number.isNaN(known)) return "não se sabe a data do último email do cliente.";
   if (rejectedSince(c, known)) return "a proposta foi rejeitada depois do último email do cliente.";
   if (orderDigits(c.orderNumber).length !== 1) return "o caso não tem exatamente uma encomenda.";
-  return null;
+  // Num seguimento prometido, o último email já teve resposta: contam os que vieram depois (autoMailBlocker).
+  if (ctx.followUpOpen) return null;
+  return ctx.lastOriginal.trim() ? offTopic(ctx.lastOriginal, topicOf(t.number), c) : "falta o texto original do último email do cliente.";
 }
 
 /** A encomenda, lida agora no Shopify. */
@@ -356,5 +361,5 @@ export function autoMailBlocker(c: SendCase, ctx: AutoContext, t: Thread, mail: 
   const delay = ctx.template?.number === 13 && ctx.followUpOpen;
   if (!delay && answered.some((s) => tracking.some((x) => s.text.includes(x)))) return "já lhe demos este rastreio depois do último email.";
   if (answered.length && !ctx.followUpOpen) return "já respondemos ao último email do cliente.";
-  return null;
+  return mailOffTopic(mail, topicOf(ctx.template?.number ?? 0), c, Math.max(0, ...t.sent.map((s) => s.date.getTime())));
 }

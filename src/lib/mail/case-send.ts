@@ -174,6 +174,7 @@ async function loadAutoContext(id: string): Promise<AutoContext | null> {
       (Array.isArray(x.timeline) ? (x.timeline as Json[]) : []).some((e) => /20RIVA/i.test(`${str(e.emailOriginal)} ${str(e.summary)} ${str(e.text)}`)),
     ),
     lastEmail: `${str(d.lastCustomerEmailOriginal)}\n${str(d.lastCustomerEmailPt)}`,
+    lastOriginal: str(d.lastCustomerEmailOriginal),
     hasPhotos: Boolean(d.photosLink) || photos > 0,
     own: toAutoText(d),
     related: related.map((x) => toAutoText(x as Json)),

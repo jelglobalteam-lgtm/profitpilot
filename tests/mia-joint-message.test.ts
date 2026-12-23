@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { CsMiaMessageView } from "../src/lib/cs-types.ts";
-import { buildJoint, costHeld, isJoinable, isUrgentAsk, jointItems, openPoints, repeatedOrders, splitPoints } from "../src/lib/mia-joint-message.ts";
+import { buildJoint, costHeld, isJoinable, isUrgentAsk, jointGroups, jointItems, openPoints, repeatedOrders, splitPoints } from "../src/lib/mia-joint-message.ts";
 import { isJoined, joinedInto } from "../src/lib/whatsapp-outbox-limits.ts";
 
 const ask = (id: string, textEn: string, textPt: string, over: Partial<CsMiaMessageView> = {}): CsMiaMessageView => ({
@@ -99,6 +99,31 @@ describe("mensagem única à Mia", () => {
   it("morada e dados de entrega ficam por baixo do ponto", () => {
     const a = ask("a", "Hi Mia, Order #9008 (Loja Teste), tracking 4PX000. Can the carrier try again? Example Co, Via Roma 3, 42015 Town (RE), Italy. Phone: +39 000. Thank you.", "Encomenda #9008.");
     assert.match(buildJoint(jointItems({ fresh: [a], reminders: [] }, [])).text, /^\*#9008\* \(Loja Teste\)\nTracking 4PX000\.\nCan the carrier try again\?\nDelivery details:\nExample Co, Via Roma 3, 42015 Town \(RE\), Italy\.\nPhone: \+39 000\./);
+  });
+
+  it("a letra da parte fica junto do número, nas duas línguas", () => {
+    const a = ask("p", "Order #9009-A (Loja Teste), last mile TESTE1. Any news?", "Encomenda #9009-A-2 (Loja Teste), última milha TESTE1. Há novidades?");
+    const j = buildJoint(jointItems({ fresh: [a], reminders: [] }, []));
+    assert.match(j.text, /^\*#9009-A\* \(Loja Teste\)\nLast mile TESTE1\./);
+    assert.match(j.textPt, /^\*#9009-A-2\* \(Loja Teste\)\nÚltima milha TESTE1\./);
+  });
+
+  it("uma abreviatura não parte a morada ao meio", () => {
+    const a = ask("v", "Order #9008 (Loja Teste). Can you deliver again? Address: Contrada Prova snc (fraz. Santa Prova), 00000 Town (RE), Italy.", "Encomenda #9008.");
+    assert.match(buildJoint(jointItems({ fresh: [a], reminders: [] }, [])).text, /\(fraz\. Santa Prova\), 00000 Town/);
+  });
+
+  it("o que fala de dinheiro vai numa mensagem e as perguntas noutra, sem perder nenhum pedido", () => {
+    const cost = ask("c", "Order #9010 (Loja Teste). Can it still be changed? Tell us the cost first.", "Encomenda #9010 (Loja Teste). Ainda se pode trocar? Diga-nos primeiro o custo.");
+    const ready = ask("r", "The list will have the orders that are fully paid and ready to ship.", "A lista terá as encomendas pagas por inteiro e prontas a seguir.");
+    const items = jointItems({ fresh: [question, cost, ready], reminders: [old] }, [single, { ...single, id: "f9", text: "#9011: please check", category: "reembolso" }]);
+    const groups = jointGroups(items);
+    assert.deepEqual(groups.map((g) => [g.money, g.items.map((i) => i.key).sort()]), [
+      [true, ["f:f2", "f:f9", "m:c"]],
+      [false, ["m:l", "m:q", "m:r"]],
+    ]);
+    assert.equal(groups.flatMap((g) => g.items).length, items.length);
+    assert.deepEqual(jointGroups([]), []);
   });
 
   it("avisa quando a mesma encomenda está em dois pedidos", () => {

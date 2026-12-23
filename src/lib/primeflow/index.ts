@@ -61,6 +61,7 @@ import {
   openSpecials,
   pastDisputes,
   planDispute,
+  siblingDisputes,
   waitingDisputes,
   type WaitingDispute,
 } from "@/lib/primeflow/disputes";
@@ -277,7 +278,8 @@ async function createDispute(call: PfCall, writer: () => Promise<PfCall>, gql: S
   if (blocked) return fail(blocked);
 
   const openDisputes = async () => mergeDisputes([await fetchThreads(call, "disputes", "open", wait), await fetchThreads(call, "disputes", "action-required", wait)]);
-  const already = openDisputeBlocker(plan.chosen, await openDisputes());
+  const open = await openDisputes();
+  const already = openDisputeBlocker(plan.chosen, open);
   if (already) return fail(already);
   const special = openSpecials(plan.chosen, await fetchThreads(call, "special_requests", "open", wait), str(args.message));
   if (special.error) return fail(special.error);
@@ -286,7 +288,7 @@ async function createDispute(call: PfCall, writer: () => Promise<PfCall>, gql: S
   const image = photos.length ? await joinPhotos(photos) : null;
   const what =
     `Disputa «${str(args.issue)}», solução «${str(args.solution)}», para ${plan.chosen.map((p) => `${p.number} (${p.status}, ${p.item})`).join("; ")}:\n${str(plan.body.dispute_conversion)}` +
-    `${plan.body.others_reason ? `\nMotivo escrito: ${str(plan.body.others_reason)}` : ""}\n${photos.length ? `Fotografias: ${photos.length}, numa só imagem.` : "Sem fotografias."}${special.note ? `\n${special.note}` : ""}`;
+    `${plan.body.others_reason ? `\nMotivo escrito: ${str(plan.body.others_reason)}` : ""}\n${photos.length ? `Fotografias: ${photos.length}, numa só imagem.` : "Sem fotografias."}${[special.note, siblingDisputes(plan.chosen, open)].filter(Boolean).map((n) => `\n${n}`).join("")}`;
 
   if (args.confirm !== true) {
     const past = pastDisputes(plan.chosen, [...(await fetchThreads(call, "disputes", "declined", wait)), ...(await fetchThreads(call, "disputes", "approved", wait))]);
