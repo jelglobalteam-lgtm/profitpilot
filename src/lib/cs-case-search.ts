@@ -46,6 +46,14 @@ function fold(nfc: string): string {
   return nfc.replace(/[^\x00-\x7f]/g, (ch) => ch.normalize("NFD")[0].toLowerCase()[0]).toLowerCase();
 }
 
+/** Texto de um campo, seja qual for a forma em que ficou gravado. */
+function plainText(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  if (raw === null || raw === undefined) return "";
+  if (typeof raw === "object") return Object.values(raw).map(plainText).filter(Boolean).join(" ");
+  return String(raw);
+}
+
 /** Palavras a procurar; "#1454" e "1454" são o mesmo. */
 export function searchWords(query: string): string[] {
   return fold(query.normalize("NFC"))
@@ -57,9 +65,10 @@ export function searchWords(query: string): string[] {
 export function buildCaseSearch<C extends SearchCase>(cases: C[]): CaseSearchEntry<C>[] {
   return cases.map((c) => {
     const fields: Field[] = [];
-    const add = (rank: Field["rank"], label: string, raw: string) => {
-      if (!raw.trim()) return;
-      const text = raw.normalize("NFC");
+    // As rotinas gravam às vezes uma lista ou um objeto onde se espera texto: procura-se na mesma, sem rebentar o ecrã.
+    const add = (rank: Field["rank"], label: string, raw: unknown) => {
+      const text = plainText(raw).normalize("NFC");
+      if (!text.trim()) return;
       fields.push({ rank, label, text, folded: fold(text) });
     };
     add(0, "Encomenda", c.orderNumber);

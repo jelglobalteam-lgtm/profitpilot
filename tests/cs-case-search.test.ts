@@ -68,3 +68,15 @@ test("texto do email: todas as palavras têm de existir e o excerto mostra onde"
 test("procura vazia ou só com símbolos não devolve nada; caracteres especiais não rebentam", () => {
   for (const q of ["", "  ", "#", "(", "[a", "*"]) assert.deepEqual(ids(q), []);
 });
+
+test("campos gravados como lista, objeto, número ou vazios não rebentam e procuram-se na mesma", () => {
+  const odd = make("estranho", {
+    orderNumber: 9077 as unknown as string,
+    requests: ["trocar", "reembolso"] as unknown as string,
+    offered: { valor: "cupão" } as unknown as string,
+    managerNote: null as unknown as string,
+    items: undefined as unknown as string,
+  });
+  const oddIndex = buildCaseSearch([odd]);
+  for (const q of ["9077", "reembolso", "cupao"]) assert.equal(searchCases(oddIndex, q).length, 1, q);
+});
