@@ -244,7 +244,7 @@ export async function loadAutomations(workspace: string, now = new Date()): Prom
       paused: p?.paused ? { text: `${p.pausedByName ? `por ${p.pausedByName} ` : ""}${p.pausedAt ? `a ${pauseTime(p.pausedAt)}` : ""}`.trim(), global: !p.routine } : ends ? { text: "pelo «Parar tudo»: a tarefa ainda acorda, lê o aviso e termina", global: true } : null,
       ok,
       failed,
-      last: last ? sinceLabel(last, now) : "Sem registo",
+      last: last ? sinceLabel(last, now) : r.source === "dados" ? "Ainda nenhuma" : "Sem registo",
       next: p?.paused || ends ? "Quando retomar" : off ? "Quando a ligar" : bridgeStopped ? "Quando retomar a leitura do WhatsApp" : r.schedule.kind === "quando" ? r.schedule.when : next ? untilLabel(next, now) : "Sem hora marcada",
       waiting: outbox.waiting.get(r.key) ?? 0,
       log,
