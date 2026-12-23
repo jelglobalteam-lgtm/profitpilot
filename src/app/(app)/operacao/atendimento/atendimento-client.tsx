@@ -1,7 +1,5 @@
 "use client";
 
-import { addressProven } from "@/lib/cs-address";
-import { ReplyText, TablePreview } from "./reply-text";
 import { HelpTip } from "@/components/help-tip";
 import { MailReadLine } from "./mail-read-line";
 import type { MailboxReadSummary } from "@/lib/mailbox-read-summary";
@@ -70,6 +68,8 @@ import type { ChangeView } from "@/lib/cs-change-data";
 import { HelpFunnels } from "./help-funnels";
 import { PhotoViewer } from "./photo-viewer";
 import { ProductsTab } from "./products-tab";
+import { ReplyText, TablePreview } from "./reply-text";
+import { addressProven } from "@/lib/cs-address";
 import type { ProductSalesData } from "@/lib/cs-product-complaints";
 import type { ReviewItemView } from "@/lib/cs-review-data";
 import { MiaSendGuard, type MiaCoverageView } from "./mia-send-guard";
