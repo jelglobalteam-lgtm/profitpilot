@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { BellRing, ChevronRight, Info, LoaderCircle } from "lucide-react";
 import { pendingHref, type PendingBoardData } from "@/lib/cs-pending-items";
-import { REOPEN_TAB_EVENT, samePageTarget, showArrival } from "@/lib/reopen-tab";
+import { PENDING_CHANGED_EVENT, REOPEN_TAB_EVENT, samePageTarget, showArrival } from "@/lib/reopen-tab";
 import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
 
@@ -21,8 +21,6 @@ export function waitingFor(at: string | null, now = Date.now()): string | null {
   const d = Math.round(h / 24);
   return `há ${d} ${d === 1 ? "dia" : "dias"}`;
 }
-
-const tabHref = pendingHref;
 
 /** Quadro em todas as páginas com o que precisa de uma decisão do Emanuel. O trabalho das rotinas não aparece aqui. */
 export function CsPendingBanner() {
@@ -43,9 +41,11 @@ export function CsPendingBanner() {
     }
     load();
     const t = setInterval(load, 5 * 60_000);
+    window.addEventListener(PENDING_CHANGED_EVENT, load);
     return () => {
       alive = false;
       clearInterval(t);
+      window.removeEventListener(PENDING_CHANGED_EVENT, load);
     };
   }, [pathname]);
 
@@ -56,8 +56,8 @@ export function CsPendingBanner() {
  * Ligação do quadro. Se a página de destino já está aberta, mostra logo o separador (ou o bloco) pedido, sem esperar
  * pelo servidor: antes, tocar numa linha do separador onde já se estava não fazia nada visível.
  */
-function PendingLink({ tab, onClick, title, className, children }: { tab: string; onClick?: () => void; title?: string; className: string; children: ReactNode }) {
-  const href = tabHref(tab);
+function PendingLink({ tab, item, onClick, title, className, children }: { tab: string; /** Linha do quadro: a lista abre só com o que ela conta. */ item?: string; onClick?: () => void; title?: string; className: string; children: ReactNode }) {
+  const href = pendingHref(tab, item);
   return (
     <Link
       href={href}
@@ -153,6 +153,7 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
                 <li key={i.key}>
                   <PendingLink
                     tab={i.tab}
+                    item={i.key}
                     title={`${i.count} ${i.label}: ${i.hint}`}
                     className={cn(
                       TAP_PRESS,
