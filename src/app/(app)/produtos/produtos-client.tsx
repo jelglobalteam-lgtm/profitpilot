@@ -74,6 +74,12 @@ export function ProdutosClient({ storeId }: { storeId: string }) {
         </h1>
         <div className="flex flex-wrap items-center gap-3">
           <Link
+            href={`/produtos/ber?store=${encodeURIComponent(storeId)}`}
+            className="inline-flex min-h-10 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted"
+          >
+            Análise BER
+          </Link>
+          <Link
             href={`/produtos/precos?store=${encodeURIComponent(storeId)}`}
             className="text-sm text-muted-foreground hover:text-foreground"
           >

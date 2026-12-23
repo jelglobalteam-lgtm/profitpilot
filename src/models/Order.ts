@@ -24,6 +24,17 @@ const RefundLineSchema = new Schema(
   { _id: false },
 );
 
+/** Artigos que saíram da encomenda depois da compra (venda extra falhada, edição). */
+const RemovedLineSchema = new Schema(
+  {
+    productId: { type: String },
+    title: { type: String },
+    quantity: { type: Number, default: 0 },
+    unitPrice: { type: Number, default: 0 },
+  },
+  { _id: false },
+);
+
 const OrderSchema = new Schema(
   {
     workspaceId: {
@@ -96,6 +107,8 @@ const OrderSchema = new Schema(
     refundLines: { type: [RefundLineSchema], default: [] },
 
     lineItems: { type: [LineItemSchema], default: [] },
+
+    removedLines: { type: [RemovedLineSchema], default: [] },
   },
   { timestamps: true },
 );

@@ -79,6 +79,11 @@ import {
   applyOrderFeesFromShopify,
   applyOrderFeesFromTransactions,
 } from "@/lib/order-fees-from-shopify";
+import {
+  removedLinesEqual,
+  removedOrderLines,
+  type RemovedOrderLine,
+} from "@/lib/order-removed-lines";
 
 /** Campos da loja atualizados durante o sync — persistidos com updateOne (sem __v). */
 export type StoreSyncPersist = {
@@ -1082,6 +1087,7 @@ type OrderSetPayload = {
   refunded: number;
   cogs: number;
   lineItems: OrderLineSnapshot[];
+  removedLines: RemovedOrderLine[];
   refundLines: OrderRefundLineSnapshot[];
   amountsBase: OrderAmountsBaseSnapshot;
   shippingCountryCode: string | null;
@@ -1185,6 +1191,7 @@ function orderSetMatchesExisting(
       unitPrice?: number;
       unitCost?: number;
     }>;
+    removedLines?: RemovedOrderLine[];
     amountsBase?: OrderAmountsBaseSnapshot | null;
     shippingCountryCode?: string | null;
     refundLines?: Array<{
@@ -1231,6 +1238,9 @@ function orderSetMatchesExisting(
   if (!moneyEq(existing.refunded ?? 0, payload.refunded)) return false;
   if (!moneyEq(existing.cogs ?? 0, payload.cogs)) return false;
   if (!lineItemsEqual(payload.lineItems, existing.lineItems ?? [])) return false;
+  if (!removedLinesEqual(payload.removedLines, existing.removedLines ?? [])) {
+    return false;
+  }
   if (!refundLinesEqual(payload.refundLines, existing.refundLines ?? [])) {
     return false;
   }
@@ -1393,7 +1403,7 @@ export async function syncOrdersPage(
       shopifyId: { $in: ids },
     })
       .select(
-        "shopifyId name orderDate currency financialStatus fulfillmentStatus cancelledAt totalPrice subtotal netRevenue discounts shipping tax refunded cogs fees lineItems amountsBase manualCogs shippingCountryCode refundLines",
+        "shopifyId name orderDate currency financialStatus fulfillmentStatus cancelledAt totalPrice subtotal netRevenue discounts shipping tax refunded cogs fees lineItems removedLines amountsBase manualCogs shippingCountryCode refundLines",
       )
       .lean<Array<{
         shopifyId: string;
@@ -1417,6 +1427,7 @@ export async function syncOrdersPage(
           unitCost?: number;
           unitPrice?: number;
         }>;
+        removedLines?: RemovedOrderLine[];
         amountsBase?: OrderAmountsBaseSnapshot | null;
         manualCogs?: number | null;
         shippingCountryCode?: string | null;
@@ -1578,6 +1589,7 @@ export async function syncOrdersPage(
         refunded,
         cogs,
         lineItems,
+        removedLines: removedOrderLines(o.lineItems.nodes),
         refundLines,
         amountsBase,
         shippingCountryCode,
@@ -1617,6 +1629,7 @@ export async function syncOrdersPage(
               refunded: payload.refunded,
               cogs: payload.cogs,
               lineItems: payload.lineItems,
+              removedLines: payload.removedLines,
               refundLines: payload.refundLines,
               amountsBase: payload.amountsBase,
               shippingCountryCode: payload.shippingCountryCode,

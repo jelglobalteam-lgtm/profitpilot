@@ -1,0 +1,425 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "next/navigation";
+import { ArrowLeft, ChevronDown, RefreshCw } from "lucide-react";
+import { HelpTip } from "@/components/help-tip";
+import { Sensitive } from "@/components/privacy-mode";
+import { useWorkspace } from "@/components/workspace-context";
+import { useFreshStoreData } from "@/hooks/use-fresh-store-data";
+import { periodQueryFromSearchParams } from "@/lib/period";
+import { cn, formatCurrency } from "@/lib/utils";
+import type { StoreBerAnalysis } from "@/lib/ber-analysis";
+import type { BerAnalysisRow } from "@/lib/ber-analysis-core";
+import { BerDetailTable } from "./ber-detail-table";
+import { fmtPct, fmtRatio, fmtRowBer } from "./ber-format";
+
+async function fetchAnalysis(storeId: string, periodKey: string): Promise<StoreBerAnalysis> {
+  const q = new URLSearchParams(periodKey);
+  q.set("store", storeId);
+  const res = await fetch(`/api/products/ber-analysis?${q}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Falha ao carregar a análise BER.");
+  return res.json();
+}
+
+const readTime = (iso: string | null) =>
+  iso
+    ? new Date(iso).toLocaleString("pt-PT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+    : "nunca";
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function Kpi({
+  label,
+  value,
+  hint,
+  help,
+  tone,
+}: {
+  label: string;
+  value: string;
+  hint: string;
+  help?: string;
+  tone?: "positive" | "negative";
+}) {
+  return (
+    <div className="min-w-0 rounded-lg border border-border bg-surface p-4">
+      <p className="text-[13px] font-medium text-muted-foreground">
+        {label}
+        {help && <HelpTip label={label}>{help}</HelpTip>}
+      </p>
+      <Sensitive
+        className={cn(
+          "mt-1 block truncate text-2xl font-semibold tabular-nums",
+          tone === "positive" && "text-positive",
+          tone === "negative" && "text-negative",
+        )}
+      >
+        {value}
+      </Sensitive>
+      <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+    </div>
+  );
+}
+
+type SortKey = "units" | "roas";
+
+/** Do mais difícil de rentabilizar para o mais fácil; sem margem primeiro, sem custo no fim. */
+function difficulty(r: BerAnalysisRow): number {
+  if (r.roasBreakEven != null) return r.roasBreakEven;
+  return r.unitsMissingCost >= r.units ? -1 : Infinity;
+}
+
+export function BerAnalysisClient({ storeId }: { storeId: string }) {
+  const { workspaceId } = useWorkspace();
+  const periodKey = periodQueryFromSearchParams(useSearchParams());
+  const [sort, setSort] = useState<SortKey>("units");
+  const [detail, setDetail] = useState(false);
+
+  const { data, isError, refetch } = useQuery({
+    queryKey: ["ber-analysis", workspaceId, storeId, periodKey],
+    queryFn: () => fetchAnalysis(storeId, periodKey),
+    staleTime: 30_000,
+  });
+  const fresh = useFreshStoreData({
+    storeId,
+    adsUrl: "/api/products/ber-analysis",
+    orders: data && { live: data.ordersLive, readAt: data.ordersReadAt },
+    onFresh: () => refetch(),
+  });
+
+  if (!data) {
+    if (isError) {
+      return (
+        <p className="rounded-lg border border-negative/30 bg-negative/10 px-3 py-2 text-sm text-negative">
+          Não foi possível carregar a análise BER.
+        </p>
+      );
+    }
+    return (
+      <div className="space-y-4">
+        <div className="h-14 w-72 max-w-full animate-pulse rounded-lg bg-muted" />
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="h-24 animate-pulse rounded-lg bg-muted" />
+          ))}
+        </div>
+        <div className="h-72 animate-pulse rounded-lg border border-border bg-muted" />
+      </div>
+    );
+  }
+
+  const t = data.totals;
+  const money = (v: number) => formatCurrency(v, data.currency);
+  const rows =
+    sort === "units" ? data.rows : [...data.rows].sort((a, b) => difficulty(b) - difficulty(a));
+  const belowMin = t.roas != null && t.roasBreakEven != null && t.roas < t.roasBreakEven;
+  // Com o gasto de hoje a zero, um «lucro» seria falso: diz-se antes dos números.
+  const notices = [
+    data.todayWithoutAdSpend &&
+      `O gasto em anúncios de hoje ainda está a zero (última leitura: ${readTime(data.adsReadAt)}). O ROAS e o lucro deste período estão melhores do que a realidade.`,
+    data.daysWithoutAdSpend > 0 &&
+      `${count(data.daysWithoutAdSpend, "dia", "dias")} sem gasto em anúncios registado. O ROAS e o lucro podem estar errados.`,
+    !data.costsByProductAvailable &&
+      "Esta loja regista o custo por encomenda ou por dia. Sem custo por produto, o BER de cada um fica incompleto.",
+    data.costsByProductAvailable &&
+      t.unitsMissingCost > 0 &&
+      `${count(t.unitsMissingCost, "artigo vendido ainda sem custo", "artigos vendidos ainda sem custo")}. O BER verdadeiro é mais alto e o lucro mais baixo do que os totais mostram.`,
+    data.correctedCurrency &&
+      `A loja vende em ${data.correctedCurrency}, mas está guardada na app com outra moeda. Aqui as vendas já estão convertidas pela moeda certa; no Dashboard ainda não.`,
+    data.failedUpsells.units > 0 &&
+      `${count(data.failedUpsells.units, "artigo saiu", "artigos saíram")} de ${count(data.failedUpsells.orders, "encomenda", "encomendas")} sem reembolso (${money(data.failedUpsells.value)}): costuma ser uma venda extra cuja cobrança falhou. Não contam nestes números.`,
+  ].filter((n): n is string => Boolean(n));
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <Link
+            href={`/produtos?store=${encodeURIComponent(storeId)}`}
+            className="mb-1 inline-flex min-h-10 items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Produtos
+          </Link>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            Análise BER · <Sensitive as="span">{data.storeName || "Loja"}</Sensitive>
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {data.periodLabel} · {count(t.orders, "encomenda", "encomendas")}, {count(t.units, "artigo", "artigos")}
+          </p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Encomendas: {data.ordersLive ? "chegam em direto" : `lidas a ${readTime(data.ordersReadAt)}`} · Anúncios:
+            lidos a {readTime(data.adsReadAt)}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={fresh.refresh}
+          disabled={fresh.refreshing}
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted disabled:opacity-60"
+        >
+          <RefreshCw className={cn("h-4 w-4", fresh.refreshing && "animate-spin")} />
+          {fresh.refreshing ? "A atualizar…" : "Atualizar agora"}
+        </button>
+      </div>
+
+      {fresh.error && (
+        <p className="rounded-lg border border-negative/30 bg-negative/10 px-3 py-2 text-sm text-negative">
+          {fresh.error}
+        </p>
+      )}
+
+      {notices.length > 0 && (
+        <ul className="space-y-1 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning">
+          {notices.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 xl:grid-cols-6">
+        <Kpi
+          label="ROAS real"
+          value={fmtRatio(t.roas)}
+          hint={t.roas != null ? "Faturação ÷ anúncios" : "Sem gasto registado"}
+          tone={t.roas == null || t.roasBreakEven == null ? undefined : belowMin ? "negative" : "positive"}
+        />
+        <Kpi
+          label="ROAS mínimo"
+          value={fmtRatio(t.roasBreakEven)}
+          hint="Para começar a dar lucro"
+          help="BER real × (1 + comissão da agência ÷ gasto em anúncios). Se o ROAS real ficar abaixo deste número, a loja perde dinheiro."
+        />
+        <Kpi
+          label={t.result < 0 ? "Prejuízo" : "Lucro"}
+          value={money(t.result)}
+          hint="Antes de subscrições"
+          help="Faturação menos custo dos produtos, taxa da UE, taxas de pagamento, anúncios e comissão da agência. Não desconta Shopify nem outras ferramentas."
+          tone={t.result < 0 ? "negative" : "positive"}
+        />
+        <Kpi label="BER real" value={fmtRatio(t.berReal)} hint="Com o preço pago e as taxas" />
+        <Kpi label="Faturação" value={money(t.revenue)} hint="Já com descontos e reembolsos" />
+        <Kpi label="Custo dos produtos" value={money(t.productCost)} hint={`Mais ${money(t.euFees)} de taxa da UE`} />
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="rounded-lg border border-border bg-surface px-5 py-8 text-center text-sm text-muted-foreground">
+          Sem vendas neste período.
+        </p>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-muted-foreground">Ordenar:</span>
+            {(
+              [
+                ["units", "Mais vendidos"],
+                ["roas", "Mais difíceis de dar lucro"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={sort === key}
+                onClick={() => setSort(key)}
+                className={cn(
+                  "min-h-10 rounded-full border border-border px-3 text-sm focus-visible:outline-2 focus-visible:outline-accent",
+                  sort === key ? "bg-accent text-white" : "bg-surface hover:bg-muted",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <ProductCards rows={rows} storeRoas={t.roas} money={money} />
+          <ProductTable rows={rows} storeRoas={t.roas} money={money} />
+
+          <p className="text-xs text-muted-foreground">
+            A vermelho, os produtos cujo ROAS mínimo é mais alto do que o ROAS da loja neste período. É uma
+            comparação com a loja inteira: a app não sabe quanto se gastou em anúncios por produto.
+          </p>
+
+          <div className="hidden md:block">
+            <button
+              type="button"
+              aria-expanded={detail}
+              onClick={() => setDetail((v) => !v)}
+              className="inline-flex min-h-10 items-center gap-1 text-sm font-medium text-accent hover:underline"
+            >
+              <ChevronDown className={cn("h-4 w-4 transition-transform", detail && "rotate-180")} />
+              {detail ? "Esconder as contas completas" : "Ver as contas completas"}
+            </button>
+            {detail && <BerDetailTable data={data} rows={rows} />}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+type ListProps = {
+  rows: BerAnalysisRow[];
+  storeRoas: number | null;
+  money: (v: number) => string;
+};
+
+function minTone(r: BerAnalysisRow, storeRoas: number | null) {
+  const noMargin = r.roasBreakEven == null && r.unitsMissingCost < r.units;
+  const above = r.roasBreakEven != null && storeRoas != null && storeRoas < r.roasBreakEven;
+  return noMargin || above ? "text-negative" : undefined;
+}
+
+function MissingCost({ row }: { row: BerAnalysisRow }) {
+  if (row.unitsMissingCost <= 0) return null;
+  return (
+    <span className="block text-xs font-normal text-warning">
+      {row.unitsMissingCost >= row.units
+        ? "Ainda sem custo do fornecedor"
+        : `Falta o custo de ${row.unitsMissingCost} de ${row.units}`}
+    </span>
+  );
+}
+
+function ProductCards({ rows, storeRoas, money }: ListProps) {
+  return (
+    <ul className="space-y-2 md:hidden">
+      {rows.map((r) => (
+        <li key={r.key} className="rounded-xl border border-border bg-surface">
+          <details className="group">
+            <summary className="cursor-pointer list-none p-4 [&::-webkit-details-marker]:hidden">
+              <span className="flex items-start justify-between gap-2">
+                <span className="min-w-0 text-sm font-medium">
+                  <Sensitive>{r.title}</Sensitive>
+                  <MissingCost row={r} />
+                </span>
+                <ChevronDown className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+              </span>
+              <span className="mt-3 grid grid-cols-3 gap-2 text-xs text-muted-foreground">
+                <span>
+                  Vendidos
+                  <span className="block text-base font-semibold tabular-nums text-foreground">{r.units}</span>
+                </span>
+                <span>
+                  BER real
+                  <Sensitive className="block text-base font-semibold tabular-nums text-foreground">
+                    {fmtRowBer(r, r.real.ber)}
+                  </Sensitive>
+                </span>
+                <span>
+                  ROAS mínimo
+                  <Sensitive
+                    className={cn(
+                      "block text-base font-semibold tabular-nums text-foreground",
+                      minTone(r, storeRoas),
+                    )}
+                  >
+                    {fmtRowBer(r, r.roasBreakEven)}
+                  </Sensitive>
+                </span>
+              </span>
+            </summary>
+            <dl className="space-y-1.5 border-t border-border px-4 py-3 text-sm">
+              {(
+                [
+                  ["Preço médio pago", money(r.real.price)],
+                  ["Custo do produto", r.unitsMissingCost >= r.units ? "por saber" : `− ${money(r.unitCost)}`],
+                  ["Taxa da UE (parte do pacote)", `− ${money(r.unitEuFee)}`],
+                  ["Taxas de pagamento", `− ${money(r.real.fees)}`],
+                  [
+                    "Sobra por artigo, antes de anúncios",
+                    r.unitsMissingCost > 0 ? "por saber" : `${money(r.real.margin)} (${fmtPct(r.real.marginPct)})`,
+                  ],
+                  ["Preço de hoje na loja", money(r.listed.price)],
+                  ["BER ao preço de hoje, com taxas", fmtRowBer(r, r.listed.ber)],
+                  ["BER só produto e taxa da UE", fmtRowBer(r, r.productUe.ber)],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-3">
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="shrink-0 tabular-nums">
+                    <Sensitive>{value}</Sensitive>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ProductTable({ rows, storeRoas, money }: ListProps) {
+  const th = "border-b border-border px-3 py-2 text-right font-medium whitespace-nowrap";
+  const td = "border-b border-border px-3 py-2 text-right tabular-nums whitespace-nowrap";
+  return (
+    <div className="hidden overflow-x-auto rounded-lg border border-border bg-surface md:block">
+      <table className="w-full text-sm">
+        <thead className="text-xs text-muted-foreground">
+          <tr>
+            <th className={cn(th, "px-4 text-left")}>Produto</th>
+            <th className={th}>Vendidos</th>
+            <th className={th}>Preço de hoje</th>
+            <th className={th}>Preço pago</th>
+            <th className={th}>Custo + taxa UE</th>
+            <th className={th}>Sobra</th>
+            <th className={th}>
+              BER só produto + UE
+              <HelpTip label="BER só produto + UE" align="end">
+                Preço de hoje ÷ (preço de hoje − custo − taxa da UE). É o BER da regra de preço, sem taxas de
+                pagamento. A taxa da UE é por pacote, repartida pelos artigos da encomenda.
+              </HelpTip>
+            </th>
+            <th className={th}>
+              BER real
+              <HelpTip label="BER real" align="end">
+                Preço que o cliente pagou ÷ (esse preço − custo − taxa da UE − taxas de pagamento).
+              </HelpTip>
+            </th>
+            <th className={th}>
+              ROAS mínimo
+              <HelpTip label="ROAS mínimo" align="end">
+                BER real com a comissão da agência. Os anúncios deste produto só dão lucro acima deste ROAS.
+              </HelpTip>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key} className="hover:bg-muted">
+              <td className="max-w-[300px] border-b border-border px-4 py-2 font-medium">
+                <Sensitive className="block truncate">{r.title}</Sensitive>
+                <MissingCost row={r} />
+              </td>
+              <td className={td}>{r.units}</td>
+              <td className={td}>
+                <Sensitive>{money(r.listed.price)}</Sensitive>
+              </td>
+              <td className={td}>
+                <Sensitive>{money(r.real.price)}</Sensitive>
+              </td>
+              <td className={td}>
+                <Sensitive>{r.unitsMissingCost >= r.units ? "—" : money(r.unitCost + r.unitEuFee)}</Sensitive>
+              </td>
+              <td className={td}>
+                <Sensitive>{r.unitsMissingCost > 0 ? "—" : money(r.real.margin)}</Sensitive>
+              </td>
+              <td className={td}>
+                <Sensitive>{fmtRowBer(r, r.productUe.ber)}</Sensitive>
+              </td>
+              <td className={td}>
+                <Sensitive>{fmtRowBer(r, r.real.ber)}</Sensitive>
+              </td>
+              <td className={cn(td, "font-semibold", minTone(r, storeRoas))}>
+                <Sensitive>{fmtRowBer(r, r.roasBreakEven)}</Sensitive>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
