@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { BellRing, ChevronRight, Info, LoaderCircle } from "lucide-react";
 import { pendingHref, type PendingBoardData } from "@/lib/cs-pending-items";
-import { REOPEN_TAB_EVENT, samePageTarget, showArrival } from "@/lib/reopen-tab";
+import { PENDING_CHANGED_EVENT, REOPEN_TAB_EVENT, samePageTarget, showArrival } from "@/lib/reopen-tab";
 import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
 
@@ -41,9 +41,11 @@ export function CsPendingBanner() {
     }
     load();
     const t = setInterval(load, 5 * 60_000);
+    window.addEventListener(PENDING_CHANGED_EVENT, load);
     return () => {
       alive = false;
       clearInterval(t);
+      window.removeEventListener(PENDING_CHANGED_EVENT, load);
     };
   }, [pathname]);
 

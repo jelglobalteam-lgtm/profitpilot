@@ -32,12 +32,15 @@ export const isPendingCaseList = (key: string | null): key is PendingCaseList =>
 /** As mensagens para a Mia aprovam-se no topo da página WhatsApp (Emanuel e Chefe, 21/12/2026). */
 export const MIA_APPROVAL_HREF = "/operacao/whatsapp#mensagens";
 
+/** Outras linhas que abrem um separador já filtrado no que contam. */
+const FILTERED_LINES = ["contrapropostas", "confirmar", "pagamentos"];
+
 /** Para onde leva cada linha do quadro: o separador do Atendimento (já só com o que a linha conta), a página WhatsApp (Mia) ou as Definições (cópias). */
 export function pendingHref(tab: string, key?: string): string {
   if (tab === "mia") return MIA_APPROVAL_HREF;
   if (tab === "primeflow") return "/operacao/whatsapp#primeflow";
   if (tab === "copias") return "/definicoes#copias";
-  const only = key && (isPendingCaseList(key) || key === "contrapropostas") ? `&so=${key}` : "";
+  const only = key && (isPendingCaseList(key) || FILTERED_LINES.includes(key)) ? `&so=${key}` : "";
   return `/operacao/atendimento?tab=${tab}${only}`;
 }
 

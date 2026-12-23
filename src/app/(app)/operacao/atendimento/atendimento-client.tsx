@@ -38,7 +38,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition }
 import { flushSync } from "react-dom";
 import { PageTabs } from "@/components/page-tabs";
 import { leaveUnsaved, useUnsavedText } from "@/components/unsaved-text";
-import { REOPEN_TAB_EVENT, showArrival } from "@/lib/reopen-tab";
+import { PENDING_CHANGED_EVENT, REOPEN_TAB_EVENT, showArrival } from "@/lib/reopen-tab";
 import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
 import { HISTORY_LABEL, decisionPoints, headline, highlightParts, historyKind, threadEmails, type HistoryKind } from "@/lib/cs-card-format";
@@ -248,7 +248,7 @@ function useRun() {
 
 const TABS = ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"];
 
-export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, pendingLists, canEdit, miaCoverage, miaCount, mailReads }: { /** Os casos de cada linha do «Para decidir». */ pendingLists: Record<string, string[]>; productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; miaCoverage: MiaCoverageView }) {
+export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, pendingLists, canEdit, miaCoverage, miaCount, mailReads }: { /** Os casos de cada linha do «Para decidir» (nas que não são de casos, só a contagem). */ pendingLists: Record<string, string[]>; productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; miaCoverage: MiaCoverageView }) {
   const router = useRouter();
   // O separador aberto é o do endereço (?tab=): assim o endereço nunca diz um separador diferente do que se vê.
   const address = useSearchParams();
@@ -277,6 +277,14 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
   useEffect(() => {
     if (reopened) showArrival(tabsRef.current, contentRef.current);
   }, [reopened]);
+  // Depois de uma decisão nesta página, a faixa «Para decidir» conta de novo: o número dela é sempre o da lista.
+  const listsKey = JSON.stringify(pendingLists);
+  const shownKey = useRef(listsKey);
+  useEffect(() => {
+    if (shownKey.current === listsKey) return;
+    shownKey.current = listsKey;
+    window.dispatchEvent(new Event(PENDING_CHANGED_EVENT));
+  }, [listsKey]);
   // Caso aberto a partir de «Prazos e alertas»; ao mudar de separador volta-se à lista.
   const [openedCase, setOpenedCase] = useState<string | null>(null);
   const openCase = (id: string) => {
@@ -332,7 +340,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
       {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
       {tab === "precos" && <PricesTab key={reopened} initialFilter={only === "contrapropostas" ? "a_negociar" : undefined} products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
-      {tab === "faturas" && <InvoicesTab data={invoices} canEdit={canEdit} />}
+      {tab === "faturas" && <InvoicesTab only={only === "confirmar" || only === "pagamentos" ? only : null} onLeaveOnly={() => setTab("faturas")} data={invoices} canEdit={canEdit} />}
       {tab === "prazos" && <DeadlinesTab alerts={alerts} onOpenCase={openCase} />}
       {tab === "alteracoes" && (
         <ChangesTab
