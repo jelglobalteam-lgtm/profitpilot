@@ -400,7 +400,7 @@ const GROUP_SECTIONS: { title: string; short?: string; keys: CaseGroup[] }[] = [
 const FOCUS_RING = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 /** Filtro em forma de comprimido compacto: nome e contagem; vazio fica esbatido mas continua a funcionar. */
-function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count: number; active: boolean; onClick: () => void }) {
+function GroupChip({ group, count, active, fullName, onClick }: { group: CaseGroup; count: number; active: boolean; fullName?: boolean; onClick: () => void }) {
   const Icon = GROUP_ICON[group];
   const danger = group === "ameaca" && count > 0;
   const mine = YOURS.has(group) && count > 0;
@@ -424,7 +424,7 @@ function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count:
       )}
     >
       <Icon aria-hidden className="hidden h-3.5 w-3.5 shrink-0 sm:block" />
-      {GROUP_SHORT[group] ? (
+      {GROUP_SHORT[group] && !fullName ? (
         <>
           <span className="sm:hidden">{GROUP_SHORT[group]}</span>
           <span className="hidden sm:inline">{GROUP_LABEL[group]}</span>
@@ -511,6 +511,15 @@ function SearchPlace({ c, found }: { c: CsCaseView; found: CaseSearchHit["found"
 /** Grupos que esperam uma ação do Emanuel. */
 const YOURS = new Set<CaseGroup>(["pendente", "para_aprovar", "escalar", "reembolso"]);
 
+/** O caso pertence a este filtro? */
+function inGroup(c: CsCaseView, group: CaseGroup): boolean {
+  if (group === "pendente") return isPending(c);
+  if (group === "moradas") return isAddress(c);
+  if (group === "cancelamentos") return isCancellation(c);
+  if (group === "ameaca") return isThreat(c);
+  return groupOf(c) === group;
+}
+
 function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const [status, setStatus] = useState<CaseGroup>(() => {
     const c = cases.find((x) => x.id === initialCase);
@@ -534,12 +543,21 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const searchRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const searching = searchWords(query).length > 0;
   // Só se prepara o texto dos emails quando há mesmo uma procura.
   const searchIndex = useMemo(() => (searching ? buildCaseSearch(cases) : []), [searching, cases]);
-  const hits = useMemo(() => searchCases(searchIndex, deferredQuery), [searchIndex, deferredQuery]);
+  /** A procura fica no filtro escolhido; só vê todos os casos quando o Emanuel o pede, e só para o que está escrito nesse momento. */
+  const [everywhere, setEverywhere] = useState(false);
+  const allHits = useMemo(() => searchCases(searchIndex, deferredQuery), [searchIndex, deferredQuery]);
+  const ownHits = useMemo(() => searchCases(searchIndex, deferredQuery, { ownOrder: true }), [searchIndex, deferredQuery]);
+  const changeQuery = (v: string) => {
+    setQuery(v);
+    setEverywhere(false);
+  };
+  // Mudar de filtro mantém o que está escrito: procura-se o mesmo no novo filtro.
   const pick = (g: CaseGroup) => {
-    setQuery("");
+    setEverywhere(false);
     setStatus(g);
     setAgeFilter(null);
     setOrigin(null);
@@ -558,24 +576,22 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
     return m;
   }, [cases]);
 
-  const byStatus = cases.filter(
-    (c) =>
-      (status === "pendente"
-        ? isPending(c)
-        : status === "moradas"
-          ? isAddress(c)
-          : status === "cancelamentos"
-            ? isCancellation(c)
-            : status === "ameaca"
-              ? isThreat(c)
-              : groupOf(c) === status) && (store === "all" || c.store === store),
-  );
+  const inScope = (c: CsCaseView) => inGroup(c, status) && (store === "all" || c.store === store);
+  const byStatus = cases.filter(inScope);
   const fromClient = byStatus.filter((c) => !c.outreach);
   const fromUs = byStatus.filter((c) => c.outreach);
   const byOrigin = origin === "nos" ? fromUs : origin === "cliente" ? fromClient : byStatus;
   // Os dias contam desde o último email do cliente: só fazem sentido nos casos em que ele espera resposta.
   const filtered = ageFilter === null ? byOrigin : fromClient.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
-  // A procura vê todos os casos, em qualquer filtro e loja; ao limpar, volta-se à lista onde se estava.
+  const hits = everywhere ? allHits : ownHits.filter((h) => inScope(h.c));
+  /** Nada neste filtro: em que outros filtros está, para nunca parecer que o caso não existe. */
+  const elsewhere = new Map<CaseGroup, number>();
+  if (searching && !everywhere && hits.length === 0) {
+    for (const { c } of ownHits) {
+      const g = isPending(c) ? "pendente" : groupOf(c);
+      elsewhere.set(g, (elsewhere.get(g) ?? 0) + 1);
+    }
+  }
   const list = searching ? hits.map((h) => h.c) : filtered;
   const foundIn = new Map(searching ? hits.map((h) => [h.c.id, h.found]) : []);
   const current = cases.find((c) => c.id === selected) ?? null;
@@ -586,7 +602,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
     <div className="space-y-3">
       <div className={cn("space-y-3", hideOnPhone)}>
       {/* Os grupos ficam sempre à vista (o que é de si, o que é da rotina), mas em linhas compactas: a lista de emails aparece logo no primeiro ecrã. */}
-      <CaseSearchBox inputRef={searchRef} value={query} onChange={setQuery} />
+      <CaseSearchBox inputRef={searchRef} value={query} onChange={changeQuery} />
       {/* No telemóvel, durante a procura, os filtros dão lugar aos resultados (o teclado já ocupa meio ecrã). */}
       <div className={cn("space-y-1 rounded-xl border border-border bg-surface/60 p-2 sm:space-y-1.5 sm:p-3", searching && "hidden sm:block")}>
         {GROUP_SECTIONS.map((sec) => (
@@ -598,20 +614,21 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
             {/* Telemóvel: uma linha por grupo, a deslizar, com a ponta esbatida a mostrar que há mais (decisão de 20/12: lista no 1.º ecrã). */}
             <div className="-my-0.5 flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-0.5 pr-6 [mask-image:linear-gradient(to_right,black_85%,transparent)] [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pr-0 sm:[mask-image:none]">
               {sec.keys.map((g) => (
-                <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={!searching && status === g} onClick={() => leaveUnsaved(() => pick(g))} />
+                <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={!(searching && everywhere) && status === g} onClick={() => leaveUnsaved(() => pick(g))} />
               ))}
             </div>
           </section>
         ))}
       </div>
-      <div className="flex items-center gap-2">
-        <h2 className="flex min-w-0 flex-1 items-baseline gap-2 text-base font-semibold sm:text-lg">
-          <span className="truncate">{searching ? "Resultados da procura" : GROUP_LABEL[status]}</span>
+      {/* Telemóvel, durante a procura: o nome do filtro lê-se inteiro (a loja só aparece se houver uma escolhida, noutra linha). */}
+      <div className={cn("flex items-center gap-2", searching && store !== "all" && "flex-wrap sm:flex-nowrap")}>
+        <h2 ref={titleRef} tabIndex={-1} className={cn("flex min-w-0 flex-1 items-baseline gap-2 text-base font-semibold outline-none sm:text-lg", searching && store !== "all" && "basis-full sm:basis-0")}>
+          <span className="truncate">{searching && everywhere ? "Todos os casos" : GROUP_LABEL[status]}</span>
           <span role="status" className={cn("shrink-0 text-sm font-normal text-muted-foreground tabular-nums sm:inline", !searching && "hidden")}>
             {list.length} {list.length === 1 ? "caso" : "casos"}
           </span>
         </h2>
-        <label className={cn("relative inline-flex shrink-0 items-center", searching && "hidden")}>
+        <label className={cn("relative inline-flex shrink-0 items-center", searching && (everywhere ? "hidden" : store === "all" && "hidden sm:inline-flex"))}>
           <span className="sr-only">Loja</span>
           <Store aria-hidden className="pointer-events-none absolute left-2.5 h-4 w-4 text-muted-foreground" />
           <select
@@ -648,6 +665,16 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
           <span className="hidden sm:inline">Ajuda</span>
         </button>
       </div>
+      {searching && (everywhere || allHits.length > hits.length) && (
+        <button
+          type="button"
+          onClick={() => setEverywhere((v) => !v)}
+          className={cn("inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-left text-[13px] font-medium hover:bg-muted", TAP_PRESS, FOCUS_RING)}
+        >
+          {everywhere ? <ChevronLeft aria-hidden className="h-4 w-4 shrink-0" /> : <Search aria-hidden className="h-4 w-4 shrink-0" />}
+          {everywhere ? `Procurar só em ${GROUP_LABEL[status]}` : `Ver em todos os casos (${allHits.length})`}
+        </button>
+      )}
       {help && <HelpFunnels onClose={() => setHelp(false)} />}
       {!searching && fromUs.length > 0 && (
         <OriginSwitch
@@ -680,9 +707,38 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className={cn("space-y-2", hideOnPhone)}>
           {list.length === 0 && (
-            <p className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground">
-              {searching ? "Nada encontrado. Experimente só o número da encomenda, ou o nome ou email do cliente." : "Sem casos neste estado."}
-            </p>
+            <div className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground">
+              <p role="status">
+                {!searching
+                  ? "Sem casos neste estado."
+                  : elsewhere.size > 0
+                    ? `Nada em ${GROUP_LABEL[status]}${store === "all" ? "" : `, ${CS_STORE_LABEL[store]}`}. Está em:`
+                    : allHits.length > 0
+                      ? `Nenhum caso com este número de encomenda. ${allHits.length === 1 ? "Há 1 caso que o menciona" : `Há ${allHits.length} casos que o mencionam`}.`
+                      : "Nada encontrado. Experimente só o número da encomenda, ou o nome ou email do cliente."}
+              </p>
+              {elsewhere.size > 0 && (
+                <div className="mt-3 flex flex-wrap justify-center gap-2">
+                  {[...elsewhere].map(([g, n]) => (
+                    <GroupChip
+                      key={g}
+                      group={g}
+                      count={n}
+                      active={false}
+                      fullName
+                      onClick={() =>
+                        leaveUnsaved(() => {
+                          setStore("all");
+                          pick(g);
+                          // O botão tocado desaparece: o foco passa para o título da nova lista.
+                          titleRef.current?.focus();
+                        })
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
           )}
           {list.map((c) => (
             <button
