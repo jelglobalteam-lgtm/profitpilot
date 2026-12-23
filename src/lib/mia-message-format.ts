@@ -44,7 +44,8 @@ export function splitSentences(text: string): string[] {
   return text
     .replace(/\s+/g, " ")
     .trim()
-    .split(/(?<=[.!?])\s+(?=[A-ZÀ-ÚÇ0-9#(«"])/)
+    // "(fraz. Santa Domenica)" ou "Sig. Rossi" não são fim de frase: partiam a morada ao meio.
+    .split(/(?<=[.!?])(?<!\b(?:fraz|loc|sig|sra?|mr|mrs|ms|dr|n)\.)\s+(?=[A-ZÀ-ÚÇ0-9#(«"])/)
     .map((s) => s.trim())
     .filter(Boolean);
 }
@@ -64,14 +65,14 @@ export function stripInternal(text: string): string {
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 /**
- * Um pedido arrumado: "*#1208* (Loja)" e o resto da 1.ª frase (rastreio) por baixo, o pedido num parágrafo
+ * Um pedido arrumado: "*#1208* (Loja)", ou "*#1208-A* (Loja)" quando é só uma parte, e o resto da 1.ª frase (rastreio) por baixo, o pedido num parágrafo
  * e os dados de entrega, uma linha cada, debaixo de "Dados de entrega:" / "Delivery details:".
  */
 export function formatMiaItem(text: string, lang: "en" | "pt"): string {
   const sentences = splitSentences(stripInternal(text));
   if (!sentences.length) return "";
   const lines: string[] = [];
-  const first = sentences[0].match(/^(?:order|encomenda)\s+(#\d+)\s*(\([^)]*\))?\s*[,:]?\s*(.*)$/i);
+  const first = sentences[0].match(/^(?:order|encomenda)\s+(#\d+(?:-[A-Z\d]+)*)\s*(\([^)]*\))?\s*[,:]?\s*(.*)$/i);
   let rest = sentences;
   if (first) {
     lines.push(`*${first[1]}*${first[2] ? ` ${first[2]}` : ""}`);
