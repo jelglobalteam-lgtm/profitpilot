@@ -9,7 +9,7 @@ import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { createHash } from "node:crypto";
 import { DOC_MAX_BYTES, modeAfterRun, startMode, type BridgeMessageInput, type BridgeRequest } from "@/lib/whatsapp-bridge-core";
 import { extractDocText } from "@/lib/whatsapp-docs";
-import { catchUpMiaFromWhatsApp, importMiaDocumentText, importMiaMessageText, MIA_LEDGER_KINDS, refreshParcels, refreshReships } from "@/lib/mia-whatsapp-sync";
+import { catchUpMiaFromWhatsApp, importMiaDocumentText, importMiaMessageText, MIA_LEDGER_KINDS, refreshDisputes, refreshParcels, refreshReships } from "@/lib/mia-whatsapp-sync";
 import { after } from "next/server";
 import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
 import { DEFAULT_MIA_GROUP_NAME, DEFAULT_TEAM_GROUP_NAME, groupByName } from "@/lib/mia-chat-bridge";
@@ -199,7 +199,7 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
   if (req.resultado === "lido") {
     // Um a seguir ao outro: leem as mesmas páginas da PrimeFlow.
     const wid = String(b.workspaceId);
-    after(() => refreshParcels(wid).catch(() => null).then(() => refreshReships(wid)).catch(() => null));
+    after(() => refreshParcels(wid).catch(() => null).then(() => refreshReships(wid)).catch(() => null).then(() => refreshDisputes(wid)).catch(() => null));
   }
   // Grupos ainda por configurar: escolhidos pelo nome, gravados e com o que já foi lido passado logo para a app.
   if (req.resultado === "lido" && (!b.miaChatJid || !b.teamChatJid)) {
