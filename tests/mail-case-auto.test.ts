@@ -351,6 +351,7 @@ describe("sendCaseReply sem aprovação", () => {
       release: async () => {},
       send: async () => (log.sends++, { ok: true }),
       finish: async (_c, _m, _a, summary) => void (log.summary = summary),
+      hasOpenMiaRequest: async () => false,
       tidy: async () => [],
       ...(gate ? { autoGate: async () => ({ templateNumber: 1, beforeMailbox: async () => null, withThread: async () => null, ...gate }) } : {}),
     };

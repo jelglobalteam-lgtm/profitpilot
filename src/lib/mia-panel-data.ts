@@ -5,6 +5,7 @@ import { toMiaView } from "@/lib/cs-data";
 import { listOutbox } from "@/lib/whatsapp-outbox";
 import { MIA_ASKS, planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
 import type { MiaCoverageData } from "@/lib/mia-coverage";
+import { openPoints } from "@/lib/mia-joint-message";
 import { CsMiaChat } from "@/models/CsMiaChat";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
@@ -29,6 +30,9 @@ export async function loadMiaCoverage(workspaceId: string): Promise<MiaCoverageD
   };
 }
 
+/** Um ponto sem resposta há mais tempo do que isto já não se mostra: os pedidos das rotinas têm os seus lembretes. */
+const OPEN_POINT_DAYS = 7;
+
 /**
  * Tudo o que a secção "Mensagens por aprovar" da página WhatsApp precisa: os pedidos à Mia escritos
  * pelas rotinas, a fila do WhatsApp e quem pode aprovar (só o dono).
@@ -36,22 +40,29 @@ export async function loadMiaCoverage(workspaceId: string): Promise<MiaCoverageD
 export async function loadMiaPanel(user: { workspaceId: string; role: string }) {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
-  const [docs, coverage, bridge] = await Promise.all([
+  const [docs, coverage, bridge, said] = await Promise.all([
     CsMiaMessage.find({ workspaceId: wid, deletedAt: null, ...MIA_ASKS })
       .sort({ createdAt: -1 })
       .limit(200)
       .lean<CsMiaMessageDoc[]>(),
     loadMiaCoverage(user.workspaceId),
     WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("mode miaChatJid sendPolicy").lean(),
+    // O que a Mia escreveu nos últimos dias, para ver que pontos ficaram sem resposta.
+    CsMiaChat.find({ workspaceId: wid, from: "mia", at: { $gt: new Date(Date.now() - OPEN_POINT_DAYS * 86_400_000) } }).select("at text").lean<{ at: Date; text: string }[]>(),
   ]);
   const whatsapp = {
     available: Boolean(bridge?.miaChatJid) && bridge?.mode === "ler",
     canApprove: user.role === "owner",
     policy: bridge?.sendPolicy ?? "tudo_com_sim",
     // Todas as que ainda não saíram (nenhuma por aprovar pode ficar de fora) e as últimas já tratadas.
-    outbox: bridge?.miaChatJid ? (await Promise.all([listOutbox(wid, 100, "mia", "abertas"), listOutbox(wid, 10, "mia", "fechadas")])).flat() : [],
+    outbox: bridge?.miaChatJid ? (await Promise.all([listOutbox(wid, 100, "mia", "abertas"), listOutbox(wid, 60, "mia", "fechadas")])).flat() : [],
   };
-  return { messages: docs.map(toMiaView), coverage, whatsapp };
+  const since = Date.now() - OPEN_POINT_DAYS * 86_400_000;
+  const unanswered = openPoints(
+    whatsapp.outbox.filter((o) => o.status === "enviada" && o.sentAt && Date.parse(o.sentAt) > since),
+    said.map((r) => ({ at: r.at.toISOString(), text: r.text })),
+  );
+  return { messages: docs.map(toMiaView), coverage, whatsapp, unanswered };
 }
 
 /** Número do contador do separador Mia: o que espera o seu sim (pedidos da mensagem junta e mensagens da fila por aprovar). */

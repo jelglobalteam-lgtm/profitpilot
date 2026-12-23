@@ -30,6 +30,12 @@ const CsMiaCoverageSchema = new Schema(
         default: [],
       },
     },
+    /** Partes da PrimeFlow que repetem um artigo já enviado (reship-watch.ts), refeito no máximo de 6 em 6 horas pela ponte. */
+    reships: {
+      at: { type: Date, default: null },
+      complete: { type: Boolean, default: true },
+      items: { type: [{ _id: false, store: String, order: String, number: String, amount: Number, paid: Boolean, at: String }], default: [] },
+    },
   },
   { timestamps: true, collection: "cs_mia_coverage" },
 );

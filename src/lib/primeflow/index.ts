@@ -1,4 +1,5 @@
 import "server-only";
+import { specialRequestCostBlocker } from "@/lib/cost-guard-core";
 import { connectToDatabase } from "@/lib/db";
 import { assertNotPaused } from "@/lib/automation-pause";
 import { decrypt } from "@/lib/crypto";
@@ -14,7 +15,6 @@ import {
   bypassOrderIds,
   addressMismatches,
   SPECIAL_CATEGORY,
-  acceptPreview,
   addressPlanReport,
   bypassReport,
   perProductReport,
@@ -52,7 +52,7 @@ import { conversationImages, imagesContent, readLimited, type ImageLoader } from
 /**
  * Ferramentas primeflow_* do conector MCP. A chave vem do cofre de acessos e nunca sai nas respostas.
  * Escrevem, e só com confirm=true: primeflow_update_address, primeflow_address_ok, primeflow_special_request_create,
- * primeflow_quote_request e primeflow_quote_accept (esta mexe em dinheiro: fixa o preço que pagamos).
+ * primeflow_quote_request. Aceitar cotações fixa o preço que pagamos e faz-se só no site da PrimeFlow, por uma pessoa.
  */
 
 type Json = Record<string, unknown>;
@@ -306,7 +306,7 @@ export const PRIMEFLOW_TOOLS = [
     name: "primeflow_special_request_create",
     description:
       "PrimeFlow: ABRE um pedido especial ao fornecedor sobre uma encomenda (prova de envio, prova de entrega, as duas, rastreio local, mudar tamanho/variante, outro), " +
-      "para todas as partes ou só 'part'. A descrição vai tal como escrita para o fornecedor (em inglês). Responder ou fechar um pedido não existe na API. Sem confirm=true só mostra o pedido.",
+      "para todas as partes ou só 'part'. A descrição vai tal como escrita para o fornecedor (em inglês). Um texto que aceita um custo é recusado. Um que peça um reenvio, uma troca ou outra coisa que nos possa ser cobrada, e a categoria mudar_tamanho_variante, só seguem com as palavras do Emanuel a pedi-lo: 'quote', 'said_at' (ISO com fuso) e 'message_id' (cmsg_...). Responder ou fechar um pedido não existe na API. Sem confirm=true só mostra o pedido.",
     inputSchema: {
       type: "object",
       properties: {
@@ -314,6 +314,9 @@ export const PRIMEFLOW_TOOLS = [
         part: { type: "string", description: "Opcional: só esta parte, ex. 1663-A" },
         category: { type: "string", enum: Object.keys(SPECIAL_CATEGORY) },
         description: { type: "string" },
+        quote: { type: "string" },
+        said_at: { type: "string" },
+        message_id: { type: "string" },
         confirm: { type: "boolean" },
       },
       required: ["store", "order", "category", "description"],
@@ -322,7 +325,7 @@ export const PRIMEFLOW_TOOLS = [
   {
     name: "primeflow_quote_history",
     description:
-      "PrimeFlow: cotações de até 50 produtos, com a aceite, cada fornecedor (id da cotação, nível, taxas, disputas) e o preço por unidade por país. Só leitura. Dá o quotation_id para primeflow_quote_accept.",
+      "PrimeFlow: cotações de até 50 produtos, com a aceite, cada fornecedor (id da cotação, nível, taxas, disputas) e o preço por unidade por país. Só leitura: aceitar faz-se no site da PrimeFlow.",
     inputSchema: { type: "object", properties: { product_ids: { type: "array", items: { type: "number" } } }, required: ["product_ids"] },
   },
   {
@@ -345,13 +348,6 @@ export const PRIMEFLOW_TOOLS = [
         first: { type: "number" },
       },
     },
-  },
-  {
-    name: "primeflow_quote_accept",
-    description:
-      "PrimeFlow: ACEITA a cotação de um fornecedor para um produto. MEXE EM DINHEIRO: fixa o preço que passamos a pagar por cada encomenda desse produto. " +
-      "Um produto de cada vez; a cotação tem de existir em primeflow_quote_history. Sem confirm=true mostra a nova contra a atual. Recusar ofertas não existe na API.",
-    inputSchema: { type: "object", properties: { product_id: { type: "number" }, quotation_id: { type: "number" }, confirm: { type: "boolean" } }, required: ["product_id", "quotation_id"] },
   },
   {
     name: "primeflow_special_requests",
@@ -483,6 +479,11 @@ async function runPrimeFlowTool(name: string, args: Json, gql: StoreGql, onFallb
         const { parts } = await fetchParts(call, { shopify_order_id: id }, wait);
         const plan = planSpecialRequest(parts, str(args.category), str(args.description), str(args.part));
         if (!plan.body) return fail(plan.error);
+        const blocked = specialRequestCostBlocker(
+          { category: str(args.category), description: str(args.description), quote: str(args.quote), saidAt: str(args.said_at), messageId: str(args.message_id) },
+          new Date(),
+        );
+        if (blocked) return fail(blocked);
         const what = `Pedido especial «${str(args.category)}» para ${plan.chosen.map((p) => `${p.number} (${p.status})`).join(", ")}:\n${str(plan.body.description)}`;
         if (args.confirm !== true) return ok(`PRÉ-VISUALIZAÇÃO (nada enviado ao fornecedor). ${what}\nRepita com confirm=true.`);
         const r = await send(await writer(), "create-special-request", plan.body, wait);
@@ -497,16 +498,9 @@ async function runPrimeFlowTool(name: string, args: Json, gql: StoreGql, onFallb
       }
       case "primeflow_collection_quotes":
         return ok(await collectionQuotes(call, gql, args));
-      case "primeflow_quote_accept": {
-        const productId = Math.floor(Number(args.product_id));
-        const quotationId = Math.floor(Number(args.quotation_id));
-        if (!productId || !quotationId) return fail("Indique 'product_id' e 'quotation_id' (vêm de primeflow_quote_history).");
-        const preview = acceptPreview(await request(call, "get-quotation-history", { product_ids: [productId], is_required_bid: 1 }, wait), productId, quotationId);
-        if (preview.error) return fail(preview.error);
-        if (args.confirm !== true) return ok(`PRÉ-VISUALIZAÇÃO (nada aceite).\n${preview.text}\nRepita com confirm=true.`);
-        const r = await send(await writer(), "accept-quotation", { quotations: [{ product_id: productId, quotation_id: quotationId }] }, wait);
-        return ok(`${perProductReport(r, "Cotação aceite.")}\n${preview.text}`);
-      }
+      // Fechada: fica só a recusa, para quem ainda tenha a ferramenta na lista perceber o que fazer.
+      case "primeflow_quote_accept":
+        return fail("O conector já não aceita cotações: aceitar fixa o preço que pagamos. Quem as aceita é a Laura, no site da PrimeFlow. Nada foi aceite.");
       case "primeflow_orders": {
         const filter: Json = {};
         const status = str(args.status);

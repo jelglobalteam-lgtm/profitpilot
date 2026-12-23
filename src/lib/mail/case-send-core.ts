@@ -8,6 +8,7 @@
  */
 
 import { approvedBeforeResume } from "@/lib/automation-pause-core";
+import { scanReplyPromises } from "@/lib/cost-guard-core";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 
 export type TimelineEntry = {
@@ -45,6 +46,8 @@ export type SendCase = {
   openedAt?: Date | null;
   lastCustomerEmailAt?: Date | null;
   compensationStatus: string | null;
+  /** O Emanuel autorizou na app o custo do que este texto promete, e o texto não mudou depois. */
+  promiseAuthorized?: boolean;
   cancelSecondDueAt?: Date | null;
   addressAdjusted?: { done?: boolean; customerNotifiedAt?: Date | null } | null;
   attachments: CaseAttachment[];
@@ -193,6 +196,10 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
   // Confirmada, em execução ou falhada: a resposta só sai depois de executada.
   if (c.compensationStatus && c.compensationStatus !== "executada" && c.compensationStatus !== "proposta") {
     return `a compensação está «${c.compensationStatus}»: a resposta só sai depois de executada.`;
+  }
+  const promises = c.promiseAuthorized ? [] : scanReplyPromises(body, c.compensationStatus);
+  if (promises.length) {
+    return `promete algo que nos pode custar dinheiro («${promises[0].slice(0, 160)}») e não tem o máximo autorizado pelo Emanuel para este texto: ele reverte a aprovação e aprova de novo na app, com o valor.`;
   }
   if (c.cancelSecondDueAt && time(c.cancelSecondDueAt) > now.getTime()) {
     return `a hora mínima da segunda resposta de cancelamento é ${fmt(c.cancelSecondDueAt)}.`;
@@ -472,6 +479,8 @@ export interface SendDeps {
   /** Grava o envio no caso (estado, cronologia e limpeza) e fecha a reserva. */
   finish(c: SendCase, messageId: string, after: AfterSend, summary: string, now: Date): Promise<void>;
   /** Cópia em Enviados, marca de respondido e pasta certa. Devolve avisos, nunca lança erro. */
+  /** Há um pedido à Mia deste caso já enviado e ainda sem resposta. */
+  hasOpenMiaRequest(caseId: string): Promise<boolean>;
   tidy(c: SendCase, mail: Composed | null, received: ThreadMessage[], folder: string): Promise<string[]>;
 }
 
@@ -482,7 +491,7 @@ export async function sendCaseReply(
   input: { caseId: string; after?: string; checked?: string[]; confirm?: boolean; auto?: boolean; now?: Date },
 ): Promise<SendOutcome> {
   const now = input.now ?? new Date();
-  const after = (input.after || "a_aguardar_cliente") as AfterSend;
+  let after = (input.after || "a_aguardar_cliente") as AfterSend;
   if (!(after in AFTER_SEND)) {
     return { sent: false, message: `'after' inválido: usar ${Object.keys(AFTER_SEND).join(", ")}.` };
   }
@@ -505,6 +514,8 @@ export async function sendCaseReply(
   if (blocked) return held(blocked);
   const sender = senderOf(c.store)!;
   const messageId = messageIdFor(c);
+  // O pedido à Mia que seguiu antes desta resposta não mudou o estado (cs-mia-sent-core.ts): muda agora.
+  if (after === "a_aguardar_cliente" && (await deps.hasOpenMiaRequest(c.id))) after = "a_aguardar_fornecedor";
 
   // Uma execução anterior parou a meio: nunca se repete às cegas.
   const uncertain = c.sendState?.stage === "a_enviar" && c.sendState.messageId === messageId;

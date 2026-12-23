@@ -1,6 +1,4 @@
 import type { CsMiaMessageView } from "@/lib/cs-types";
-import { OUTBOX_MAX_CHARS } from "@/lib/whatsapp-outbox-limits";
-import { miaBatchMessage, miaBatchMessagePt } from "@/lib/cs-quotes";
 
 /**
  * Mensagem junta para a Mia: perguntas novas (rascunhos) e lembretes (pedidos "enviada" sem resposta há mais de 18 h).
@@ -81,32 +79,6 @@ export function planMiaBatch(messages: CsMiaMessageView[], now: number, inQueue:
   const out = new Set([...fresh, ...reminders, ...held.map((h) => h.message)]);
   const waiting = questions.filter((m) => m.status === "enviada" && !out.has(m));
   return { fresh, reminders, held, waiting };
-}
-
-/**
- * A mensagem junta tal como se aprova: os pedidos que leva, o texto que segue (inglês) e o que o Emanuel lê.
- * only: só estes pedidos (os que ele não deixou de fora). Os mais antigos primeiro; o que não couber numa mensagem
- * do WhatsApp fica para a seguinte (left).
- */
-export function buildMiaBatch(plan: Pick<MiaBatchPlan, "fresh" | "reminders">, only?: ReadonlySet<string>): { ids: string[]; text: string; textPt: string; left: number } {
-  const chosen = [
-    ...[...plan.fresh].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((m) => ({ m, fresh: true })),
-    ...plan.reminders.map((m) => ({ m, fresh: false })),
-  ].filter(({ m }) => !only || only.has(m.id));
-  const build = (items: typeof chosen) => {
-    const fresh = items.filter((x) => x.fresh).map((x) => x.m);
-    const reminders = items.filter((x) => !x.fresh).map((x) => x.m);
-    return {
-      ids: items.map((x) => x.m.id),
-      // Depois de uma resposta intermédia da Mia, o lembrete usa o texto de seguimento escrito pela rotina, não a pergunta original.
-      text: miaBatchMessage(fresh.map((m) => m.textEn), reminders.map(reminderText)),
-      textPt: miaBatchMessagePt(fresh.map((m) => m.textPt), reminders.map((m) => m.textPt)),
-    };
-  };
-  let n = chosen.length;
-  let out = build(chosen);
-  while (n > 1 && out.text.length > OUTBOX_MAX_CHARS) out = build(chosen.slice(0, --n));
-  return { ...out, left: chosen.length - n };
 }
 
 /** Encomendas citadas neste texto que também aparecem noutra mensagem ainda por enviar (para avisar antes de aprovar). */

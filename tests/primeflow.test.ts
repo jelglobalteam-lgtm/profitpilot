@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   PrimeFlowError,
-  acceptPreview,
   addressErrorParts,
   addressMismatches,
   addressPlanReport,
@@ -233,22 +233,17 @@ describe("cotações", () => {
     assert.match(t, /\[cotação 901\] Fornecedor B · preço\/unid\.: Italy 9,00 €, Germany 9,50 €/);
     assert.equal(quoteHistoryReport({}), "Sem cotações para esses produtos.");
   });
-  it("aceitar diz que mexe em dinheiro e compara com a atual", () => {
-    const p = acceptPreview(history, 575, 901);
-    assert.equal(p.error, "");
-    assert.match(p.text, /^MEXE EM DINHEIRO/);
-    assert.match(p.text, /Nova: \[cotação 901\] Fornecedor B[\s\S]*Atual: \[cotação 900\] ACEITE Fornecedor A/);
-  });
-  it("recusa cotação de outro produto, produto sem cotações e a que já está aceite", () => {
-    assert.match(acceptPreview(history, 575, 777).error, /não é do produto 575 \(há 900, 901\)/);
-    assert.match(acceptPreview(history, 1, 901).error, /não tem cotações/);
-    assert.match(acceptPreview(history, 575, 900).error, /já é a aceite/);
+  it("o conector não aceita cotações: nem ferramenta na lista, nem pedido à PrimeFlow", () => {
+    const source = readFileSync(new URL("../src/lib/primeflow/index.ts", import.meta.url), "utf8");
+    assert.doesNotMatch(source, /accept-quotation/);
+    assert.doesNotMatch(source, /name: "primeflow_quote_accept"/);
+    assert.match(source, /case "primeflow_quote_accept":\s+return fail\(/);
   });
   it("lê o resultado por produto, também no 409", async () => {
     const body = { success: false, status_code: 409, data: [{ product_id: 575, success: false, message: "Product is already in bidding" }] };
     const r = await send(async () => ({ status: 409, body }), "request-quotation", {}, wait);
     assert.equal(perProductReport(r, "ok"), "produto 575: NÃO feito (Product is already in bidding)");
-    assert.equal(perProductReport({ success: true, data: [{ product_id: 1, success: true, message: "Quotation accepted successfully" }] }, "ok"), "produto 1: feito (Quotation accepted successfully)");
+    assert.equal(perProductReport({ success: true, data: [{ product_id: 1, success: true, message: "Quotation requested successfully" }] }, "ok"), "produto 1: feito (Quotation requested successfully)");
   });
 });
 

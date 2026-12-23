@@ -4,9 +4,11 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import mongoose from "mongoose";
 import { getCurrentUser } from "@/lib/auth";
-import { decideOutbox, requestOutbox } from "@/lib/whatsapp-outbox";
+import { approveJoint, decideOutbox } from "@/lib/whatsapp-outbox";
+import type { MiaConfirmation } from "@/lib/cost-guard-core";
 import { loadMiaPanel } from "@/lib/mia-panel-data";
-import { buildMiaBatch, planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
+import { planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
+import { buildJoint, jointItems } from "@/lib/mia-joint-message";
 
 type Result = { ok?: boolean; error?: string; status?: string };
 
@@ -18,8 +20,8 @@ async function owner() {
   return { user, error: null };
 }
 
-/** Aprova a mensagem junta para a Mia e põe-na na fila: a ponte envia-a na leitura seguinte (até 15 min). */
-export async function approveMiaBatchWhatsAppAction(input: { ids: string[]; text: string; textPt: string }): Promise<Result> {
+/** Aprova a mensagem única para a Mia e põe-na na fila: a ponte envia-a na leitura seguinte (até 15 min). */
+export async function approveJointAction(input: { keys: string[]; text: string; textPt: string; confirm?: MiaConfirmation }): Promise<Result> {
   const { user, error } = await owner();
   if (error) return { error };
   // Mesmo quando recusa: a página tem de passar a mostrar o que está agora na fila.
@@ -27,27 +29,21 @@ export async function approveMiaBatchWhatsAppAction(input: { ids: string[]; text
   revalidatePath("/operacao/atendimento");
   // A página pode estar aberta há horas: só se aprova se o texto visto ainda for o atual (nada já enviado, mudado ou na fila).
   const { messages, whatsapp } = await loadMiaPanel({ workspaceId: String(user.workspaceId), role: user.role });
-  const current = buildMiaBatch(planMiaBatch(messages, Date.now(), queuedMiaIds(whatsapp.outbox)), new Set((input.ids ?? []).map(String)));
-  if (!current.text || current.text !== input.text || (current.textPt || current.text) !== input.textPt)
+  const items = jointItems(planMiaBatch(messages, Date.now(), queuedMiaIds(whatsapp.outbox)), whatsapp.outbox);
+  const current = buildJoint(items, new Set((input.keys ?? []).map(String)));
+  if (!current.text || current.text !== input.text || current.textPt !== input.textPt)
     return { error: "Os pedidos mudaram desde que abriu a página, e nada foi enviado. Veja o texto atualizado antes de aprovar; se não mudar, atualize a página." };
-  const r = await requestOutbox({
-    workspaceId: new mongoose.Types.ObjectId(user.workspaceId),
-    text: current.text,
-    textPt: current.textPt || current.text,
-    requestedBy: "emanuel",
-    reason: "Mensagem junta do separador Mia",
-    miaMessageIds: current.ids,
-    approvedByUser: user.id,
-  });
-  if (!r.ok) return { error: r.error };
-  return { ok: true, status: r.status };
+  const wid = new mongoose.Types.ObjectId(user.workspaceId);
+  // Só uma mensagem da fila escolhida: aprova-se essa, sem criar outra igual.
+  if (current.keys.length === 1 && current.outboxIds.length === 1) return decideOutbox(wid, current.outboxIds[0], user.id, true, input.confirm);
+  return approveJoint(wid, user.id, current, input.confirm);
 }
 
 /** Aprova ou cancela uma mensagem pedida pelo Chefe. */
-export async function decideOutboxAction(input: { id: string; approve: boolean }): Promise<Result> {
+export async function decideOutboxAction(input: { id: string; approve: boolean; confirm?: MiaConfirmation }): Promise<Result> {
   const { user, error } = await owner();
   if (error) return { error };
-  const r = await decideOutbox(new mongoose.Types.ObjectId(user.workspaceId), String(input.id ?? ""), user.id, Boolean(input.approve));
+  const r = await decideOutbox(new mongoose.Types.ObjectId(user.workspaceId), String(input.id ?? ""), user.id, Boolean(input.approve), input.confirm);
   revalidatePath("/operacao/whatsapp");
   revalidatePath("/operacao/atendimento");
   return r;

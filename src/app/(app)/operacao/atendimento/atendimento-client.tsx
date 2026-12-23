@@ -1,5 +1,8 @@
 "use client";
 
+import { CostBox, TypedAmount } from "@/components/cost-confirm";
+import { amountConfirmed, eur, scanReplyPromises } from "@/lib/cost-guard-core";
+import { parseLocaleNumber } from "@/lib/parse-number";
 import { HelpTip } from "@/components/help-tip";
 import { MailReadLine } from "./mail-read-line";
 import type { MailboxReadSummary } from "@/lib/mailbox-read-summary";
@@ -1453,10 +1456,16 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
   const setDecisionText = typing(setDecisionNote);
   const [confirming, setConfirming] = useState(false);
   const [negotiated, setNegotiated] = useState(false);
+  const [compAmount, setCompAmount] = useState("");
+  const [promiseMax, setPromiseMax] = useState("");
   const [skipping, setSkipping] = useState(false);
   const comp = c.compensation;
   const needsConfirm = comp?.status === "proposta";
+  // O que a resposta promete e nos pode custar dinheiro confirma-se com o máximo autorizado (cost-guard-core.ts).
+  const promises = scanReplyPromises(reply, needsConfirm ? "confirmada" : (comp?.status ?? null));
   const edited = reply !== c.proposedReply;
+  // Lê em português, se a tradução tiver as mesmas frases.
+  const promisesPt = edited ? [] : scanReplyPromises(c.proposedReplyPt, needsConfirm ? "confirmada" : (comp?.status ?? null));
   useUnsavedText(canEdit && !saved && (edited || !!decisionText.trim() || !!reason.trim()));
   const decide = (input: Parameters<typeof decideCsCaseAction>[0]) => run(() => decideCsCaseAction(input), () => setSaved(true));
   const approve = (confirmCompensation: boolean) =>
@@ -1468,6 +1477,8 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       editedReply: edited ? reply : undefined,
       confirmCompensation,
       negotiatedCompensation: confirmCompensation && negotiated,
+      compensationAmount: confirmCompensation ? compAmount : undefined,
+      promiseMax: promises.length ? promiseMax : undefined,
     });
   const mustNegotiate = !!comp && needsNegotiation(comp);
   const refundLocked = c.status === "reembolso" || c.classification === "vermelho";
@@ -1573,7 +1584,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
           <button
             type="button"
             disabled={pending}
-            onClick={() => (needsConfirm ? setConfirming(true) : approve(false))}
+            onClick={() => (needsConfirm || promises.length ? setConfirming(true) : approve(false))}
             className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
           >
             {edited ? "Aprovar com edição" : "Aprovar"}
@@ -1664,11 +1675,14 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
           </div>
         </div>
       )}
-      {confirming && comp && (
+      {confirming && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="w-full max-w-md space-y-3 rounded-lg border border-border bg-surface p-4">
-            <h3 className="text-base font-semibold">Confirmar compensação</h3>
-            <p className="text-sm">{confirmationText(comp, c.orderNumber)}</p>
+            <h3 className="text-base font-semibold">{needsConfirm ? "Confirmar compensação" : "Esta resposta pode custar dinheiro"}</h3>
+            {needsConfirm && comp && (<>
+            <CostBox amount={comp.amount} title="Sai da sua conta">
+              <p className="text-sm">{confirmationText(comp, c.orderNumber)}</p>
+            </CostBox>
             {outOfFunnel(comp.kind, comp.percent) && (
               <p className="rounded-md bg-warning/10 px-2 py-1 text-xs font-medium text-warning">{outOfFunnel(comp.kind, comp.percent)}</p>
             )}
@@ -1680,17 +1694,34 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
                 </span>
               </label>
             )}
+            <TypedAmount label={`Para confirmar, escreva o valor: ${eur(comp.amount)}`} value={compAmount} onChange={setCompAmount} />
             <p className="text-xs text-muted-foreground">Depois de confirmar, a rotina executa no Shopify uma única vez.</p>
+            </>)}
+            {promises.length > 0 && (
+              <div className="space-y-2 rounded-lg border-2 border-negative bg-negative/10 p-3">
+                <p className="text-sm font-semibold text-negative">Promete ao cliente:</p>
+                <ul className="list-disc space-y-1 pl-5 text-sm">
+                  {(promisesPt.length === promises.length ? promisesPt : promises).map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ul>
+                <TypedAmount label="Quanto autoriza gastar com isto, no máximo? Escreva 0 se não autoriza nada." value={promiseMax} onChange={setPromiseMax} />
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setConfirming(false)} className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted">
                 Cancelar
               </button>
               <button
                 type="button"
-                disabled={pending || (mustNegotiate && !negotiated)}
+                disabled={
+                  pending ||
+                  (needsConfirm && !!comp && ((mustNegotiate && !negotiated) || !amountConfirmed(compAmount, comp.amount))) ||
+                  (promises.length > 0 && !((parseLocaleNumber(promiseMax) ?? -1) >= 0))
+                }
                 onClick={() => {
                   setConfirming(false);
-                  approve(true);
+                  approve(needsConfirm);
                 }}
                 className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
               >
