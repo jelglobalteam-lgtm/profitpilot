@@ -1345,6 +1345,7 @@ export async function syncOrdersPage(
             variant { id }
             product { id }
             originalUnitPriceSet { shopMoney { amount } }
+            discountedUnitPriceAfterAllDiscountsSet { shopMoney { amount } }
           }
         }
       }
@@ -1379,6 +1380,7 @@ export async function syncOrdersPage(
         variant: { id: string } | null;
         product: { id: string } | null;
         originalUnitPriceSet: Money;
+        discountedUnitPriceAfterAllDiscountsSet?: Money;
       }>;
     };
   };
@@ -1755,6 +1757,7 @@ export async function backfillRemovedLinesForStore(
             title
             product { id }
             originalUnitPriceSet { shopMoney { amount } }
+            discountedUnitPriceAfterAllDiscountsSet { shopMoney { amount } }
           }
         }
       }

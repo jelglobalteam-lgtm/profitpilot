@@ -124,6 +124,19 @@ describe("artigos retirados da encomenda", () => {
     assert.equal(removedLinesEqual(removed, []), false);
   });
 
+  it("uma troca por outro artigo não conta como saída", () => {
+    assert.deepEqual(removedOrderLines([node(1, 0), node(1, 1)]), []);
+    assert.equal(removedOrderLines([node(1, 1), node(1, 0)]).length, 1);
+  });
+
+  it("usa o preço com desconto quando a Shopify o dá", () => {
+    const [line] = removedOrderLines([
+      node(1, 1),
+      { ...node(1, 0), discountedUnitPriceAfterAllDiscountsSet: { shopMoney: { amount: "45.00" } } },
+    ]);
+    assert.equal(line!.unitPrice, 45);
+  });
+
   it("só é venda extra falhada quando não houve reembolso nem cancelamento", () => {
     const removedLines = removedOrderLines([node(1, 0)]);
     assert.deepEqual(failedUpsellLines({ refunded: 0, removedLines }), { units: 1, value: 50 });
