@@ -79,6 +79,11 @@ import {
   applyOrderFeesFromShopify,
   applyOrderFeesFromTransactions,
 } from "@/lib/order-fees-from-shopify";
+import {
+  removedLinesEqual,
+  removedOrderLines,
+  type RemovedOrderLine,
+} from "@/lib/order-removed-lines";
 
 /** Campos da loja atualizados durante o sync — persistidos com updateOne (sem __v). */
 export type StoreSyncPersist = {
@@ -1082,6 +1087,7 @@ type OrderSetPayload = {
   refunded: number;
   cogs: number;
   lineItems: OrderLineSnapshot[];
+  removedLines: RemovedOrderLine[];
   refundLines: OrderRefundLineSnapshot[];
   amountsBase: OrderAmountsBaseSnapshot;
   shippingCountryCode: string | null;
@@ -1185,6 +1191,7 @@ function orderSetMatchesExisting(
       unitPrice?: number;
       unitCost?: number;
     }>;
+    removedLines?: RemovedOrderLine[];
     amountsBase?: OrderAmountsBaseSnapshot | null;
     shippingCountryCode?: string | null;
     refundLines?: Array<{
@@ -1231,6 +1238,9 @@ function orderSetMatchesExisting(
   if (!moneyEq(existing.refunded ?? 0, payload.refunded)) return false;
   if (!moneyEq(existing.cogs ?? 0, payload.cogs)) return false;
   if (!lineItemsEqual(payload.lineItems, existing.lineItems ?? [])) return false;
+  if (!removedLinesEqual(payload.removedLines, existing.removedLines ?? [])) {
+    return false;
+  }
   if (!refundLinesEqual(payload.refundLines, existing.refundLines ?? [])) {
     return false;
   }
@@ -1335,6 +1345,7 @@ export async function syncOrdersPage(
             variant { id }
             product { id }
             originalUnitPriceSet { shopMoney { amount } }
+            discountedUnitPriceAfterAllDiscountsSet { shopMoney { amount } }
           }
         }
       }
@@ -1369,6 +1380,7 @@ export async function syncOrdersPage(
         variant: { id: string } | null;
         product: { id: string } | null;
         originalUnitPriceSet: Money;
+        discountedUnitPriceAfterAllDiscountsSet?: Money;
       }>;
     };
   };
@@ -1393,7 +1405,7 @@ export async function syncOrdersPage(
       shopifyId: { $in: ids },
     })
       .select(
-        "shopifyId name orderDate currency financialStatus fulfillmentStatus cancelledAt totalPrice subtotal netRevenue discounts shipping tax refunded cogs fees lineItems amountsBase manualCogs shippingCountryCode refundLines",
+        "shopifyId name orderDate currency financialStatus fulfillmentStatus cancelledAt totalPrice subtotal netRevenue discounts shipping tax refunded cogs fees lineItems removedLines amountsBase manualCogs shippingCountryCode refundLines",
       )
       .lean<Array<{
         shopifyId: string;
@@ -1417,6 +1429,7 @@ export async function syncOrdersPage(
           unitCost?: number;
           unitPrice?: number;
         }>;
+        removedLines?: RemovedOrderLine[];
         amountsBase?: OrderAmountsBaseSnapshot | null;
         manualCogs?: number | null;
         shippingCountryCode?: string | null;
@@ -1578,6 +1591,7 @@ export async function syncOrdersPage(
         refunded,
         cogs,
         lineItems,
+        removedLines: removedOrderLines(o.lineItems.nodes),
         refundLines,
         amountsBase,
         shippingCountryCode,
@@ -1617,6 +1631,7 @@ export async function syncOrdersPage(
               refunded: payload.refunded,
               cogs: payload.cogs,
               lineItems: payload.lineItems,
+              removedLines: payload.removedLines,
               refundLines: payload.refundLines,
               amountsBase: payload.amountsBase,
               shippingCountryCode: payload.shippingCountryCode,
@@ -1710,6 +1725,75 @@ export async function fetchAndUpsertOrderById(
     updated: result.updated,
     feesSource,
   };
+}
+
+const REMOVED_LINES_BATCH = 50;
+
+/**
+ * Encomendas gravadas antes de existir `removedLines`: lê-as na Shopify, das mais
+ * recentes para as mais antigas. Cada uma é lida uma só vez (fica com a lista, mesmo vazia).
+ */
+export async function backfillRemovedLinesForStore(
+  storeId: string,
+  opts?: { maxBatches?: number },
+): Promise<{ updated: number }> {
+  await connectToDatabase();
+  const store = await Store.findById(storeId).lean();
+  if (!store || store.platform !== "shopify") return { updated: 0 };
+  const missingFilter = { storeId: store._id, removedLines: { $exists: false } };
+  if (!(await Order.exists(missingFilter))) return { updated: 0 };
+
+  const creds = getStoreCredentials(store);
+  const domain = normalizeShopDomain(store.shopDomain ?? "");
+  const { accessToken } = await getClientCredentialsToken(domain, creds.clientId, creds.clientSecret);
+  const query = `query OrderRemovedLines($ids: [ID!]!) {
+    nodes(ids: $ids) {
+      ... on Order {
+        id
+        lineItems(first: 30) {
+          nodes {
+            quantity
+            currentQuantity
+            title
+            product { id }
+            originalUnitPriceSet { shopMoney { amount } }
+            discountedUnitPriceAfterAllDiscountsSet { shopMoney { amount } }
+          }
+        }
+      }
+    }
+  }`;
+  type Resp = {
+    nodes: Array<{ id?: string; lineItems?: { nodes: Parameters<typeof removedOrderLines>[0] } } | null>;
+  };
+
+  let updated = 0;
+  for (let i = 0; i < (opts?.maxBatches ?? 10); i++) {
+    const missing = await Order.find(missingFilter)
+      .sort({ orderDate: -1 })
+      .limit(REMOVED_LINES_BATCH)
+      .select("shopifyId")
+      .lean();
+    if (!missing.length) break;
+    const data: Resp = await shopifyGraphQL<Resp>(domain, accessToken, query, {
+      ids: missing.map((o) => o.shopifyId),
+    });
+    const byId = new Map(data.nodes.flatMap((n) => (n?.id ? [[n.id, n.lineItems?.nodes ?? []] as const] : [])));
+    await Order.bulkWrite(
+      missing.map((o) => ({
+        updateOne: {
+          filter: { _id: o._id, removedLines: { $exists: false } },
+          update: { $set: { removedLines: removedOrderLines(byId.get(o.shopifyId) ?? []) } },
+          // Só acrescenta a lista: nem a data de alteração da encomenda muda.
+          timestamps: false,
+        },
+      })) as AnyBulkWriteOperation[] as never,
+      { ordered: false },
+    );
+    updated += missing.length;
+    if (missing.length < REMOVED_LINES_BATCH) break;
+  }
+  return { updated };
 }
 
 const SHIPPING_COUNTRY_BACKFILL_BATCH = 250;

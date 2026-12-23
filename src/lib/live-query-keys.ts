@@ -10,6 +10,7 @@ export const LIVE_QUERY_PREFIXES = new Set([
   "decision-summary",
   "payouts",
   "products-ranking",
+  "ber-analysis",
 ]);
 
 export function isLiveQueryKey(queryKey: readonly unknown[]): boolean {
