@@ -8,6 +8,7 @@
  *
  * Tal como em case-auto-core.ts, aqui só se retém: ameaça, disputa, compensação, custo, outro assunto ou texto que
  * não seja o do template devolvem um motivo e a resposta fica «Para aprovar». Sem base de dados nem rede.
+ * O que o cliente escreveu passa também por case-auto-topic.ts: só sai o que o template responde por si.
  */
 
 import {
@@ -22,6 +23,7 @@ import {
   type AutoPart,
   type CustomerMail,
 } from "@/lib/mail/case-auto-core";
+import { mailOffTopic, offTopic, topicOf } from "@/lib/mail/case-auto-topic";
 import { fmt, lastKnownEmail, senderOf, type SendCase, type Thread } from "@/lib/mail/case-send-core";
 
 const HOUR = 3_600_000;
@@ -99,7 +101,7 @@ export function replyCaseBlocker(c: SendCase, ctx: AutoContext, now: Date): stri
     return twin ? "há outro caso de morada desta encomenda." : null;
   }
 
-  if (!last.trim()) return "falta o texto do último email do cliente.";
+  if (!last.trim() || !ctx.lastOriginal.trim()) return "falta o texto do último email do cliente.";
   if (Number.isNaN(known)) return "não se sabe a data do último email do cliente.";
   if (PARTIAL_REFUND.test(last)) return "o cliente fala de um reembolso parcial.";
   if (n === 7) {
@@ -108,7 +110,7 @@ export function replyCaseBlocker(c: SendCase, ctx: AutoContext, now: Date): stri
     if (NOT_RECEIVED.test(last)) return "o cliente diz que ainda não recebeu.";
     if (!WANTS_RETURN.test(last)) return "não é claro que o último email peça uma devolução.";
     if (ctx.hasPhotos || HAS_PHOTOS.test(last)) return "o cliente já mandou ou fala de fotografias.";
-    return null;
+    return offTopic(ctx.lastOriginal, "return", c);
   }
   if (!asksCancel(ctx.own.customerText) && !WANTS_CANCEL.test(plain(ctx.own.customerText))) return "não é claro que o cliente peça o cancelamento.";
   if (CANCEL_OTHER.test(last)) return "o último email do cliente fala também de outro assunto.";
@@ -118,7 +120,7 @@ export function replyCaseBlocker(c: SendCase, ctx: AutoContext, now: Date): stri
   if (n === 5 && c.cancelSecondDueAt && new Date(c.cancelSecondDueAt).getTime() > now.getTime()) {
     return `a hora mínima da segunda resposta de cancelamento é ${fmt(c.cancelSecondDueAt)}.`;
   }
-  return null;
+  return offTopic(ctx.lastOriginal, "cancel", c);
 }
 
 const DELIVERED = /^(?:fulfilled|delivered)$/i;
@@ -249,14 +251,13 @@ const TEXTS: Record<number, Record<string, Sentences>> = {
       may: ["we have (?:checked|looked into) your request"],
     },
   },
+  // Sem «lamentamos que não tenha correspondido às expectativas»: só se diz a quem se queixa do artigo, e esses ficam para aprovação.
   7: {
     IT: {
       must: [
         `(?:per poter (?:valutare|analizzare) (?:la sua richiesta|la sua segnalazione|la situazione)(?: relativa all'ordine #n)?, |per poterla aiutare(?: al meglio)?, )?(?:le chiediamo di|la preghiamo di|potrebbe gentilmente) inviarci alcune fotografie ${GOODS.IT}(?: con l'ordine #n)?(?:,? \\(?fuori dalla confezione\\)?,?)?(?: e di indicarci il motivo(?: del reso| della restituzione| della richiesta)?(?: per ciascuno)?)?`,
       ],
       may: [
-        "ci dispiace che (?:l'articolo non abbia|gli articoli non abbiano) soddisfatto le sue aspettative",
-        "la ringraziamo per il suo messaggio e ci dispiace che (?:l'articolo non abbia|gli articoli non abbiano) soddisfatto le sue aspettative",
         "(?:dopo averle ricevute|appena le riceveremo|appena le riceviamo), le (?:scriveremo|indicheremo) come procedere",
         "puo (?:allegarle rispondendo|rispondere direttamente) a questa email",
       ],
@@ -265,19 +266,19 @@ const TEXTS: Record<number, Record<string, Sentences>> = {
       must: [
         `(?:um ihre anfrage zu(?:r)? bestellung #n prufen zu konnen, bitten wir sie, uns|bitte senden sie uns zu ihrer bestellung #n) einige fotos ${GOODS.DE}(?: \\(?ohne verpackung\\)?| \\(?ausserhalb der verpackung\\)?)?(?: zu senden)?(?: und uns den grund (?:mitzuteilen|zu nennen))?`,
       ],
-      may: ["es tut uns leid, dass (?:der artikel|die artikel) ihre erwartungen nicht erfullt (?:hat|haben)"],
+      may: [],
     },
     NL: {
       must: [
         `om uw verzoek over bestelling #n te kunnen beoordelen, (?:vragen wij u|verzoeken wij u) (?:ons )?enkele foto's ${GOODS.NL}(?: \\(?buiten de verpakking\\)?)? (?:te sturen|naar ons te sturen)(?: en (?:ons )?de reden (?:te vermelden|te laten weten))?`,
       ],
-      may: ["het spijt ons dat (?:het artikel|de artikelen) niet aan uw verwachtingen (?:voldoet|voldoen)"],
+      may: [],
     },
     EN: {
       must: [
         `(?:so that we can|to help us|in order to) (?:look into|assess|review) your request (?:regarding|about) (?:your )?order #n, (?:could you please|please) send us (?:a few|some) photos ${GOODS.EN}(?:,? \\(?(?:taken )?out of (?:the|its) packaging\\)?,?)?(?:,? and (?:tell us|let us know) the reason(?: for (?:the|your) return)?)?`,
       ],
-      may: ["we are sorry (?:to hear )?that the items? did not meet your expectations", "once we (?:have received|receive) them, we will let you know how to proceed"],
+      may: ["once we (?:have received|receive) them, we will let you know how to proceed"],
     },
   },
 };
@@ -365,18 +366,23 @@ export function replyMailBlocker(c: SendCase, n: number, t: Thread, mail: Custom
   // A mesma encomenda: ou o nosso email tem o número, ou não tem nenhum.
   const about = (text: string) => text.includes(orderNo) || !/#\d{3,}/.test(text);
 
+  // O que o cliente escreveu depois do nosso email anterior; no n.º 5, a 1.ª resposta só disse que íamos verificar.
+  const other = (after: number) => mailOffTopic(mail, topicOf(n), c, after);
+  const lastSent = sent.at(-1)?.date.getTime() ?? 0;
+
   if (n === 7) {
     if (sent.some((s) => ASKED_PHOTOS.test(tidy(s.text)))) return "já lhe pedimos ou falámos de fotografias.";
-    return sent.some((s) => s.date.getTime() > last) ? "já respondemos ao último email do cliente." : null;
+    return lastSent > last ? "já respondemos ao último email do cliente." : other(lastSent);
   }
   if (sent.some((s) => PROCESSED.test(tidy(s.text)) && about(s.text))) return "já lhe dissemos que não é possível cancelar.";
   const first = sent.find((s) => VERIFYING.test(tidy(s.text)) && s.text.includes(orderNo));
   if (n === 18) {
     if (first) return "a 1.ª resposta já saiu.";
     if (now.getTime() < last + FIRST_REPLY_WAIT) return `a 1.ª resposta só sai 4 h depois do email do cliente, a partir de ${fmt(new Date(last + FIRST_REPLY_WAIT))}.`;
-    return sent.some((s) => s.date.getTime() > last) ? "já respondemos ao último email do cliente." : null;
+    return lastSent > last ? "já respondemos ao último email do cliente." : other(lastSent);
   }
   if (!first) return "a 1.ª resposta de cancelamento não está em Enviados.";
   if (now.getTime() < first.date.getTime() + SECOND_REPLY_WAIT) return `a 2.ª resposta só sai 2 h 30 depois da 1.ª, a partir de ${fmt(new Date(first.date.getTime() + SECOND_REPLY_WAIT))}.`;
-  return sent.some((s) => s.date.getTime() > first.date.getTime()) ? "já saiu outro email depois da 1.ª resposta." : null;
+  if (lastSent > first.date.getTime()) return "já saiu outro email depois da 1.ª resposta.";
+  return other(sent[sent.indexOf(first) - 1]?.date.getTime() ?? 0);
 }
