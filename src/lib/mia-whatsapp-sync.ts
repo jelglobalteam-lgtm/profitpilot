@@ -334,3 +334,14 @@ export async function refreshReships(workspaceId: string, now = Date.now()): Pro
   const { parts, complete } = await partsSince(new Date(now - RESHIP_DAYS * 86400_000).toISOString().slice(0, 10), 60);
   await CsMiaCoverage.updateOne({ workspaceId: wid }, { $set: { reships: { at: new Date(now), complete, items: findReships(parts) } } }, { upsert: true });
 }
+
+/** Disputas da PrimeFlow à espera de resposta nossa, para o controlo de falhas avisar: sem resposta ficam paradas. */
+export async function refreshDisputes(workspaceId: string, now = Date.now()): Promise<void> {
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(workspaceId);
+  const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("disputes.at").lean<{ disputes?: { at?: Date | null } }>();
+  const at = cov?.disputes?.at ? new Date(cov.disputes.at).getTime() : 0;
+  if (now - at < 3600_000) return;
+  const { disputesWaitingForUs } = await import("@/lib/primeflow");
+  await CsMiaCoverage.updateOne({ workspaceId: wid }, { $set: { disputes: { at: new Date(now), items: await disputesWaitingForUs() } } }, { upsert: true });
+}

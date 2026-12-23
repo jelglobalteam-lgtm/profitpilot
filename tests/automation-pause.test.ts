@@ -17,6 +17,7 @@ describe("ferramentas com tudo parado", () => {
       "primeflow_quote_request",
       "primeflow_quote_accept",
       "primeflow_special_request_create",
+      "primeflow_dispute_create",
       "collection_import_run",
       "collection_import_save",
       "theme_replace",
