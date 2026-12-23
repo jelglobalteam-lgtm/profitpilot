@@ -109,7 +109,7 @@ describe("mensagem única à Mia", () => {
   });
 
   it("uma abreviatura não parte a morada ao meio", () => {
-    const a = ask("v", "Order #9008 (Loja Teste). Can you deliver again? Address: Contrada Prova snc (fraz. Santa Prova), 00000 Town (VV), Italy.", "Encomenda #9008.");
+    const a = ask("v", "Order #9008 (Loja Teste). Can you deliver again? Address: Contrada Prova snc (fraz. Santa Prova), 00000 Town (RE), Italy.", "Encomenda #9008.");
     assert.match(buildJoint(jointItems({ fresh: [a], reminders: [] }, [])).text, /\(fraz\. Santa Prova\), 00000 Town/);
   });
 

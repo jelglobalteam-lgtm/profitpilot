@@ -44,7 +44,7 @@ export function splitSentences(text: string): string[] {
   return text
     .replace(/\s+/g, " ")
     .trim()
-    // "(fraz. Santa Domenica)" ou "Sig. Rossi" não são fim de frase: partiam a morada ao meio.
+    // "(fraz. Exemplo)" ou "Sig. Rossi" não são fim de frase: partiam a morada ao meio.
     .split(/(?<=[.!?])(?<!\b(?:fraz|loc|sig|sra?|mr|mrs|ms|dr|n)\.)\s+(?=[A-ZÀ-ÚÇ0-9#(«"])/)
     .map((s) => s.trim())
     .filter(Boolean);
