@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
-import { WhatsAppChat } from "@/models/WhatsAppChat";
+import { WhatsAppChat, type WhatsAppChatDoc } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { createHash } from "node:crypto";
@@ -15,6 +15,8 @@ import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
 import { DEFAULT_MIA_GROUP_NAME, DEFAULT_TEAM_GROUP_NAME, groupByName } from "@/lib/mia-chat-bridge";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { loadPause } from "@/lib/automation-pause";
+import { SENDS_PER_RUN } from "@/lib/whatsapp-outbox-core";
+import { configurePrimeflowGroup } from "@/lib/primeflow-group";
 import { claimForRun, reconcileEchoes, reportSend } from "@/lib/whatsapp-outbox";
 import { queueTeamReminders } from "@/lib/team-reminders";
 import { noteAsks, repliesEnabled, teamConversation } from "@/lib/team-asks";
@@ -34,12 +36,12 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     if (mode === "ligar") return { modo: "ligar", telefone: b.phone };
     // Com «Parar tudo», a ponte só lê: não cria lembretes, não envia e não responde no grupo.
     if ((await loadPause()).paused) {
-      return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: false };
+      return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: false, membrosDe: b.primeflowChatJid };
     }
     // Nada sai ao ligar: as aprovadas pedem-se depois de os grupos serem lidos ("enviar_lidas"). Uma falha aqui não trava a leitura.
     // Lembretes da equipa de hoje (tarefas e coleções), uma vez por dia a partir das 09:00 de Lisboa.
     await queueTeamReminders(b, now).catch(() => null);
-    return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: await repliesEnabled(b).catch(() => false) };
+    return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: await repliesEnabled(b).catch(() => false), membrosDe: b.primeflowChatJid };
   }
 
   if (mode === "parado") return { ok: true, ignorado: true };
@@ -86,7 +88,7 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
         req.grupos.map((g) => ({
           updateOne: {
             filter: { workspaceId: wid, jid: g.jid },
-            update: { $set: { name: g.nome, isGroup: g.jid.endsWith("@g.us"), updatedAt: now } },
+            update: { $set: { name: g.nome, isGroup: g.jid.endsWith("@g.us"), ...(g.membros ? { members: g.membros.map((m) => ({ jid: m.jid, phone: m.telefone })) as unknown as WhatsAppChatDoc["members"] } : {}), updatedAt: now } },
             upsert: true,
           },
         })),
@@ -162,12 +164,14 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     return { ok: true };
   }
 
-  // Os grupos estão lidos e entregues: só agora se sabe se alguém lá escreveu entretanto. Uma falha num grupo não trava o outro.
+  // Os grupos estão lidos e entregues: só agora se sabe se alguém lá escreveu entretanto. Uma falha num grupo não trava os outros.
   if (req.acao === "enviar_lidas") {
     if (mode !== "ler" || (await loadPause()).paused) return { enviar: [] };
     const team = await claimForRun(b, runId, now, "equipa").catch(() => []);
     const mia = await claimForRun(b, runId, now, "mia").catch(() => []);
-    return { enviar: [...team, ...mia] };
+    // Para fora da equipa seguem no máximo SENDS_PER_RUN no total: o que não couber fica para a leitura seguinte.
+    const primeflow = await claimForRun(b, runId, now, "primeflow", SENDS_PER_RUN - mia.length).catch(() => []);
+    return { enviar: [...team, ...mia, ...primeflow] };
   }
 
   if (req.acao === "conversa") return teamConversation(b, runId, now);
@@ -209,6 +213,7 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
       b.teamChatJid = cfg.teamChatJid;
     }
   }
+  if (req.resultado === "lido" && !b.primeflowChatJid) await configurePrimeflowGroup(b).catch(() => null);
   // Leitura completa com o grupo da Mia escolhido: a conversa na app está em dia até agora (a rotina confere esta hora).
   if (req.resultado === "lido" && b.miaChatJid && b.teamChatJid) {
     await CsMiaCoverage.updateOne({ workspaceId: b.workspaceId }, { $set: { bridgeReadAt: now } }, { upsert: true }).catch(() => null);

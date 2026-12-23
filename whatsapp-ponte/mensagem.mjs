@@ -124,6 +124,17 @@ export function linhaDaMensagem(m, eu = []) {
   };
 }
 
+/** Participantes de um grupo: o endereço com que se mencionam (número ou lid, conforme o grupo) e o número, quando se sabe. */
+export function membrosDoGrupo(participantes) {
+  return (participantes ?? [])
+    .filter((p) => p?.id)
+    .slice(0, 1100)
+    .map((p) => {
+      const pn = [p.phoneNumber, p.id].find((j) => String(j ?? "").endsWith("@s.whatsapp.net")) ?? "";
+      return { jid: corta(semDispositivo(p.id), 200), telefone: pn.replace(/[:@].*$/, "").slice(0, 30) };
+    });
+}
+
 /** Documentos que a ponte descarrega para a app ler o texto (faturas, listas). Vídeos e áudios não. */
 export const DOC_MAX_BYTES = 3_000_000;
 /** Imagens (prints, comprovativos, fotografias de faturas): lidas por OCR no runner, só o texto vai para a app. */

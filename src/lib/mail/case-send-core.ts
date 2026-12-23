@@ -58,6 +58,8 @@ export type SendCase = {
   updatedAt?: Date | null;
   /** Envio sem aprovação (case-auto-core.ts): a base de dados tem de continuar sem decisão e sem alterações. */
   auto?: boolean;
+  /** Número do template, só no envio sem aprovação. */
+  autoTemplate?: number;
 };
 
 /** Verificações que só quem chama pode fazer; sem elas, o envio fica retido com o motivo. */
@@ -524,6 +526,7 @@ export async function sendCaseReply(
     gate = await deps.autoGate(loaded, now);
     const why = await gate.beforeMailbox();
     if (why) return held(`fica para aprovação: ${why}`);
+    c.autoTemplate = gate.templateNumber;
   }
   const blocked = caseBlocker(c, now, checked);
   if (blocked) return held(blocked);

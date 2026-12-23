@@ -11,6 +11,7 @@ describe("ferramentas com tudo parado", () => {
       "whatsapp_send_request",
       "whatsapp_team_reply",
       "whatsapp_mia_ship_together",
+      "whatsapp_mia_daily_list",
       "whatsapp_task_create",
       "primeflow_update_address",
       "primeflow_quote_request",

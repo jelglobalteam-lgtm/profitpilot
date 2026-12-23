@@ -5,6 +5,7 @@ import { connectToDatabase } from "@/lib/db";
 import { heldKeys } from "@/lib/mia-asked";
 import { CsCase } from "@/models/CsCase";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
+import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { loadQuotes } from "@/lib/cs-quote-data";
 import { loadInvoices } from "@/lib/cs-invoice-data";
@@ -34,7 +35,7 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const now = new Date();
-  const [cases, promised, miaDrafts, outbox, quotes, cogs, invoices, backup, held] = await Promise.all([
+  const [cases, promised, miaDrafts, outbox, quotes, cogs, invoices, backup, held, bridge] = await Promise.all([
     CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } })
       .select("orderNumber decisionQuestion updatedAt")
       .lean<{ orderNumber?: string; decisionQuestion?: string; updatedAt?: Date }[]>(),
@@ -45,13 +46,14 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
       .select("_id orderNumber textPt textEn createdAt")
       .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; textPt?: string; textEn?: string; createdAt?: Date }[]>(),
     WhatsAppOutbox.find({ workspaceId: wid, status: { $nin: ["enviada", "cancelada"] } })
-      .select("status miaMessageIds reason textPt text createdAt")
-      .lean<{ _id: mongoose.Types.ObjectId; status: string; miaMessageIds?: mongoose.Types.ObjectId[]; reason?: string; textPt?: string; text?: string; createdAt?: Date }[]>(),
+      .select("status chatJid miaMessageIds reason textPt text createdAt")
+      .lean<{ _id: mongoose.Types.ObjectId; status: string; chatJid: string; miaMessageIds?: mongoose.Types.ObjectId[]; reason?: string; textPt?: string; text?: string; createdAt?: Date }[]>(),
     loadQuotes(user),
     loadCogsChanges(user),
     loadInvoices(user.workspaceId),
     backupIsStale(),
     heldKeys(wid, now),
+    WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("primeflowChatJid").lean(),
   ]);
   const staleBackup = backup.stale && (await ownsBackups(user)) ? { at: backup.since } : null;
   return pendingDecisions({
@@ -65,6 +67,7 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
     held,
     outbox: outbox.map((o) => ({
       id: String(o._id),
+      primeflow: Boolean(bridge?.primeflowChatJid) && o.chatJid === bridge?.primeflowChatJid,
       status: o.status,
       miaMessageIds: (o.miaMessageIds ?? []).map(String),
       reason: o.reason ?? "",

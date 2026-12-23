@@ -53,6 +53,7 @@ export function miaChatFromBridge(rows: BridgeChatRow[], cfg: MiaChatConfig | nu
 /** Nomes dos grupos que a ponte escolhe sozinha quando ainda não estão configurados (decisão do Emanuel, 20/12/2026). */
 export const DEFAULT_MIA_GROUP_NAME = "win win";
 export const DEFAULT_TEAM_GROUP_NAME = "chefe jel";
+export const DEFAULT_PRIMEFLOW_GROUP_NAME = "primeflow";
 
 const norm = (s: string) =>
   s

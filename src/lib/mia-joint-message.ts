@@ -1,7 +1,7 @@
 import { scanMiaCost } from "@/lib/cost-guard-core";
 import { orderNums, reminderText, type MiaBatchPlan } from "@/lib/cs-mia-batch";
 import { formatMiaItem, withoutGreeting } from "@/lib/mia-message-format";
-import { OUTBOX_MAX_CHARS } from "@/lib/whatsapp-outbox-limits";
+import { OUTBOX_MAX_CHARS, isServerWritten } from "@/lib/whatsapp-outbox-limits";
 
 /**
  * Uma só mensagem à Mia com tudo o que está por enviar (Emanuel, 22/12/2026 18:51): os rascunhos das rotinas, os
@@ -45,12 +45,12 @@ export function costHeld(plan: Pick<MiaBatchPlan, "fresh" | "reminders">) {
 }
 
 /**
- * Uma mensagem da fila entra na mensagem única, salvo o pedido de envio junto (tem hora limite e regra própria) e as
+ * Uma mensagem da fila entra na mensagem única, salvo o envio junto e a lista diária (têm hora limite e regra própria) e as
  * que não têm os mesmos pontos em português e em inglês, porque a numeração deixava de bater certo. As que aceitam um
  * custo vão sempre à parte, com a sua confirmação do valor.
  */
 export function isJoinable(o: Pick<QueueRow, "status" | "kind" | "text" | "textPt" | "cost">): boolean {
-  return !o.cost && !acceptsCost(o.text, o.textPt) && o.status === "por_aprovar" && o.kind !== "envio_junto" && Boolean(o.textPt.trim()) && pointCount(o.text) === pointCount(o.textPt);
+  return !o.cost && !acceptsCost(o.text, o.textPt) && o.status === "por_aprovar" && !isServerWritten(o.kind) && Boolean(o.textPt.trim()) && pointCount(o.text) === pointCount(o.textPt);
 }
 
 /** Tudo o que pode ir na mensagem, pela ordem em que vai: urgentes, mensagens da fila já com pontos, resto, lembretes. */

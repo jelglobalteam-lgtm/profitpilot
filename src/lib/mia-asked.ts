@@ -6,6 +6,7 @@ import { MIA_ASKS, planMiaBatch, queuedMiaIds, reminderText, MIA_REMINDER_HOURS 
 import { connectToDatabase } from "@/lib/db";
 import { ASKED_WINDOW_MS, canRestore, heldSince, uncompared, type AskedCheck, type AskedItem, type GroupMessage } from "@/lib/mia-asked-core";
 import { miaChatKey, repeatedMessages } from "@/lib/mia-chat-bridge";
+import { isServerWritten } from "@/lib/whatsapp-outbox-limits";
 import { CsMiaChat } from "@/models/CsMiaChat";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
@@ -95,8 +96,8 @@ export async function loadAsked(wid: Wid, now = new Date()): Promise<AskedState>
     };
   });
   for (const o of open) {
-    // O envio junto tem hora limite e a sua própria regra contra repetições; as que já saíram não se seguram.
-    if (o.kind === "envio_junto" || !["por_aprovar", "aprovada", "falhou"].includes(o.status)) continue;
+    // O envio junto e a lista diária têm hora limite e a sua própria regra contra repetições (claimForRun); as que já saíram não se seguram.
+    if (isServerWritten(o.kind) || !["por_aprovar", "aprovada", "falhou"].includes(o.status)) continue;
     items.push({
       key: `f:${String(o._id)}`,
       text: plainText(o.text),
