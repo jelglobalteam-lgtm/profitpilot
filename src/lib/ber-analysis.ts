@@ -21,8 +21,10 @@ import {
   orderNetRevenueBase,
 } from "@/lib/order-money";
 import { appliesAutoEuCustomsFees } from "@/lib/cogs-modes";
+import { isApiSpendDayClosed, yesterdayDateKey } from "@/lib/ad-spend-complete";
 import { euCustomsFeePerOrderEurForDay } from "@/lib/eu-category-fees-types";
 import { resolveEuCustomsFeeOrderScope } from "@/lib/eu-customs-fee-scope";
+import { priceEuFeeEur } from "@/lib/eu-price-fee";
 import { convertToBaseCurrency } from "@/lib/fx";
 import { failedUpsellLines } from "@/lib/order-removed-lines";
 import { WebhookEvent } from "@/models/WebhookEvent";
@@ -35,6 +37,7 @@ import {
   orderPaysEuFee,
   type BerAnalysis,
   type BerAnalysisLineInput,
+  type BerAnalysisTotals,
   type BerUnassigned,
 } from "@/lib/ber-analysis-core";
 
@@ -53,8 +56,12 @@ export type StoreBerAnalysis = BerAnalysis & {
   failedUpsells: { orders: number; units: number; value: number };
   /** Moeda das vendas quando não é a que está nas definições da loja. */
   correctedCurrency: string | null;
-  /** Hoje faz parte do período e o gasto de hoje está a zero. */
-  todayWithoutAdSpend: boolean;
+  /** Hoje faz parte do período e o gasto de hoje ainda não foi lido, ou foi lido há mais de uma hora. */
+  todayAdsMissing: boolean;
+  /** Ontem faz parte do período e o gasto de ontem ficou a meio: falta a leitura feita depois da meia-noite. */
+  yesterdayAdsPartial: boolean;
+  /** ROAS e lucro sem o dia de hoje, quando falta o gasto dele. null = o período é só hoje. */
+  untilYesterday: Pick<BerAnalysisTotals, "roas" | "roasBreakEven" | "result" | "unitsMissingCost"> | null;
   /** As encomendas chegam sozinhas (avisos da Shopify nas últimas 48 h). */
   ordersLive: boolean;
   /** Última leitura das encomendas e do gasto em anúncios (ISO). */
@@ -72,6 +79,8 @@ type LeanLine = {
   unitCost?: number | null;
 };
 
+/** Depois disto, as vendas de hoje já vão à frente do gasto lido e o ROAS ficava alto demais. */
+const TODAY_ADS_MAX_AGE_MS = 60 * 60_000;
 const ORDERS_LIVE_MS = 48 * 60 * 60_000;
 
 function memoByKey<T>(load: (key: string) => Promise<T>): (key: string) => Promise<T> {
@@ -163,8 +172,13 @@ export async function buildStoreBerAnalysis(
     }
   });
 
-  const lines: BerAnalysisLineInput[] = [];
-  const unassigned: BerUnassigned = { orders: 0, revenue: 0, productCost: 0, euFee: 0, paymentFees: 0 };
+  const today = dateKeyInTimezone(new Date(), tz);
+  const priceEuFee = (await convertToBaseCurrency(await priceEuFeeEur(store), "EUR", currency, today)).amountBase;
+  const emptyUnassigned = (): BerUnassigned => ({ orders: 0, revenue: 0, productCost: 0, euFee: 0, paymentFees: 0 });
+  const lines: (BerAnalysisLineInput & { today: boolean })[] = [];
+  const unassignedToday = emptyUnassigned();
+  const unassignedBefore = emptyUnassigned();
+  let ordersToday = 0;
   const failedUpsells = { orders: 0, units: 0, value: 0 };
   let ordersWithEstimatedFees = 0;
   let correctedCurrency: string | null = null;
@@ -172,6 +186,8 @@ export async function buildStoreBerAnalysis(
   for (const o of orders) {
     const items = ((o.lineItems ?? []) as LeanLine[]).filter((li) => (li.quantity ?? 0) > 0);
     const dayKey = dateKeyInTimezone(new Date(o.orderDate), tz);
+    const isToday = dayKey === today;
+    if (isToday) ordersToday += 1;
 
     let fx = orderFxRate(o);
     let fix = 1;
@@ -203,6 +219,7 @@ export async function buildStoreBerAnalysis(
     }
 
     if (units <= 0) {
+      const unassigned = isToday ? unassignedToday : unassignedBefore;
       unassigned.orders += 1;
       unassigned.revenue += paidBase;
       unassigned.productCost += cogsBase;
@@ -218,6 +235,7 @@ export async function buildStoreBerAnalysis(
       const costStore = (li.unitCost ?? 0) * qty;
       const current = li.variantId ? currentPrices.get(li.variantId) : undefined;
       lines.push({
+        today: isToday,
         key: li.productId || li.title || "(sem nome)",
         title: li.title || "(sem nome)",
         units: qty,
@@ -233,7 +251,7 @@ export async function buildStoreBerAnalysis(
 
   const adRows = dayKeys.length
     ? await ManualAdSpend.find({ storeId: store._id, dateKey: { $in: dayKeys } })
-        .select("dateKey amount extraFee")
+        .select("dateKey amount extraFee source updatedAt")
         .lean()
     : [];
   const adSpend = adRows.length
@@ -249,13 +267,21 @@ export async function buildStoreBerAnalysis(
         .select("amount extraFee")
         .lean();
 
+  const usualAgencyRate = lastSpend?.amount ? (lastSpend.extraFee ?? 0) / lastSpend.amount : 0;
   const analysis = computeBerAnalysis({
     lines,
-    unassigned,
+    unassigned: {
+      orders: unassignedToday.orders + unassignedBefore.orders,
+      revenue: unassignedToday.revenue + unassignedBefore.revenue,
+      productCost: unassignedToday.productCost + unassignedBefore.productCost,
+      euFee: unassignedToday.euFee + unassignedBefore.euFee,
+      paymentFees: unassignedToday.paymentFees + unassignedBefore.paymentFees,
+    },
     orders: orders.length,
     adSpend,
     agencyFee,
-    usualAgencyRate: lastSpend?.amount ? (lastSpend.extraFee ?? 0) / lastSpend.amount : 0,
+    usualAgencyRate,
+    priceEuFee,
   });
 
   const [ad, lastWebhook] = await Promise.all([
@@ -268,7 +294,31 @@ export async function buildStoreBerAnalysis(
   const webhookAt = lastWebhook?.processedAt ? new Date(lastWebhook.processedAt).getTime() : 0;
   const syncAt = store.lastSyncAt ? new Date(store.lastSyncAt).getTime() : 0;
   const ordersReadAt = Math.max(webhookAt, syncAt);
-  const today = dateKeyInTimezone(new Date(), tz);
+  const adsAt = ad?.lastSyncAt ? new Date(ad.lastSyncAt).getTime() : 0;
+  const todayRow = adRows.find((r) => r.dateKey === today);
+  // Sem conta ligada o gasto é escrito à mão: conta o que lá estiver.
+  const todayRead = ad
+    ? todayRow != null && ad.status !== "error" && adsAt > Date.now() - TODAY_ADS_MAX_AGE_MS
+    : (todayRow?.amount ?? 0) > 0;
+  const todayAdsMissing = dayKeys.includes(today) && !todayRead;
+  const yesterday = yesterdayDateKey(today);
+  const yesterdayAdsPartial =
+    ad != null &&
+    dayKeys.includes(yesterday) &&
+    !isApiSpendDayClosed(adRows.find((r) => r.dateKey === yesterday), today, tz);
+  const pastRows = adRows.filter((r) => r.dateKey !== today);
+  const past =
+    todayAdsMissing && !yesterdayAdsPartial && dayKeys.some((k) => k < today)
+      ? computeBerAnalysis({
+          lines: lines.filter((l) => !l.today),
+          unassigned: unassignedBefore,
+          orders: orders.length - ordersToday,
+          adSpend: pastRows.length ? pastRows.reduce((s, r) => s + (r.amount ?? 0), 0) : null,
+          agencyFee: pastRows.reduce((s, r) => s + (r.extraFee ?? 0), 0),
+          usualAgencyRate,
+          priceEuFee,
+        }).totals
+      : null;
 
   return {
     ...analysis,
@@ -276,13 +326,19 @@ export async function buildStoreBerAnalysis(
     currency,
     periodLabel: period.label,
     dayCount: dayKeys.length,
-    daysWithoutAdSpend: dayKeys.filter((k) => k <= today && !daysWithAd.has(k)).length,
+    daysWithoutAdSpend: dayKeys.filter((k) => (todayAdsMissing ? k < today : k <= today) && !daysWithAd.has(k)).length,
     costsByProductAvailable: cogsMode === "shopify" || cogsMode === "variant",
     ordersWithEstimatedFees,
     failedUpsells,
     correctedCurrency,
-    todayWithoutAdSpend:
-      dayKeys.includes(today) && !adRows.some((r) => r.dateKey === today && (r.amount ?? 0) > 0),
+    todayAdsMissing,
+    yesterdayAdsPartial,
+    untilYesterday: past && {
+      roas: past.roas,
+      roasBreakEven: past.roasBreakEven,
+      result: past.result,
+      unitsMissingCost: past.unitsMissingCost,
+    },
     ordersLive: webhookAt > Date.now() - ORDERS_LIVE_MS,
     ordersReadAt: ordersReadAt ? new Date(ordersReadAt).toISOString() : null,
     adsReadFailing: ad?.status === "error",

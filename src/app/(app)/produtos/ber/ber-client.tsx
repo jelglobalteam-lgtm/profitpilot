@@ -14,6 +14,7 @@ import { cn, formatCurrency } from "@/lib/utils";
 import type { StoreBerAnalysis } from "@/lib/ber-analysis";
 import type { BerAnalysisRow } from "@/lib/ber-analysis-core";
 import { BerDetailTable } from "./ber-detail-table";
+import { BerProductDetail } from "./ber-product-detail";
 import { fmtPct, fmtRatio, fmtRowBer } from "./ber-format";
 
 async function fetchAnalysis(storeId: string, periodKey: string): Promise<StoreBerAnalysis> {
@@ -77,6 +78,7 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
   const periodKey = periodQueryFromSearchParams(useSearchParams());
   const [sort, setSort] = useState<SortKey>("units");
   const [detail, setDetail] = useState(false);
+  const [open, setOpen] = useState<BerAnalysisRow | null>(null);
 
   const { data, isError, refetch } = useQuery({
     queryKey: ["ber-analysis", workspaceId, storeId, periodKey],
@@ -94,20 +96,20 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
   if (!data) {
     if (isError) {
       return (
-        <p className="rounded-lg border border-negative/30 bg-negative/10 px-3 py-2 text-sm text-negative">
+        <p role="alert" className="rounded-lg border border-negative/30 bg-negative/10 px-3 py-2 text-sm text-negative">
           Não foi possível carregar a análise BER.
         </p>
       );
     }
     return (
       <div className="space-y-4">
-        <div className="h-14 w-72 max-w-full animate-pulse rounded-lg bg-muted" />
+        <div className="h-14 w-72 max-w-full animate-pulse rounded-lg bg-muted motion-reduce:animate-none" />
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
           {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="h-24 animate-pulse rounded-lg bg-muted" />
+            <div key={i} className="h-24 animate-pulse rounded-lg bg-muted motion-reduce:animate-none" />
           ))}
         </div>
-        <div className="h-72 animate-pulse rounded-lg border border-border bg-muted" />
+        <div className="h-72 animate-pulse rounded-lg border border-border bg-muted motion-reduce:animate-none" />
       </div>
     );
   }
@@ -116,15 +118,17 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
   const money = (v: number) => formatCurrency(v, data.currency);
   const rows =
     sort === "units" ? data.rows : [...data.rows].sort((a, b) => difficulty(b) - difficulty(a));
-  const belowMin = t.roas != null && t.roasBreakEven != null && t.roas < t.roasBreakEven;
-  // Sem o gasto em anúncios, um «lucro» seria falso.
-  const resultUnknown = t.roas == null && (data.todayWithoutAdSpend || data.daysWithoutAdSpend > 0);
-  const totalBer = (v: number | null) => (v != null && t.unitsMissingCost > 0 ? `> ${fmtRatio(v)}` : fmtRatio(v));
+  // Sem o gasto de hoje, o ROAS e o lucro contam só até ontem: com as vendas de hoje seriam falsos.
+  const ads = data.yesterdayAdsPartial ? null : data.todayAdsMissing ? data.untilYesterday : t;
+  const roas = ads?.roas ?? null;
+  const minRoas = ads?.roasBreakEven ?? null;
+  const belowMin = roas != null && minRoas != null && roas < minRoas;
+  const resultUnknown = !ads || (roas == null && data.daysWithoutAdSpend > 0);
+  const upTo = data.todayAdsMissing && ads ? "Só até ontem. " : "";
+  const totalBer = (v: number | null, missing = t.unitsMissingCost) => (v != null && missing > 0 ? `> ${fmtRatio(v)}` : fmtRatio(v));
   const notices = [
     data.adsReadFailing &&
       "A leitura automática dos anúncios está a falhar. Ver a ligação da conta em Anúncios.",
-    data.todayWithoutAdSpend &&
-      `O gasto em anúncios de hoje ainda está a zero (${data.adsReadFailing ? "última tentativa" : "última leitura"}: ${readTime(data.adsReadAt)}). O ROAS e o lucro deste período ainda não o contam.`,
     data.daysWithoutAdSpend > 0 &&
       `${count(data.daysWithoutAdSpend, "dia", "dias")} sem gasto em anúncios registado. O ROAS e o lucro podem estar errados.`,
     !data.costsByProductAvailable &&
@@ -149,7 +153,7 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
             <ArrowLeft className="h-4 w-4" />
             Produtos
           </Link>
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="text-balance text-2xl font-semibold tracking-tight">
             Análise BER · <Sensitive as="span">{data.storeName || "Loja"}</Sensitive>
           </h1>
           <p className="text-sm text-muted-foreground">
@@ -160,21 +164,54 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
             {data.adsReadAt ? `${data.adsReadFailing ? "última tentativa a" : "lidos a"} ${readTime(data.adsReadAt)}` : "sem conta ligada"}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={fresh.refresh}
-          disabled={fresh.refreshing}
-          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted disabled:opacity-60"
-        >
-          <RefreshCw className={cn("h-4 w-4", fresh.refreshing && "animate-spin")} />
-          {fresh.refreshing ? "A atualizar…" : "Atualizar agora"}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href={`/produtos/ber/precos?store=${encodeURIComponent(storeId)}${periodKey ? `&${periodKey}` : ""}`}
+            className="inline-flex min-h-10 items-center rounded-lg bg-accent px-3 text-sm font-medium text-accent-foreground hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            Preços pela regra
+          </Link>
+          <button
+            type="button"
+            onClick={fresh.refresh}
+            disabled={fresh.refreshing}
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
+          >
+            <RefreshCw className={cn("h-4 w-4", fresh.refreshing && "animate-spin motion-reduce:animate-none")} />
+            {fresh.refreshing ? "A atualizar…" : "Atualizar agora"}
+          </button>
+        </div>
       </div>
 
       {fresh.error && (
-        <p className="rounded-lg border border-negative/30 bg-negative/10 px-3 py-2 text-sm text-negative">
+        <p role="alert" className="rounded-lg border border-negative/30 bg-negative/10 px-3 py-2 text-sm text-negative">
           {fresh.error}
         </p>
+      )}
+
+      {(data.todayAdsMissing || data.yesterdayAdsPartial) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm">
+          <p className="min-w-0 flex-1 basis-60 text-warning">
+            <span className="font-semibold">
+              {data.yesterdayAdsPartial ? "Falta acabar de ler o gasto em anúncios de ontem." : "Falta o gasto em anúncios de hoje, até esta hora."}
+            </span>{" "}
+            {data.yesterdayAdsPartial
+              ? "Até lá não se mostra o ROAS nem o lucro."
+              : data.untilYesterday
+                ? "O ROAS e o lucro contam só até ontem; os outros números já têm as vendas de hoje."
+                : "Por isso não se mostra o ROAS nem o lucro de hoje."}{" "}
+            Os anúncios leem-se sozinhos uma vez por dia, à 1:00.
+          </p>
+          <button
+            type="button"
+            onClick={fresh.refresh}
+            disabled={fresh.refreshing}
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-surface px-3 font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
+          >
+            <RefreshCw className={cn("h-4 w-4", fresh.refreshing && "animate-spin motion-reduce:animate-none")} />
+            {fresh.refreshing ? "A atualizar…" : "Atualizar agora"}
+          </button>
+        </div>
       )}
 
       {notices.length > 0 && (
@@ -188,22 +225,22 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 xl:grid-cols-6">
         <Kpi
           label="ROAS real"
-          value={fmtRatio(t.roas)}
-          hint={t.roas != null ? "Faturação ÷ anúncios" : "Sem gasto registado"}
-          tone={t.roas == null || t.roasBreakEven == null ? undefined : belowMin ? "negative" : "positive"}
+          value={ads ? fmtRatio(roas) : "por saber"}
+          hint={!ads ? "Falta o gasto em anúncios" : roas != null ? `${upTo}Faturação ÷ anúncios` : "Sem gasto registado"}
+          tone={roas == null || minRoas == null ? undefined : belowMin ? "negative" : "positive"}
         />
         <Kpi
           label="ROAS mínimo"
-          value={totalBer(t.roasBreakEven)}
-          hint="Para começar a dar lucro"
+          value={ads ? totalBer(minRoas, ads.unitsMissingCost) : totalBer(t.roasBreakEven)}
+          hint={`${upTo}Para começar a dar lucro`}
           help="Já conta o custo dos produtos, a taxa da UE, as taxas de pagamento, os descontos, os reembolsos feitos até agora e a comissão da agência. Não conta Shopify, aplicações, chargebacks, reenvios nem a taxa de pacotes extra: para pagar também isso, o ROAS tem de ficar acima deste número."
         />
         <Kpi
-          label={t.result < 0 && !resultUnknown ? "Prejuízo" : "Lucro"}
-          value={resultUnknown ? "por saber" : money(t.result)}
-          hint={resultUnknown ? "Falta o gasto em anúncios" : "Ainda sem Shopify e outros custos"}
+          label={ads && ads.result < 0 && !resultUnknown ? "Prejuízo" : "Lucro"}
+          value={resultUnknown || !ads ? "por saber" : money(ads.result)}
+          hint={resultUnknown ? "Falta o gasto em anúncios" : `${upTo}Sem Shopify e outros custos`}
           help="Faturação, já sem reembolsos, menos custo dos produtos, taxa da UE, taxas de pagamento, anúncios e comissão da agência. Não desconta Shopify, aplicações, chargebacks, reenvios nem a taxa de pacotes extra."
-          tone={resultUnknown ? undefined : t.result < 0 ? "negative" : "positive"}
+          tone={resultUnknown || !ads ? undefined : ads.result < 0 ? "negative" : "positive"}
         />
         <Kpi label="BER real" value={totalBer(t.berReal)} hint="Com o preço pago e as taxas" />
         <Kpi label="Faturação" value={money(t.revenue)} hint="Já com descontos e reembolsos" />
@@ -231,7 +268,7 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
                 onClick={() => setSort(key)}
                 className={cn(
                   "min-h-10 rounded-full border border-border px-3 text-sm focus-visible:outline-2 focus-visible:outline-accent",
-                  sort === key ? "bg-accent text-white" : "bg-surface hover:bg-muted",
+                  sort === key ? "bg-accent text-accent-foreground" : "bg-surface hover:bg-muted",
                 )}
               >
                 {label}
@@ -239,12 +276,12 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
             ))}
           </div>
 
-          <ProductCards rows={rows} storeRoas={t.roas} money={money} />
-          <ProductTable rows={rows} storeRoas={t.roas} money={money} />
+          <ProductCards rows={rows} storeRoas={roas} money={money} onOpen={setOpen} />
+          <ProductTable rows={rows} storeRoas={roas} money={money} onOpen={setOpen} />
 
           <p className="text-xs text-muted-foreground">
             A vermelho, os produtos cujo ROAS mínimo é mais alto do que o ROAS da loja neste período. É uma
-            comparação com a loja inteira: a app não sabe quanto se gastou em anúncios por produto.
+            comparação com a loja inteira{upTo && ", até ontem"}: a app não sabe quanto se gastou em anúncios por produto.
           </p>
 
           <div className="hidden md:block">
@@ -252,7 +289,7 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
               type="button"
               aria-expanded={detail}
               onClick={() => setDetail((v) => !v)}
-              className="inline-flex min-h-10 items-center gap-1 text-sm font-medium text-accent hover:underline"
+              className="inline-flex min-h-10 items-center gap-1 rounded text-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
             >
               <ChevronDown className={cn("h-4 w-4 transition-transform", detail && "rotate-180")} />
               {detail ? "Esconder as contas completas" : "Ver as contas completas"}
@@ -261,6 +298,8 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
           </div>
         </>
       )}
+
+      {open && <BerProductDetail storeId={storeId} periodKey={periodKey} row={open} onClose={() => setOpen(null)} />}
     </div>
   );
 }
@@ -269,6 +308,7 @@ type ListProps = {
   rows: BerAnalysisRow[];
   storeRoas: number | null;
   money: (v: number) => string;
+  onOpen: (row: BerAnalysisRow) => void;
 };
 
 function minTone(r: BerAnalysisRow, storeRoas: number | null) {
@@ -288,13 +328,13 @@ function MissingCost({ row }: { row: BerAnalysisRow }) {
   );
 }
 
-function ProductCards({ rows, storeRoas, money }: ListProps) {
+function ProductCards({ rows, storeRoas, money, onOpen }: ListProps) {
   return (
     <ul className="space-y-2 md:hidden">
       {rows.map((r) => (
         <li key={r.key} className="rounded-xl border border-border bg-surface">
           <details className="group">
-            <summary className="cursor-pointer list-none p-4 [&::-webkit-details-marker]:hidden">
+            <summary className="cursor-pointer list-none rounded-xl p-4 focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
               <span className="flex items-start justify-between gap-2">
                 <span className="min-w-0 text-sm font-medium">
                   <Sensitive>{r.title}</Sensitive>
@@ -331,15 +371,15 @@ function ProductCards({ rows, storeRoas, money }: ListProps) {
                 [
                   ["Preço médio pago", money(r.real.price)],
                   ["Custo do produto", r.unitsMissingCost >= r.units ? "por saber" : `− ${money(r.unitCost)}`],
-                  ["Taxa da UE (parte do pacote)", `− ${money(r.unitEuFee)}`],
+                  ["Taxa da UE, repartida pela encomenda", `− ${money(r.unitEuFee)}`],
                   ["Taxas de pagamento", `− ${money(r.real.fees)}`],
                   [
-                    "Sobra por artigo, antes de anúncios",
+                    "Margem, antes de anúncios e agência",
                     r.unitsMissingCost > 0 ? "por saber" : `${money(r.real.margin)} (${fmtPct(r.real.marginPct)})`,
                   ],
                   ["Preço de hoje na loja", money(r.listed.price)],
                   ["BER ao preço de hoje, com taxas", fmtRowBer(r, r.listed.ber)],
-                  ["BER só produto e taxa da UE", fmtRowBer(r, r.productUe.ber)],
+                  ["BER só produto + UE, com a taxa inteira", fmtRowBer(r, r.productUe.ber)],
                 ] as const
               ).map(([label, value]) => (
                 <div key={label} className="flex justify-between gap-3">
@@ -350,6 +390,15 @@ function ProductCards({ rows, storeRoas, money }: ListProps) {
                 </div>
               ))}
             </dl>
+            <div className="px-4 pb-4">
+              <button
+                type="button"
+                onClick={() => onOpen(r)}
+                className="min-h-10 w-full rounded-lg border border-border px-3 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                Ver o produto e o preço sugerido
+              </button>
+            </div>
           </details>
         </li>
       ))}
@@ -357,7 +406,7 @@ function ProductCards({ rows, storeRoas, money }: ListProps) {
   );
 }
 
-function ProductTable({ rows, storeRoas, money }: ListProps) {
+function ProductTable({ rows, storeRoas, money, onOpen }: ListProps) {
   const th = "border-b border-border px-2 py-2 text-right align-bottom font-medium";
   const td = "border-b border-border px-2 py-2 text-right tabular-nums whitespace-nowrap";
   return (
@@ -370,12 +419,19 @@ function ProductTable({ rows, storeRoas, money }: ListProps) {
             <th className={th}>Preço de hoje</th>
             <th className={th}>Preço pago</th>
             <th className={th}>Custo + taxa UE</th>
-            <th className={th}>Sobra</th>
+            <th className={th}>
+              Margem
+              <HelpTip label="Margem" align="end">
+                Por artigo: preço que o cliente pagou, menos custo do produto, taxa da UE e taxas de pagamento, antes de anúncios e
+                agência. A taxa da UE é a que foi cobrada, repartida pelos artigos de cada encomenda.
+              </HelpTip>
+            </th>
             <th className={th}>
               BER só produto + UE
               <HelpTip label="BER só produto + UE" align="end">
                 Preço de hoje ÷ (preço de hoje − custo − taxa da UE). É o BER da regra de preço, sem taxas de
-                pagamento. A taxa da UE é por pacote, repartida pelos artigos da encomenda.
+                pagamento. A taxa da UE conta inteira em cada artigo, porque a encomenda pode levar só um. As outras
+                colunas usam a taxa repartida pelos artigos da encomenda.
               </HelpTip>
             </th>
             <th className={th}>
@@ -394,9 +450,11 @@ function ProductTable({ rows, storeRoas, money }: ListProps) {
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.key} className="hover:bg-muted">
+            <tr key={r.key} className="cursor-pointer hover:bg-muted" onClick={() => onOpen(r)}>
               <td className="max-w-[260px] border-b border-border px-4 py-2 font-medium">
-                <Sensitive className="block truncate">{r.title}</Sensitive>
+                <button type="button" className="block max-w-full truncate text-left hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+                  <Sensitive>{r.title}</Sensitive>
+                </button>
                 <MissingCost row={r} />
               </td>
               <td className={td}>{r.units}</td>
