@@ -22,16 +22,19 @@ import {
   MailCheck,
   MapPin,
   PenLine,
+  Search,
   Send,
   ShieldAlert,
   Store,
   Truck,
   TriangleAlert,
   Undo2,
+  X,
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { flushSync } from "react-dom";
 import { PageTabs } from "@/components/page-tabs";
 import { leaveUnsaved, useUnsavedText } from "@/components/unsaved-text";
 import { REOPEN_TAB_EVENT, showArrival } from "@/lib/reopen-tab";
@@ -76,6 +79,7 @@ import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { computeCsAlerts } from "@/lib/cs-rules";
 import { DeadlinesTab } from "./deadlines-tab";
 import { groupOf, isAddress, isCancellation, isPending, isThreat, type CaseGroup } from "@/lib/cs-case-groups";
+import { buildCaseSearch, searchCases, searchWords, type CaseSearchHit } from "@/lib/cs-case-search";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
   closeCsCaseAction,
@@ -437,6 +441,70 @@ function GroupChip({ group, count, active, onClick }: { group: CaseGroup; count:
   );
 }
 
+/** Procura por encomenda, cliente, rastreio, artigo ou texto dos emails. Letra de 16px: abaixo disso o iPhone amplia a página. */
+function CaseSearchBox({ inputRef, value, onChange }: { inputRef: React.RefObject<HTMLInputElement | null>; value: string; onChange: (v: string) => void }) {
+  return (
+    <div role="search" className="relative">
+      <Search aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+      <input
+        ref={inputRef}
+        type="text"
+        inputMode="search"
+        enterKeyHint="search"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onChange("");
+          // Enter só fecha o teclado do telemóvel: os resultados já lá estão.
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        aria-label="Procurar por encomenda, cliente, rastreio, artigo ou texto do email"
+        placeholder="Encomenda, cliente, rastreio…"
+        className={cn("h-11 w-full rounded-xl border border-border bg-surface pl-10 pr-11 text-base placeholder:text-muted-foreground", FOCUS_RING)}
+      />
+      {value && (
+        <button
+          type="button"
+          onClick={() => {
+            onChange("");
+            inputRef.current?.focus();
+          }}
+          aria-label="Limpar a procura"
+          className={cn("absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center rounded-xl text-muted-foreground hover:text-foreground", FOCUS_RING)}
+        >
+          <X aria-hidden className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Num resultado da procura: em que grupo está o caso e, se não se vê logo na linha, onde apareceu o que se procurou. */
+function SearchPlace({ c, found }: { c: CsCaseView; found: CaseSearchHit["found"] }) {
+  const mine = isPending(c);
+  const group = mine ? "pendente" : groupOf(c);
+  const Icon = GROUP_ICON[group] ?? Inbox;
+  return (
+    <>
+      <span className={cn("mt-1.5 flex items-center gap-1.5 text-sm font-medium", mine ? "text-warning" : "text-foreground")}>
+        <Icon aria-hidden className="h-4 w-4 shrink-0" />
+        {mine ? "Espera por si" : (GROUP_LABEL[group] ?? "Fechado")}
+      </span>
+      {found && (
+        <span className="mt-1 line-clamp-2 text-sm text-muted-foreground">
+          {found.label}: {found.before}
+          <mark className="rounded-sm bg-accent/20 px-0.5 text-foreground">{found.match}</mark>
+          {found.after}
+        </span>
+      )}
+    </>
+  );
+}
+
 /** Grupos que esperam uma ação do Emanuel. */
 const YOURS = new Set<CaseGroup>(["pendente", "para_aprovar", "escalar", "reembolso"]);
 
@@ -460,7 +528,15 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
     if (window.matchMedia("(max-width: 1023px)").matches) window.scrollTo({ top: 0 });
   }, [selected]);
   const [help, setHelp] = useState(false);
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const searching = searchWords(query).length > 0;
+  // Só se prepara o texto dos emails quando há mesmo uma procura.
+  const searchIndex = useMemo(() => (searching ? buildCaseSearch(cases) : []), [searching, cases]);
+  const hits = useMemo(() => searchCases(searchIndex, deferredQuery), [searchIndex, deferredQuery]);
   const pick = (g: CaseGroup) => {
+    setQuery("");
     setStatus(g);
     setAgeFilter(null);
     setOrigin(null);
@@ -495,7 +571,10 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
   const fromUs = byStatus.filter((c) => c.outreach);
   const byOrigin = origin === "nos" ? fromUs : origin === "cliente" ? fromClient : byStatus;
   // Os dias contam desde o último email do cliente: só fazem sentido nos casos em que ele espera resposta.
-  const list = ageFilter === null ? byOrigin : fromClient.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
+  const filtered = ageFilter === null ? byOrigin : fromClient.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
+  // A procura vê todos os casos, em qualquer filtro e loja; ao limpar, volta-se à lista onde se estava.
+  const list = searching ? hits.map((h) => h.c) : filtered;
+  const foundIn = new Map(searching ? hits.map((h) => [h.c.id, h.found]) : []);
   const current = cases.find((c) => c.id === selected) ?? null;
 
   // No telemóvel, com um caso aberto, só se vê o caso (com "Voltar à lista"); no computador, lista à esquerda e caso à direita.
@@ -504,7 +583,9 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
     <div className="space-y-3">
       <div className={cn("space-y-3", hideOnPhone)}>
       {/* Os grupos ficam sempre à vista (o que é de si, o que é da rotina), mas em linhas compactas: a lista de emails aparece logo no primeiro ecrã. */}
-      <div className="space-y-1 rounded-xl border border-border bg-surface/60 p-2 sm:space-y-1.5 sm:p-3">
+      <CaseSearchBox inputRef={searchRef} value={query} onChange={setQuery} />
+      {/* No telemóvel, durante a procura, os filtros dão lugar aos resultados (o teclado já ocupa meio ecrã). */}
+      <div className={cn("space-y-1 rounded-xl border border-border bg-surface/60 p-2 sm:space-y-1.5 sm:p-3", searching && "hidden sm:block")}>
         {GROUP_SECTIONS.map((sec) => (
           <section key={sec.title} aria-label={sec.title} className="flex items-center gap-2">
             <h2 className="w-[4.5rem] shrink-0 text-[10px] font-semibold uppercase leading-tight tracking-wide text-muted-foreground sm:w-44 sm:text-xs">
@@ -514,7 +595,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
             {/* Telemóvel: uma linha por grupo, a deslizar, com a ponta esbatida a mostrar que há mais (decisão de 20/12: lista no 1.º ecrã). */}
             <div className="-my-0.5 flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-0.5 pr-6 [mask-image:linear-gradient(to_right,black_85%,transparent)] [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pr-0 sm:[mask-image:none]">
               {sec.keys.map((g) => (
-                <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={status === g} onClick={() => leaveUnsaved(() => pick(g))} />
+                <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={!searching && status === g} onClick={() => leaveUnsaved(() => pick(g))} />
               ))}
             </div>
           </section>
@@ -522,12 +603,12 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
       </div>
       <div className="flex items-center gap-2">
         <h2 className="flex min-w-0 flex-1 items-baseline gap-2 text-base font-semibold sm:text-lg">
-          <span className="truncate">{GROUP_LABEL[status]}</span>
-          <span className="hidden shrink-0 text-sm font-normal text-muted-foreground tabular-nums sm:inline">
+          <span className="truncate">{searching ? "Resultados da procura" : GROUP_LABEL[status]}</span>
+          <span role="status" className={cn("shrink-0 text-sm font-normal text-muted-foreground tabular-nums sm:inline", !searching && "hidden")}>
             {list.length} {list.length === 1 ? "caso" : "casos"}
           </span>
         </h2>
-        <label className="relative inline-flex shrink-0 items-center">
+        <label className={cn("relative inline-flex shrink-0 items-center", searching && "hidden")}>
           <span className="sr-only">Loja</span>
           <Store aria-hidden className="pointer-events-none absolute left-2.5 h-4 w-4 text-muted-foreground" />
           <select
@@ -565,7 +646,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
         </button>
       </div>
       {help && <HelpFunnels onClose={() => setHelp(false)} />}
-      {fromUs.length > 0 && (
+      {!searching && fromUs.length > 0 && (
         <OriginSwitch
           client={fromClient.length}
           us={fromUs.length}
@@ -579,7 +660,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
           }
         />
       )}
-      {fromClient.length > 0 && origin !== "nos" && status !== "respondido" && status !== "resolvido" && (
+      {!searching && fromClient.length > 0 && origin !== "nos" && status !== "respondido" && status !== "resolvido" && (
         <AgeSummary
           days={fromClient.map((c) => daysAgoLisbon(c.lastCustomerAt))}
           active={ageFilter}
@@ -597,7 +678,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
         <div className={cn("space-y-2", hideOnPhone)}>
           {list.length === 0 && (
             <p className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground">
-              Sem casos neste estado.
+              {searching ? "Nada encontrado. Experimente só o número da encomenda, ou o nome ou email do cliente." : "Sem casos neste estado."}
             </p>
           )}
           {list.map((c) => (
@@ -622,6 +703,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
                 <span className="mt-1 block truncate text-sm text-muted-foreground">
                   {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
                 </span>
+                {searching && <SearchPlace c={c} found={foundIn.get(c.id) ?? null} />}
                 {c.outreach && (
                   <span className="mt-1.5 flex items-start gap-1.5 text-sm font-medium text-accent">
                     <Send aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
@@ -657,14 +739,32 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
           className="scroll-mt-20 lg:sticky lg:top-16 lg:self-start lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto lg:overscroll-contain"
         >
           {current && (
-            <button
-              type="button"
-              onClick={() => leaveUnsaved(() => setSelected(null))}
-              className={cn("mb-3 inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted lg:hidden", FOCUS_RING)}
-            >
-              <ChevronLeft aria-hidden className="h-4 w-4" />
-              Voltar à lista
-            </button>
+            <div className="mb-3 flex items-center justify-between gap-2 lg:hidden">
+              <button
+                type="button"
+                onClick={() => leaveUnsaved(() => setSelected(null))}
+                className={cn("inline-flex h-10 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted", FOCUS_RING)}
+              >
+                <ChevronLeft aria-hidden className="h-4 w-4" />
+                {searching ? "Voltar aos resultados" : "Voltar à lista"}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  leaveUnsaved(() => {
+                    // Mostra a lista antes de focar, ainda dentro do toque: só assim o iPhone abre o teclado.
+                    flushSync(() => setSelected(null));
+                    window.scrollTo({ top: 0 });
+                    searchRef.current?.focus();
+                    searchRef.current?.select();
+                  })
+                }
+                className={cn("inline-flex h-10 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted", FOCUS_RING)}
+              >
+                <Search aria-hidden className="h-4 w-4" />
+                Procurar
+              </button>
+            </div>
           )}
           {current ? (
             <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} />
