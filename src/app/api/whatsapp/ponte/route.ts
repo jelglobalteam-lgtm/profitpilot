@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { githubOidcKeys, jwtKid, verifyGithubOidc } from "@/lib/github-oidc";
 import { WHATSAPP_OIDC_AUDIENCE, WHATSAPP_REPO, bridgeRequest } from "@/lib/whatsapp-bridge-core";
+import { launchDue } from "@/lib/automation-launch";
 import { runFailureChecksForBridge } from "@/lib/failure-checks";
 import { handleBridgeRequest } from "@/lib/whatsapp-bridge";
 
@@ -27,6 +28,9 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const parsed = bridgeRequest.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Pedido inválido." }, { status: 400 });
+
+  // As tarefas do Claude que a app lança: a ponte é o relógio, mesmo com a leitura do WhatsApp parada ou com erro.
+  after(() => launchDue());
 
   const out = await handleBridgeRequest(parsed.data, String(v.claims.run_id ?? ""));
   // Controlo de falhas: corre no início de cada leitura, depois da resposta. Se não correr, a própria lista o diz.

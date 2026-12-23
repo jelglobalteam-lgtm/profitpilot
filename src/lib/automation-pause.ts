@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { RUNNING, pauseNotice, type PauseState } from "@/lib/automation-pause-core";
 import { effectivePause, outboxRoutine, routineOf } from "@/lib/automations-core";
+import { AutomationLaunch } from "@/models/AutomationLaunch";
 import { AutomationPause } from "@/models/AutomationPause";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { releaseHeldMessages, type OutboxDestino } from "@/lib/whatsapp-outbox";
@@ -44,6 +45,15 @@ export async function automationsBelongTo(workspaceId: string): Promise<boolean>
   return Boolean(b && String(b.workspaceId) === workspaceId);
 }
 
+/** Pode parar-se aqui? As tarefas do Claude sem outro botão, só quando é a app a lançá-las. */
+export async function canStop(routine: string): Promise<boolean> {
+  const r = routineOf(routine);
+  if (!r) return false;
+  if (r.stop) return true;
+  await connectToDatabase();
+  return Boolean(r.launchStop && (await AutomationLaunch.exists({ key: routine, enabled: true })));
+}
+
 export async function pauseAutomations(byName: string, routine?: string): Promise<void> {
   const key = routine ?? ALL;
   await connectToDatabase();
@@ -59,7 +69,7 @@ export async function pauseAutomations(byName: string, routine?: string): Promis
  * Sem a leitura do WhatsApp não sai mensagem nenhuma: ao retomá-la, tudo o que ficou na fila volta a pedir o sim.
  */
 export async function resumeAutomations(workspaceId: string, byName: string, routine?: string): Promise<{ toApprove: number; dropped: number }> {
-  if (routine && !routineOf(routine)?.stop) throw new Error("Rotina desconhecida.");
+  if (routine && !(await canStop(routine))) throw new Error("Rotina desconhecida.");
   await connectToDatabase();
   const only = routine && routine !== "ponte" ? (destino: OutboxDestino, kind: string) => outboxRoutine(destino, kind) === routine : undefined;
   const held = await releaseHeldMessages(new mongoose.Types.ObjectId(workspaceId), only);

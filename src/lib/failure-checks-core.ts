@@ -39,6 +39,7 @@ export const CHECKS = {
   disputa_por_responder: { source: "disputas", label: "Disputa na PrimeFlow à espera de resposta nossa", action: "Ler a conversa e responder no site da PrimeFlow: sem resposta nossa a disputa fica parada. Se for para desistir, pôr de lado." },
   rotina_sem_regras: { source: "rotinas", label: "Rotina sem prova de que leu as regras", action: "Falha grave: rever o que essa execução gravou e lançá-la de novo dentro do projeto." },
   rotina_parada: { source: "rotinas", label: "Rotina que não correu ou não acabou", action: "Ver a última execução e lançar de novo o que faltou." },
+  tarefa_sem_arranque: { source: "arranques", label: "Tarefa do Claude que a app não conseguiu lançar", action: "Ver o motivo em Operação, Automações. Se diz que pode ter arrancado, confirmar primeiro se correu; só depois lançar à mão." },
   pontos_por_avaliar: { source: "pontos", label: "Pontos de melhoria há mais de 7 dias sem decisão", action: "O Chefe avalia; ao Emanuel só chega o que é decisão dele." },
 } as const;
 
@@ -249,6 +250,10 @@ export function routineFindings(r: RoutineFact, now: Date): Finding[] {
   // A meio de uma execução ainda não há registo; só se confere quando acaba. Folga de 5 minutos entre as duas horas.
   if (started && !unfinished && (RULES_UNREADABLE.test(r.note) || ms(r.rulesReadAt) < started - 5 * MIN)) add("rotina_sem_regras");
   return out;
+}
+
+export function launchFindings(i: { key: string; label: string; slot: Date; text: string }): Finding[] {
+  return [finding("tarefa_sem_arranque", i.key, `${i.label}: ${i.text}`, "", i.slot)];
 }
 
 export type ReviewFact = { id: string; title: string; createdAt: D };
