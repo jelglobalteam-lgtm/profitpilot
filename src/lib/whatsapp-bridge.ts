@@ -34,13 +34,12 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     if (mode === "ligar") return { modo: "ligar", telefone: b.phone };
     // Com «Parar tudo», a ponte só lê: não cria lembretes, não envia e não responde no grupo.
     if ((await loadPause()).paused) {
-      return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar: [], respostas: false };
+      return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: false };
     }
-    // Mensagens para enviar logo ao ligar, só para o grupo da equipa; as da Mia saem depois de o grupo dela ser lido ("enviar_mia"). Uma falha aqui não trava a leitura.
+    // Nada sai ao ligar: as aprovadas pedem-se depois de os grupos serem lidos ("enviar_lidas"). Uma falha aqui não trava a leitura.
     // Lembretes da equipa de hoje (tarefas e coleções), uma vez por dia a partir das 09:00 de Lisboa.
     await queueTeamReminders(b, now).catch(() => null);
-    const enviar = await claimForRun(b, runId, now, "equipa").catch(() => []);
-    return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), enviar, respostas: await repliesEnabled(b).catch(() => false) };
+    return { modo: "ler", estado: decrypt(b.authState), recuperar: await documentsToRecover(b.workspaceId, now), respostas: await repliesEnabled(b).catch(() => false) };
   }
 
   if (mode === "parado") return { ok: true, ignorado: true };
@@ -163,8 +162,13 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     return { ok: true };
   }
 
-  // O grupo da Mia está lido e entregue: só agora se sabe se alguém já lá escreveu o mesmo.
-  if (req.acao === "enviar_mia") return { enviar: mode === "ler" && !(await loadPause()).paused ? await claimForRun(b, runId, now, "mia") : [] };
+  // Os grupos estão lidos e entregues: só agora se sabe se alguém lá escreveu entretanto. Uma falha num grupo não trava o outro.
+  if (req.acao === "enviar_lidas") {
+    if (mode !== "ler" || (await loadPause()).paused) return { enviar: [] };
+    const team = await claimForRun(b, runId, now, "equipa").catch(() => []);
+    const mia = await claimForRun(b, runId, now, "mia").catch(() => []);
+    return { enviar: [...team, ...mia] };
+  }
 
   if (req.acao === "conversa") return teamConversation(b, runId, now);
 

@@ -155,4 +155,4 @@ export const WAKE_URL = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routin
 
 /** Texto fixo do aviso: nunca leva o que as pessoas escreveram, que se lê pela app como dado. */
 export const WAKE_TEXT =
-  "Há pedidos por tratar no grupo da equipa. Ler whatsapp_team_pending e responder com whatsapp_team_reply, seguindo o texto desta tarefa.";
+  "Há pedidos por tratar no grupo da equipa. Ler whatsapp_team_pending e responder com whatsapp_team_reply, seguindo o texto desta tarefa. Se houver 'seguradas', conferir cada uma com whatsapp_team_check.";

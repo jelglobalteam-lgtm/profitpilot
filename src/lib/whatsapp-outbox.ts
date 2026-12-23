@@ -14,6 +14,7 @@ import {
   categoryLabel,
   cleanOutboxText,
   effectiveCategory,
+  isUnread,
   lisbonDay,
   matchSentEcho,
   outboxFingerprint,
@@ -82,6 +83,8 @@ export async function requestOutbox(input: {
   verifiedOrderKeys?: string[];
   ref?: string;
   mentions?: string[];
+  /** Texto livre para o grupo da equipa: até onde o grupo tinha sido lido. Se alguém escrever depois, espera por nova conferência. */
+  seenAt?: Date;
   /** Só para approveJoint: fica por aprovar e pode levar pedidos que estão nestas mensagens da fila. */
   joins?: mongoose.Types.ObjectId[];
   /** Custo que o texto aceita, com a autorização do Emanuel. Sem ele, um texto que aceite um custo é recusado. */
@@ -184,6 +187,7 @@ export async function requestOutbox(input: {
     orderKeys: input.verifiedOrderKeys ?? [],
     mentions: (input.mentions ?? []).filter(Boolean).slice(0, 10),
     why: why.slice(0, 200),
+    ...(input.seenAt ? { seenAt: input.seenAt } : {}),
     ...(input.reply ? { replyType: input.reply.type, seenAt: input.reply.seenAt, quote: input.reply.quote } : {}),
     ...set,
   });
@@ -402,14 +406,14 @@ export async function releaseHeldMessages(workspaceId: Wid): Promise<{ toApprove
 }
 
 /**
- * Marca as levadas sem notícias e entrega as aprovadas a enviar para um dos grupos. As da equipa saem no início da
- * execução; as da Mia só depois de o grupo dela estar lido, e nenhuma segue com uma mensagem nossa por comparar.
+ * Marca as levadas sem notícias e entrega as aprovadas a enviar para um dos grupos, já lido. As da Mia não seguem com uma
+ * mensagem nossa por comparar; as da equipa não seguem se alguém escreveu no grupo depois de ele ter sido conferido.
  */
 export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, runId: string, now: Date, destino: OutboxDestino) {
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
   const target = chatFor(b, destino);
   const open = await WhatsAppOutbox.find({ workspaceId: wid, status: { $in: ["aprovada", "a_enviar"] } })
-    .select("status chatJid text textPt cost approvalSeal approvedAt claimedAt mentions kind")
+    .select("status chatJid text textPt cost approvalSeal approvedAt claimedAt mentions kind seenAt")
     .lean();
   const mentionsById = new Map(open.map((o) => [String(o._id), (o.mentions ?? []) as string[]]));
   const replies = new Set(open.filter((o) => o.kind === "resposta").map((o) => String(o._id)));
@@ -430,7 +434,8 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
     );
   }
   // As respostas no grupo da equipa só saem depois de o grupo ser lido (team-asks.ts), nunca no início.
-  const held = destino === "mia" && rows.some((r) => r.status === "aprovada" && r.chatJid === target) ? await heldKeys(wid, now) : new Set<string>();
+  const waiting = open.filter((o) => o.status === "aprovada" && o.chatJid === target);
+  const held = !waiting.length ? new Set<string>() : destino === "mia" ? await heldKeys(wid, now) : unread(waiting, await lastWriteAt(wid, target));
   const picked = pickForRun(rows.filter((r) => !replies.has(r.id) && !held.has(`f:${r.id}`)), allowedSendChats(b).filter((j) => j === target));
   const out: { id: string; chatJid: string; texto: string; mencoes: string[] }[] = [];
   for (const p of picked) {
@@ -448,6 +453,56 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
     if (r.modifiedCount) out.push({ id: p.id, chatJid: p.chatJid, texto: p.text, mencoes: mentionsById.get(p.id) ?? [] });
   }
   return out;
+}
+
+/**
+ * Hora de chegada da última coisa escrita por uma pessoa num grupo. Conta também o que se escreve à mão no telemóvel da JEL,
+ * que chega como nosso mas não saiu da fila.
+ */
+export async function lastWriteAt(wid: Wid, chatJid: string): Promise<Date | null> {
+  const [theirs, ours] = await Promise.all([
+    WhatsAppMessage.findOne({ workspaceId: wid, chatJid, fromMe: false }).sort({ receivedAt: -1 }).select("receivedAt").lean(),
+    WhatsAppMessage.find({ workspaceId: wid, chatJid, fromMe: true, text: { $nin: ["", null] } }).sort({ receivedAt: -1 }).limit(40).select("msgId receivedAt").lean(),
+  ]);
+  const queued = new Set(await WhatsAppOutbox.distinct("waMsgId", { workspaceId: wid, waMsgId: { $in: ours.map((m) => m.msgId) } }));
+  const byHand = ours.find((m) => !queued.has(m.msgId));
+  const times = [theirs?.receivedAt, byHand?.receivedAt].filter((d) => d != null).map((d) => d.getTime());
+  return times.length ? new Date(Math.max(...times)) : null;
+}
+
+/** Textos livres para a equipa escritos antes da última mensagem do grupo. Lembretes e confirmações da app não dependem da conversa. */
+function unread(rows: { _id: unknown; kind?: string | null; seenAt?: Date | null }[], last: Date | null): Set<string> {
+  return new Set(rows.filter((r) => isUnread(r, last)).map((r) => `f:${String(r._id)}`));
+}
+
+/** Mensagens para o grupo da equipa à espera de se ler o que lá se escreveu depois. */
+export async function heldTeamMessages(wid: Wid, chatJid: string): Promise<{ id: string; text: string; at: Date }[]> {
+  const rows = await WhatsAppOutbox.find({ workspaceId: wid, chatJid, status: "aprovada", kind: "", seenAt: { $ne: null } }).select("kind seenAt text createdAt").sort({ createdAt: 1 }).lean();
+  if (!rows.length) return [];
+  const held = unread(rows, await lastWriteAt(wid, chatJid));
+  return rows.filter((r) => held.has(`f:${String(r._id)}`)).map((r) => ({ id: String(r._id), text: r.text, at: r.createdAt }));
+}
+
+export const TEAM_UNREAD = "Há mensagens no grupo que ainda não leu. Ler whatsapp_team_pending e repetir com o 'visto_ate' que ela devolve.";
+
+/** Conferência de uma mensagem segurada: segue tal como está, ou sai da fila. Nunca muda o texto. */
+export async function checkTeamMessage(wid: Wid, input: { id: string; send: boolean; seenUntil: string; reason: string; by: string }): Promise<{ ok: boolean; message: string }> {
+  if (!mongoose.isValidObjectId(input.id)) return { ok: false, message: "Id inválido: usar o id de 'seguradas' em whatsapp_team_pending." };
+  await connectToDatabase();
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).lean<BridgeChats | null>();
+  const row = b?.teamChatJid ? { _id: input.id, workspaceId: wid, chatJid: b.teamChatJid, kind: "" as const, status: "aprovada" as const } : null;
+  if (!row || !b?.teamChatJid) return { ok: false, message: "O grupo da equipa ainda não está escolhido em Operação > WhatsApp." };
+  const gone = { ok: false, message: "A mensagem já não está à espera no grupo da equipa." };
+  if (!input.send) {
+    const reason = input.reason.trim().slice(0, 200);
+    if (!reason) return { ok: false, message: "Falta 'motivo': porque já não faz sentido enviar." };
+    const r = await WhatsAppOutbox.updateOne(row, { $set: { status: "cancelada", error: `Retirada por ${input.by.slice(0, 60)} depois de reler o grupo: ${reason}` } });
+    return r.modifiedCount ? { ok: true, message: "Retirada da fila. Não foi enviada." } : gone;
+  }
+  const seenAt = new Date(input.seenUntil);
+  if (Number.isNaN(seenAt.getTime()) || isUnread({ kind: "", seenAt }, await lastWriteAt(wid, b.teamChatJid))) return { ok: false, message: TEAM_UNREAD };
+  const r = await WhatsAppOutbox.updateOne(row, { $set: { seenAt } });
+  return r.matchedCount ? { ok: true, message: "Conferida: sai na próxima leitura, se ninguém escrever entretanto." } : gone;
 }
 
 /** Resultado do envio de uma mensagem, dado pela ponte. */
