@@ -21,7 +21,7 @@ export default async function ProdutosBerPage({
 
   return (
     <Suspense fallback={null}>
-      <BerAnalysisClient storeId={storeId} />
+      <BerAnalysisClient key={storeId} storeId={storeId} />
     </Suspense>
   );
 }

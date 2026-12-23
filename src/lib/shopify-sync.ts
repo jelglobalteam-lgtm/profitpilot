@@ -1725,6 +1725,72 @@ export async function fetchAndUpsertOrderById(
   };
 }
 
+const REMOVED_LINES_BATCH = 50;
+
+/**
+ * Encomendas gravadas antes de existir `removedLines`: lê-as na Shopify, das mais
+ * recentes para as mais antigas. Cada uma é lida uma só vez (fica com a lista, mesmo vazia).
+ */
+export async function backfillRemovedLinesForStore(
+  storeId: string,
+  opts?: { maxBatches?: number },
+): Promise<{ updated: number }> {
+  await connectToDatabase();
+  const store = await Store.findById(storeId).lean();
+  if (!store || store.platform !== "shopify") return { updated: 0 };
+  const missingFilter = { storeId: store._id, removedLines: { $exists: false } };
+  if (!(await Order.exists(missingFilter))) return { updated: 0 };
+
+  const creds = getStoreCredentials(store);
+  const domain = normalizeShopDomain(store.shopDomain ?? "");
+  const { accessToken } = await getClientCredentialsToken(domain, creds.clientId, creds.clientSecret);
+  const query = `query OrderRemovedLines($ids: [ID!]!) {
+    nodes(ids: $ids) {
+      ... on Order {
+        id
+        lineItems(first: 30) {
+          nodes {
+            quantity
+            currentQuantity
+            title
+            product { id }
+            originalUnitPriceSet { shopMoney { amount } }
+          }
+        }
+      }
+    }
+  }`;
+  type Resp = {
+    nodes: Array<{ id?: string; lineItems?: { nodes: Parameters<typeof removedOrderLines>[0] } } | null>;
+  };
+
+  let updated = 0;
+  for (let i = 0; i < (opts?.maxBatches ?? 10); i++) {
+    const missing = await Order.find(missingFilter)
+      .sort({ orderDate: -1 })
+      .limit(REMOVED_LINES_BATCH)
+      .select("shopifyId")
+      .lean();
+    if (!missing.length) break;
+    const data: Resp = await shopifyGraphQL<Resp>(domain, accessToken, query, {
+      ids: missing.map((o) => o.shopifyId),
+    });
+    const byId = new Map(data.nodes.flatMap((n) => (n?.id ? [[n.id, n.lineItems?.nodes ?? []] as const] : [])));
+    await Order.bulkWrite(
+      missing.map((o) => ({
+        updateOne: {
+          filter: { _id: o._id, removedLines: { $exists: false } },
+          update: { $set: { removedLines: removedOrderLines(byId.get(o.shopifyId) ?? []) } },
+        },
+      })) as AnyBulkWriteOperation[] as never,
+      { ordered: false },
+    );
+    updated += missing.length;
+    if (missing.length < REMOVED_LINES_BATCH) break;
+  }
+  return { updated };
+}
+
 const SHIPPING_COUNTRY_BACKFILL_BATCH = 250;
 
 /** Preenche país de envio em encomendas antigas (taxa UE automática). */

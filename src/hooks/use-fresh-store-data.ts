@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/** O servidor só volta a ler o gasto em anúncios de 30 em 30 minutos. */
+/** O servidor só volta a ler o gasto em anúncios de 30 em 30 minutos, salvo no botão. */
 const ADS_EVERY_MS = 30 * 60_000;
 const ORDERS_MAX_AGE_MS = 30 * 60_000;
 /** Uma sincronização normal fecha em poucos passos; isto só evita um ciclo sem fim. */
@@ -57,7 +57,7 @@ export function useFreshStoreData(opts: {
       const age = o?.readAt ? Date.now() - Date.parse(o.readAt) : Infinity;
       const needOrders = manual || (o != null && !o.live && age > ORDERS_MAX_AGE_MS);
       const results = await Promise.allSettled([
-        post(adsUrl, { store: storeId }),
+        post(adsUrl, { store: storeId, force: manual }),
         needOrders ? syncOrders(storeId) : null,
       ]);
       const failed = results.find((r) => r.status === "rejected");

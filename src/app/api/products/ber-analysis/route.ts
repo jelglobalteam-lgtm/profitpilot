@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { syncAdSpendIfDue } from "@/lib/ad-intraday-sync";
 import { buildStoreBerAnalysis } from "@/lib/ber-analysis";
+import { backfillRemovedLinesForStore } from "@/lib/shopify-sync";
 import { periodQueryFromSearchParams } from "@/lib/period";
 import {
   authErrorResponse,
@@ -41,17 +42,27 @@ export async function GET(request: Request) {
   }
 }
 
-/** Traz o gasto em anúncios de hoje (com o intervalo mínimo da conta). */
+/**
+ * Traz o gasto em anúncios de hoje (com o intervalo mínimo da conta, salvo `force`)
+ * e completa os artigos retirados das encomendas antigas.
+ */
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
     requireRole(user, ["owner", "admin", "editor"]);
-    const { store } = (await request.json().catch(() => ({}))) as { store?: string };
+    const { store, force } = (await request.json().catch(() => ({}))) as { store?: string; force?: boolean };
     if (!store) {
       return NextResponse.json({ error: "Loja em falta." }, { status: 400 });
     }
     await requireWorkspaceStore(user, store, { activeOnly: true });
-    return NextResponse.json(await syncAdSpendIfDue(store, user.workspaceId));
+    const [ads] = await Promise.all([
+      syncAdSpendIfDue(store, user.workspaceId, { force: force === true }),
+      backfillRemovedLinesForStore(store).catch((e) => console.error("[ber] artigos retirados", e)),
+    ]);
+    if (force && ads.skippedReason === "quota_paused") {
+      return NextResponse.json({ error: "A plataforma de anúncios limitou as leituras. Tente mais tarde." });
+    }
+    return NextResponse.json(ads);
   } catch (e) {
     return authErrorResponse(e);
   }

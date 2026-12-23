@@ -57,6 +57,12 @@ describe("computeBerAnalysis", () => {
     close(totals.roasBreakEven, 90 / 50);
   });
 
+  it("com o gasto ainda a zero, o ROAS mínimo usa a comissão habitual", () => {
+    const { totals } = computeBerAnalysis({ ...base, lines: [casaco], adSpend: 0, agencyFee: 0, usualAgencyRate: 0.1 });
+    assert.equal(totals.roas, null);
+    close(totals.roasBreakEven, (90 / 50) * 1.1);
+  });
+
   it("sem margem ou sem custo conhecido não há BER", () => {
     const loss = computeBerAnalysis({ ...base, lines: [{ ...casaco, productCost: 95 }] }).rows[0]!;
     assert.equal(loss.real.ber, null);

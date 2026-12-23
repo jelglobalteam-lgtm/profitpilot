@@ -51,6 +51,8 @@ export type BerAnalysisInput = {
   adSpend: number | null;
   /** Comissão de agência, moeda base. */
   agencyFee: number;
+  /** Comissão ÷ gasto a usar enquanto o período não tem gasto (ex.: 0,1). */
+  usualAgencyRate?: number;
 };
 
 type Block = {
@@ -171,7 +173,7 @@ export function computeBerAnalysis(input: BerAnalysisInput): BerAnalysis {
   const soldRevenue = sum((p) => p.paidRevenue);
   const agencyFee = Math.max(0, input.agencyFee);
   const adSpend = input.adSpend;
-  const agencyRate = adSpend != null && adSpend > 0 ? agencyFee / adSpend : 0;
+  const agencyRate = adSpend != null && adSpend > 0 ? agencyFee / adSpend : (input.usualAgencyRate ?? 0);
 
   const rows: BerAnalysisRow[] = products.map((p) => {
     const u = p.units;

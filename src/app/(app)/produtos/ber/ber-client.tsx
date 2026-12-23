@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ChevronDown, RefreshCw } from "lucide-react";
 import { HelpTip } from "@/components/help-tip";
@@ -82,6 +82,7 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
     queryKey: ["ber-analysis", workspaceId, storeId, periodKey],
     queryFn: () => fetchAnalysis(storeId, periodKey),
     staleTime: 30_000,
+    placeholderData: keepPreviousData,
   });
   const fresh = useFreshStoreData({
     storeId,
@@ -123,7 +124,7 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
     data.adsReadFailing &&
       "A leitura automática dos anúncios está a falhar. Ver a ligação da conta em Anúncios.",
     data.todayWithoutAdSpend &&
-      `O gasto em anúncios de hoje ainda está a zero (última leitura: ${readTime(data.adsReadAt)}). O ROAS e o lucro deste período ainda não o contam.`,
+      `O gasto em anúncios de hoje ainda está a zero (${data.adsReadFailing ? "última tentativa" : "última leitura"}: ${readTime(data.adsReadAt)}). O ROAS e o lucro deste período ainda não o contam.`,
     data.daysWithoutAdSpend > 0 &&
       `${count(data.daysWithoutAdSpend, "dia", "dias")} sem gasto em anúncios registado. O ROAS e o lucro podem estar errados.`,
     !data.costsByProductAvailable &&
@@ -156,7 +157,7 @@ export function BerAnalysisClient({ storeId }: { storeId: string }) {
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground">
             Encomendas: {data.ordersLive ? "chegam em direto" : `lidas a ${readTime(data.ordersReadAt)}`} · Anúncios:{" "}
-            {data.adsReadAt ? `lidos a ${readTime(data.adsReadAt)}` : "sem conta ligada"}
+            {data.adsReadAt ? `${data.adsReadFailing ? "última tentativa a" : "lidos a"} ${readTime(data.adsReadAt)}` : "sem conta ligada"}
           </p>
         </div>
         <button

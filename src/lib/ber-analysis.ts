@@ -189,7 +189,8 @@ export async function buildStoreBerAnalysis(
     const storeBasis = items.reduce((s, li) => s + (li.unitPrice ?? 0) * (li.quantity ?? 0), 0);
     const lineCostStore = items.reduce((s, li) => s + (li.unitCost ?? 0) * (li.quantity ?? 0), 0);
     const paidBase = orderNetRevenueBase(o) * fix;
-    const feesBase = orderFeesBase(o) * fix;
+    // As taxas reais já foram convertidas a partir da moeda em que a Shopify as cobra.
+    const feesBase = orderFeesBase(o) * (o.feesSource === "real" ? 1 : fix);
     const cogsBase = orderCogsBase(o) * (o.manualCogs != null ? 1 : fix);
     const euBase = orderPaysEuFee(o, dayKey, euScope) ? await euFeeOf(dayKey) : 0;
 
@@ -241,12 +242,20 @@ export async function buildStoreBerAnalysis(
   const agencyFee = adRows.reduce((s, r) => s + (r.extraFee ?? 0), 0);
   const daysWithAd = new Set(adRows.map((r) => r.dateKey));
 
+  const lastSpend = adSpend
+    ? null
+    : await ManualAdSpend.findOne({ storeId: store._id, amount: { $gt: 0 } })
+        .sort({ dateKey: -1 })
+        .select("amount extraFee")
+        .lean();
+
   const analysis = computeBerAnalysis({
     lines,
     unassigned,
     orders: orders.length,
     adSpend,
     agencyFee,
+    usualAgencyRate: lastSpend?.amount ? (lastSpend.extraFee ?? 0) / lastSpend.amount : 0,
   });
 
   const [ad, lastWebhook] = await Promise.all([
