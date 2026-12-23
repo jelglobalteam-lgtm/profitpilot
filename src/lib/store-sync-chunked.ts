@@ -870,6 +870,9 @@ export async function runChunkedSyncStep(
           ? {
               paymentsBalance: freshStore.paymentsBalance,
               paymentsBalanceUpdatedAt: freshStore.paymentsBalanceUpdatedAt,
+              ...(freshStore.paymentsPayoutCurrency
+                ? { paymentsPayoutCurrency: freshStore.paymentsPayoutCurrency }
+                : {}),
             }
           : {}),
       });

@@ -64,6 +64,7 @@ import { Payout } from "@/models/Payout";
 import { BalanceTransaction } from "@/models/BalanceTransaction";
 import { buildOrderAmountsBase } from "@/lib/order-money";
 import { convertToBaseCurrency } from "@/lib/fx";
+import { applyShopCurrency } from "@/lib/store-currency";
 import { enrichPayoutBaseAmountsForStore } from "@/lib/payout-shopify-fx";
 import {
   assimilatesCogsOnSync,
@@ -2303,17 +2304,24 @@ export async function prepareShopifySyncContext(storeId: string): Promise<{
     .filter(Boolean);
 
   let ianaTimezone = store.ianaTimezone ?? undefined;
-  // Override manual do utilizador tem prioridade — não sobrescrever com o da Shopify.
-  if (store.timezoneSource !== "manual") {
-    try {
-      const shop = await testShopifyConnection(domain, accessToken);
-      if (shop.ianaTimezone) {
-        ianaTimezone = shop.ianaTimezone;
-      }
-    } catch {
-      /* sync continua se o ping da shop falhar */
+  let shopCurrency: string | null = null;
+  try {
+    const shop = await testShopifyConnection(domain, accessToken);
+    shopCurrency = shop.currencyCode;
+    // Override manual do utilizador tem prioridade — não sobrescrever com o da Shopify.
+    if (shop.ianaTimezone && store.timezoneSource !== "manual") {
+      ianaTimezone = shop.ianaTimezone;
     }
+  } catch {
+    /* sync continua se o ping da shop falhar */
   }
+
+  const newCurrency = await applyShopCurrency(
+    { ...store, ...(ianaTimezone ? { ianaTimezone } : {}) },
+    shopCurrency,
+    domain,
+    accessToken,
+  );
 
   await persistStoreSyncFields(store._id, {
     scopes,
@@ -2321,7 +2329,12 @@ export async function prepareShopifySyncContext(storeId: string): Promise<{
   });
 
   return {
-    store: { ...store, scopes, ...(ianaTimezone ? { ianaTimezone } : {}) },
+    store: {
+      ...store,
+      scopes,
+      ...(ianaTimezone ? { ianaTimezone } : {}),
+      ...(newCurrency ? { currency: newCurrency } : {}),
+    },
     domain,
     accessToken,
   };

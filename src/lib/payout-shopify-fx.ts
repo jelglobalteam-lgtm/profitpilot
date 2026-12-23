@@ -77,56 +77,51 @@ export function deriveShopifyFxRate(
   return storeSum / payoutSum;
 }
 
-export function computePayoutNetInStoreCurrency(
-  bts: PayoutBalanceTx[],
-  ordersById: Map<string, OrderStoreAmounts>,
-  fallbackRate: number | null,
-): { netStore: number; fxRate: number | null; usedShopifyRate: boolean } {
-  const pairs: Array<{ storeAmount: number; payoutAmount: number }> = [];
-  let netStore = 0;
-  let orphanNet = 0;
+/** A taxa tirada das encomendas só vale se estiver perto da de mercado. */
+const MAX_RATE_GAP = 0.1;
 
+/** A saída do próprio pagamento para o banco: anula a soma das vendas, não é uma venda. */
+function isPayoutTransfer(bt: PayoutBalanceTx): boolean {
+  const type = bt.type.toUpperCase();
+  return type === "TRANSFER" || type === "PAYOUT";
+}
+
+/**
+ * Líquido do payout na moeda da loja: o valor que a Shopify pagou, à taxa a que
+ * converteu as vendas. A taxa sai só das encomendas com uma única cobrança e sem
+ * reembolso, porque nas outras o total da encomenda não corresponde ao movimento.
+ */
+export function computePayoutNetInStoreCurrency(
+  allBts: PayoutBalanceTx[],
+  ordersById: Map<string, OrderStoreAmounts>,
+  marketRate: number | null,
+): { netStore: number; fxRate: number | null; usedShopifyRate: boolean } {
+  const bts = allBts.filter((bt) => !isPayoutTransfer(bt));
+  const movements = new Map<string, number>();
   for (const bt of bts) {
-    const order = bt.associatedOrderId
-      ? (ordersById.get(bt.associatedOrderId) ?? null)
-      : null;
-    const storeAmt = orderStoreAmountForBalanceTx(bt, order);
-    if (storeAmt != null) {
-      netStore += storeAmt;
-      if (bt.netPayout !== 0) {
-        pairs.push({ storeAmount: storeAmt, payoutAmount: bt.netPayout });
-      }
-    } else {
-      orphanNet += bt.netPayout;
-    }
+    if (!bt.associatedOrderId) continue;
+    movements.set(bt.associatedOrderId, (movements.get(bt.associatedOrderId) ?? 0) + 1);
+  }
+
+  const pairs: Array<{ storeAmount: number; payoutAmount: number }> = [];
+  for (const bt of bts) {
+    const order = bt.associatedOrderId ? (ordersById.get(bt.associatedOrderId) ?? null) : null;
+    if (!order || bt.netPayout <= 0 || num(order.refunded) > 0) continue;
+    if (movements.get(bt.associatedOrderId!) !== 1) continue;
+    const storeAmount = orderStoreAmountForBalanceTx(bt, order);
+    if (storeAmount == null) continue;
+    const rate = Math.abs(storeAmount) / bt.netPayout;
+    if (marketRate != null && Math.abs(rate / marketRate - 1) > MAX_RATE_GAP) continue;
+    pairs.push({ storeAmount, payoutAmount: bt.netPayout });
   }
 
   const shopifyRate = deriveShopifyFxRate(pairs);
-  let usedShopifyRate = shopifyRate != null;
-
-  if (orphanNet !== 0) {
-    const rate = shopifyRate ?? fallbackRate;
-    if (rate != null) {
-      netStore += orphanNet * rate;
-      usedShopifyRate = shopifyRate != null;
-    }
-  }
-
-  if (netStore === 0 && bts.length > 0 && fallbackRate != null) {
-    const payoutNet = bts.reduce((s, bt) => s + bt.netPayout, 0);
-    netStore = payoutNet * fallbackRate;
-    usedShopifyRate = false;
-    return {
-      netStore: roundMoney(netStore),
-      fxRate: fallbackRate,
-      usedShopifyRate,
-    };
-  }
-
+  const fxRate = shopifyRate ?? marketRate;
+  const payoutNet = bts.reduce((s, bt) => s + bt.netPayout, 0);
   return {
-    netStore: roundMoney(netStore),
-    fxRate: shopifyRate ?? fallbackRate,
-    usedShopifyRate,
+    netStore: fxRate != null ? roundMoney(payoutNet * fxRate) : 0,
+    fxRate,
+    usedShopifyRate: shopifyRate != null,
   };
 }
 

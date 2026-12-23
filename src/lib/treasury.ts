@@ -10,6 +10,7 @@ import { Order } from "@/models/Order";
 import { sumAdSpendForPeriod } from "@/lib/ad-spend";
 import { moneyToBase } from "@/lib/fx";
 import { resolvePayoutNetBase } from "@/lib/payout-shopify-fx";
+import { paymentsBalanceCurrency } from "@/lib/store-currency-rules";
 import {
   cogsSumExprForMode,
   shippingSumBaseExpr,
@@ -474,7 +475,7 @@ export async function buildWorkspaceTreasury(
 
   let stores = await Store.find(storeQuery)
     .select(
-      "name currency cogsMode startingBalance startingBalanceDate importStartDate createdAt ianaTimezone paymentsBalance paymentsBalanceUpdatedAt payoutsError externalGatewayPayoutBusinessDays",
+      "name currency cogsMode startingBalance startingBalanceDate importStartDate createdAt ianaTimezone paymentsBalance paymentsPayoutCurrency paymentsBalanceUpdatedAt payoutsError externalGatewayPayoutBusinessDays",
     )
     .lean();
 
@@ -643,7 +644,7 @@ export async function buildWorkspaceTreasury(
 
     const available = await moneyToBase(
       availableRaw,
-      storeCurrency,
+      paymentsBalanceCurrency(s, currency),
       currency,
       storeTodayKey,
     );

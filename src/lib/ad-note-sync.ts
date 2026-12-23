@@ -13,7 +13,7 @@ import {
 } from "@/lib/campaign-decision";
 import { roasFromCampaign } from "@/lib/ad-campaign-types";
 import { startOfDay, endOfDay, parseDateInput } from "@/lib/period";
-import { Store } from "@/models/Store";
+import { Workspace } from "@/models/Workspace";
 
 function isApiAutoObs(obs: string | undefined | null): boolean {
   const t = (obs ?? "").trim();
@@ -67,8 +67,8 @@ export async function syncApiMetricsToDailyNote(
   const conversions = metrics.campaigns.reduce((s, c) => s + c.conversions, 0);
   const roas = roasFromCampaign(metrics.total.spend, conversionValue);
 
-  const storeDoc = await Store.findById(storeId).select("currency").lean();
-  const baseCurrency = storeDoc?.currency ?? "EUR";
+  const workspace = await Workspace.findById(workspaceId).select("baseCurrency").lean();
+  const baseCurrency = workspace?.baseCurrency ?? "EUR";
   const reportKpis = await loadReportAdKpisForPeriod(
     storeId,
     [dateKey],

@@ -16,7 +16,9 @@ import {
   normalizeStoreTimezone,
   resolvePeriodForStore,
 } from "@/lib/store-timezone";
+import { moneyToBase } from "@/lib/fx";
 import { resolvePayoutNetBase } from "@/lib/payout-shopify-fx";
+import { paymentsBalanceCurrency } from "@/lib/store-currency-rules";
 
 const statusLabel: Record<string, string> = {
   scheduled: "Agendado",
@@ -78,7 +80,7 @@ export async function buildPayoutsView(
   }
 
   const stores = await Store.find(storeQuery)
-    .select("name currency paymentsBalance payoutsError ianaTimezone")
+    .select("name currency paymentsBalance paymentsPayoutCurrency payoutsError ianaTimezone")
     .lean();
   const scopeName = storeId
     ? (stores.find((s) => String(s._id) === storeId)?.name ?? null)
@@ -125,7 +127,15 @@ export async function buildPayoutsView(
       })
     : payoutsRaw;
 
-  const saldoAtual = stores.reduce((sum, s) => sum + (s.paymentsBalance ?? 0), 0);
+  let saldoAtual = 0;
+  for (const s of stores) {
+    saldoAtual += await moneyToBase(
+      s.paymentsBalance ?? 0,
+      paymentsBalanceCurrency(s, currency),
+      currency,
+      dateKeyInTimezone(new Date(), normalizeStoreTimezone(s.ianaTimezone)),
+    );
+  }
 
   const payoutNetInBase = async (p: (typeof payouts)[number]) => {
     const sid = String(p.storeId);

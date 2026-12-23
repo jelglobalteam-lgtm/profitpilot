@@ -196,6 +196,8 @@ export type ApplyOrderFeesResult = {
 export type ApplyOrderFeesOptions = {
   /** Sync incremental: só BTs e encomendas desde esta data. */
   since?: Date | null;
+  /** Falha em vez de estimar quando a Shopify não responde às taxas reais. */
+  strict?: boolean;
 };
 
 /**
@@ -388,7 +390,9 @@ export async function applyOrderFeesFromShopify(
     );
     nodes = fetched.nodes;
     hasAccount = fetched.hasAccount;
-  } catch {
+  } catch (e) {
+    const accessDenied = e instanceof Error && /access denied/i.test(e.message);
+    if (opts?.strict && !accessDenied) throw e;
     /* Sem Shopify Payments ou scope payouts — todas as taxas ficam estimadas. */
   }
 
