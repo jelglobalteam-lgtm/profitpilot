@@ -194,7 +194,9 @@ async function main() {
     envioFeito = true;
     await enviarLista(porEnviar);
   };
-  const chegouAo = (chatJid) => [...fila.values()].some((l) => l.chatJid === chatJid && !l.fromMe);
+  /** Ids do que esta execução enviou. O resto que apareça como nosso foi escrito à mão no telemóvel da JEL. */
+  const nossas = new Set();
+  const chegouAo = (chatJid) => [...fila.values()].some((l) => l.chatJid === chatJid && !nossas.has(l.msgId));
   /** reler: se chegou alguma coisa ao grupo entretanto, a mensagem volta à app para ser conferida. Devolve quantas voltaram. */
   const enviarLista = async (lista, reler = false) => {
     let voltaram = 0;
@@ -211,6 +213,7 @@ async function main() {
         const mentions = Array.isArray(e.mencoes) ? e.mencoes.filter((j) => typeof j === "string" && j.includes("@")).slice(0, 10) : [];
         const r = await sock.sendMessage(e.chatJid, mentions.length ? { text: String(e.texto), mentions } : { text: String(e.texto) });
         enviadas++;
+        if (r?.key?.id) nossas.add(r.key.id);
         await app("enviado", { id: e.id, waMsgId: r?.key?.id ?? "" }).catch(() => log("Envio feito mas a app não confirmou: fica por confirmar."));
       } catch (err) {
         await app("enviado", { id: e.id, erro: String(err?.message ?? err).slice(0, 300) }).catch(() => null);

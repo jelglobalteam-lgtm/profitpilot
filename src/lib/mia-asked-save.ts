@@ -1,6 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
 import { scanMiaCost } from "@/lib/cost-guard-core";
+import { plainText } from "@/lib/cs-case-search";
 import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { connectToDatabase } from "@/lib/db";
 import { askedHash, canRestore, droppedFrom, newOrders, type GroupMessage } from "@/lib/mia-asked-core";
@@ -100,7 +101,8 @@ async function askAsked(wid: Wid, id: string, status: AskStatus, asked: Asked, m
 }
 
 type Snapshot = { status: AskStatus; textEn?: string; textPt?: string; followUp?: string; sentCount?: number; updatedAt?: Date };
-const snapshot = (d: Snapshot) => ({ status: d.status, textEn: d.textEn ?? "", textPt: d.textPt ?? "", followUp: d.followUp ?? "", sentCount: d.sentCount ?? 0, ...(d.updatedAt ? { updatedAt: d.updatedAt } : {}) });
+/** Em texto: as rotinas também gravam estes campos como listas, que depois não se conseguiam repor. */
+const snapshot = (d: Snapshot) => ({ status: d.status, textEn: plainText(d.textEn), textPt: plainText(d.textPt), followUp: plainText(d.followUp), sentCount: d.sentCount ?? 0, ...(d.updatedAt ? { updatedAt: d.updatedAt } : {}) });
 
 async function markLinked(wid: Wid, ids: Wid[], asked: Asked, msg: GroupMessage) {
   const docs = await CsMiaMessage.find({ _id: { $in: ids }, workspaceId: wid, deletedAt: null, status: { $in: ["rascunho", "enviada"] } }).select("status").lean();

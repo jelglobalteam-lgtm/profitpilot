@@ -22,6 +22,9 @@ describe("ponte WhatsApp: regras", () => {
     assert.equal(normalizePhone("963 791 000"), "351963791000");
     assert.equal(normalizePhone("12345678"), null);
   });
+  it("aceita o pedido das mensagens da Mia depois de o grupo dela estar lido", () => {
+    assert.ok(bridgeRequest.safeParse({ acao: "enviar_mia" }).success);
+  });
   it("modo de arranque", () => {
     assert.equal(startMode(null, now), "parado");
     assert.equal(startMode({ mode: "ligar", pairingRequestedAt: ago(30) }, now), "ligar");
