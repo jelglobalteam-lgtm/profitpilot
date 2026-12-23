@@ -244,8 +244,8 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
     const raise = seen.filter((x) => x.price != null);
     const refused = raise.filter((x) => x.refused).length;
     const kept = seen.filter((x) => x.kept).length;
-    // O que outro botão tinha preenchido sai; o que foi escrito à mão num produto que não sobe fica.
-    const drop = new Set(seen.filter((x) => x.price == null && via[x.key]).map((x) => x.key));
+    // O que outro botão tinha preenchido sai, mesmo fora da vista; o que foi escrito à mão num produto que não sobe fica.
+    const drop = new Set(Object.keys(via).filter((k) => via[k]));
     const without = <T,>(m: Record<string, T>) => Object.fromEntries(Object.entries(m).filter(([k]) => !drop.has(k)));
     setTyped((t) => ({ ...without(t), ...Object.fromEntries(raise.map((x) => [x.key, toText(x.price!)])) }));
     setPicked((p) => ({ ...without(p), ...Object.fromEntries(raise.map((x) => [x.key, !x.refused])) }));
@@ -655,6 +655,9 @@ function Cell({ cell: c, view: v, mode, linked, canEdit, picked, via, result, on
   const max = Math.max(...c.points.map((p) => p.price));
   const bad = (yes?: boolean) => (yes ? "text-negative" : undefined);
   const { check } = v;
+  // Dois botões podem dar o mesmo preço: marca-se o que foi usado ou, num preço escrito, o primeiro.
+  const same = v.options.filter((o) => !o.ok && o.price === v.price);
+  const marked = same.find((o) => o.label === via) ?? same[0];
   return (
     <div className={cn("p-4 min-[1440px]:py-3", COLUMNS)}>
       <div className="flex min-w-0 items-start gap-3">
@@ -703,7 +706,7 @@ function Cell({ cell: c, view: v, mode, linked, canEdit, picked, via, result, on
         <div className="col-span-3 flex flex-wrap gap-1.5 min-[1440px]:col-span-1 min-[1440px]:flex-col">
           {canEdit &&
             v.options.map((o) => {
-              const chosen = !o.ok && v.price === o.price && (!via || via === o.label);
+              const chosen = o === marked;
               return (
                 <button
                   key={o.label}
