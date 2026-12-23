@@ -1953,6 +1953,7 @@ async function syncOrders(
   }
 
   await backfillOrderNetRevenueForStore(store._id);
+  await rereadZeroRevenueRefundedOrders(store._id);
   if (await ordersNeedLinePriceBackfill(store._id)) {
     await backfillOrderLinePricesForStore(store._id, domain, token);
   }

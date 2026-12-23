@@ -61,10 +61,10 @@ describe("orderNetRevenue", () => {
 
 describe("orderRefundedAmount", () => {
   it("ignora cobranças devolvidas em tentativas de pagamento falhadas", () => {
-    assert.equal(orderRefundedAmount(80, []), 0);
+    assert.equal(orderRefundedAmount(200, []), 0);
     assert.equal(
-      orderNetRevenue({ subtotal: 45, totalPrice: 45, refunded: 0, netPayment: 45 }),
-      45,
+      orderNetRevenue({ subtotal: 100, totalPrice: 100, refunded: 0, netPayment: 100 }),
+      100,
     );
   });
 
