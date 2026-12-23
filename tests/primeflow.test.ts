@@ -21,6 +21,7 @@ import {
   send,
   threadsReport,
   toPart,
+  withReadFallback,
   type PfCall,
 } from "../src/lib/primeflow/core.ts";
 
@@ -266,4 +267,53 @@ it("carregamentos: total por estado, saldo e uma linha por carregamento", () => 
   assert.match(lines[1], /2099-01-02 10:00:00 · 100,00 € · approved · mudou 2099-01-02 12:00:00 · Manual payment · nota: transfer · \[id 1\]/);
   assert.match(lines[2], /50,00 € · pending · ref\. R1 · \[id 2\]/);
   assert.match(topupsReport([{ balance_summary: { balance: 0 }, topups: [] }]), /Nenhum carregamento/);
+});
+
+describe("chave de leitura recusada", () => {
+  const refused: PfCall = async () => ({ status: 401, body: { success: false, message: "Mismatch API token." } });
+  const good: PfCall = async () => ({ status: 200, body: { success: true, data: { balance: 1 } } });
+  const setup = (primary: PfCall | null, spare: PfCall | null) => {
+    const n = { primary: 0, spare: 0, notes: 0 };
+    const call = withReadFallback(
+      primary && ((p, b) => (n.primary++, primary(p, b))),
+      async () => spare && ((p, b) => (n.spare++, spare(p, b))),
+      () => n.notes++,
+    );
+    return { n, call };
+  };
+
+  it("lê com a de edição e não volta a tentar a recusada", async () => {
+    const { n, call } = setup(refused, good);
+    assert.deepEqual(await request(call, "get-client-balance", {}, wait), { balance: 1 });
+    await request(call, "get-products", {}, wait);
+    assert.deepEqual([n.primary, n.spare], [1, 2]);
+    assert.ok(n.notes > 0);
+  });
+  it("com a de leitura boa, a de edição nunca é usada", async () => {
+    const { n, call } = setup(good, good);
+    await request(call, "get-client-balance", {}, wait);
+    assert.deepEqual(n, { primary: 1, spare: 0, notes: 0 });
+  });
+  it("sem a de leitura no cofre, usa a de edição", async () => {
+    const { call } = setup(null, good);
+    assert.deepEqual(await request(call, "get-client-balance", {}, wait), { balance: 1 });
+  });
+  it("outros erros não mudam de chave", async () => {
+    const { n, call } = setup(async () => ({ status: 500, body: null }), good);
+    await assert.rejects(request(call, "get-client-balance", {}, wait), /respondeu 500/);
+    assert.equal(n.spare, 0);
+  });
+  it("as duas recusadas: erro com a resposta da PrimeFlow, sem aviso de contingência", async () => {
+    const { n, call } = setup(refused, refused);
+    await assert.rejects(request(call, "get-client-balance", {}, wait), /recusou a chave.*Mismatch API token/);
+    assert.equal(n.notes, 0);
+    await assert.rejects(request(setup(null, null).call, "get-client-balance", {}, wait), /falta a chave de leitura/);
+  });
+  it("nunca deixa passar uma escrita", async () => {
+    for (const path of ["accept-quotation", "update-address", "create-special-request", "request-quotation", "cancel-order", "get-x/../accept-quotation"]) {
+      const { n, call } = setup(refused, good);
+      await assert.rejects(send(call, path, {}, wait), /não é uma leitura/);
+      assert.deepEqual([n.primary, n.spare], [0, 0]);
+    }
+  });
 });
