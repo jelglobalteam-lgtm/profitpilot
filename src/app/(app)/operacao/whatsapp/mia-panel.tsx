@@ -5,11 +5,11 @@ import { HelpTip } from "@/components/help-tip";
 import { orderNums, planMiaBatch, queuedMiaIds, sharedOrders } from "@/lib/cs-mia-batch";
 import type { CsMiaMessageView } from "@/lib/cs-types";
 import { miaUninterpreted } from "@/lib/mia-coverage";
-import { buildJoint, costHeld, isJoinable, jointItems, type OpenPoint } from "@/lib/mia-joint-message";
-import { isJoined } from "@/lib/whatsapp-outbox-limits";
+import { buildJoint, costHeld, isJoinable, isMoneyAsk, jointGroups, jointItems, type OpenPoint } from "@/lib/mia-joint-message";
+import { isJoined, isServerWritten } from "@/lib/whatsapp-outbox-limits";
 import type { AskedPanel } from "@/lib/mia-panel-data";
 import { MiaAskedHeld, MiaRemovedCard } from "../atendimento/mia-asked-cards";
-import { MiaJointCard, MiaOutboxCard, MiaPolicySelect, type MiaWhatsAppSend } from "../atendimento/mia-whatsapp-send";
+import { MiaJointCard, MiaOutboxCard, MiaPolicySelect, type MiaMessageKind, type MiaWhatsAppSend } from "../atendimento/mia-whatsapp-send";
 import { MiaSendGuard, type MiaCoverageView } from "../atendimento/mia-send-guard";
 
 type PanelProps = { messages: CsMiaMessageView[]; whatsapp: MiaWhatsAppSend; coverage: MiaCoverageView; unanswered: OpenPoint[]; asked: AskedPanel; now: string };
@@ -43,34 +43,41 @@ export function Closed({ title, count, children }: { title: string; count?: numb
 function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: PanelProps) {
   const { outbox } = whatsapp;
   const plan = planMiaBatch(messages, new Date(now).getTime(), queuedMiaIds(outbox));
-  // Uma só mensagem com tudo o que está por enviar, venha das rotinas ou da fila (Emanuel, 22/12/2026).
+  // Tudo o que está por enviar, venha das rotinas ou da fila, em duas mensagens: dinheiro e perguntas (Emanuel, 23/12/2026).
   // O que está a ser comparado com o grupo não entra na mensagem nem se aprova até lá.
   const held = new Set(asked.held.map((h) => h.key));
   const removed = new Set(asked.removed.map((r) => r.key));
   const items = jointItems(plan, outbox).filter((i) => !held.has(i.key));
-  const joint = buildJoint(items);
   const costly = costHeld(plan);
   const forUser = plan.held.filter((h) => h.forUser);
-  // À parte: o envio junto e o que não se consegue numerar. Uma só mensagem da fila mostra-se como está.
-  const alone = items.length === 1 && items[0].from === "fila";
-  const toApprove = outbox.filter((o) => o.status === "por_aprovar" && !held.has(`f:${o.id}`) && (alone || !isJoinable(o)));
+  // Uma mensagem da fila sozinha no seu grupo mostra-se como está, com o seu «Cancelar».
+  const groups = jointGroups(items);
+  const single = new Set(groups.flatMap((g) => (g.items.length === 1 && g.items[0].from === "fila" ? [g.items[0].id] : [])));
+  const joints = groups.filter((g) => !single.has(g.items[0].id)).map((g) => ({ ...g, text: buildJoint(g.items).text }));
+  const toApprove = outbox.filter((o) => o.status === "por_aprovar" && !held.has(`f:${o.id}`) && (single.has(o.id) || !isJoinable(o)));
   const problems = outbox.filter((o) => (o.status === "falhou" && !held.has(`f:${o.id}`)) || o.status === "por_confirmar");
   const onTheWay = outbox.filter((o) => (o.status === "aprovada" && !held.has(`f:${o.id}`)) || o.status === "a_enviar");
   const done = outbox.filter((o) => (o.status === "enviada" && !removed.has(`f:${o.id}`)) || (o.status === "cancelada" && !isJoined(o))).slice(0, 10);
   // Pontos já enviados sem resposta que não têm um pedido das rotinas a acompanhá-los.
   const tracked = new Set([...plan.waiting, ...plan.reminders, ...plan.fresh, ...plan.held.map((h) => h.message)].flatMap((m) => orderNums(m.textEn)));
   const loose = unanswered.filter((p) => p.orders.some((n) => !tracked.has(n)));
-  const showJoint = items.length > 0 && !alone;
   const unsent = [...toApprove, ...problems, ...onTheWay];
-  const othersOf = (id: string) => [showJoint ? joint.text : "", ...unsent.filter((o) => o.id !== id).map((o) => o.text)];
-  const empty = !showJoint && toApprove.length === 0 && problems.length === 0;
+  const othersOf = (id: string) => [...joints.map((j) => j.text), ...unsent.filter((o) => o.id !== id).map((o) => o.text)];
+  const empty = joints.length === 0 && toApprove.length === 0 && problems.length === 0;
+  const kindOf = (o: (typeof outbox)[number]): MiaMessageKind =>
+    o.cost ? "dinheiro" : isServerWritten(o.kind) ? "envio" : isMoneyAsk(o.text, o.textPt, o.category) ? "dinheiro" : "perguntas";
+  const RANK: MiaMessageKind[] = ["dinheiro", "perguntas", "envio"];
+  const cards = [
+    ...joints.map((j) => ({ kind: (j.money ? "dinheiro" : "perguntas") as MiaMessageKind, joint: j, row: null })),
+    ...toApprove.map((o) => ({ kind: kindOf(o), joint: null, row: o })),
+  ].sort((a, b) => RANK.indexOf(a.kind) - RANK.indexOf(b.kind));
 
   return (
     <section id="mensagens" className="min-w-0 scroll-mt-20 space-y-3 [overflow-wrap:anywhere]">
       <div className="flex items-center gap-1.5">
         <h2 className="text-lg font-semibold">Mensagens por aprovar</h2>
         <HelpTip label="Mensagens por aprovar">
-          Tudo o que espera o seu sim para seguir para o grupo da Mia está aqui, junto numa só mensagem. Lê em português; à Mia segue sempre o
+          Tudo o que espera o seu sim para seguir para o grupo da Mia está aqui: o que fala de dinheiro numa mensagem e as perguntas do dia a dia noutra. Cada uma é um envio separado, com o seu sim. Lê em português; à Mia segue sempre o
           texto em inglês, que pode abrir em «Texto original». Aprova-se aqui ou por palavras, na conversa com o Chefe. Depois do
           sim, sai na leitura seguinte (até 15 minutos). As mensagens para o grupo da equipa não precisam de aprovação.
         </HelpTip>
@@ -89,11 +96,16 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: 
       {empty ? (
         <p className="rounded-lg border border-border bg-surface p-3 text-sm text-muted-foreground">Nada por aprovar.</p>
       ) : (
-        <ul className="space-y-3">
-          {showJoint && (
-            <MiaJointCard send={whatsapp} items={items} unsent={unsent.map((o) => o.text)} />
-          )}
-          {[...toApprove, ...problems].map((o) => (
+        <ul className="space-y-6">
+          {cards.map(({ kind, joint, row }, i) => {
+            const place = { kind, n: i + 1, total: cards.length };
+            return joint ? (
+              <MiaJointCard key={kind} send={whatsapp} items={joint.items} unsent={[...joints.filter((j) => j !== joint).map((j) => j.text), ...unsent.map((o) => o.text)]} place={place} />
+            ) : (
+              <MiaOutboxCard key={row.id} send={whatsapp} message={row} shared={sharedOrders(row.text, othersOf(row.id))} place={place} />
+            );
+          })}
+          {problems.map((o) => (
             <MiaOutboxCard key={o.id} send={whatsapp} message={o} shared={sharedOrders(o.text, othersOf(o.id))} />
           ))}
         </ul>

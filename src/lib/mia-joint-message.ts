@@ -1,14 +1,15 @@
 import { scanMiaCost } from "@/lib/cost-guard-core";
 import { orderNums, reminderText, type MiaBatchPlan } from "@/lib/cs-mia-batch";
 import { formatMiaItem, withoutGreeting } from "@/lib/mia-message-format";
+import { classifyOutbox } from "@/lib/whatsapp-outbox-core";
 import { OUTBOX_MAX_CHARS, isServerWritten } from "@/lib/whatsapp-outbox-limits";
 
 /**
- * Uma só mensagem à Mia com tudo o que está por enviar (Emanuel, 22/12/2026 18:51): os rascunhos das rotinas, os
+ * No máximo duas mensagens à Mia com tudo o que está por enviar, dinheiro e perguntas (Emanuel, 22/12/2026 18:51 e 23/12/2026 20:43): os rascunhos das rotinas, os
  * lembretes e os pedidos da fila, em pontos numerados, os urgentes primeiro.
  */
 type Lang = "en" | "pt";
-type QueueRow = { id: string; status: string; kind: string; text: string; textPt: string; createdAt: string; reason: string; miaMessageIds: string[]; cost?: unknown };
+type QueueRow = { id: string; status: string; kind: string; text: string; textPt: string; createdAt: string; reason: string; miaMessageIds: string[]; cost?: unknown; category?: string };
 
 export type JointItem = {
   /** "f:<id>" (fila do WhatsApp) ou "m:<id>" (pedido em cs_mia_messages). */
@@ -20,6 +21,8 @@ export type JointItem = {
   reason: string;
   createdAt: string;
   urgent: boolean;
+  /** Fala de dinheiro, reembolso ou reclamação: vai numa mensagem à parte das perguntas simples. */
+  money: boolean;
   /** Pontos que já traz numerados (uma mensagem da fila que junta várias encomendas). 0 = é um só ponto. */
   points: number;
   miaIds: string[];
@@ -35,6 +38,15 @@ const withoutThanks = (text: string) => text.replace(/\s*(?:Thank you|Obrigad[oa
 /** O que perde o efeito se a Mia só vir amanhã: mudar a morada ou o artigo, cancelar ou segurar. Só muda a ordem. */
 export function isUrgentAsk(en: string): boolean {
   return /\burgent\b|\b(?:cancel|hold)\b|\b(?:chang|correct|updat|replac)\w*\b[^.?!\n]*\b(?:address|part|item|variant|size|colou?r)\b|\bstill (?:be |possible)|\bbefore (?:it|the (?:parcel|package|order)) (?:leaves|ships)|\bnot (?:ship|destroy)\b/i.test(en);
+}
+
+/**
+ * O que se lê com mais atenção. Só separa e destaca as mensagens na página: a regra de envio continua a usar
+ * classifyOutbox. "Fully paid orders" descreve as encomendas, não pede dinheiro.
+ */
+export function isMoneyAsk(en: string, pt: string, category?: string): boolean {
+  if (category && category !== "operacional" && classifyOutbox(en) === "operacional") return true;
+  return classifyOutbox(en.replace(/\b(?:fully|already) paid\b/gi, "")) !== "operacional" || scanMiaCost(en, pt).maybe.length > 0;
 }
 
 const acceptsCost = (en: string, pt: string) => scanMiaCost(en, pt).accepts.length > 0;
@@ -59,19 +71,24 @@ export function jointItems(plan: Pick<MiaBatchPlan, "fresh" | "reminders">, queu
   const items: JointItem[] = [
     ...queue.filter(isJoinable).map((o) => ({
       key: `f:${o.id}`, from: "fila" as const, id: o.id, en: o.text, pt: o.textPt, reason: o.reason, createdAt: o.createdAt,
-      urgent: isUrgentAsk(o.text), points: pointCount(o.text), miaIds: o.miaMessageIds,
+      urgent: isUrgentAsk(o.text), money: isMoneyAsk(o.text, o.textPt, o.category), points: pointCount(o.text), miaIds: o.miaMessageIds,
     })),
     ...plan.fresh.filter((m) => !held.has(m.id)).map((m) => ({
       key: `m:${m.id}`, from: "rascunho" as const, id: m.id, en: m.textEn, pt: m.textPt, reason: "", createdAt: m.createdAt,
-      urgent: isUrgentAsk(m.textEn), points: 0, miaIds: [m.id],
+      urgent: isUrgentAsk(m.textEn), money: isMoneyAsk(m.textEn, m.textPt), points: 0, miaIds: [m.id],
     })),
     // Depois de uma resposta intermédia da Mia, o lembrete usa o texto de seguimento escrito pela rotina, não a pergunta original.
     ...plan.reminders.filter((m) => !held.has(m.id)).map((m) => ({
       key: `m:${m.id}`, from: "lembrete" as const, id: m.id, en: reminderText(m), pt: m.textPt, reason: "", createdAt: m.createdAt,
-      urgent: false, points: 0, miaIds: [m.id],
+      urgent: false, money: isMoneyAsk(reminderText(m), m.textPt), points: 0, miaIds: [m.id],
     })),
   ];
   return items.sort((a, b) => section(a) - section(b) || a.createdAt.localeCompare(b.createdAt));
+}
+
+/** As mensagens a aprovar, cada uma com o seu sim: primeiro a do dinheiro, depois a das perguntas (Emanuel, 23/12/2026). */
+export function jointGroups(items: JointItem[]): { money: boolean; items: JointItem[] }[] {
+  return [true, false].map((money) => ({ money, items: items.filter((i) => i.money === money) })).filter((g) => g.items.length > 0);
 }
 
 const section = (i: JointItem) => (i.from === "lembrete" ? 3 : i.points ? 1 : i.urgent ? 0 : 2);
