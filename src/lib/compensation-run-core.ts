@@ -139,7 +139,8 @@ async function findPrevious(deps: CompDeps, c: CompCase, o: CompOrder): Promise<
   const k = c.compensation!;
   const since = k.startedAt ?? k.confirmedAt ?? new Date(0);
   if (k.kind === "credito") {
-    return (await deps.readCredits(c, o, since)).find((x) => near(x.amount, k.amount))?.id ?? null;
+    // A hora da Shopify pode ficar uns segundos antes da nossa: sem margem, um crédito já dado não se reconhecia.
+    return (await deps.readCredits(c, o, new Date(since.getTime() - 60_000))).find((x) => near(x.amount, k.amount))?.id ?? null;
   }
   const hit = o.refunds.find((r) => r.note.includes(c.id) || (r.createdAt >= since && near(r.amount, k.amount)));
   if (hit) return hit.id;
@@ -197,7 +198,12 @@ export async function runCompensation(
       return held(`não foi possível ver se o crédito já tinha sido dado (${e instanceof Error ? e.message : "sem resposta"}).`);
     }
     const same = given.find((x) => near(x.amount, k.amount));
-    if (same) return held(`o cliente já recebeu um crédito de ${money(same.amount, o.currency)} depois de o caso abrir (${same.id}): decide o Emanuel.`);
+    if (same) {
+      const why = `o cliente já recebeu um crédito de ${money(same.amount, o.currency)} depois de o caso abrir (${same.id}).`;
+      // Fica «falhada», como um reembolso já feito: o caso mostra o motivo em vez de parecer a caminho.
+      if (input.confirm === true) await deps.finish(c, "falhada", { error: why, summary: `${what} não executado: ${why}` }, now);
+      return held(why);
+    }
   }
   if (input.confirm !== true) {
     return { done: false, preview: true, message: `PRÉ-VISUALIZAÇÃO (nada executado) ${label}: ${what}, confirmado pelo Emanuel. O cliente recebe a notificação da Shopify. Repetir com confirm=true.` };

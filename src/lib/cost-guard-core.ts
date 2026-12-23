@@ -188,7 +188,7 @@ export function disputeCostBlocker(r: { message: string; order: string; quote: s
 const SHIP_AGAIN =
   /(?:nuov[ao] (?:spedizione|consegna|invio)|(?<![\p{L}])(?:rispedi|reinvi|rinvi(?:o|are|eremo|amo) (?:il pacco|l'ordine|l'articolo))|(?:inviar\p{L}*|spedir\p{L}*|invieremo|spediremo|mander\p{L}*) (?:\p{L}+ )?(?:un'altr[ao]|un nuovo|una nuova)|articolo sostitutivo|(?:sostituiremo|sostituiamo)|new (?:shipment|parcel|delivery)|re-?send|re-?ship|(?:send|ship) you (?:a|another) (?:new |replacement )?|replacement|(?:erneut|noch einmal|nochmals) (?:zu)?(?:senden|versenden|verschicken|zusenden)|neue (?:lieferung|sendung)|ersatz(?:lieferung|artikel)|opnieuw (?:verzenden|versturen|toesturen|sturen)|nieuwe (?:zending|levering)|vervangend|nova (?:expedição|entrega|remessa)|voltar(?:emos)? a enviar|reenvi)/iu;
 const ON_US =
-  /(?:senza (?:alcun |nessun )?cost[oi]|a nostr[oa] (?:carico|spes[ae])|gratuitamente|free of charge|at no (?:extra |additional )?cost|at our (?:cost|expense)|kostenlos|kostenfrei|auf unsere kosten|kosteloos|gratis|op onze kosten|zonder (?:extra )?kosten|sem (?:qualquer )?custos?|a nosso cargo|por nossa conta)/iu;
+  /(?:senza (?:alcun |nessun )?cost[oi]|a nostr[oa] (?:carico|spes[ae])|a (?:carico|spese) nostr[oae]|gratuitamente|free of charge|at no (?:extra |additional )?cost|at our (?:cost|expense)|kostenlos|kostenfrei|auf unsere kosten|kosteloos|gratis|op onze kosten|zonder (?:extra )?kosten|sem (?:qualquer )?custos?|a nosso cargo|por nossa conta)/iu;
 const REFUND_NOW =
   /(?:(?:procederemo|procediamo|provvederemo|provvediamo|effettueremo|effettuiamo|emetteremo|abbiamo (?:emesso|autorizzato))[^.]{0,40}\brimborso|le rimborseremo|we (?:will|are going to|have) (?:refund|issue[^.]{0,20}refund|proceed with[^.]{0,20}refund)|(?:erstatten wir|wir (?:erstatten|werden[^.]{0,60}erstatten))|wij? (?:betalen[^.]{0,60}terug|zullen[^.]{0,60}terugbetal)|(?:vamos|iremos) reembolsar|procederemos ao reembolso)/iu;
 const NEGATED = /(?<![\p{L}])(?:non|nicht|kein\p{L}*|niet|geen|não|nem|né|not|cannot|unable)(?![\p{L}])|n't\b/iu;
@@ -197,13 +197,17 @@ const CONDITIONAL =
   /(?:(?:dopo|quando|solo se|una volta|after|once|when|nachdem|sobald|nach (?:erhalt|eingang)|na ontvangst|zodra|após|depois|quando)(?![\p{L}])|le proponiamo[^.]{0,60}(?:rimborso|credito)|la nostra (?:offerta|proposta)|our offer|unser angebot|ons aanbod|a sua scelta|verificheremo|stiamo verificando|vostra richiesta|sua richiesta|your request)/iu;
 const STANDARD_SHIPPING = /(?:la (?:spedizione|consegna) è gratuita|spedizione gratuita|free shipping|kostenloser versand|gratis verzending)/iu;
 
-/** Conversa com o transportador, ou envio pago pelo cliente: não é um gasto nosso (6 dos 10 avisos medidos a 23/12/2026). */
-const NOT_OURS =
-  /(?:per (?:concordare|organizzare|fissare)[^.]{0,60}(?:contatt|puo|può)|contattar\p{L}* (?:direttamente|il corriere|iMile)|il corriere (?:aveva|ha) (?:programmato|previsto)|per la nuova (?:consegna|spedizione)|con un costo di \d)/iu;
-
-/** Somos nós a enviar («invieremo», «procederemo», «abbiamo organizzato»), ou o cliente vai receber: conta sempre, fale ou não do transportador. */
-const WE_SHIP =
-  /(?<![\p{L}])(?!(?:possiamo|siamo)(?![\p{L}]))\p{L}+(?:remo|iamo)(?![\p{L}])|(?<![\p{L}])(?:noi|rispedi\p{L}*|reinvi\p{L}*|rinvi\p{L}*|spedit[oaie]|inviat[oaie]|ricever\p{L}+)(?![\p{L}])/iu;
+/**
+ * Não é um gasto nosso (6 dos 10 avisos medidos a 23/12/2026): o transportador voltar a tentar a entrega, ou um envio
+ * que oferecemos com o preço para o cliente. Uma nova expedição, seja quem for que a frase diz que a faz, conta sempre.
+ */
+const CARRIER_RETRY =
+  /(?:per (?:concordare|organizzare|fissare)[^.]{0,60}(?:contatt|puo|può)|contattar\p{L}* (?:direttamente|il corriere|iMile)|il corriere (?:aveva|ha) (?:programmato|previsto)|per la nuova consegna)/iu;
+const CUSTOMER_PAYS = /(?<![\p{L}])possiamo (?:organizzare|effettuare|procedere)[^.]{0,60}con un costo di \d/iu;
+/** Somos nós a tratar da entrega («chiediamo noi», «invieremo»): conta, fale ou não do transportador. */
+const WE_ACT = /(?<![\p{L}])(?!(?:possiamo|siamo)(?![\p{L}]))\p{L}+(?:remo|iamo)(?![\p{L}])|(?<![\p{L}])(?:noi|nostr[oaie]|ho|abbiamo)(?![\p{L}])/iu;
+const notOurs = (s: string) =>
+  !WE_ACT.test(s) && (CUSTOMER_PAYS.test(s) || (CARRIER_RETRY.test(s) && !SHIP_AGAIN.test(s.replace(/nuov[ao] consegna/giu, " "))));
 
 /**
  * Frases de um email que prometem algo que nos custa dinheiro. Um reembolso com compensação confirmada tem a sua
@@ -213,7 +217,7 @@ export function scanReplyPromises(body: string, compensationStatus: string | nul
   const covered = ["confirmada", "em_execucao", "executada"].includes(compensationStatus ?? "");
   return sentences(body.replace(/https?:\/\/\S+/g, " ")).filter((s) => {
     const refund = REFUND_NOW.test(s) && !covered && !CONDITIONAL.test(s);
-    const ship = SHIP_AGAIN.test(s) && (ON_US.test(s) || WE_SHIP.test(s) || !NOT_OURS.test(s)) && !(CONDITIONAL.test(s) && !ON_US.test(s));
+    const ship = SHIP_AGAIN.test(s) && (ON_US.test(s) || !notOurs(s)) && !(CONDITIONAL.test(s) && !ON_US.test(s));
     const free = ON_US.test(s) && !STANDARD_SHIPPING.test(s);
     if (free && !NEGATED.test(s)) return true;
     return (refund || ship) && !NEGATED.test(s);
@@ -228,8 +232,9 @@ export function scanReplyPromises(body: string, compensationStatus: string | nul
 export function costInCase(question: string): number | null {
   if ((question.match(/(?<![\p{L}])cust/giu) ?? []).length !== 1) return null;
   const amounts = question.match(/€|(?<![\p{L}])(?:eur|euros?)(?![\p{L}])/giu) ?? [];
-  if (!amounts.length) return /^\s*sem custos?(?: para nós)?\s*\./iu.test(question) ? 0 : null;
-  const m = /(?<![\p{L}])CUSTO:\s*até\s+(\d+(?:[.,]\d{1,2})?)\s*€(?=\s*(?:\.|$))/u.exec(question);
+  if (!amounts.length) return /^\s*sem custos?(?: para nós)?\s*\./iu.test(question) && !/\d/.test(question.replace(/#\d+/g, "")) ? 0 : null;
+  if (/(?<![\p{L}])(?:cada|por (?:par|artigo|peça|unidade))(?![\p{L}])/iu.test(question)) return null;
+  const m = /(?:^|[.?!\n])\s*CUSTO:\s*até\s+(\d+(?:[.,]\d{1,2})?)\s*€(?=\s*(?:\.|$))/u.exec(question);
   return m && amounts.length === 1 ? parseLocaleNumber(m[1]) : null;
 }
 

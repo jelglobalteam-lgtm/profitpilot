@@ -157,6 +157,10 @@ test("emails: falar do transportador ou de um envio pago pelo cliente não é um
     "Le spediremo un nuovo articolo e per organizzare la consegna il corriere la contatterà.",
     "Abbiamo organizzato il reinvio del pacco e per la nuova consegna riceverà un nuovo codice.",
     "Procederemo con una nuova spedizione con un costo di 7 € che copriremo noi.",
+    "Per la nuova spedizione il costo è a carico nostro.",
+    "Una nuova spedizione partirà domani: per organizzare la consegna sarà contattata dal corriere.",
+    "Ho organizzato una nuova spedizione e il corriere la contatterà per concordare la consegna.",
+    "Verrà effettuata una nuova spedizione e il corriere ha programmato la consegna per lunedì.",
     "Riceverà una nuova spedizione e per concordare la consegna il corriere la può contattare.",
   ]) assert.equal(scanReplyPromises(s).length, 1, s);
 });
@@ -168,6 +172,9 @@ test("o máximo já escrito no caso usa-se sem o perguntar", () => {
   for (const s of [
     "Custa dinheiro: 12,40 €. O cliente aceitou o reembolso.",
     "Sem custo. Se quiser reenviar, custa 30 €.",
+    "Sem custo. A Mia pede 10 dólares.",
+    "CUSTO: até 7,50 €. Por cada par, e são 3.",
+    "Não autorizar CUSTO: até 7,50 €.",
     "CUSTO: até 40 € + 7,50 € de portes.",
     "CUSTO: até 5 € a 12 €.",
     "CUSTO: até 7,50 €. Mais 12 € se for expresso.",

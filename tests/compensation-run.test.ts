@@ -189,7 +189,8 @@ describe("crédito que o cliente já recebeu", () => {
     const blind = makeDeps(c, makeOrder());
     blind.deps.readCredits = async () => { throw new Error("sem permissão"); };
     assert.match((await run(blind.deps)).message, /não foi possível ver/);
-    for (const x of [twice, blind]) assert.deepEqual([x.log.calls, x.log.status], [[], "confirmada"]);
+    assert.deepEqual([twice.log.calls, twice.log.status], [[], "falhada"]);
+    assert.deepEqual([blind.log.calls, blind.log.status], [[], "confirmada"]);
   });
   it("sem crédito anterior desse valor, executa uma vez", async () => {
     const ok = makeDeps(c, makeOrder(), undefined, [{ id: "C1", amount: 10 }]);
