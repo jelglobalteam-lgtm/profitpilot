@@ -96,7 +96,7 @@ export function BerProductDetail({ storeId, periodKey, row, onClose }: { storeId
 function Numbers({ cell: c, storeId, periodKey }: { cell: PricingCell; storeId: string; periodKey: string }) {
   const money = (n: number) => formatCurrency(n, c.currency);
   const top = c.topIn.length > 0;
-  const byBer: PriceRule = { mode: "ber", ber: top ? TOP3_MAX_BER : DEFAULT_TARGET_BER, marginEur: DEFAULT_MIN_MARGIN_EUR };
+  const byBer: PriceRule = { mode: "ber", ber: DEFAULT_TARGET_BER, marginEur: DEFAULT_MIN_MARGIN_EUR };
   const byMargin: PriceRule = { ...byBer, mode: "margem" };
   const now = checkPoints(c.points, c.euFee, byBer, c.currency, c.rates);
   const costs = c.points.map((p) => p.cost).filter((n): n is number => Boolean(n));
@@ -127,6 +127,8 @@ function Numbers({ cell: c, storeId, periodKey }: { cell: PricingCell; storeId: 
     };
   });
 
+  const table = `/produtos/ber/precos?store=${encodeURIComponent(storeId)}${periodKey ? `&${periodKey}` : ""}&regra=ambas&produto=${encodeURIComponent(c.productId)}`;
+
   return (
     <>
       <dl className="mt-4 divide-y divide-border text-sm">
@@ -144,33 +146,42 @@ function Numbers({ cell: c, storeId, periodKey }: { cell: PricingCell; storeId: 
       )}
       {top && (
         <p className="mt-1 text-xs text-muted-foreground">
-          Está nos 3 primeiros de {c.topIn.slice(0, 2).join(" e ")}, por isso aceita BER até {fmtRatio(TOP3_MAX_BER)}.
+          Está nos 3 primeiros de {c.topIn.slice(0, 2).join(" e ")}, onde se aceita BER até {fmtRatio(TOP3_MAX_BER)}.
         </p>
       )}
 
       {cost != null && (
-        <div className="mt-4 space-y-2">
-          <h3 className="text-sm font-semibold">Preço sugerido</h3>
-          {suggestions.map((s) => (
-            <div key={s.rule.mode} className="rounded-lg border border-border p-3 text-sm">
-              <div className="flex items-baseline justify-between gap-3">
-                <span>{s.label}</span>
-                <Sensitive className="text-base font-semibold tabular-nums">{s.ok ? "manter" : s.target != null ? money(s.target) : "—"}</Sensitive>
-              </div>
-              <p className={cn("mt-0.5 text-xs", s.ok ? "text-positive" : "text-muted-foreground")}>
-                {s.ok
-                  ? `O preço de hoje, ${money(price)}, já cumpre.`
-                  : s.after && `Fica com BER ${fmtRatio(s.after.ber)}, margem de ${money(s.after.margin)} e ROAS mínimo de ${fmtRatio(s.after.roas)}.`}
-              </p>
-              {!s.ok && s.problem && <p className="mt-0.5 text-xs text-warning">{s.problem}</p>}
-            </div>
-          ))}
+        <div className="mt-4">
+          <h3 className="mb-2 text-sm font-semibold">Preços sugeridos</h3>
+          <div className="grid grid-cols-2 gap-2">
+            {suggestions.map((s) => {
+              const body = (
+                <>
+                  <span className="block text-xs text-muted-foreground">{s.label}</span>
+                  <Sensitive className="block text-lg font-semibold tabular-nums">{s.ok ? "Já cumpre" : s.target != null ? money(s.target) : "—"}</Sensitive>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    {s.ok ? "Fica o preço de hoje." : s.after && `BER ${fmtRatio(s.after.ber)}, margem ${money(s.after.margin)}, ROAS mínimo ${fmtRatio(s.after.roas)}`}
+                  </span>
+                  {!s.ok && s.problem && <span className="mt-0.5 block text-xs text-warning">{s.problem}</span>}
+                </>
+              );
+              const box = "min-w-0 rounded-lg border border-border p-3 text-sm";
+              return s.ok || s.target == null || s.problem ? (
+                <div key={s.rule.mode} className={box}>{body}</div>
+              ) : (
+                <Link key={s.rule.mode} href={`${table}&preco=${s.target.toFixed(2)}`} className={cn(box, "hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent")}>
+                  {body}
+                  <span className="mt-1 block text-xs font-medium text-accent">Escolher este preço</span>
+                </Link>
+              );
+            })}
+          </div>
         </div>
       )}
 
       <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
         <Link
-          href={`/produtos/ber/precos?store=${encodeURIComponent(storeId)}${periodKey ? `&${periodKey}` : ""}&regra=ber&produto=${encodeURIComponent(c.productId)}`}
+          href={table}
           className="col-span-2 inline-flex min-h-10 items-center justify-center rounded-lg bg-accent sm:col-span-1 px-3 text-sm font-medium text-accent-foreground hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
           Mudar o preço

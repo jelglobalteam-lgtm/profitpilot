@@ -9,6 +9,8 @@ import { FIXED_RATES } from "@/lib/collection-build/pricing";
  */
 
 export const DEFAULT_TARGET_BER = 1.7;
+/** Os BER que estão sempre à escolha em cada produto. */
+export const QUICK_BERS = [1.6, 1.7];
 export const DEFAULT_MIN_MARGIN_EUR = 35;
 /** Os 3 primeiros produtos de cada coleção ficam mais baratos de propósito. */
 export const TOP3_MAX_BER = 1.85;
@@ -67,6 +69,9 @@ export type PriceCheck = {
   okMargin: boolean;
   /** Cumpre a regra escolhida. */
   ok: boolean;
+  /** Para a lista a rever: o próprio limite também entra. */
+  highBer: boolean;
+  lowMargin: boolean;
 };
 
 /** Avalia o produto pela variante em pior situação. Sem nenhum custo conhecido não há resultado. */
@@ -88,7 +93,8 @@ export function checkPoints(
   const roases = rates ? known.map((p) => breakEvenRoas(p.price, p.cost, rates.euFee ?? euFee, rates)) : [null];
   // Compara-se com o número que se vê no ecrã, a duas casas.
   const okBer = ber != null && round2(ber) <= rule.ber;
-  const okMargin = margin >= eurToStore(rule.marginEur, currency);
+  const minMargin = eurToStore(rule.marginEur, currency);
+  const okMargin = margin >= minMargin;
   return {
     ber,
     margin,
@@ -96,6 +102,8 @@ export function checkPoints(
     okBer,
     okMargin,
     ok: rule.mode === "ber" ? okBer : rule.mode === "margem" ? okMargin : okBer && okMargin,
+    highBer: ber == null || round2(ber) >= rule.ber,
+    lowMargin: margin <= minMargin,
   };
 }
 
@@ -110,6 +118,34 @@ export function priceByRule(points: PricePoint[], euFee: number, rule: PriceRule
   // A regra avalia-se a duas casas: o degrau abaixo pode já cumprir.
   const below = round2(target - 5);
   return below > 0 && checkPoints(reprice(points, below), euFee, rule, currency, null)?.ok ? below : target;
+}
+
+/** Com que se mede um preço novo: os valores da casa, ou os escritos em cima quando são mais exigentes. */
+export function priceGoal(rule: PriceRule): PriceRule {
+  return { mode: "ambas", ber: Math.min(rule.ber, DEFAULT_TARGET_BER), marginEur: Math.max(rule.marginEur, DEFAULT_MIN_MARGIN_EUR) };
+}
+
+/** `ok`: o preço de hoje já lá chega, por isso não se sugere outro mais baixo. */
+export type PriceOption = { label: string; price: number; ok: boolean };
+
+/** Os botões de preço novo: BER 1,6, BER 1,7 e margem de 35 €, mais os valores escritos em cima que sejam mais exigentes. */
+export function priceChoices(rule: PriceRule): { label: string; rule: PriceRule }[] {
+  const goal = priceGoal(rule);
+  const text = (n: number) => String(n).replace(".", ",");
+  const bers = [...new Set([...QUICK_BERS, goal.ber])].sort((a, b) => a - b);
+  const margins = [...new Set([DEFAULT_MIN_MARGIN_EUR, goal.marginEur])];
+  return [
+    ...bers.map((ber) => ({ label: `BER ${text(ber)}`, rule: { ...goal, mode: "ber" as const, ber } })),
+    ...margins.map((marginEur) => ({ label: `Margem ${text(marginEur)} €`, rule: { ...goal, mode: "margem" as const, marginEur } })),
+  ];
+}
+
+/** O preço de cada botão neste produto. */
+export function priceOptions(points: PricePoint[], euFee: number, rule: PriceRule, currency: string): PriceOption[] {
+  return priceChoices(rule).flatMap((c) => {
+    const price = priceByRule(points, euFee, c.rule, currency);
+    return price != null ? [{ label: c.label, price, ok: checkPoints(points, euFee, c.rule, currency, null)?.ok ?? false }] : [];
+  });
 }
 
 /** Preços novos. As variantes mais caras mantêm a diferença para a mais barata; o preço de comparação não muda. */

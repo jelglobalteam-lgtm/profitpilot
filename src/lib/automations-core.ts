@@ -215,6 +215,18 @@ export const ROUTINES: Routine[] = [
     stop: { withAll: true, resume: DROPPED, stops: "Os lembretes no grupo da equipa.", keeps: "As tarefas continuam na app, em Operação, Tarefas." },
   },
   {
+    key: "equipa_ber",
+    group: G.equipa,
+    label: "Aviso de preços com BER alto",
+    does: "Procura os produtos vendidos nos últimos 7 dias com BER acima de 2 e diz ao grupo da equipa quantos são, com a ligação para a tabela. Não muda preços.",
+    unit: "verificações",
+    every: "Todos os dias às 8:30 (9:30 no verão)",
+    schedule: { kind: "horas", times: ["08:30"], tz: "UTC" },
+    source: "registo",
+    graceMin: 90,
+    stop: { withAll: true, resume: DROPPED, stops: "O aviso dos produtos com BER acima de 2 no grupo da equipa.", keeps: "A tabela de preços e a Análise BER continuam iguais. Os outros avisos do grupo têm o seu botão." },
+  },
+  {
     key: "equipa_respostas",
     group: G.equipa,
     label: "Respostas a quem escreve no grupo",
@@ -375,6 +387,7 @@ export function outboxRoutine(destino: "mia" | "equipa" | "primeflow", kind: str
   if (destino === "primeflow") return "primeflow_grupo";
   if (destino === "mia") return kind === "lista_diaria" ? "mia_lista" : "mia";
   if (kind === "resposta") return "equipa_respostas";
+  if (kind === "ber") return "equipa_ber";
   return ["lembrete", "colecao", "casos"].includes(kind ?? "") ? "equipa_lembretes" : "equipa_avisos";
 }
 
