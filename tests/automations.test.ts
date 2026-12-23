@@ -16,6 +16,7 @@ import {
   untilLabel,
   writeOutcome,
 } from "@/lib/automations-core";
+import { addressPlanReport, bypassReport, perProductReport } from "@/lib/primeflow/core";
 import { storesOfMailbox, senderOf } from "@/lib/mail/case-send-core";
 
 const at = (s: string) => new Date(s);
@@ -148,7 +149,8 @@ describe("a que rotina pertence", () => {
     assert.equal(toolRoutine("theme_replace", {}), "shopify_escrita");
     assert.equal(toolRoutine("shopify_graphql", { query: "mutation { x }" }), "shopify_escrita");
     assert.equal(toolRoutine("shopify_graphql", { query: "query { shop { name } }" }), null);
-    assert.equal(toolRoutine("collection_import_run", {}), null);
+    for (const t of ["collection_import_run", "collection_import_save", "collection_build_apply"]) assert.equal(toolRoutine(t, {}), "shopify_escrita");
+    assert.equal(toolRoutine("collection_import_pending", {}), null);
   });
 });
 
@@ -162,6 +164,14 @@ describe("resultado de uma alteração", () => {
     assert.equal(writeOutcome(go, out('{"mediaUserErrors": [ {"message":"a"} ]}')), "erro");
     assert.equal(writeOutcome(go, out('{"loja":{"error":"sem acesso"}}')), "erro");
     assert.equal(writeOutcome(go, out("Feito", true)), "erro");
+  });
+  it("PrimeFlow: recusa é erro; sem nada para gravar não conta", () => {
+    const go = { confirm: true };
+    assert.equal(writeOutcome(go, out(perProductReport({ data: [{ product_id: 1, success: false, message: "limit" }] }, "Cotação pedida."))), "erro");
+    assert.equal(writeOutcome(go, out(perProductReport({ success: false, message: "x" }, "Cotação pedida."))), "erro");
+    assert.equal(writeOutcome(go, out(perProductReport({ data: [{ product_id: 1, success: true }] }, "Cotação pedida."))), "ok");
+    assert.equal(writeOutcome(go, out(bypassReport({}, []))), "erro");
+    assert.equal(writeOutcome(go, out(addressPlanReport({ error: "", writes: [], skipped: [] }, false))), null);
   });
 });
 

@@ -10,6 +10,7 @@ import {
   outboxRoutine,
   sinceLabel,
   untilLabel,
+  wakesAndEnds,
   type InboxRun,
   type Routine,
 } from "@/lib/automations-core";
@@ -26,6 +27,8 @@ import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 
 export const PERIOD_DAYS = 7;
 const LOG_LINES = 8;
+/** Para se saber a última vez do que não acontece todas as semanas, procura-se mais atrás do que se conta. */
+const LOOK_BACK_DAYS = 60;
 
 export type RoutineState = "ligada" | "parada" | "atrasada" | "por_ligar" | "sem_registo";
 export type LogLine = { at: string; text: string; failed: boolean };
@@ -56,8 +59,8 @@ async function emailFacts(workspaceId: Id, since: Date, now: Date): Promise<Fact
       { $match: { workspaceId, "timeline.at": { $gte: since } } },
       { $project: { orderNumber: 1, "timeline.at": 1, "timeline.summary": 1 } },
       { $unwind: "$timeline" },
-      { $match: { "timeline.at": { $gte: since }, "timeline.summary": /^Resposta (aprovada enviada pela ligação de email|enviada automaticamente)/ } },
-      { $project: { _id: 0, at: "$timeline.at", order: "$orderNumber", auto: { $regexMatch: { input: "$timeline.summary", regex: /^Resposta enviada automaticamente/ } } } },
+      { $match: { "timeline.at": { $gte: since }, "timeline.summary": /^Resposta (aprovada enviada pela ligação de email|enviada automaticamente|(aprovada|automática) enviada; registada)/ } },
+      { $project: { _id: 0, at: "$timeline.at", order: "$orderNumber", auto: { $regexMatch: { input: "$timeline.summary", regex: /^Resposta (enviada automaticamente|automática)/ } } } },
     ]),
     CsCase.find({
       workspaceId,
@@ -82,7 +85,8 @@ async function compensationFacts(workspaceId: Id, since: Date, now: Date): Promi
     deletedAt: null,
     $or: [
       { "compensation.status": "executada", "compensation.executedAt": { $gte: since } },
-      { "compensation.status": "falhada", "compensation.lastAttemptAt": { $gte: since } },
+      // Uma tentativa falhada volta a «confirmada» para se repetir, com o erro escrito.
+      { "compensation.status": { $in: ["falhada", "confirmada"] }, "compensation.error": { $nin: ["", null] }, "compensation.lastAttemptAt": { $gte: since } },
       { "compensation.status": "em_execucao", "compensation.startedAt": { $gte: since, $lt: new Date(now.getTime() - STUCK_MS) } },
     ],
   })
@@ -91,7 +95,7 @@ async function compensationFacts(workspaceId: Id, since: Date, now: Date): Promi
   return rows.flatMap((r) => {
     const c = r.compensation!;
     const done = c.status === "executada";
-    const at = done ? c.executedAt : c.status === "falhada" ? c.lastAttemptAt : c.startedAt;
+    const at = done ? c.executedAt : c.status === "em_execucao" ? c.startedAt : c.lastAttemptAt;
     const order = r.orderNumber || "sem encomenda";
     return at ? [{ at, ok: done ? 1 : 0, failed: done ? 0 : 1, text: done ? `Feito, ${order}` : `Não ficou feito, ${order}` }] : [];
   });
@@ -149,15 +153,15 @@ const runText = (r: { ok?: number | null; failed?: number | null; note?: string 
 export async function loadAutomations(workspace: string, now = new Date()): Promise<{ routines: RoutineView[]; logSince: string | null }> {
   const workspaceId = new mongoose.Types.ObjectId(workspace);
   const since = new Date(now.getTime() - PERIOD_DAYS * 86_400_000);
+  const far = new Date(now.getTime() - LOOK_BACK_DAYS * 86_400_000);
   const pauses = await loadPauses();
   const [emails, compensations, outbox, claude, backup, runs, totals, oldest, orders, lastOrder] = await Promise.all([
-    emailFacts(workspaceId, since, now),
-    compensationFacts(workspaceId, since, now),
-    outboxFacts(workspaceId, since),
+    emailFacts(workspaceId, far, now),
+    compensationFacts(workspaceId, far, now),
+    outboxFacts(workspaceId, far),
     claudeLast(workspaceId, now),
-    DbBackupState.findOne({ key: "default" }).select("enabledAt").lean(),
+    DbBackupState.findOne({ key: "default" }).select("enabledAt lastSuccessAt").lean(),
     AutomationRun.aggregate<{ _id: string; rows: { at: Date; ok: number; failed: number; note: string; error: string }[] }>([
-      { $match: { at: { $gte: since } } },
       { $sort: { at: -1 } },
       // Uma verificação sem nada a fazer mostra-se em «última vez», não no histórico.
       { $match: { $or: [{ ok: { $gt: 0 } }, { failed: { $gt: 0 } }] } },
@@ -165,8 +169,14 @@ export async function loadAutomations(workspace: string, now = new Date()): Prom
       { $project: { rows: { $slice: ["$rows", LOG_LINES] } } },
     ]),
     AutomationRun.aggregate<{ _id: string; ok: number; failed: number; last: Date }>([
-      { $match: { at: { $gte: since } } },
-      { $group: { _id: "$key", ok: { $sum: "$ok" }, failed: { $sum: "$failed" }, last: { $max: "$at" } } },
+      {
+        $group: {
+          _id: "$key",
+          ok: { $sum: { $cond: [{ $gte: ["$at", since] }, "$ok", 0] } },
+          failed: { $sum: { $cond: [{ $gte: ["$at", since] }, "$failed", 0] } },
+          last: { $max: "$at" },
+        },
+      },
     ]),
     AutomationRun.findOne({}).sort({ at: 1 }).select("at").lean(),
     WebhookEvent.countDocuments({ workspaceId, processedAt: { $gte: since } }),
@@ -186,18 +196,20 @@ export async function loadAutomations(workspace: string, now = new Date()): Prom
     let log: LogLine[] = [];
 
     if (r.key === "encomendas_webhook") {
-      failed = total?.failed ?? 0;
-      ok = Math.max(0, orders - failed);
+      // Os erros só se guardam desde que há registo de execuções.
+      failed = oldest ? (total?.failed ?? 0) : null;
+      ok = Math.max(0, orders - (failed ?? 0));
       last = lastOrder?.processedAt ?? null;
     } else if (r.source === "dados") {
-      ok = own.reduce((n, f) => n + f.ok, 0);
-      failed = own.reduce((n, f) => n + f.failed, 0);
+      const week = own.filter((f) => f.at >= since);
+      ok = week.reduce((n, f) => n + f.ok, 0);
+      failed = week.reduce((n, f) => n + f.failed, 0);
       if (own[0] && (!last || own[0].at > last)) last = own[0].at;
       log = own.slice(0, LOG_LINES).map((f) => ({ at: stamp(f.at), text: f.text, failed: f.failed > 0 }));
     } else if (r.source === "registo") {
       if (total) {
         ok = total.ok;
-        failed = total.failed;
+        failed = r.noErrors ? null : total.failed;
       }
       if (proof && (!last || proof.at > last)) last = proof.at;
     }
@@ -207,13 +219,18 @@ export async function loadAutomations(workspace: string, now = new Date()): Prom
     if (r.key === "ponte" && !last) last = lastBridge;
 
     const p = r.stop ? pauses.of(r.key) : null;
+    // Com «Parar tudo», as tarefas do Claude leem o aviso e terminam.
+    const ends = pauses.all.paused && wakesAndEnds(r);
     const off = r.key === "copia" && !backup?.enabledAt;
-    const next = nextRun(r.schedule, now, lastBridge);
+    if (r.key === "copia" && backup?.lastSuccessAt && (!last || backup.lastSuccessAt > last)) last = backup.lastSuccessAt;
+    // A procura de falhas corre mesmo com a leitura do WhatsApp parada: conta a partir da sua última vez.
+    const next = nextRun(r.schedule, now, r.key === "controlo_falhas" ? (last ?? lastBridge) : lastBridge);
     // As mensagens dependem da leitura do WhatsApp: sem mensagens prontas, não estão atrasadas.
-    const late = (r.source !== "dados" || r.key === "emails_envio") && isLate(r, last, now);
+    // Os emails só se atrasam quando ninguém foi ver se havia algum para enviar.
+    const late = r.key === "emails_envio" ? isLate(r, total?.last ?? null, now) : r.source !== "dados" && isLate(r, last, now);
     const known = last !== null || ok !== null;
-    const state: RoutineState = p?.paused ? "parada" : off ? "por_ligar" : r.source === "nenhuma" || !known ? "sem_registo" : late ? "atrasada" : "ligada";
-    const bridgeStopped = r.schedule.kind === "ponte" && r.key !== "ponte" && pauses.of("ponte").paused;
+    const state: RoutineState = p?.paused || ends ? "parada" : off ? "por_ligar" : r.source === "nenhuma" || !known ? "sem_registo" : late ? "atrasada" : "ligada";
+    const bridgeStopped = r.schedule.kind === "ponte" && r.key !== "ponte" && r.key !== "controlo_falhas" && pauses.of("ponte").paused;
     return {
       key: r.key,
       group: r.group,
@@ -224,11 +241,11 @@ export async function loadAutomations(workspace: string, now = new Date()): Prom
       stop: r.stop,
       noStop: r.noStop,
       state,
-      paused: p?.paused ? { text: `${p.pausedByName ? `por ${p.pausedByName} ` : ""}${p.pausedAt ? `a ${pauseTime(p.pausedAt)}` : ""}`.trim(), global: !p.routine } : null,
+      paused: p?.paused ? { text: `${p.pausedByName ? `por ${p.pausedByName} ` : ""}${p.pausedAt ? `a ${pauseTime(p.pausedAt)}` : ""}`.trim(), global: !p.routine } : ends ? { text: "pelo «Parar tudo»: a tarefa ainda acorda, lê o aviso e termina", global: true } : null,
       ok,
       failed,
       last: last ? sinceLabel(last, now) : "Sem registo",
-      next: p?.paused ? "Quando retomar" : off ? "Quando a ligar" : bridgeStopped ? "Quando retomar a leitura do WhatsApp" : r.schedule.kind === "quando" ? r.schedule.when : next ? untilLabel(next, now) : "Sem hora marcada",
+      next: p?.paused || ends ? "Quando retomar" : off ? "Quando a ligar" : bridgeStopped ? "Quando retomar a leitura do WhatsApp" : r.schedule.kind === "quando" ? r.schedule.when : next ? untilLabel(next, now) : "Sem hora marcada",
       waiting: outbox.waiting.get(r.key) ?? 0,
       log,
     };

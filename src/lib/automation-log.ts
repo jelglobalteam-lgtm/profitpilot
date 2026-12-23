@@ -1,6 +1,6 @@
 import "server-only";
 import mongoose from "mongoose";
-import { loadPause } from "@/lib/automation-pause";
+import { loadPause, loadPauses } from "@/lib/automation-pause";
 import { inboxRunOutcome, previousRun, routineOf, type InboxRun } from "@/lib/automations-core";
 import { connectToDatabase } from "@/lib/db";
 import { AutomationRun } from "@/models/AutomationRun";
@@ -61,7 +61,10 @@ export async function snapshotClaudeRuns(workspaceId: string, now = new Date()):
       { $project: { inboxRun: 1, supplyChainRoutine: 1, bossReviewAt: 1 } },
     ]);
     if (!d) return;
+    const pauses = await loadPauses();
     for (const [store, r] of Object.entries(d.inboxRun ?? {})) {
+      // Com a caixa parada, a tarefa acorda e termina: não leu nada.
+      if (pauses.of(`caixa_${store}`).paused) continue;
       const o = routineOf(`caixa_${store}`) && inboxRunOutcome(r, now);
       if (o) await recordRun(`caixa_${store}`, { runId: o.at.toISOString(), at: o.at, ok: o.ok ? 1 : 0, failed: o.ok ? 0 : 1, error: o.error });
     }

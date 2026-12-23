@@ -14,7 +14,7 @@ export type Schedule =
   | { kind: "quando"; when: string };
 
 /** O que um «Parar» trava e o que continua. withAll: o «Parar tudo» também o trava. */
-export type Stop = { withAll: boolean; stops: string; keeps: string };
+export type Stop = { withAll: boolean; stops: string; keeps: string; /** O que acontece ao retomar. */ resume: string };
 
 export type Routine = {
   key: string;
@@ -30,13 +30,18 @@ export type Routine = {
   noStop?: { text: string; href: string; link: string };
   /** De onde vêm os números: dados do próprio trabalho, registo de execuções da app, ou nenhum. */
   source: "dados" | "registo" | "nenhuma";
+  /** A tarefa só deixa gravado que acabou: um erro não se sabe. */
+  noErrors?: boolean;
   /** Atraso normal antes de se dizer que não correu. */
   graceMin?: number;
 };
 
 export const CLAUDE_ROUTINES_URL = "https://claude.ai/code/routines";
 const WAKES = "A tarefa do Claude continua a acordar à hora marcada, vê que está parada e termina: gasta algum uso.";
-const QUEUED = "O que já estiver aprovado fica guardado na fila e volta a pedir o seu sim quando retomar.";
+const QUEUED = "O que já estiver aprovado fica guardado na fila.";
+const ASK_AGAIN = "As mensagens que ficaram na fila voltam a pedir o seu sim: nada sai de rajada.";
+const DROPPED = "As mensagens que ficaram na fila são canceladas, porque já passaram.";
+const NEXT_TIME = "Volta a correr na próxima vez marcada.";
 const IN_CLAUDE = { text: "Só se para no Claude: a app não consegue desligar esta tarefa.", href: CLAUDE_ROUTINES_URL, link: "Abrir as tarefas no Claude" };
 const lisbon = (...times: string[]): Schedule => ({ kind: "horas", times, tz: "Europe/Lisbon" });
 
@@ -54,8 +59,11 @@ const mailbox = (store: string, label: string, times: string[], every: string): 
   graceMin: 90,
   stop: {
     withAll: false,
-    stops: `A leitura da caixa de entrada da ${label}. Deixa de haver casos novos e respostas novas para aprovar desta loja.`,
-    keeps: `Os emails continuam a chegar à caixa e as respostas já aprovadas continuam a sair. O Chefe também deixa de ver esta caixa de entrada. ${WAKES}`,
+    resume: NEXT_TIME,
+    stops:
+      `A leitura da caixa de entrada da ${label}, também para o Chefe. Deixa de haver casos novos e respostas novas para aprovar desta loja.` +
+      (store === "rivasylt" ? " É também esta tarefa que interpreta as respostas da Mia, de todas as lojas, e vigia o saldo da PrimeFlow: isso para também." : ""),
+    keeps: `Os emails continuam a chegar à caixa e as respostas já aprovadas continuam a sair. ${WAKES}`,
   },
 });
 
@@ -69,9 +77,12 @@ const claude = (key: string, label: string, does: string, schedule: Schedule, ev
   schedule,
   source,
   graceMin: 90,
+  noErrors: true,
   stop: null,
   noStop: IN_CLAUDE,
 });
+
+const claudeNoDeadline = (...a: Parameters<typeof claude>): Routine => ({ ...claude(...a), graceMin: undefined });
 
 /** As horas das tarefas do Claude são as marcadas a 23/12/2026: a app não as consegue ler. */
 export const ROUTINES: Routine[] = [
@@ -87,6 +98,7 @@ export const ROUTINES: Routine[] = [
     graceMin: 45,
     stop: {
       withAll: true,
+      resume: "Os emails aprovados entretanto são verificados outra vez, com a encomenda, antes de sair.",
       stops: "O envio de todos os emails aos clientes, das quatro lojas.",
       keeps: `Pode continuar a aprovar respostas: ficam guardadas e são verificadas outra vez antes de sair. ${WAKES}`,
     },
@@ -106,6 +118,7 @@ export const ROUTINES: Routine[] = [
     source: "dados",
     stop: {
       withAll: true,
+      resume: "Os valores já confirmados são feitos na próxima tarefa diária.",
       stops: "Todos os reembolsos, créditos e cancelamentos feitos pela app.",
       keeps: "Pode continuar a confirmar valores: ficam à espera. O que fizer à mão no Shopify não é travado.",
     },
@@ -119,7 +132,7 @@ export const ROUTINES: Routine[] = [
     every: "Na leitura do WhatsApp, quando há mensagens prontas",
     schedule: { kind: "ponte" },
     source: "dados",
-    stop: { withAll: true, stops: "As mensagens para o grupo da Mia, exceto a lista diária, que tem o seu botão.", keeps: `A conversa da Mia continua a ser lida. ${QUEUED}` },
+    stop: { withAll: true, resume: ASK_AGAIN, stops: "As mensagens para o grupo da Mia, exceto a lista diária, que tem o seu botão.", keeps: `A conversa da Mia continua a ser lida. ${QUEUED}` },
   },
   {
     key: "mia_lista",
@@ -130,7 +143,7 @@ export const ROUTINES: Routine[] = [
     every: "Na leitura do WhatsApp, quando a lista do dia está pronta",
     schedule: { kind: "ponte" },
     source: "dados",
-    stop: { withAll: true, stops: "Só a lista diária.", keeps: `As outras mensagens para a Mia continuam. ${QUEUED}` },
+    stop: { withAll: true, resume: ASK_AGAIN, stops: "Só a lista diária.", keeps: `As outras mensagens para a Mia continuam. ${QUEUED}` },
   },
   {
     key: "primeflow_grupo",
@@ -141,7 +154,7 @@ export const ROUTINES: Routine[] = [
     every: "Na leitura do WhatsApp, quando há mensagens prontas",
     schedule: { kind: "ponte" },
     source: "dados",
-    stop: { withAll: true, stops: "As mensagens para o grupo da PrimeFlow.", keeps: QUEUED },
+    stop: { withAll: true, resume: ASK_AGAIN, stops: "As mensagens para o grupo da PrimeFlow.", keeps: QUEUED },
   },
   {
     key: "primeflow_escrita",
@@ -152,7 +165,7 @@ export const ROUTINES: Routine[] = [
     every: "Quando uma tarefa precisa",
     schedule: { kind: "quando", when: "Quando uma tarefa precisar" },
     source: "registo",
-    stop: { withAll: true, stops: "Todos os pedidos e correções feitos pela app na PrimeFlow.", keeps: "A consulta de encomendas, cotações e saldos continua." },
+    stop: { withAll: true, resume: "As tarefas voltam a poder fazer pedidos. Os que falharam entretanto não se repetem sozinhos.", stops: "Todos os pedidos e correções feitos pela app na PrimeFlow.", keeps: "A consulta de encomendas, cotações e saldos continua." },
   },
   {
     key: "primeflow_leitura",
@@ -164,7 +177,7 @@ export const ROUTINES: Routine[] = [
     schedule: { kind: "ponte" },
     source: "registo",
     graceMin: 120,
-    stop: { withAll: false, stops: "Os avisos de taxas a dobrar, reenvios cobrados e disputas deixam de ser atualizados.", keeps: "As consultas pedidas pelas tarefas do Claude continuam." },
+    stop: { withAll: false, resume: "Volta a consultar na próxima leitura do WhatsApp.", stops: "Os avisos de taxas a dobrar, reenvios cobrados e disputas deixam de ser atualizados.", keeps: "As consultas pedidas pelas tarefas do Claude continuam." },
   },
   {
     key: "equipa_avisos",
@@ -175,7 +188,7 @@ export const ROUTINES: Routine[] = [
     every: "Na leitura do WhatsApp, quando há mensagens prontas",
     schedule: { kind: "ponte" },
     source: "dados",
-    stop: { withAll: true, stops: "Os avisos e o resumo diário no grupo da equipa.", keeps: "Os lembretes e as respostas têm o seu botão. Ao retomar, os avisos que ficaram na fila são cancelados, porque já passaram." },
+    stop: { withAll: true, resume: DROPPED, stops: "Os avisos e o resumo diário no grupo da equipa.", keeps: "Os lembretes e as respostas têm o seu botão." },
   },
   {
     key: "equipa_lembretes",
@@ -186,7 +199,7 @@ export const ROUTINES: Routine[] = [
     every: "Todos os dias, a partir das 9:00",
     schedule: lisbon("09:00"),
     source: "dados",
-    stop: { withAll: true, stops: "Os lembretes no grupo da equipa.", keeps: "As tarefas continuam na app, em Operação, Tarefas." },
+    stop: { withAll: true, resume: DROPPED, stops: "Os lembretes no grupo da equipa.", keeps: "As tarefas continuam na app, em Operação, Tarefas." },
   },
   {
     key: "equipa_respostas",
@@ -197,13 +210,13 @@ export const ROUTINES: Routine[] = [
     every: "Quando alguém escreve ao Chefe no grupo",
     schedule: { kind: "quando", when: "Quando alguém escrever" },
     source: "dados",
-    stop: { withAll: true, stops: "As respostas no grupo. O Claude deixa de ser acordado, por isso também não gasta uso.", keeps: "Os pedidos ficam registados e são tratados depois de retomar." },
+    stop: { withAll: true, resume: "Os pedidos que ficaram por responder voltam a ser avaliados.", stops: "As respostas no grupo. O Claude deixa de ser acordado, por isso também não gasta uso.", keeps: "Os pedidos ficam registados e são tratados depois de retomar." },
   },
   {
     key: "ponte",
     group: G.equipa,
     label: "Leitura do WhatsApp",
-    does: "Lê os grupos ligados, guarda faturas e documentos e leva as mensagens prontas a sair.",
+    does: "Lê os grupos ligados, guarda faturas e documentos, prepara para aprovar os pedidos à Mia sobre faturas erradas e leva as mensagens prontas a sair.",
     unit: "leituras",
     every: "De 15 em 15 minutos",
     schedule: { kind: "ponte" },
@@ -211,20 +224,29 @@ export const ROUTINES: Routine[] = [
     graceMin: 45,
     stop: {
       withAll: false,
-      stops: "A leitura dos grupos e todas as mensagens de WhatsApp: Mia, PrimeFlow e equipa. As tarefas do Claude ficam sem ver o que se escreve.",
-      keeps: "O WhatsApp do telemóvel funciona como sempre. O que se escrever entretanto é lido quando retomar. As mensagens na fila voltam a pedir o seu sim.",
+      stops:
+        "A leitura dos grupos e todas as mensagens de WhatsApp: Mia, PrimeFlow e equipa. As tarefas do Claude ficam sem ver o que se escreve. Param também a consulta da PrimeFlow e a contagem das execuções do Claude nesta página.",
+      keeps: "O WhatsApp do telemóvel funciona como sempre.",
+      resume:
+        "Lê o que se escreveu entretanto, até 14 dias. Pedidos no grupo da equipa com mais de 24 horas já não têm resposta. As mensagens para a Mia e a PrimeFlow que ficaram na fila voltam a pedir o seu sim; as da equipa são canceladas.",
     },
   },
   {
     key: "shopify_escrita",
     group: G.lojas,
     label: "Alterações nas lojas",
-    does: "Altera produtos, textos e o tema das lojas no Shopify, quando uma tarefa do Claude o faz.",
+    does: "Alterações no Shopify feitas pelas tarefas do Claude: produtos, coleções, tema e moradas de encomendas.",
     unit: "alterações feitas",
     every: "Quando uma tarefa precisa",
     schedule: { kind: "quando", when: "Quando uma tarefa precisar" },
     source: "registo",
-    stop: { withAll: true, stops: "Todas as alterações nas lojas feitas pelas tarefas do Claude.", keeps: "As lojas continuam a vender. O que alterar no Shopify, ou importar na Montagem, não é travado." },
+    stop: {
+      withAll: true,
+      resume: "As tarefas voltam a poder alterar as lojas. O que falhou entretanto não se repete sozinho.",
+      stops:
+        "Tudo o que o Claude altera nas lojas: produtos, coleções, importações, textos e tema. Também deixa de corrigir moradas de clientes nas encomendas e de criar encomendas de troca, por isso uma encomenda pode seguir para a morada antiga.",
+      keeps: "As lojas continuam a vender. O que alterar no Shopify, ou importar na Montagem, não é travado. Os reembolsos têm o seu botão.",
+    },
   },
   {
     key: "encomendas_webhook",
@@ -248,7 +270,7 @@ export const ROUTINES: Routine[] = [
     schedule: { kind: "horas", times: ["01:00"], tz: "UTC" },
     source: "registo",
     graceMin: 90,
-    stop: { withAll: false, stops: "A conferência das vendas durante a noite.", keeps: "As encomendas continuam a entrar em tempo real e o botão de sincronizar de cada loja funciona." },
+    stop: { withAll: false, resume: NEXT_TIME, stops: "A conferência das vendas durante a noite.", keeps: "As encomendas continuam a entrar em tempo real e o botão de sincronizar de cada loja funciona." },
   },
   {
     key: "sync_anuncios",
@@ -260,7 +282,7 @@ export const ROUTINES: Routine[] = [
     schedule: { kind: "horas", times: ["01:00"], tz: "UTC" },
     source: "registo",
     graceMin: 90,
-    stop: { withAll: false, stops: "A atualização dos gastos durante a noite. O lucro fica por acertar até se atualizar.", keeps: "Os anúncios continuam a correr e a gastar: isto só para a leitura dos números." },
+    stop: { withAll: false, resume: NEXT_TIME, stops: "A atualização dos gastos durante a noite. O lucro fica por acertar até se atualizar.", keeps: "Os anúncios continuam a correr e a gastar: isto só para a leitura dos números." },
   },
   {
     key: "controlo_falhas",
@@ -272,7 +294,7 @@ export const ROUTINES: Routine[] = [
     schedule: { kind: "ponte" },
     source: "registo",
     graceMin: 45,
-    stop: { withAll: false, stops: "A lista de falhas do Chefe deixa de ser atualizada.", keeps: "Tudo o resto continua, mas sem este aviso." },
+    stop: { withAll: false, resume: "Volta a verificar dentro de 15 minutos.", stops: "A lista de falhas do Chefe deixa de ser atualizada.", keeps: "Tudo o resto continua, mas sem este aviso." },
   },
   {
     key: "copia",
@@ -288,7 +310,8 @@ export const ROUTINES: Routine[] = [
     noStop: { text: "Liga-se nas Definições, no separador Cópias.", href: "/definicoes", link: "Abrir as Definições" },
   },
   claude("supply_chain", "Supply Chain", "Confere moradas, cotações, alfândega e entregas, e prepara os pedidos à Mia.", lisbon("07:30"), "Todos os dias às 7:30", "registo"),
-  claude(
+  // Quando não há nada para rever, esta tarefa não grava a hora: não se pode dizer que se atrasou.
+  claudeNoDeadline(
     "validacao",
     "Validação do Chefe",
     "Confere o trabalho das outras tarefas do atendimento.",
@@ -299,7 +322,7 @@ export const ROUTINES: Routine[] = [
   claude("diaria_cs", "Diária do atendimento", "Revê os casos do dia e faz os reembolsos já confirmados.", { kind: "horas", times: ["07:47"], tz: "UTC" }, "Todos os dias às 7:47 (8:47 no verão)"),
   claude("relatorio", "Relatório do Chefe", "Escreve o relatório da manhã.", lisbon("08:17"), "Todos os dias às 8:17"),
   claude("cotacoes_laura", "Avisos das cotações à Laura", "Lembra a Laura das cotações por aceitar, no grupo da equipa.", lisbon("11:00", "15:30"), "Todos os dias às 11:00 e às 15:30"),
-  claude("resumo_18h", "Resumo das 18:00", "Prepara o resumo do dia para o grupo da equipa.", lisbon("18:00"), "Todos os dias às 18:00"),
+  claude("resumo_18h", "Resumo das 18:00", "Procura falhas e prepara o resumo do dia para o grupo da equipa. Cada execução marca a do dia seguinte: se uma falhar, as outras deixam de acontecer.", lisbon("17:45"), "Todos os dias às 17:45"),
 ];
 
 export const routineOf = (key: string): Routine | undefined => ROUTINES.find((r) => r.key === key);
@@ -339,7 +362,7 @@ export function toolRoutine(name: string, args: Record<string, unknown>): string
   if (name === "case_compensation_run") return "compensacoes";
   if (name === "whatsapp_team_reply") return "equipa_respostas";
   if (name.startsWith("primeflow_")) return "primeflow_escrita";
-  if (name === "shopify_graphql" || name === "collection_build_apply" || name.startsWith("theme_")) return "shopify_escrita";
+  if (name === "shopify_graphql" || name.startsWith("collection_") || name.startsWith("theme_")) return "shopify_escrita";
   return null;
 }
 
@@ -347,6 +370,9 @@ export function toolRoutine(name: string, args: Record<string, unknown>): string
 export function writeOutcome(args: Record<string, unknown>, result: { isError?: boolean; content: object[] }): "ok" | "erro" | null {
   if (args.confirm !== true) return null;
   const text = result.content.map((c) => ("text" in c ? String(c.text) : "")).join("\n");
+  // Resposta da PrimeFlow sem nada para gravar: não foi feito nenhum pedido.
+  if (!result.isError && /^(Nada a gravar\.|Nenhuma parte em erro de morada|A encomenda não está na PrimeFlow)/.test(text)) return null;
+  if (/: NÃO feito|A PrimeFlow (recusou|não confirmou)/.test(text)) return "erro";
   return result.isError || /"(\w*[uU]serErrors|errors)":\s*\[\s*[{"]|"error":\s*["{]/.test(text) ? "erro" : "ok";
 }
 
@@ -440,6 +466,9 @@ export function sinceLabel(d: Date, now: Date): string {
 /* ---------- Provas das tarefas do Claude ---------- */
 
 export type InboxRun = { startedAt?: Date | null; finishedAt?: Date | null; note?: string | null };
+
+/** A tarefa acorda na mesma com «Parar tudo», lê o aviso e termina. */
+export const wakesAndEnds = (r: Routine) => r.key.startsWith("caixa_") || r.group === G.claude;
 
 /** Execução de uma caixa pelo que a tarefa deixou gravado. null = ainda a meio. */
 export function inboxRunOutcome(r: InboxRun, now: Date): { at: Date; ok: boolean; error: string } | null {

@@ -36,7 +36,7 @@ export default async function AutomacoesPage() {
           Automações
           <HelpTip label="Automações">
             Tudo o que acontece sem ninguém carregar num botão. Os números são dos últimos {PERIOD_DAYS} dias. O que só começa quando
-            alguém pede, como importar uma coleção, não está aqui.
+            alguém pede, como importar uma coleção, e os lembretes de uma só vez que o Chefe marca para si não estão aqui.
           </HelpTip>
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">

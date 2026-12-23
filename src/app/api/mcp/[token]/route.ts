@@ -330,6 +330,11 @@ async function callTool(name: string, args: Json) {
   if (!pause.paused) {
     const routine = toolRoutine(name, args);
     if (routine && pauses.of(routine).paused) return text(pauseNotice(pauses.of(routine)), true);
+    // Só esta parte está parada: quem vem ver o que há para enviar fica logo a saber.
+    if (name === "case_replies_pending" && pauses.of("emails_envio").paused) {
+      const out = await runTool(name, args);
+      return { ...out, content: [{ type: "text", text: pauseNotice(pauses.of("emails_envio")) }, ...out.content] };
+    }
     return routine ? runLogged(routine, name, args) : runTool(name, args);
   }
   if (!toolRunsWhilePaused(name, args)) return text(pauseNotice(pause), true);
@@ -341,6 +346,8 @@ async function callTool(name: string, args: Json) {
 async function runLogged(routine: string, name: string, args: Json) {
   const log = async (ok: boolean, error = "") => {
     if (routine !== "primeflow_escrita" && routine !== "shopify_escrita") return;
+    // Estas só guardam textos na app: ainda não mudaram nada nas lojas.
+    if (["collection_import_start", "collection_import_save", "collection_translation_save"].includes(name)) return;
     await recordRun(routine, { runId: randomUUID(), at: new Date(), ok: ok ? 1 : 0, failed: ok ? 0 : 1, note: name, error });
   };
   try {

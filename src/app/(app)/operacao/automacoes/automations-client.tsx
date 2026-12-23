@@ -165,7 +165,7 @@ function Row({ r, canStop }: { r: RoutineView; canStop: boolean }) {
       {confirming && r.stop && (
         <div className="mt-3 rounded-lg border border-border bg-background p-3 text-sm">
           {ownStop ? (
-            <p>Retomar «{r.label}»? O que ficou à espera é verificado outra vez antes de sair.</p>
+            <p>Retomar «{r.label}»? {r.stop.resume}</p>
           ) : (
             <StopFacts stop={r.stop} />
           )}
@@ -194,7 +194,7 @@ function Row({ r, canStop }: { r: RoutineView; canStop: boolean }) {
         <div id={panel} className="mt-3 space-y-3 rounded-lg bg-muted/50 p-3 text-sm">
           <p>{r.does}</p>
           <p className="text-muted-foreground">
-            {r.every}. {r.ok === null ? "A app não tem registo de quantas vezes correu." : `Conta: ${r.unit}.`}
+            {r.every}. {r.ok === null ? "A app não tem registo de quantas vezes correu." : `Conta: ${r.unit}.${r.failed === null ? " Os erros não ficam registados." : ""}`}
             {r.waiting > 0 && ` ${r.waiting} ${r.waiting === 1 ? "pronta" : "prontas"} a sair.`}
           </p>
           {r.paused && <p className="text-negative">Parada {r.paused.text}.</p>}
