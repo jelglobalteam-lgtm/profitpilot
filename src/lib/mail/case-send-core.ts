@@ -7,6 +7,7 @@
  * nem com a rede: recebe tudo em `SendDeps`, para se poder testar.
  */
 
+import { parseReply, replyPlainText } from "@/lib/mail/reply-table";
 import { approvedBeforeResume } from "@/lib/automation-pause-core";
 import { scanReplyPromises } from "@/lib/cost-guard-core";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
@@ -189,6 +190,7 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
   if (/NÃO APROVAR|NAO APROVAR|\[Sem resposta proposta/i.test(body)) return "o texto é um aviso da rotina e não uma resposta.";
   const marker = /\[[^\]\n]{2,}\]|\{\{[^}]*\}\}/.exec(body);
   if (marker) return `o texto tem um marcador por preencher: «${marker[0].slice(0, 60)}».`;
+  if (parseReply(body).broken) return "o texto tem uma tabela que não se consegue converter: todas as linhas têm de ter o mesmo número de colunas.";
   const tail = body.split("\n").map((l) => l.trim()).filter(Boolean).slice(-3).join(" ");
   if (!sender.signature.test(tail)) return "o texto não acaba com a assinatura da loja: pode estar cortado.";
 
@@ -291,8 +293,9 @@ function receivedBlocker(c: SendCase, t: Thread, checked: ReadonlySet<string>, d
 }
 
 function sentBlocker(c: SendCase, t: Thread, checked: ReadonlySet<string>, decided: number): string | null {
-  const mine = normalizeBody(c.proposedReply);
-  const same = t.sent.find((s) => normalizeBody(s.text).startsWith(mine.slice(0, 400)));
+  // Com tabela, o texto simples do email não é igual ao guardado; os emails antigos saíram com as barras.
+  const mine = [c.proposedReply, replyPlainText(c.proposedReply)].map((x) => normalizeBody(x).slice(0, 400));
+  const same = t.sent.find((s) => mine.some((m) => normalizeBody(s.text).startsWith(m)));
   if (same) return `este texto já saiu a ${fmt(same.date)}.`;
   const after = t.sent.filter((s) => s.date.getTime() > decided);
   if (after.length && !checked.has("enviados")) {
@@ -403,6 +406,19 @@ function linkify(escaped: string) {
   return escaped.replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)»]/g, (u) => `<a href="${u}">${u}</a>`);
 }
 
+const textHtml = (text: string) =>
+  text
+    .split(/\n{2,}/)
+    .map((p) => `<p style="margin:0 0 1em">${linkify(escapeHtml(p)).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+/** Estilos em cada célula: os programas de email ignoram folhas de estilo. */
+function tableHtml(t: { head: string[]; rows: string[][] }): string {
+  const cell = (tag: "th" | "td", v: string, i: number) =>
+    `<${tag} style="border:1px solid #ccc;padding:6px 10px;text-align:${i ? "center" : "left"}${tag === "th" ? ";background:#f5f5f5;font-weight:bold" : ""}">${escapeHtml(v)}</${tag}>`;
+  const row = (tag: "th" | "td", r: string[]) => `<tr>${r.map((v, i) => cell(tag, v, i)).join("")}</tr>`;
+  return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 1em;font-family:Arial,Helvetica,sans-serif;font-size:14px"><thead>${row("th", t.head)}</thead><tbody>${t.rows.map((r) => row("td", r)).join("")}</tbody></table>`;
+}
+
 export type Composed = {
   from: { name: string; address: string };
   to: string;
@@ -430,12 +446,11 @@ export function compose(c: SendCase, target: ReplyBase | null): Composed {
       }).format(target.date)
     : "";
   const head = target ? QUOTE_HEAD[key](when, target.ours ? sender.name : c.customerName.trim() || c.customerEmail) : "";
-  const body = c.proposedReply.replace(/\r/g, "").trim();
+  const body = replyPlainText(c.proposedReply);
   const quoted = (target?.text ?? "").trim().slice(0, 4000);
   const text = quoted ? `${body}\n\n${head}\n${quoted.split("\n").map((l) => `> ${l}`).join("\n")}` : body;
-  const paragraphs = body
-    .split(/\n{2,}/)
-    .map((p) => `<p style="margin:0 0 1em">${linkify(escapeHtml(p)).replace(/\n/g, "<br>")}</p>`)
+  const paragraphs = parseReply(c.proposedReply.trim())
+    .blocks.map((b) => (b.type === "table" ? tableHtml(b) : textHtml(b.text)))
     .join("");
   const quote = quoted
     ? `<p style="margin:1.5em 0 .5em;color:#666">${escapeHtml(head)}</p><blockquote style="margin:0;padding-left:1em;border-left:2px solid #ccc;color:#666">${escapeHtml(quoted).replace(/\n/g, "<br>")}</blockquote>`
@@ -583,8 +598,9 @@ export async function sendCaseReply(
             : `Em resposta ao email do cliente de ${fmt(target.date)} (${target.folder}, uid ${target.uid})`,
         `Depois do envio: estado «${dest.status}», email para «${dest.folder}»${c.attachments.length ? `, ${c.attachments.length} anexo(s)` : ""}`,
         orderNote,
+        parseReply(c.proposedReply).blocks.some((b) => b.type === "table") ? "A tabela sai como tabela no email; aqui vê-se a versão em texto simples." : "",
         "---",
-        c.proposedReply.trim(),
+        replyPlainText(c.proposedReply),
         "---",
         "Repetir com confirm=true para enviar.",
       ]

@@ -71,6 +71,8 @@ import type { ChangeView } from "@/lib/cs-change-data";
 import { HelpFunnels } from "./help-funnels";
 import { PhotoViewer } from "./photo-viewer";
 import { ProductsTab } from "./products-tab";
+import { ReplyText, TablePreview } from "./reply-text";
+import { addressProven } from "@/lib/cs-address";
 import type { ProductSalesData } from "@/lib/cs-product-complaints";
 import type { ReviewItemView } from "@/lib/cs-review-data";
 import { MiaSendGuard, type MiaCoverageView } from "./mia-send-guard";
@@ -801,11 +803,11 @@ function EmailBubble({ role, at, pt, original }: { role: "cliente" | "nos"; at: 
         {role === "cliente" ? "Email do cliente" : "Email enviado por nós"}
         {when ? ` · ${when}` : ""}
       </p>
-      <p className="mt-1 whitespace-pre-wrap">{main}</p>
+      <div className="mt-1">{role === "nos" ? <ReplyText text={main} /> : <p className="whitespace-pre-wrap">{main}</p>}</div>
       {pt && original && pt !== original ? (
         <details className="mt-2 text-xs opacity-80">
           <summary className="cursor-pointer">Texto original</summary>
-          <p className="mt-1 whitespace-pre-wrap">{original}</p>
+          <div className="mt-1">{role === "nos" ? <ReplyText text={original} /> : <p className="whitespace-pre-wrap">{original}</p>}</div>
         </details>
       ) : null}
     </div>
@@ -1090,7 +1092,7 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
           {edited && <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">Editada</span>}
         </div>
         {hasReply ? (
-          <p className="whitespace-pre-wrap">{c.proposedReplyPt || c.proposedReply}</p>
+          <ReplyText text={c.proposedReplyPt || c.proposedReply} />
         ) : (
           <p className="text-muted-foreground">Sem resposta proposta.</p>
         )}
@@ -1111,6 +1113,7 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
                 Repor o texto proposto
               </button>
             )}
+            <TablePreview text={reply} />
           </details>
         )}
         <ReplyAttachments c={c} canEdit={canEdit && open} />
@@ -1217,7 +1220,8 @@ function fmtWhen(iso: string | null | undefined): string {
 
 /** Ponto de situação de um pedido de alteração de morada: PrimeFlow e Mia. */
 function AddressStatus({ c, mia }: { c: CsCaseView; mia: CsMiaMessageView[] }) {
-  const adj = c.addressAdjusted?.done ? c.addressAdjusted : null;
+  const adj = addressProven(c.addressAdjusted) ? c.addressAdjusted : null;
+  const unproven = !!c.addressAdjusted?.done && !adj;
   const sorted = [...mia].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const last = sorted[0];
   let primeTone = "border-warning/60 bg-warning/10";
@@ -1226,6 +1230,7 @@ function AddressStatus({ c, mia }: { c: CsCaseView; mia: CsMiaMessageView[] }) {
     primeTone = "border-accent/40 bg-accent/10";
     prime = `Alterada na PrimeFlow${adj.at ? ` a ${fmtWhen(adj.at)}` : ""}${adj.orderName ? ` (${adj.orderName})` : ""}: ${adj.address}.`;
   }
+  if (unproven) prime = "Marcada como alterada, mas sem a morada que ficou na PrimeFlow. Por confirmar.";
   let miaTone = "border-border";
   let miaText = adj ? "Pedido à Mia não necessário, a morada já foi alterada." : "Sem pedido à Mia preparado.";
   if (last) {
