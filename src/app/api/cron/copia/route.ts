@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logCron } from "@/lib/automation-log";
 import { claimBackup, runClaimedBackup } from "@/lib/db-backup/service";
 import { timingSafeStringEqual } from "@/lib/timing-safe";
 
@@ -22,7 +23,7 @@ export async function GET(request: Request) {
   const claimed = await claimBackup();
   if (!claimed) return NextResponse.json({ ok: true, skipped: true });
   try {
-    const m = await runClaimedBackup(claimed);
+    const m = (await logCron("copia", () => runClaimedBackup(claimed), () => ({ ok: 1, failed: 0 })))!;
     return NextResponse.json({ ok: true, id: m.id, collections: m.collections.length });
   } catch {
     return NextResponse.json({ error: "A cópia falhou." }, { status: 500 });

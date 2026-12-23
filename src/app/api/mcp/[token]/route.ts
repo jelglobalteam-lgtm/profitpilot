@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { assertNotPaused, loadPause } from "@/lib/automation-pause";
+import { recordRun } from "@/lib/automation-log";
+import { assertNotPaused, loadPauses } from "@/lib/automation-pause";
+import { toolRoutine, writeOutcome } from "@/lib/automations-core";
 import { pauseNotice, toolRunsWhilePaused } from "@/lib/automation-pause-core";
 import { moneyMutations } from "@/lib/cost-guard-core";
 import { connectToDatabase } from "@/lib/db";
@@ -12,6 +14,7 @@ import {
 import { timingSafeStringEqual } from "@/lib/timing-safe";
 import { Store } from "@/models/Store";
 import mongoose from "mongoose";
+import { randomUUID } from "node:crypto";
 import {
   type BackupStore,
   type Gql,
@@ -317,13 +320,45 @@ const BACKUPS: BackupStore = {
   },
 };
 
-/** Porta única das ferramentas: com «Parar tudo» só passam as leituras, e todas levam o aviso para a rotina terminar. */
+/**
+ * Porta única das ferramentas: com «Parar tudo» só passam as leituras, e todas levam o aviso para a rotina terminar.
+ * Com uma rotina parada, só se trava o que é dela.
+ */
 async function callTool(name: string, args: Json) {
-  const pause = await loadPause();
-  if (!pause.paused) return runTool(name, args);
+  const pauses = await loadPauses();
+  const pause = pauses.all;
+  if (!pause.paused) {
+    const routine = toolRoutine(name, args);
+    if (routine && pauses.of(routine).paused) return text(pauseNotice(pauses.of(routine)), true);
+    // Só esta parte está parada: quem vem ver o que há para enviar fica logo a saber.
+    if (name === "case_replies_pending" && pauses.of("emails_envio").paused) {
+      const out = await runTool(name, args);
+      return { ...out, content: [{ type: "text", text: pauseNotice(pauses.of("emails_envio")) }, ...out.content] };
+    }
+    return routine ? runLogged(routine, name, args) : runTool(name, args);
+  }
   if (!toolRunsWhilePaused(name, args)) return text(pauseNotice(pause), true);
   const out = await runTool(name, args);
   return { ...out, content: [{ type: "text", text: pauseNotice(pause) }, ...out.content] };
+}
+
+/** Alterações na PrimeFlow e nas lojas: não há outro sítio onde fiquem contadas. Os emails e reembolsos contam-se pelos casos. */
+async function runLogged(routine: string, name: string, args: Json) {
+  const log = async (ok: boolean, error = "") => {
+    if (routine !== "primeflow_escrita" && routine !== "shopify_escrita") return;
+    // Estas só guardam textos ou começam uma importação pedida por alguém: ainda não mudaram nada nas lojas.
+    if (["collection_import_start", "collection_import_run", "collection_import_save", "collection_translation_save"].includes(name)) return;
+    await recordRun(routine, { runId: randomUUID(), at: new Date(), ok: ok ? 1 : 0, failed: ok ? 0 : 1, note: name, error });
+  };
+  try {
+    const out = await runTool(name, args);
+    const outcome = writeOutcome(args, out);
+    if (outcome) await log(outcome === "ok", outcome === "erro" ? `${name} devolveu um erro.` : "");
+    return out;
+  } catch (e) {
+    if (args.confirm === true) await log(false, e instanceof Error ? e.message : "erro");
+    throw e;
+  }
 }
 
 async function runTool(name: string, args: Json) {
@@ -443,7 +478,7 @@ async function runTool(name: string, args: Json) {
     const out: Json = {};
     for (const s of targets) {
       try {
-        if (isMutation) await assertNotPaused();
+        if (isMutation) await assertNotPaused("shopify_escrita");
         out[s.shopDomain ?? s.name] = await runOnStore(s, query, variables);
       } catch (e) {
         out[s.shopDomain ?? s.name] = {

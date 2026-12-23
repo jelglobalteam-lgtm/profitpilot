@@ -1,5 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
+import { recordRun } from "@/lib/automation-log";
+import { loadPauses } from "@/lib/automation-pause";
 import { connectToDatabase } from "@/lib/db";
 import { loadAsked } from "@/lib/mia-asked";
 import {
@@ -244,9 +246,22 @@ export async function runFailureChecks(workspaceId: string, now = new Date()): P
 
 /** Chamado a cada leitura da ponte, depois da resposta. */
 export async function runFailureChecksForBridge(): Promise<void> {
-  await connectToDatabase();
+  const pauses = await loadPauses();
+  if (pauses.of("controlo_falhas").paused) return;
   const b = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId").lean();
-  if (b) await runFailureChecks(String(b.workspaceId));
+  if (!b) return;
+  const at = new Date();
+  const log = (error: string) => recordRun("controlo_falhas", { runId: at.toISOString(), at, ok: error ? 0 : 1, failed: error ? 1 : 0, error });
+  try {
+    const report = await runFailureChecks(String(b.workspaceId), at);
+    // Com a consulta da PrimeFlow parada de propósito, a falta desses dados não é um erro desta verificação.
+    const unread: CheckSource[] = pauses.of("primeflow_leitura").paused || pauses.of("ponte").paused ? ["custos", "disputas"] : [];
+    const errors = report.errors.filter((e) => !unread.includes(e.source));
+    await log(errors.length ? `Não leu: ${errors.map((e) => e.source).join(", ")}.` : "");
+  } catch (e) {
+    await log(e instanceof Error ? e.message : "erro");
+    throw e;
+  }
 }
 
 type Json = Record<string, unknown>;
