@@ -62,6 +62,7 @@ const ctx = (n: number, over: Partial<AutoContext> = {}): AutoContext => ({
   followUpOpen: false,
   discountGiven: false,
   lastEmail: over.lastEmail ?? LAST[n],
+  lastOriginal: over.lastEmail ?? LAST[n],
   own: text(n, over.lastEmail ? { customerText: over.lastEmail } : {}),
   related: [],
   ...over,
@@ -88,6 +89,16 @@ const part = (over: Partial<AutoPart> = {}): AutoPart => ({
 });
 const shipped = { fulfillmentStatus: "FULFILLED", fulfillments: [{ createdAt: WROTE, displayStatus: "FULFILLED", tracking: ["T1"] }] };
 const ALL = [5, 7, 18, 49];
+const EXTRA = [
+  "Avete anche il cappotto verde?",
+  "Dov'è adesso il pacco?",
+  "Qual è il codice di tracciamento?",
+  "Chi paga la spedizione?",
+  "A quale indirizzo lo mando?",
+  "Mi serve anche la fattura.",
+  "Ho anche una domanda sul giubbotto.",
+  "Potete chiamarmi?",
+];
 
 describe("templateAutoState", () => {
   const t = { number: 7, autoSend: true, alwaysManual: false, approvedClean: 27 };
@@ -150,13 +161,22 @@ describe("replyCaseBlocker", () => {
     assert.match(why(5, {}, { cancelSecondDueAt: new Date("2026-12-18T14:01:00Z") })!, /hora mínima/);
   });
   it("devolução: só o primeiro contacto, sem troca, sem fotografias e com o artigo recebido", () => {
-    assert.equal(why(7, { lastEmail: "I would like to return order #9001, sleeves are very tight. How do I return it for a full refund?" }), null);
+    assert.equal(why(7, { lastEmail: "I would like to return order #9001. How do I return it for a refund?" }, { language: "EN" }), null);
+    // O motivo já veio: pedi-lo outra vez era não ter lido o email.
+    assert.match(why(7, { lastEmail: "I would like to return order #9001, sleeves are very tight." }, { language: "EN" })!, /pode não responder/);
     assert.match(why(7, { lastEmail: "Vorrei il reso, allego le foto" })!, /fotografias/);
     assert.match(why(7, { hasPhotos: true })!, /fotografias/);
     assert.match(why(7, { lastEmail: "Vorrei il reso oppure sostituire con una XL" })!, /outro assunto/);
     assert.match(why(7, { lastEmail: "Non ho ancora ricevuto il pacco, voglio il rimborso" })!, /não recebeu/);
     assert.match(why(7, { lastEmail: "Vorrei annullare e avere il rimborso" })!, /cancelamento/);
     assert.match(why(7, { lastEmail: "Buongiorno, bel cappotto" })!, /não é claro/);
+  });
+  it("uma pergunta ou um assunto a mais fica para aprovação, mesmo com o texto do template", () => {
+    for (const x of EXTRA) {
+      for (const n of [5, 18]) assert.ok(why(n, { lastEmail: `Vorrei annullare l'ordine. ${x}` }), `#${n} ${x}`);
+      assert.ok(why(7, { lastEmail: `Vorrei restituire il maglione. ${x}` }), `#7 ${x}`);
+    }
+    assert.match(why(18, { lastOriginal: "" })!, /falta o texto/);
   });
   it("morada: só quando o cliente nunca escreveu e não há outro caso igual", () => {
     assert.match(why(49, { lastEmail: "Dove è il pacco?" })!, /já escreveu/);
@@ -269,6 +289,17 @@ describe("replyMailBlocker", () => {
       assert.match(why(n, thread([], []))!, /não escreveu/);
     }
     assert.match(why(49, thread())!, /já escreveu/);
+  });
+  it("um assunto a mais em qualquer email ainda sem resposta completa retém, mesmo que o caso não o tenha", () => {
+    for (const x of EXTRA) {
+      for (const n of [5, 7, 18]) assert.ok(why(n, thread(n === 5 ? [FIRST] : []), mail(n, [x])), `#${n} ${x}`);
+    }
+    const before = (n: number): CustomerMail => ({ complete: true, emails: [...mail(n).emails, { date: new Date("2026-12-10T08:00:00Z"), subject: "", text: EXTRA[0] }] });
+    const old: [string, string] = ["2026-12-11T08:00:00Z", "Altro"];
+    for (const n of [5, 7, 18]) assert.equal(why(n, thread(n === 5 ? [old, FIRST] : [old]), before(n)), null, `#${n} já respondido`);
+    const subject = (s: string): CustomerMail => ({ complete: true, emails: [{ date: WROTE, subject: s, text: LAST[18] }] });
+    assert.ok(why(18, thread(), subject("Taglia verde?")));
+    assert.equal(why(18, thread(), subject("Re: Ordine #9001 confermato, ecco i dettagli")), null);
   });
   it("a 2.ª só sai 2 h 30 depois de a 1.ª ter mesmo saído, e uma vez", () => {
     assert.match(why(5, thread())!, /não está em Enviados/);

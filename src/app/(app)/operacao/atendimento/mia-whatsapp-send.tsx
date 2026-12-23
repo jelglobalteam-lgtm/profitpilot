@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { Banknote, MessageCircleQuestion, Package, type LucideIcon } from "lucide-react";
 import type { OutboxView } from "@/lib/whatsapp-outbox";
 import { readableMentions } from "@/lib/primeflow-group-core";
 import { sharedOrders } from "@/lib/cs-mia-batch";
@@ -105,6 +106,57 @@ function SharedOrdersNote({ orders }: { orders: string[] }) {
   );
 }
 
+export type MiaMessageKind = "dinheiro" | "perguntas" | "envio";
+const LOOK: Record<MiaMessageKind, { title: string; hint: string; icon: LucideIcon; box: string; head: string; badge: string }> = {
+  dinheiro: {
+    title: "Dinheiro ou reclamação",
+    hint: "Pode envolver custos, reembolsos ou reclamações. Leia antes de aprovar.",
+    icon: Banknote,
+    box: "border-warning",
+    head: "border-warning bg-warning/20",
+    badge: "bg-warning text-black",
+  },
+  perguntas: {
+    title: "Perguntas do dia a dia",
+    hint: "Rastreios, entregas, medidas e outros pedidos simples.",
+    icon: MessageCircleQuestion,
+    box: "border-accent/60",
+    head: "border-accent/60 bg-accent/10",
+    badge: "bg-accent text-accent-foreground",
+  },
+  envio: {
+    title: "Envio de encomendas",
+    hint: "Escrita pela app, com hora limite.",
+    icon: Package,
+    box: "border-muted-foreground/60",
+    head: "border-muted-foreground/60 bg-muted-foreground/10",
+    badge: "bg-foreground text-background",
+  },
+};
+/** Lugar da mensagem na lista por aprovar. Cada uma é um envio separado, com o seu sim. */
+export type MiaMessagePlace = { kind: MiaMessageKind; n: number; total: number };
+
+/** Moldura de uma mensagem por aprovar: cor, símbolo e título próprios, para se distinguirem sem ler o texto. */
+function MessageFrame({ place, children }: { place: MiaMessagePlace; children: ReactNode }) {
+  const look = LOOK[place.kind];
+  const Icon = look.icon;
+  return (
+    <li className={`overflow-hidden rounded-xl border-2 bg-surface text-sm ${look.box}`}>
+      <div className={`flex items-center gap-3 border-b-2 p-3 ${look.head}`}>
+        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${look.badge}`}>
+          <Icon className="h-5 w-5" aria-hidden />
+        </span>
+        <div className="min-w-0">
+          {place.total > 1 && <p className="text-xs font-medium">Mensagem {place.n} de {place.total}</p>}
+          <h3 className="text-base font-semibold">{look.title}</h3>
+          <p className="text-xs text-muted-foreground">{look.hint}</p>
+        </div>
+      </div>
+      <div className="space-y-2 p-3">{children}</div>
+    </li>
+  );
+}
+
 const FROM: Record<JointItem["from"], string> = { fila: "pedido na conversa", rascunho: "preparado pelas rotinas", lembrete: "lembrete" };
 
 /** Um pedido da mensagem única: pode ficar de fora desta vez; os da fila também se podem cancelar. */
@@ -146,8 +198,8 @@ function JointRow({ item, checked, disabled, onToggle }: { item: JointItem; chec
   );
 }
 
-/** A mensagem única para a Mia: todos os pedidos por enviar, com um só sim. */
-export function MiaJointCard({ send, items, unsent }: { send: MiaWhatsAppSend; items: JointItem[]; unsent: string[] }) {
+/** Uma mensagem que junta vários pedidos por enviar, com um só sim. */
+export function MiaJointCard({ send, items, unsent, place }: { send: MiaWhatsAppSend; items: JointItem[]; unsent: string[]; place: MiaMessagePlace }) {
   const [out, setOut] = useState<ReadonlySet<string>>(new Set());
   const chosen = items.filter((i) => !out.has(i.key));
   const { keys, text, textPt, left } = buildJoint(chosen);
@@ -159,14 +211,14 @@ export function MiaJointCard({ send, items, unsent }: { send: MiaWhatsAppSend; i
   const [seenText, setSeenText] = useState("");
   const seen = maybe.length === 0 || seenText === text;
   return (
-    <li className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
+    <MessageFrame place={place}>
       <p className="text-xs text-muted-foreground">
         {keys.length === 1 ? "1 pedido" : `${keys.length} pedidos numa só mensagem`}
       </p>
       {maybe.length > 0 && !done && <MaybeCost sentences={maybe} checked={seen} disabled={busy || !send.canApprove} onChange={(v) => setSeenText(v ? text : "")} />}
       {items.length > 1 && !done && (
         <details className="rounded-md border border-border p-2 text-xs">
-          <summary className="cursor-pointer font-medium text-muted-foreground">Deixar algum pedido de fora</summary>
+          <summary className="cursor-pointer font-medium text-muted-foreground">{items.some((i) => i.from === "fila") ? "Deixar algum pedido de fora ou cancelar" : "Deixar algum pedido de fora"}</summary>
           <ul className="mt-1">
             {items.map((i) => (
               <JointRow key={i.key} item={i} checked={!out.has(i.key)} disabled={busy || !send.canApprove} onToggle={() => toggle(i.key)} />
@@ -196,12 +248,12 @@ export function MiaJointCard({ send, items, unsent }: { send: MiaWhatsAppSend; i
         </button>
       )}
       {error && <p role="alert" className="text-sm text-negative">{error}</p>}
-    </li>
+    </MessageFrame>
   );
 }
 
 /** Uma mensagem da fila do WhatsApp para a Mia ou para a PrimeFlow, com os botões que o estado permite. */
-export function MiaOutboxCard({ send, message: o, shared = [], open = [] }: { send: Pick<MiaWhatsAppSend, "canApprove">; message: OutboxView; shared?: string[]; open?: OpenPoint[] }) {
+export function MiaOutboxCard({ send, message: o, shared = [], open = [], place }: { send: Pick<MiaWhatsAppSend, "canApprove">; message: OutboxView; shared?: string[]; open?: OpenPoint[]; place?: MiaMessagePlace }) {
   const { busy, run, error, done } = useDecision(o.status);
   const st = STATUS[o.status] ?? { label: o.status, tone: "" };
   const pending = o.status === "por_aprovar" || o.status === "falhou";
@@ -211,8 +263,8 @@ export function MiaOutboxCard({ send, message: o, shared = [], open = [] }: { se
   const blocked = o.cost ? !amountConfirmed(typed, o.cost.maxEur) : scan.accepts.length > 0 || (scan.maybe.length > 0 && !seen);
   const decide = (approve: boolean) => run(() => decideOutboxAction({ id: o.id, approve, confirm: { amount: typed, seen } }), approve ? APPROVED : `Cancelada. Não segue para a ${o.destino === "primeflow" ? "PrimeFlow" : "Mia"}.`);
   const named = Object.values(o.mentionNames);
-  return (
-    <li className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
+  const body = (
+    <>
       <p className="text-xs text-muted-foreground">
         {o.status !== "por_aprovar" && <span className={`font-medium ${st.tone}`}>{st.label} · </span>}
         {KIND[o.kind] ?? CATEGORY[o.category] ?? o.category}
@@ -285,8 +337,10 @@ export function MiaOutboxCard({ send, message: o, shared = [], open = [] }: { se
         </div>
       )}
       {error && <p role="alert" className="text-sm text-negative">{error}</p>}
-    </li>
+    </>
   );
+  if (place) return <MessageFrame place={place}>{body}</MessageFrame>;
+  return <li className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">{body}</li>;
 }
 
 /** Que mensagens para a Mia precisam do sim do Emanuel. */

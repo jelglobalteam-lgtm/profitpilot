@@ -72,6 +72,7 @@ const ctx = (over: Partial<AutoContext> = {}): AutoContext => ({
   followUpOpen: false,
   discountGiven: false,
   lastEmail: "Buongiorno, quando arriva il mio ordine?",
+  lastOriginal: over.lastEmail ?? "Buongiorno, quando arriva il mio ordine?",
   own: text(),
   related: [],
   ...over,
@@ -177,6 +178,7 @@ describe("autoCaseBlocker", () => {
   it("retém se o último email fala de outra coisa ou a proposta foi rejeitada", () => {
     assert.match(why({}, { lastEmail: "Quando arriva? Posso cambiare la taglia?" })!, /outro assunto/);
     assert.match(why({}, { lastEmail: "Quando devo pagare?" })!, /outro assunto/);
+    assert.match(why({}, { lastEmail: "Dov'è il mio ordine? Avete anche il cappotto verde?" })!, /pode não responder/);
     assert.match(why({}, { lastEmail: "Buongiorno" })!, /não é claro/);
     assert.match(why({}, { lastEmail: "\n" })!, /falta o texto/);
     const base = makeCase().timeline;
