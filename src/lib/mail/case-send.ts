@@ -15,8 +15,16 @@ import {
   tidyMailbox,
   type FileAttachment,
 } from "@/lib/mail/case-mail";
+import { AUTO_TEMPLATE_NUMBERS } from "@/lib/cs-auto-templates";
 import {
-  AUTO_TEMPLATE_NUMBERS,
+  SECOND_REPLY_WAIT,
+  isReplyTemplate,
+  replyCaseBlocker,
+  replyMailBlocker,
+  replyOrderBlocker,
+  replyTextBlocker,
+} from "@/lib/mail/case-auto-replies";
+import {
   autoCaseBlocker,
   autoMailBlocker,
   autoOrderBlocker,
@@ -113,6 +121,10 @@ function toAutoText(d: Json): AutoCaseText {
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** O que se vê só pela base de dados, com as verificações do template do caso. */
+const databaseBlocker = (c: SendCase, ctx: AutoContext, now: Date) =>
+  isReplyTemplate(ctx.template?.number ?? 0) ? replyCaseBlocker(c, ctx, now) : autoCaseBlocker(c, ctx);
+
 /** Este caso, o template e todos os outros casos do mesmo email ou da mesma encomenda, também apagados. */
 async function loadAutoContext(id: string): Promise<AutoContext | null> {
   const col = await cases();
@@ -136,6 +148,10 @@ async function loadAutoContext(id: string): Promise<AutoContext | null> {
   const related = same.length
     ? await col.find({ workspaceId: d.workspaceId as mongoose.Types.ObjectId, _id: { $ne: d._id as mongoose.Types.ObjectId }, $or: same }).toArray()
     : [];
+  const photos = await mongoose.connection.db!.collection("cs_case_images").countDocuments({
+    caseId: d._id as mongoose.Types.ObjectId,
+    purpose: { $ne: "resposta" },
+  });
   const followUp = d.followUp as { doneAt?: unknown } | null | undefined;
   return {
     template: t
@@ -157,24 +173,27 @@ async function loadAutoContext(id: string): Promise<AutoContext | null> {
       (Array.isArray(x.timeline) ? (x.timeline as Json[]) : []).some((e) => /20RIVA/i.test(`${str(e.emailOriginal)} ${str(e.summary)} ${str(e.text)}`)),
     ),
     lastEmail: `${str(d.lastCustomerEmailOriginal)}\n${str(d.lastCustomerEmailPt)}`,
+    hasPhotos: Boolean(d.photosLink) || photos > 0,
     own: toAutoText(d),
     related: related.map((x) => toAutoText(x as Json)),
   };
 }
 
-const AUTO_ORDER_QUERY = `query($q: String!) { orders(first: 5, query: $q) { nodes {
+const AUTO_ORDER_QUERY = `query($q: String!, $address: Boolean!) { orders(first: 5, query: $q) { nodes {
   name email createdAt cancelledAt displayFulfillmentStatus
   refunds(first: 1) { id }
   disputes { status }
   fulfillments(first: 20) { createdAt status displayStatus trackingInfo { number } }
+  shippingAddress @include(if: $address) { validationResultSummary }
+  events(first: 100, reverse: true) @include(if: $address) { nodes { message } }
 } } }`;
 
 /** A encomenda para o envio sem aprovação; null se algo falhar, e então nada sai. */
-async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string): Promise<AutoOrder | null> {
+async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string, address = false): Promise<AutoOrder | null> {
   const n = /\d{3,}/.exec(orderNumber)?.[0];
   if (!n || !SHOP_BY_STORE[store]) return null;
   try {
-    const res = (await gql(SHOP_BY_STORE[store], AUTO_ORDER_QUERY, { q: `name:#${n}` })) as {
+    const res = (await gql(SHOP_BY_STORE[store], AUTO_ORDER_QUERY, { q: `name:#${n}`, address })) as {
       errors?: unknown[];
       data?: {
         orders?: {
@@ -187,6 +206,8 @@ async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string):
             refunds: unknown[];
             disputes: unknown[];
             fulfillments: Array<{ createdAt: string; status: string; displayStatus: string | null; trackingInfo: Array<{ number: string | null }> }>;
+            shippingAddress?: { validationResultSummary: string | null } | null;
+            events?: { nodes: Array<{ message: string }> };
           }>;
         };
       };
@@ -208,6 +229,13 @@ async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string):
           displayStatus: f.displayStatus ?? "",
           tracking: f.trackingInfo.map((x) => (x.number ?? "").trim()).filter(Boolean),
         })),
+      address:
+        o.shippingAddress?.validationResultSummary && o.events
+          ? {
+              warning: o.shippingAddress.validationResultSummary !== "NO_ISSUES",
+              asked: o.events.nodes.some((e) => /address confirmation email/i.test(e.message)),
+            }
+          : undefined,
     };
   } catch {
     return null;
@@ -279,8 +307,14 @@ function liveDeps(gql: StoreGql): SendDeps {
         templateNumber: ctx?.template?.number ?? 0,
         async beforeMailbox() {
           if (!ctx) return "não foi possível ler o caso.";
-          const why = autoCaseBlocker(c, ctx);
+          const why = databaseBlocker(c, ctx, now);
           if (why) return why;
+          const number = ctx.template!.number;
+          if (isReplyTemplate(number)) {
+            order = await readAutoOrder(gql, c.store, c.orderNumber, number === 49);
+            const parts = order?.fulfillments.length ? await readAutoParts(gql, c.store, c.orderNumber) : null;
+            return replyOrderBlocker(c, number, order, parts, now) ?? replyTextBlocker(c, number);
+          }
           order = await readAutoOrder(gql, c.store, c.orderNumber);
           const n = ctx.template!.number;
           const bad = autoOrderBlocker(c, order, now, n);
@@ -293,6 +327,8 @@ function liveDeps(gql: StoreGql): SendDeps {
         },
         async withThread(t) {
           const mail = await readCustomerMail(await cred(senderOf(c.store)!.mailbox), c.customerEmail.trim());
+          const number = ctx!.template!.number;
+          if (isReplyTemplate(number)) return replyMailBlocker(c, number, t, mail, now);
           return autoMailBlocker(c, ctx!, t, mail, order!);
         },
       };
@@ -395,6 +431,21 @@ function liveDeps(gql: StoreGql): SendDeps {
         // O seguimento prometido fica feito; sem isto a rotina voltava a propor o mesmo.
         set.followUp = { $cond: [{ $eq: [{ $type: "$followUp" }, "object"] }, { $mergeObjects: ["$followUp", { doneAt: now }] }, "$$REMOVE"] };
       }
+      if (c.autoTemplate === 18) {
+        // A 2.ª resposta fica marcada logo no envio da 1.ª (ficheiro 22, ponto 3b).
+        const dueAt = new Date(now.getTime() + SECOND_REPLY_WAIT);
+        set.cancelSecondDueAt = dueAt;
+        set.followUp = {
+          $literal: {
+            theme: `cancelamento ${c.orderNumber}`,
+            reason: "1.ª resposta de cancelamento; 2.ª resposta 2 h 30 depois do envio da 1.ª (3b)",
+            known: true,
+            proposedAt: now,
+            dueAt,
+            doneAt: null,
+          },
+        };
+      }
       const col = await cases();
       let last: unknown;
       for (let i = 0; i < 3; i++) {
@@ -458,7 +509,7 @@ async function autoPending(stores: string[]): Promise<string> {
   for (const d of docs) {
     const c = toSendCase(d as Json, (await loadPause()).resumedAt);
     const ctx = await loadAutoContext(c.id);
-    const why = ctx ? autoCaseBlocker(c, ctx) : "não foi possível ler o caso.";
+    const why = ctx ? databaseBlocker(c, ctx, new Date()) : "não foi possível ler o caso.";
     lines.push(`[${c.id}] ${c.orderNumber || "sem encomenda"} · ${c.customerName} · ${c.store} · ${why ? `FICA PARA APROVAÇÃO: ${why}` : "pode sair sozinha: case_reply_send com auto=true"}`);
   }
   return `\n\nSem aprovação (template com envio automático ligado):\n${lines.join("\n")}`;
