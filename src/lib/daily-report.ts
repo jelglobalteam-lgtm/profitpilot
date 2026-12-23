@@ -1,6 +1,7 @@
 import "server-only";
 import { connectToDatabase } from "@/lib/db";
 import { Store } from "@/models/Store";
+import { Workspace } from "@/models/Workspace";
 import {
   fetchStoreDayFinancials,
   fetchStoreRangeFinancials,
@@ -35,6 +36,12 @@ function fmtReportPct(n: number | null): string {
 function fmtReportMoney(n: number, currency: string): string {
   if (currency === "EUR") return `${fmtReportNumber(n)}€`;
   return `${fmtReportNumber(n)} ${currency}`;
+}
+
+/** Os valores do relatório já vêm na moeda do workspace, não na da loja. */
+async function reportCurrency(workspaceId: string): Promise<string> {
+  const workspace = await Workspace.findById(workspaceId).select("baseCurrency").lean();
+  return (workspace?.baseCurrency ?? "EUR").toUpperCase();
 }
 
 function pushLine(lines: string[], line: string): void {
@@ -290,7 +297,7 @@ export async function buildDailyReportText(opts: {
 
   const displayUrl = getStoreDisplayUrl(store) ?? store.shopDomain ?? store.name;
   const dayLabel = day.toLocaleDateString("pt-PT");
-  const currency = store.currency ?? "EUR";
+  const currency = await reportCurrency(opts.workspaceId);
 
   const profitLine =
     financials.missingCogs > 0
@@ -541,7 +548,7 @@ export async function buildWeeklyReportText(opts: {
       ? `${startDate.toLocaleDateString("pt-PT")} – ${endDate.toLocaleDateString("pt-PT")}`
       : "";
   const displayUrl = getStoreDisplayUrl(store) ?? store.shopDomain ?? store.name;
-  const currency = store.currency ?? "EUR";
+  const currency = await reportCurrency(opts.workspaceId);
 
   const profitLine =
     financials.missingCogs > 0

@@ -61,6 +61,77 @@ describe("computePayoutNetInStoreCurrency", () => {
   });
 });
 
+describe("computePayoutNetInStoreCurrency com todos os movimentos do payout", () => {
+  const charge = (id: string, netPayout: number) => ({
+    type: "CHARGE",
+    netPayout,
+    associatedOrderId: id,
+    adjustmentsStoreAmount: null,
+  });
+  const transfer = (netPayout: number) => ({
+    type: "TRANSFER",
+    netPayout,
+    associatedOrderId: null,
+    adjustmentsStoreAmount: null,
+  });
+  const order = (totalPrice: number, refunded = 0) => ({
+    totalPrice,
+    netRevenue: totalPrice,
+    refunded,
+    fees: 0,
+  });
+
+  it("a transferência para o banco não anula as vendas", () => {
+    const r = computePayoutNetInStoreCurrency(
+      [charge("a", 200), transfer(-200)],
+      new Map([["a", order(180)]]),
+      0.92,
+    );
+    assert.equal(r.netStore, 180);
+    assert.equal(r.usedShopifyRate, true);
+  });
+
+  it("uma encomenda com duas cobranças não conta duas vezes", () => {
+    const r = computePayoutNetInStoreCurrency(
+      [charge("a", 100), charge("a", 50), charge("b", 200), transfer(-350)],
+      new Map([
+        ["a", order(135)],
+        ["b", order(180)],
+      ]),
+      0.92,
+    );
+    assert.equal(r.fxRate, 0.9);
+    assert.equal(r.netStore, 315);
+  });
+
+  it("com reembolso, desconta-o do que foi pago", () => {
+    const r = computePayoutNetInStoreCurrency(
+      [
+        charge("a", 100),
+        { ...charge("a", -100), type: "REFUND" },
+        charge("b", 200),
+        transfer(-200),
+      ],
+      new Map([
+        ["a", order(0, 90)],
+        ["b", order(180)],
+      ]),
+      0.92,
+    );
+    assert.equal(r.netStore, 180);
+  });
+
+  it("usa a taxa de mercado quando a das encomendas está longe dela", () => {
+    const r = computePayoutNetInStoreCurrency(
+      [charge("a", 100), transfer(-100)],
+      new Map([["a", order(180)]]),
+      0.92,
+    );
+    assert.equal(r.netStore, 92);
+    assert.equal(r.usedShopifyRate, false);
+  });
+});
+
 describe("orderStoreAmountForBalanceTx", () => {
   it("usa total − reembolsos − taxas para CHARGE", () => {
     const amt = orderStoreAmountForBalanceTx(

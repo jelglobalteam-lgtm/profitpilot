@@ -1,7 +1,7 @@
 import "server-only";
 import { connectToDatabase } from "@/lib/db";
 import { Store } from "@/models/Store";
-import { syncStore } from "@/lib/shopify-sync";
+import { prepareShopifySyncContext, syncStore } from "@/lib/shopify-sync";
 import { getGlobalSyncIntervalMinutes } from "@/lib/sync-config";
 
 // Evita execuções sobrepostas no mesmo processo (ex. dev com instrumentation).
@@ -76,6 +76,23 @@ export async function runDueSyncs(): Promise<DueSyncResult> {
           { _id: s._id },
           { lastSyncError: e instanceof Error ? e.message : "Erro de sync." },
         );
+      }
+    }
+
+    // As lojas pausadas não sincronizam, mas as vendas delas continuam nas contas:
+    // confirma-se só a moeda, que a Shopify pode ter mudado.
+    const paused = await Store.find({
+      deletedAt: null,
+      status: "paused",
+      platform: "shopify",
+    })
+      .select("_id")
+      .lean();
+    for (const s of paused) {
+      try {
+        await prepareShopifySyncContext(String(s._id));
+      } catch (e) {
+        console.error("[sync] moeda de loja pausada", e);
       }
     }
   } finally {
