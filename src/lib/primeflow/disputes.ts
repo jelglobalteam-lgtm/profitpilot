@@ -92,9 +92,19 @@ const norm = (s: string) => s.trim().replace(/^#/, "").toUpperCase();
 /** «1454-A» é o conjunto de «1454-A-1», «1454-A-2»...: as listas mostram o primeiro, as encomendas o segundo. */
 const covers = (a: string, b: string) => Boolean(a && b) && (a === b || b.startsWith(`${a}-`));
 
-/** A encomenda da lista é a desta parte? Só pelo número não chega: duas lojas podem ter a mesma #1259. */
+/** «1147-A-1» -> «1147-A»: as listas da PrimeFlow não mostram mais do que a letra. */
+const letterOf = (n: string) => /^\d+-[A-Z]+/.exec(norm(n))?.[0] ?? "";
+const sameOrder = (o: Thread, p: Part) => Boolean(p.orderId) && str(o.order_id) === String(p.orderId);
+
+/**
+ * A linha da lista é a desta parte? Só pelo número não chega: duas lojas podem ter a mesma #1259. Só pelo id da
+ * encomenda também não: a 1147-A e a 1147-B têm o mesmo. Sem as duas letras para comparar, vale o id.
+ */
 function samePart(o: Thread, p: Part): boolean {
-  if (p.orderId && str(o.order_id) === String(p.orderId)) return true;
+  if (sameOrder(o, p)) {
+    const [x, y] = [letterOf(str(o.app_order_detail_number)), letterOf(p.number)];
+    return !x || !y || x === y;
+  }
   const a = norm(str(o.app_order_detail_number));
   const b = norm(p.number);
   return norm(str(o.store_name)) === norm(p.store) && (covers(a, b) || covers(b, a));
@@ -107,6 +117,12 @@ const numbers = (rows: Thread[]) => [...new Set(rows.map((o) => str(o.app_order_
 export function openDisputeBlocker(parts: Part[], disputes: Thread[]): string {
   const d = threadsOf(disputes, parts);
   return d.length ? `Já há uma disputa aberta para ${numbers(d)}. Responde-se nessa, no site da PrimeFlow. Nada foi aberto.` : "";
+}
+
+/** Disputa aberta noutra letra da mesma encomenda: não trava, mas quem lê a pré-visualização tem de ver que não é a mesma. */
+export function siblingDisputes(parts: Part[], disputes: Thread[]): string {
+  const others = disputes.filter((o) => parts.some((p) => sameOrder(o, p)) && !parts.some((p) => samePart(o, p)));
+  return others.length ? `Na mesma encomenda já há uma disputa aberta para ${numbers(others)}: confirme que não inclui esta parte.` : "";
 }
 
 export const REPLACES_SPECIAL = "This dispute replaces our special request(s) for this part. Please disregard them.";
