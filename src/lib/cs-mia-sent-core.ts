@@ -11,7 +11,7 @@ type AskedCase = {
 
 /**
  * O envio de um pedido à Mia não tira o caso do sítio quando ainda há uma resposta ao cliente por sair ou por decidir:
- * a tarefa dos envios e o quadro "Para decidir" só veem estes estados (#1376, 22/12/2026: a resposta aprovada ficou presa).
+ * a tarefa dos envios e o quadro "Para decidir" só veem estes estados (#1001, 22/12/2026: a resposta aprovada ficou presa).
  */
 export function keepsStatusWhenMiaAsked(c: AskedCase): boolean {
   if (!["para_aprovar", "reembolso", "escalar"].includes(c.status)) return false;

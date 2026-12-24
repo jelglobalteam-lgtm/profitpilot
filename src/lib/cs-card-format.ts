@@ -114,7 +114,7 @@ const FIELDS_SLACK_MS = 5 * 60 * 1000;
 /**
  * Entrada da cronologia (das que registam emails do cliente, por ordem) a que pertencem os campos lastCustomerEmail*:
  * a primeira registada na hora do email ou depois. A rotina nem sempre atualiza esses campos quando chega um email
- * novo (#1403, 20/12/2026): sem esta conta, o email antigo aparecia no lugar do novo, com a data do novo.
+ * novo (#1001, 20/12/2026): sem esta conta, o email antigo aparecia no lugar do novo, com a data do novo.
  * -1 quando a hora dos campos não é conhecida ou nenhuma entrada é posterior.
  */
 function fieldsSlot(entries: { at: string | null }[], fieldsAt: string | null | undefined): number {

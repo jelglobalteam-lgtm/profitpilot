@@ -35,7 +35,7 @@ test("caso reaberto: a aprovação antiga já enviada não trava a nova resposta
 });
 
 test("nome seguro com a extensão do tipo", () => {
-  assert.equal(attachmentName("Fotografia casaco #1268.HEIC.jpg", "image/jpeg"), "Fotografia-casaco-1268HEIC.jpg");
+  assert.equal(attachmentName("Fotografia casaco #1001.HEIC.jpg", "image/jpeg"), "Fotografia-casaco-1001HEIC.jpg");
   assert.equal(attachmentName("", "application/pdf"), "anexo.pdf");
   assert.equal(attachmentName("çà é.png", "image/png"), "ca-e.png");
 });

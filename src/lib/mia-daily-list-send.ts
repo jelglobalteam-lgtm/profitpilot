@@ -21,7 +21,7 @@ export async function requestDailyList(
   const numbers = new Set<string>();
   for (const o of input.orders) {
     const n = /^#?(\d{3,8})$/.exec(o.trim())?.[1];
-    if (!n) return no(`Número de encomenda inválido: ${o || "(vazio)"}. Usar, por exemplo, #1433.`);
+    if (!n) return no(`Número de encomenda inválido: ${o || "(vazio)"}. Usar, por exemplo, #1001.`);
     numbers.add(n);
   }
   if (!numbers.size) return no("Indique 'orders': os números das encomendas.");

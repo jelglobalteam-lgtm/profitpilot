@@ -127,7 +127,7 @@ export const WHATSAPP_TOOLS = [
       type: "object",
       properties: {
         store: { type: "string", enum: Object.keys(SHOP_BY_STORE) },
-        orders: { type: "array", maxItems: DAILY_LIST_MAX_ORDERS, items: { type: "string", description: "Número da Shopify, ex. #1433" } },
+        orders: { type: "array", maxItems: DAILY_LIST_MAX_ORDERS, items: { type: "string", description: "Número da Shopify, ex. #1001" } },
         reason: { type: "string" },
         requested_by: { type: "string" },
         confirm: { type: "boolean" },
@@ -151,7 +151,7 @@ export const WHATSAPP_TOOLS = [
           type: "array",
           items: {
             type: "object",
-            properties: { store: { type: "string", enum: Object.keys(SHOP_BY_STORE) }, order: { type: "string", description: "Número da Shopify, ex. #1433" } },
+            properties: { store: { type: "string", enum: Object.keys(SHOP_BY_STORE) }, order: { type: "string", description: "Número da Shopify, ex. #1001" } },
             required: ["store", "order"],
             additionalProperties: false,
           },

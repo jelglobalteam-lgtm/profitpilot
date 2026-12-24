@@ -126,7 +126,7 @@ export type Part = {
   /**
    * Id da encomenda na PrimeFlow (order_group_id), o order_id do update-address e do
    * update-bypass-address-error-order. Não é o id da linha: com o id da linha a PrimeFlow responde
-   * «Order not found» (20/12/2026, #1663). Várias partes podem ter o mesmo.
+   * «Order not found» (20/12/2026, #1001). Várias partes podem ter o mesmo.
    */
   orderId: number;
   /** Ids de ligação (mapping_ids) desta parte, para pedidos especiais. */
@@ -152,7 +152,7 @@ export type Part = {
   shipping: PfAddress;
 };
 
-/** Cada linha da API é uma parte da encomenda (#1433-A, #1433-B, ...). */
+/** Cada linha da API é uma parte da encomenda (#1002-A, #1002-B, ...). */
 export function toPart(o: Json): Part {
   const item = obj(o.line_item);
   const ful = Array.isArray(o.fulfillments) ? obj(o.fulfillments[0]) : obj(o.fulfillments);

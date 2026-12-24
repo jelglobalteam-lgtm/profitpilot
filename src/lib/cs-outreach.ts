@@ -2,7 +2,7 @@ import { headline } from "@/lib/cs-card-format";
 import { customerWroteIn, isSentEntry } from "@/lib/cs-contact";
 
 /**
- * Casos em que somos nós a escrever sem o cliente ter escrito nada de novo (pedido do Emanuel, 22/12/2026, #1376 e #1578):
+ * Casos em que somos nós a escrever sem o cliente ter escrito nada de novo (pedido do Emanuel, 22/12/2026, #1001 e #1002):
  * o último email dele já foi respondido e a proposta trata de outra coisa (entrega falhada, rastreio prometido, 2.ª resposta).
  * Só lê a cronologia e a proposta; não muda dados nem regras.
  */
