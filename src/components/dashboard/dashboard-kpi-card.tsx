@@ -117,7 +117,7 @@ export function DashboardKpiCard({
   );
 
   const valueClassName = cn(
-    "mt-1 block font-semibold tabular-nums leading-tight",
+    "mt-1 block break-words font-semibold tabular-nums leading-tight",
     isSecondary
       ? "text-base sm:text-lg"
       : emphasis
@@ -129,7 +129,7 @@ export function DashboardKpiCard({
   return (
     <div
       className={cn(
-        "flex h-full flex-col rounded-lg border border-border bg-surface",
+        "flex h-full min-w-0 flex-col rounded-lg border border-border bg-surface",
         isSecondary ? "p-3.5 sm:p-4" : "p-4 sm:p-5",
       )}
     >
