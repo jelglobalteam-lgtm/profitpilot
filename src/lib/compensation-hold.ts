@@ -68,7 +68,7 @@ export function compensationNeeds(
   }
   const approved = c.decision === "aprovado" || c.decision === "aprovado_com_edicao";
   if (k.status === "proposta" && approved && (c.status === "para_aprovar" || c.status === "reembolso") && repliesAsPaid(String(c.proposedReply ?? ""))) {
-    return "O email que aprovou diz ao cliente que já foi feita. Só sai depois de a fazer.";
+    return "O email que aprovou dá a devolução como feita, ou não deixa claro que é uma proposta. Só sai depois de a fazer, ou de corrigir o texto.";
   }
   return null;
 }

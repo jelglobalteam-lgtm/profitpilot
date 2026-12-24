@@ -141,11 +141,12 @@ async function readOrders(wid: Wid, now: Date): Promise<Finding[]> {
       // Mais antigas, só as que continuam sem custo, e só de lojas que ainda contam.
       {
         storeId: { $in: stores.filter((s) => !isArchivedStoreStatus(s.status)).map((s) => s._id) },
+        manualCogs: null,
         lineItems: { $elemMatch: { unitPrice: { $gt: 10 }, unitCost: { $not: { $gt: 0 } } } },
       },
     ],
   })
-    .select("name storeId orderDate financialStatus fulfillmentStatus lineItems.unitPrice lineItems.unitCost")
+    .select("name storeId orderDate financialStatus fulfillmentStatus manualCogs lineItems.unitPrice lineItems.unitCost")
     .lean();
   const storeName = new Map(stores.map((s) => [String(s._id), s.name]));
   return rows.flatMap((o) => {
@@ -156,8 +157,8 @@ async function readOrders(wid: Wid, now: Date): Promise<Finding[]> {
       orderDate: o.orderDate,
       financialStatus: o.financialStatus ?? "",
       fulfillmentStatus: o.fulfillmentStatus ?? "",
-      // Até 10 na moeda da loja são portes, seguros e ofertas, que não têm custo de produto.
-      missingCost: (o.lineItems ?? []).some((l) => (l.unitPrice ?? 0) > 10 && !((l.unitCost ?? 0) > 0)),
+      // Um custo escrito à mão na encomenda também conta. Até 10 na moeda da loja são portes, seguros e ofertas, que não têm custo de produto.
+      missingCost: o.manualCogs == null && (o.lineItems ?? []).some((l) => (l.unitPrice ?? 0) > 10 && !((l.unitCost ?? 0) > 0)),
     };
     return orderFindings(fact, now);
   });

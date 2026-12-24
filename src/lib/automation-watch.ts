@@ -29,6 +29,7 @@ import { AutomationRun } from "@/models/AutomationRun";
 import { AutomationWatch } from "@/models/AutomationWatch";
 import { User } from "@/models/User";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 import { Workspace } from "@/models/Workspace";
 
 /** O próprio vigia, e o que só recebe dados: não se vigiam. */
@@ -53,10 +54,14 @@ async function bridgeReads(w: Watched, resumedAt: Date | null, now: Date): Promi
   return now.getTime() - from.getTime() > BRIDGE_DEAD_MS ? { ...w, state: "parou", detail: "Acorda, mas há mais de uma hora que não consegue ler o WhatsApp. Pode ser preciso ligar outra vez o telemóvel." } : w;
 }
 
-async function sendGroup(workspaceId: mongoose.Types.ObjectId, text: string): Promise<void> {
+/** Falso: o grupo já recebeu hoje o máximo de avisos, e a mensagem não vai sair por lá. */
+async function sendGroup(workspaceId: mongoose.Types.ObjectId, text: string): Promise<boolean> {
   const r = await requestOutbox({ workspaceId, destino: "equipa", text, requestedBy: "vigia", reason: "Aviso do vigia das automações", kind: "vigia" });
   // O mesmo texto ainda por sair já diz tudo: não é uma falha.
   if (!r.ok && !r.error.startsWith("Já existe a mesma mensagem")) throw new Error(r.error);
+  if (!r.ok || r.status === "aprovada") return true;
+  await WhatsAppOutbox.updateOne({ _id: r.id, status: "por_aprovar" }, { $set: { status: "cancelada", error: "Seguiu por email." } });
+  return false;
 }
 
 async function sendOwner(workspaceId: mongoose.Types.ObjectId, subject: string, text: string): Promise<void> {
@@ -117,8 +122,7 @@ export async function runWatch(now = new Date()): Promise<{ skipped?: string; op
     const mine = new Set([...notice.down, ...notice.back].map((b) => b.key));
     const { subject, text } = noticeText(notice, open.filter((b) => b.via && !b.back && !mine.has(b.key)), page());
     try {
-      if (notice.via === "grupo") await sendGroup(bridge.workspaceId, text);
-      else await sendOwner(bridge.workspaceId, subject, text);
+      if (notice.via === "email" || !(await sendGroup(bridge.workspaceId, text))) await sendOwner(bridge.workspaceId, subject, text);
       open = markTold(open, notice);
       told += mine.size;
       await save();
@@ -147,5 +151,7 @@ export async function testWatch(workspaceId: string): Promise<{ via: string; err
   const at = new Date().toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
   const text = `*Vigia das automações*\n\nEnsaio das ${at}: este caminho funciona. Não parou nada.`;
   const attempt = async (via: string, run: () => Promise<void>) => ({ via, error: await run().then(() => "", message) });
-  return Promise.all([attempt("grupo", () => sendGroup(wid, text)), attempt("email", () => sendOwner(wid, "Ensaio do vigia das automações", text))]);
+  return Promise.all([attempt("grupo", async () => {
+      if (!(await sendGroup(wid, text))) throw new Error("o grupo já recebeu hoje o máximo de avisos.");
+    }), attempt("email", () => sendOwner(wid, "Ensaio do vigia das automações", text))]);
 }

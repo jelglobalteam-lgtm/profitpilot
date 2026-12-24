@@ -1600,7 +1600,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
   const waitsSending = (c.status === "para_aprovar" || c.status === "reembolso") && (c.decision === "aprovado" || c.decision === "aprovado_com_edicao");
   const canDecide = (c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar") && (!waitsSending || heldApproval);
   // Reverter: aprovação ainda por enviar, ou "não responder"; nunca com a compensação já em execução ou executada.
-  const compBusy = comp?.status === "em_execucao" || comp?.status === "executada";
+  const compBusy = comp?.status === "em_execucao";
   const typedMax = parseLocaleNumber(promiseMax);
   const typedMaxOk = !promiseMax.trim() || (typedMax !== null && typedMax >= 0);
   const verb = edited ? "Aprovar com edição" : heldApproval ? "Aprovar outra vez" : "Aprovar";

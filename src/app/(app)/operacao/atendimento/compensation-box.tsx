@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { CostBox } from "@/components/cost-confirm";
-import { eur, repliesAsPaid } from "@/lib/cost-guard-core";
+import { eur, moneyClaim } from "@/lib/cost-guard-core";
 import { compensationKey, compensationLabel, confirmationText, needsNegotiation, outOfFunnel, payLabel } from "@/lib/cs-compensation";
 import type { CsCaseView } from "@/lib/cs-types";
 import { cn } from "@/lib/utils";
@@ -20,9 +20,11 @@ function stateText(c: CsCaseView, reply: string): string {
   if (comp.status === "confirmada") return "Confirmada por si, ainda por fazer.";
   if (comp.status === "falhada") return `Não foi feita: ${comp.error || "ver a cronologia"}`;
   if (!emailWaits) return "Ainda não foi feita.";
-  return repliesAsPaid(reply)
-    ? "Ainda não foi feita. Este email diz ao cliente que já foi, por isso só sai depois de carregar no botão."
-    : "Ainda não foi feita. Este email só a propõe: aprová-lo não devolve nada.";
+  const claim = moneyClaim(reply);
+  if (claim === "feito") return "Ainda não foi feita. Este email diz ao cliente que já foi, por isso só sai depois de carregar no botão.";
+  if (claim === "duvida")
+    return "Ainda não foi feita. Este email fala do dinheiro sem ficar claro que é só uma proposta, por isso só sai depois de carregar no botão. Se o cliente ainda não aceitou, não carregue: corrija o texto.";
+  return "Ainda não foi feita. Este email só a propõe: aprová-lo não devolve nada.";
 }
 
 /**
@@ -38,7 +40,7 @@ export function CompensationBox({ c, reply, canEdit }: { c: CsCaseView; reply: s
   const mustNegotiate = needsNegotiation(comp);
   const settle = comp.status === "em_execucao";
   const canPay = canEdit && comp.status !== "executada" && (!settle || !!comp.hold);
-  const onlyOffer = comp.status === "proposta" && !repliesAsPaid(reply);
+  const onlyOffer = comp.status === "proposta" && moneyClaim(reply) !== "feito";
 
   // Depois de recarregar, o motivo já está escrito em cima: só se repete para quem ouve a página.
   const alreadySaid = Boolean(result?.error && comp.hold?.includes(result.error.replace(/^[^:]*: /, "")));
@@ -93,7 +95,7 @@ export function CompensationBox({ c, reply, canEdit }: { c: CsCaseView; reply: s
             <p className="text-sm">{confirmationText(comp, c.orderNumber)}</p>
           </CostBox>
           {onlyOffer && (
-            <p className="rounded-md bg-warning/10 px-2 py-1 text-sm font-medium text-warning">O email deste caso só faz a proposta. Avance só se o cliente já aceitou.</p>
+            <p className="rounded-md bg-warning/10 px-2 py-1 text-sm font-medium text-warning">O email deste caso não diz que o cliente aceitou. Avance só se já aceitou.</p>
           )}
           {outOfFunnel(comp.kind, comp.percent) && (
             <p className="rounded-md bg-warning/10 px-2 py-1 text-xs font-medium text-warning">{outOfFunnel(comp.kind, comp.percent)}</p>

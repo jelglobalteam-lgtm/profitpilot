@@ -72,7 +72,8 @@ export async function decideCsCaseAction(
   const comp = c.compensation;
   const wasApproved = c.decision === "aprovado" || c.decision === "aprovado_com_edicao";
   const waiting = wasApproved && (c.status === "para_aprovar" || c.status === "reembolso");
-  if (waiting && !approving) return { error: "Reverta primeiro a aprovação deste caso." };
+  // Sem o selo, a aprovação não vale nem sai: pode rejeitar-se sem a reverter primeiro.
+  if (waiting && !approving && storedReplySealed(c)) return { error: "Reverta primeiro a aprovação deste caso." };
   // Já aprovado e ainda por enviar: aprovar outra vez não muda nada, só confunde. A rotina limpa a decisão quando escreve
   // nova proposta. Sem o selo da app a aprovação não vale, e então aprova-se de novo.
   if (waiting && storedReplySealed(c)) {
@@ -177,8 +178,9 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
   if (!approved && c.decision !== "nao_responder") return { error: "Não há decisão para reverter." };
   if (c.sendState?.stage === "a_enviar") return { error: "A resposta está a ser enviada neste momento; já não é possível reverter." };
   const comp = c.compensation;
-  if (comp && (comp.status === "em_execucao" || comp.status === "executada")) {
-    return { error: "A compensação já está a ser executada ou foi executada; já não é possível reverter aqui." };
+  // Reverter é só do email: uma devolução já feita fica como está.
+  if (comp?.status === "em_execucao") {
+    return { error: "A devolução está a ser feita neste momento. Espere que acabe para reverter o email." };
   }
 
   const set: Record<string, unknown> = { decision: null, decidedAt: null, decidedBy: null, replySeal: "", costPromise: null, managerNote: "", templateCountedAs: "" };
