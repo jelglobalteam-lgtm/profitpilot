@@ -16,7 +16,6 @@ import { useAppViewModeContext } from "@/components/app-view-mode-provider";
 import { homePathForMode } from "@/lib/app-view-mode";
 import { TAP_PRESS } from "@/lib/ui-press";
 
-
 function NavLinkInner({
   item,
   pending,
@@ -74,6 +73,7 @@ function NavLink({
       href={href}
       prefetch
       scroll={false}
+      aria-current={active ? "page" : undefined}
       title={collapsed ? item.label : undefined}
       className={cn(
         TAP_PRESS,

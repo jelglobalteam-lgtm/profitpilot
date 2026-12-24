@@ -131,6 +131,7 @@ function BottomNavLinks() {
               href={href}
               prefetch
               scroll={false}
+              aria-current={active ? "page" : undefined}
               className={cn(
                 TAP_PRESS,
                 "flex flex-1 flex-col items-center gap-1 py-2.5 text-[11px] font-medium",
