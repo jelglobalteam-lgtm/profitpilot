@@ -24,18 +24,11 @@ export function InviteMemberForm({
 }) {
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState<"all" | "selected">("all");
-  const [role, setRole] = useState("viewer");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [state, action, pending] = useActionState<InviteActionState, FormData>(
     inviteMemberAction,
     {},
   );
-  // Depois de cada envio o React repõe o formulário (o papel volta a Visualizador): a ajuda acompanha.
-  const [lastState, setLastState] = useState(state);
-  if (state !== lastState) {
-    setLastState(state);
-    setRole("viewer");
-  }
 
   function toggleStore(id: string) {
     setSelected((prev) => {
@@ -51,10 +44,7 @@ export function InviteMemberForm({
       {!open ? (
         <button
           type="button"
-          onClick={() => {
-            setRole("viewer");
-            setOpen(true);
-          }}
+          onClick={() => setOpen(true)}
           className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-4 py-2 text-sm font-medium hover:bg-muted"
         >
           <UserPlus className="h-4 w-4" />
@@ -116,16 +106,18 @@ export function InviteMemberForm({
               id="invite-role"
               name="role"
               defaultValue="viewer"
-              onChange={(e) => setRole(e.target.value)}
               className={inputCls}
             >
               <option value="admin">Administrador</option>
               <option value="editor">Editor</option>
               <option value="viewer">Visualizador</option>
             </select>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {roleHelp[role] ?? roleHelp.viewer}
-            </p>
+            {/* A ajuda mostra os três papéis: um estado ligado ao select separava-se dele depois dos envios (24/12/2026). */}
+            <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+              <li><span className="font-medium text-foreground">Administrador:</span> {roleHelp.admin}</li>
+              <li><span className="font-medium text-foreground">Editor:</span> {roleHelp.editor}</li>
+              <li><span className="font-medium text-foreground">Visualizador:</span> {roleHelp.viewer}</li>
+            </ul>
           </div>
 
           <fieldset className="space-y-2">
