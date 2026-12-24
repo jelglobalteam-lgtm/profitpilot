@@ -121,3 +121,20 @@ test("cada linha de casos abre só os casos que conta, e nenhum caso está em du
   assert.equal(pendingHref("casos", "compensacoes"), "/operacao/atendimento?tab=casos&so=compensacoes");
   assert.equal(pendingHref("precos"), "/operacao/atendimento?tab=precos");
 });
+
+test("perguntas em casos à espera contam no quadro e levam a «Prazos e alertas»", () => {
+  const r = pendingDecisions({
+    ...base,
+    cases: [{ id: "a", ref: "#1001", question: "", at: "2026-12-20T10:00:00Z" }],
+    waitingQuestions: [
+      { id: "a", ref: "#1001", question: "Repetida", at: "2026-12-20T10:00:00Z" },
+      { id: "b", ref: "#1002", question: "Reenviar ou reembolsar?", at: "2026-12-21T10:00:00Z" },
+      { id: "c", ref: "#1003", question: "  ", at: null },
+    ],
+  });
+  const line = r.items.find((x) => x.key === "perguntas");
+  assert.equal(line?.count, 1);
+  assert.equal(line?.tab, "prazos");
+  assert.equal(line?.details[0].ref, "#1002");
+  assert.equal(pendingHref(line!.tab, line!.key), "/operacao/atendimento?tab=prazos");
+});

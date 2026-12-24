@@ -52,6 +52,8 @@ export type PendingBoardData = { items: PendingItem[]; notForYou: NotForYou[] };
 export type PendingInput = {
   /** Casos de clientes à espera de aprovação ou de escolha. */
   cases: { id?: string; ref: string; question: string; at: string | null }[];
+  /** Casos à espera do cliente ou do fornecedor com uma pergunta da rotina ao Emanuel (separador «Prazos e alertas»). */
+  waitingQuestions?: { id?: string; ref: string; question: string; at: string | null }[];
   /** Compensações aprovadas que não se executam até o Emanuel as confirmar de novo. */
   heldCompensations?: { id?: string; ref: string; amount: number; reason: string; at: string | null }[];
   /** Clientes a quem prometemos notícias, com o prazo passado e sem resposta preparada a tempo. */
@@ -137,6 +139,13 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
   const listed = new Set([...i.cases, ...heldComp].flatMap((c) => c.id ?? []));
   const lateNews = (i.lateNews ?? []).filter((c) => !c.id || !listed.has(c.id)).sort(byAt);
   add("noticias", lateNews, "cliente à espera de notícias nossas", "clientes à espera de notícias nossas", "prometemos voltar a escrever e o prazo passou", "casos");
+  // Perguntas em casos à espera do cliente ou da Mia: não aparecem em «Casos» como pendentes (Qualidade, 24/12/2026).
+  const asked = new Set([...listed, ...lateNews.flatMap((c) => c.id ?? [])]);
+  const questions = (i.waitingQuestions ?? [])
+    .filter((c) => c.question.trim() && (!c.id || !asked.has(c.id)))
+    .sort(byAt)
+    .map((c) => ({ id: c.id, ref: c.ref, text: shortText(c.question), at: c.at }));
+  add("perguntas", questions, "pergunta num caso em espera", "perguntas em casos em espera", "responder em «Prazos e alertas»", "prazos");
   add("mia", mia, "mensagem à Mia", "mensagens à Mia", "aprovar antes de seguir pelo WhatsApp", "mia");
   add("primeflow", primeflow, "mensagem à PrimeFlow", "mensagens à PrimeFlow", "aprovar antes de seguir pelo WhatsApp", "primeflow");
   add("contrapropostas", offers, "contraproposta de preço", "contrapropostas de preço", "aceitar ou recusar o preço da Mia", "precos");
