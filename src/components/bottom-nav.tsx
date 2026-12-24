@@ -5,6 +5,7 @@ import { useLinkStatus } from "next/link";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  activeNavHref,
   isMobileMoreNavItem,
   mobileNavForStoreScope,
   mobileOverflowNavItems,
@@ -65,9 +66,12 @@ function BottomNavLinks() {
     [overflowItems],
   );
 
-  const moreActive = overflowHrefs.some(
-    (href) => pathname === href || pathname.startsWith(href + "/"),
-  );
+  // Só o item mais específico fica aceso: «Hoje» (/operacao) não acende com o Atendimento aberto em «Mais».
+  const activeHref = activeNavHref(pathname, [
+    ...items.filter((item) => !isMobileMoreNavItem(item)).map((item) => item.href),
+    ...overflowHrefs,
+  ]);
+  const moreActive = activeHref !== null && overflowHrefs.includes(activeHref);
 
   useEffect(() => {
     for (const href of hrefs) {
@@ -119,8 +123,7 @@ function BottomNavLinks() {
             );
           }
 
-          const active =
-            pathname === item.href || pathname.startsWith(item.href + "/");
+          const active = activeHref === item.href;
           const href = hrefs[i]!;
           return (
             <Link
@@ -128,6 +131,7 @@ function BottomNavLinks() {
               href={href}
               prefetch
               scroll={false}
+              aria-current={active ? "page" : undefined}
               className={cn(
                 TAP_PRESS,
                 "flex flex-1 flex-col items-center gap-1 py-2.5 text-[11px] font-medium",

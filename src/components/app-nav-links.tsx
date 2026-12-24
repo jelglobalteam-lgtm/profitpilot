@@ -8,16 +8,13 @@ import {
   navGroupsForStoreScope,
   navItemsForStoreScope,
   type NavItem,
+  activeNavHref,
 } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { hrefWithScope } from "@/lib/scope-query";
 import { useAppViewModeContext } from "@/components/app-view-mode-provider";
 import { homePathForMode } from "@/lib/app-view-mode";
 import { TAP_PRESS } from "@/lib/ui-press";
-
-function isActive(pathname: string, href: string) {
-  return pathname === href || pathname.startsWith(href + "/");
-}
 
 function NavLinkInner({
   item,
@@ -59,23 +56,24 @@ function NavLinkStatus({
 
 function NavLink({
   item,
-  pathname,
+  activeHref,
   href,
   compact,
   collapsed,
 }: {
   item: NavItem;
-  pathname: string;
   href: string;
   compact?: boolean;
   collapsed?: boolean;
+  activeHref: string | null;
 }) {
-  const active = isActive(pathname, item.href);
+  const active = activeHref === item.href;
   return (
     <Link
       href={href}
       prefetch
       scroll={false}
+      aria-current={active ? "page" : undefined}
       title={collapsed ? item.label : undefined}
       className={cn(
         TAP_PRESS,
@@ -126,6 +124,7 @@ export function AppNavLinks({
     }
   }, [hrefs, mode, router, searchParams]);
 
+  const activeHref = activeNavHref(pathname, [...flatNav, ...groups.flatMap((g) => g.items)].map((i) => i.href));
   const linkKey = `${mode}-${storeId ?? "all"}`;
 
   if (variant === "horizontal") {
@@ -135,7 +134,7 @@ export function AppNavLinks({
           <NavLink
             key={item.href}
             item={item}
-            pathname={pathname}
+            activeHref={activeHref}
             href={hrefWithScope(item.href, searchParams)}
             compact
           />
@@ -155,7 +154,7 @@ export function AppNavLinks({
           <NavLink
             key={item.href}
             item={item}
-            pathname={pathname}
+            activeHref={activeHref}
             href={hrefWithScope(item.href, searchParams)}
             collapsed={collapsed}
           />
@@ -178,7 +177,7 @@ export function AppNavLinks({
               <NavLink
                 key={item.href}
                 item={item}
-                pathname={pathname}
+                activeHref={activeHref}
                 href={hrefWithScope(item.href, searchParams)}
                 collapsed={collapsed}
               />
