@@ -1,6 +1,5 @@
 import "server-only";
 import { replySealOk } from "@/lib/approval-seal";
-import { WAIT_FOR_MONEY } from "@/lib/cs-compensation";
 
 type Stored = {
   _id: unknown;
@@ -30,7 +29,7 @@ export function replyHold(d: Stored): string | null {
   const approved = d.decision === "aprovado" || d.decision === "aprovado_com_edicao";
   if (!approved || !["para_aprovar", "reembolso"].includes(str(d.status))) return null;
   if (storedReplySealed(d)) {
-    return str(d.moneyChoice) === WAIT_FOR_MONEY && !d.compensation ? "O email esperava por uma devolução que já não está no caso. Não sai: aprove outra vez." : null;
+    return str(d.moneyChoice) && !d.compensation ? "A devolução que estava no caso quando aprovou já lá não está. O email não sai: aprove outra vez." : null;
   }
   return str(d.replySeal)
     ? "O texto, o email do cliente, a loja ou a escolha do envio mudaram depois de aprovar. O email não sai: aprove outra vez."

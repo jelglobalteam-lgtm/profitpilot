@@ -31,10 +31,12 @@ test("mudar o texto, o cliente, a loja, a data ou copiar o selo de outro caso in
   ]) assert.match(replyHold({ ...row, replySeal, ...change })!, /mudaram depois de aprovar/, JSON.stringify(change));
 });
 
-test("se a devolução por que o email esperava desaparecer do caso, pede-se nova aprovação", () => {
-  const waiting = { ...row, moneyChoice: "espera", replySeal: sealReply({ caseId: "1", reply: row.proposedReply, customerEmail: row.customerEmail, store: row.store, moneyChoice: "espera", decidedAt }) };
-  assert.equal(replyHold({ ...waiting, compensation: { status: "proposta" } }), null);
-  assert.match(replyHold({ ...waiting, compensation: null })!, /já não está no caso/);
+test("se a devolução que ele viu desaparecer do caso, pede-se nova aprovação", () => {
+  for (const moneyChoice of ["espera", "ja:reembolso_parcial|10||5"]) {
+    const waiting = { ...row, moneyChoice, replySeal: sealReply({ caseId: "1", reply: row.proposedReply, customerEmail: row.customerEmail, store: row.store, moneyChoice, decidedAt }) };
+    assert.equal(replyHold({ ...waiting, compensation: { status: "proposta" } }), null);
+    assert.match(replyHold({ ...waiting, compensation: null })!, /já lá não está.*aprove outra vez/);
+  }
 });
 
 test("só uma aprovação por enviar fica à espera dele, e volta aos Pendentes", () => {

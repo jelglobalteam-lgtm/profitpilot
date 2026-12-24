@@ -208,7 +208,7 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
   // aprovação não tem essa escolha: só sai uma proposta cujo texto não fala do dinheiro como dado.
   const open = c.compensationStatus !== null && c.compensationStatus !== "executada";
   if (c.auto ? open && (c.compensationStatus !== "proposta" || repliesAsPaid(body)) : (c.waitsMoney ?? open)) {
-    if (!c.compensationStatus) return "esperava por uma compensação que já não está no caso: ele aprova outra vez na app.";
+    if (!c.compensationStatus) return "a compensação que estava no caso quando foi aprovado já não está no caso: ele aprova outra vez na app.";
     const exit = c.compensationStatus === "em_execucao" ? "" : " Se o texto não promete o dinheiro, ele reverte a aprovação na app e aprova com «Enviar já».";
     return `a compensação está «${c.compensationStatus}»: a resposta só sai depois de executada.${exit}`;
   }

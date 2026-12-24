@@ -44,7 +44,6 @@ async function uncountTemplate(c: { _id: unknown; templateId?: unknown; template
   const counted = c.templateCountedAs;
   const field = counted === "approvedClean" || counted === "approvedEdited" ? counted : c.decision === "aprovado" ? "approvedClean" : "approvedEdited";
   await CsTemplate.updateOne({ _id: c.templateId, workspaceId: wid, [field]: { $gt: 0 } }, { $inc: { [field]: -1 } });
-  await CsCase.updateOne({ _id: String(c._id), workspaceId: wid }, { $set: { templateCountedAs: "" } });
 }
 
 const decideSchema = z.object({
@@ -169,7 +168,10 @@ export async function decideCsCaseAction(
   }
 
   // Rejeitar uma aprovação que já não valia desconta-a do template, como reverter.
-  if (waiting && !approving && c.templateCountedAs) await uncountTemplate(c, wid);
+  if (waiting && !approving && c.templateCountedAs) {
+    const claimed = await CsCase.updateOne({ _id: c._id, workspaceId: wid, templateCountedAs: c.templateCountedAs }, { $set: { templateCountedAs: "" } });
+    if (claimed.modifiedCount) await uncountTemplate(c, wid);
+  }
 
   await CsEvent.create({
     workspaceId: wid,

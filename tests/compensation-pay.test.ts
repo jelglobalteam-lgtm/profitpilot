@@ -79,7 +79,7 @@ test("«Enviar já» vale só para a devolução que ele viu, e nunca com ela a 
   for (const choice of ["", "espera"]) assert.equal(waitsForMoney(comp, choice), true);
   assert.equal(waitsForMoney({ ...comp, status: "executada" }, "espera"), false);
   assert.equal(waitsForMoney(null, ""), false);
-  assert.equal(waitsForMoney(null, "espera"), true);
+  for (const choice of ["espera", now1]) assert.equal(waitsForMoney(null, choice), true);
 });
 
 test("um caso com a devolução parada conta numa só linha", () => {

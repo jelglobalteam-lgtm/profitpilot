@@ -148,11 +148,11 @@ export const sendNow = (c: NegotiableComp & { amount: number }) => `ja:${compens
 
 /**
  * O email aprovado espera pela devolução do caso? Quem o decide é o Emanuel ao aprovar, e não uma leitura do texto: há
- * sempre mais uma maneira de dizer que o dinheiro já foi. Sem a escolha dele, espera. Se escolheu esperar e a devolução
- * desapareceu do caso, continua à espera.
+ * sempre mais uma maneira de dizer que o dinheiro já foi. Sem a escolha dele, espera. Se escolheu, e a devolução
+ * desapareceu do caso, o email já não é o que ele viu: não sai.
  */
 export function waitsForMoney(comp: (NegotiableComp & { amount: number; status?: unknown }) | null | undefined, choice: string): boolean {
-  if (!comp) return choice === WAIT_FOR_MONEY;
+  if (!comp) return choice !== "";
   if (comp.status === "executada") return false;
   return !(asksWhenToSend(String(comp.status)) && choice === sendNow(comp));
 }
