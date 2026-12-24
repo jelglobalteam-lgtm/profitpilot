@@ -21,6 +21,8 @@ export async function requestDailyList(input: {
   reason: string;
   requestedBy: string;
   confirm: boolean;
+  /** Depois desta hora (ms) já não entra nada na fila: quem pediu desistiu e avisou. */
+  giveUpAt?: number;
 }): Promise<ListResult> {
   const no = (message: string, state: ListState = "recusada", missing?: string[]) => ({ ok: false, message, state, missing });
   const shop = SHOP_BY_STORE[input.store];
@@ -90,6 +92,7 @@ export async function requestDailyList(input: {
   const msg = dailyListMessage(store, label, pieces);
   const total = `${pieces.length} peça(s) de ${orders.length} encomenda(s)`;
   if (!input.confirm) return { ok: true, state: "vazia", message: `PRÉ-VISUALIZAÇÃO (nada pedido; repetir com confirm=true). ${total}:\n${msg.text}\n\n${msg.textPt}${left}` };
+  if (input.giveUpAt && Date.now() >= input.giveUpAt) return no("Nada foi pedido: a PrimeFlow demorou demasiado.", "leitura");
   // A lista é completa: uma de outro dia que ficou por sair já está nesta, e as duas não podem seguir.
   await WhatsAppOutbox.updateMany(
     { ...chat, kind: "lista_diaria", ref: { $regex: ` ${store}$`, $ne: ref }, status: { $in: ["por_aprovar", "aprovada"] } },
@@ -116,13 +119,14 @@ export async function sendNightlyList(now = new Date()): Promise<{ queued: numbe
   if (!nightlyStarted(now) || pastCutoff(now)) return { queued: 0 };
   let r: ListResult = { ok: false, state: "leitura", message: "" };
   const start = Date.now();
+  const giveUpAt = start + 230_000;
   // A execução acaba aos 300 s: uma leitura presa conta como falhada a tempo de avisar.
   const tooLate = new Promise<ListResult>((done) => setTimeout(() => done({ ok: false, state: "leitura", message: "a PrimeFlow demorou demasiado" }), 240_000).unref());
   for (let i = 0; i < NIGHTLY_TRIES && r.state === "leitura"; i++) {
     if (i && Date.now() - start > 120_000) break;
     if (i) await new Promise((done) => setTimeout(done, NIGHTLY_WAIT_MS));
     try {
-      const ask = requestDailyList({ store: "rivasylt-it", leaveOut: [], reason: "Lista diária, pedida pela app às 03:00 UTC.", requestedBy: "app", confirm: true });
+      const ask = requestDailyList({ store: "rivasylt-it", leaveOut: [], reason: "Lista diária, pedida pela app às 03:00 UTC.", requestedBy: "app", confirm: true, giveUpAt });
       r = await Promise.race([ask, tooLate]);
     } catch (e) {
       // Ao repetir, uma lista que tenha chegado a entrar na fila é reconhecida e não se duplica.
