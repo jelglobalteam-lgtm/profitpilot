@@ -116,12 +116,14 @@ export async function sendNightlyList(now = new Date()): Promise<{ queued: numbe
   if (!nightlyStarted(now) || pastCutoff(now)) return { queued: 0 };
   let r: ListResult = { ok: false, state: "leitura", message: "" };
   const start = Date.now();
+  // A execução acaba aos 300 s: uma leitura presa conta como falhada a tempo de avisar.
+  const tooLate = new Promise<ListResult>((done) => setTimeout(() => done({ ok: false, state: "leitura", message: "a PrimeFlow demorou demasiado" }), 240_000).unref());
   for (let i = 0; i < NIGHTLY_TRIES && r.state === "leitura"; i++) {
-    // Tem de sobrar tempo para o aviso antes de a execução acabar (300 s).
     if (i && Date.now() - start > 120_000) break;
     if (i) await new Promise((done) => setTimeout(done, NIGHTLY_WAIT_MS));
     try {
-      r = await requestDailyList({ store: "rivasylt-it", leaveOut: [], reason: "Lista diária, pedida pela app às 03:00 UTC.", requestedBy: "app", confirm: true });
+      const ask = requestDailyList({ store: "rivasylt-it", leaveOut: [], reason: "Lista diária, pedida pela app às 03:00 UTC.", requestedBy: "app", confirm: true });
+      r = await Promise.race([ask, tooLate]);
     } catch (e) {
       // Ao repetir, uma lista que tenha chegado a entrar na fila é reconhecida e não se duplica.
       r = { ok: false, state: "leitura", message: e instanceof Error ? e.message : "erro" };
