@@ -41,6 +41,16 @@ const CsMiaCoverageSchema = new Schema(
       at: { type: Date, default: null },
       items: { type: [{ _id: false, id: String, number: String, store: String, since: String }], default: [] },
     },
+    /** Estado na PrimeFlow das encomendas citadas nos pedidos à Mia por enviar (mia-review.ts), refeito no máximo de meia em meia hora. */
+    asksTracking: {
+      startedAt: { type: Date, default: null },
+      at: { type: Date, default: null },
+      failed: { type: [String], default: [] },
+      items: {
+        type: [{ _id: false, store: String, order: String, parts: [{ _id: false, number: String, state: String, before: String, changedAt: Date }] }],
+        default: [],
+      },
+    },
   },
   { timestamps: true, collection: "cs_mia_coverage" },
 );

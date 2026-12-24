@@ -101,6 +101,8 @@ const CsCaseSchema = new Schema(
     proposedReplyPt: { type: String, default: "" },
     managerNote: { type: String, default: "" },
     decisionQuestion: { type: String, default: "" },
+    /** Quando a app viu esta pergunta pela primeira vez (mia-review.ts): updatedAt muda por outras razões. */
+    questionSeen: { type: new Schema({ text: String, at: Date }, { _id: false }), default: undefined },
     decision: { type: String, enum: [...CS_DECISIONS, null], default: null },
     compensation: { type: CompensationSchema, default: null },
     pfDispute: { type: PfDisputeSchema, default: null },

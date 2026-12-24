@@ -3,6 +3,10 @@ import mongoose from "mongoose";
 import { linkMiaReplies, parseMiaInvoiceNotes, type WhatsAppMessage as ChatMessage } from "@/lib/cs-whatsapp";
 import { isInvoiceInScope } from "@/lib/cs-invoices";
 import { BRIDGE_MIA_SENDER, miaChatFromBridge, miaChatKey, repeatedMessages, type BridgeChatRow } from "@/lib/mia-chat-bridge";
+import { askedHash } from "@/lib/mia-asked-core";
+import { MIA_REMINDER_HOURS } from "@/lib/cs-mia-batch";
+import { coversAll } from "@/lib/mia-review-core";
+import { plainText } from "@/lib/cs-case-search";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { CsInvoice } from "@/models/CsInvoice";
 import { CsMiaChat } from "@/models/CsMiaChat";
@@ -11,6 +15,26 @@ import { CsMiaInvoiceNote } from "@/models/CsMiaInvoiceNote";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 
 export type MiaIngestResult = { imported: number; saved: number; linked: number; until: string; missingInvoices: string[] };
+
+type OpenAsk = { _id: mongoose.Types.ObjectId; status: string; textEn?: string; textPt?: string; followUp?: string; reply?: string; replyReviewed?: boolean | null; sentCount?: number; createdAt: Date; updatedAt?: Date };
+
+/** Estava na lista por aprovar (rascunho ou lembrete)? Quem aprova tem de ver porque saiu. */
+const wasListed = (o: OpenAsk) => o.status === "rascunho" || Date.now() - (o.updatedAt ?? o.createdAt).getTime() > MIA_REMINDER_HOURS * 3_600_000;
+
+function answeredBy(o: OpenAsk, l: { reply: string; at: Date }) {
+  const named = /^([^:\n]{1,60}): ([\s\S]*)$/.exec(l.reply);
+  const text = { en: plainText(o.textEn), pt: plainText(o.textPt), followUp: plainText(o.followUp) };
+  return {
+    result: "respondido",
+    reason: "A Mia escreveu no grupo sobre esta encomenda.",
+    until: l.at,
+    at: new Date(),
+    by: "app",
+    hash: askedHash({ text: (o.status === "enviada" && text.followUp.trim()) || text.en, textPt: text.pt }),
+    group: { msgId: "", at: l.at, from: named?.[1] ?? "Mia", text: (named?.[2] ?? l.reply).slice(0, 2000) },
+    before: { status: o.status, textEn: text.en, textPt: text.pt, followUp: text.followUp, sentCount: o.sentCount ?? 0, reply: plainText(o.reply), replyReviewed: o.replyReviewed ?? null, ...(o.updatedAt ? { updatedAt: o.updatedAt } : {}) },
+  };
+}
 
 /**
  * Grava mensagens da conversa com a Mia, venham da exportação (.txt) ou da ponte WhatsApp:
@@ -68,19 +92,23 @@ export async function ingestMiaChat(
   if (fromMia.length) {
     // Inclui os rascunhos ainda não enviados: se a Mia já respondeu sobre a encomenda depois de o rascunho ser criado, o pedido fica respondido e sai da mensagem junta.
     const open = await CsMiaMessage.find({ workspaceId: wid, status: { $in: ["enviada", "rascunho"] }, deletedAt: null })
-      .select("textEn textPt updatedAt createdAt status")
-      .lean();
+      .select("textEn textPt followUp reply replyReviewed sentCount updatedAt createdAt status")
+      .lean<OpenAsk[]>();
     const links = linkMiaReplies(
       fromMia.map((m) => ({ text: m.text, at: m.at })),
       open.map((o) => ({ id: String(o._id), text: `${o.textEn ?? ""} ${o.textPt ?? ""}`, sentAt: (o.status === "rascunho" ? o.createdAt : o.updatedAt) as Date })),
     );
+    const byId = new Map(open.map((o) => [String(o._id), o]));
     for (const l of links) {
+      const o = byId.get(l.questionId);
+      // Um rascunho com várias encomendas de que ela só falou de algumas não se fecha: fica segurado até se tirar o que já está respondido.
+      if (o?.status === "rascunho" && !coversAll(`${plainText(o.textEn)} ${plainText(o.textPt)}`, l.reply)) continue;
+      linked++;
       await CsMiaMessage.updateOne(
         { _id: l.questionId, workspaceId: wid },
-        { $set: { status: "respondida", replyReviewed: false, reply: `${l.at.toISOString().slice(0, 16).replace("T", " ")}: ${l.reply}`.slice(0, 2000) } },
+        { $set: { status: "respondida", replyReviewed: false, reply: `${l.at.toISOString().slice(0, 16).replace("T", " ")}: ${l.reply}`.slice(0, 2000), ...(o && wasListed(o) ? { asked: answeredBy(o, l) } : {}) } },
       );
     }
-    linked = links.length;
   }
   const first = messages.reduce((a, m) => (m.at < a ? m.at : a), messages[0].at);
   const last = messages.reduce((a, m) => (m.at > a ? m.at : a), messages[0].at);
