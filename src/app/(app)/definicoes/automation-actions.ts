@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth";
 import { saveLaunchKey, setLaunchEnabled } from "@/lib/automation-launch";
+import { testWatch } from "@/lib/automation-watch";
 import { automationsBelongTo, canStop, loadPause, pauseAutomations, resumeAutomations } from "@/lib/automation-pause";
 
 export type AutomationResult = { error?: string; message?: string };
@@ -77,4 +78,16 @@ export async function setLaunchEnabledAction(routine: string, on: boolean): Prom
   revalidatePath("/", "layout");
   if (on && (await loadPause(String(routine)).catch(() => null))?.paused) return { message: "Passou para a app, mas está parada: só arranca depois de a retomar." };
   return { message: on ? "A app lança-a a partir da próxima hora marcada." : "A app deixou de a lançar. Ponha o horário outra vez na tarefa, no Claude, ou ela não volta a correr." };
+}
+
+/** Ensaio dos dois avisos do vigia: um no grupo da equipa e um por email ao proprietário. */
+export async function testWatchAction(): Promise<AutomationResult> {
+  const user = await getCurrentUser();
+  if (!user?.workspaceId) redirect("/login");
+  if (user.role !== "owner" || !(await automationsBelongTo(user.workspaceId))) return { error: "Só o proprietário pode ensaiar os avisos." };
+  if ((await loadPause("vigia")).paused) return { error: "O vigia está parado: retome-o antes de ensaiar." };
+  const results = await testWatch(user.workspaceId);
+  const bad = results.filter((r) => r.error);
+  if (bad.length) return { error: bad.map((r) => `Não seguiu pelo ${r.via}: ${r.error}`).join(" ") };
+  return { message: "Ensaio pedido. O email deve chegar já; no grupo da equipa aparece na próxima leitura do WhatsApp, até 15 minutos." };
 }

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown } from "lucide-react";
-import { setAutomationsPausedAction, type AutomationResult } from "@/app/(app)/definicoes/automation-actions";
+import { setAutomationsPausedAction, testWatchAction, type AutomationResult } from "@/app/(app)/definicoes/automation-actions";
 import type { RoutineState, RoutineView } from "@/lib/automations";
 import { cn } from "@/lib/utils";
 import { LaunchPanel } from "./launch-panel";
@@ -237,6 +237,7 @@ function Row({ r, canStop }: { r: RoutineView; canStop: boolean }) {
               </a>
             </p>
           )}
+          {canStop && r.key === "vigia" && <WatchTest off={r.state === "por_ligar"} />}
           {canStop && r.launch && <LaunchPanel routine={r.key} label={r.label} launch={r.launch} />}
           {r.log.length > 0 && (
             <div>
@@ -254,6 +255,31 @@ function Row({ r, canStop }: { r: RoutineView; canStop: boolean }) {
         </div>
       )}
     </li>
+  );
+}
+
+/** Um aviso de ensaio por cada caminho, antes de se ligar o vigia. */
+function WatchTest({ off }: { off: boolean }) {
+  const [result, setResult] = useState<AutomationResult>({});
+  const [pending, start] = useTransition();
+  return (
+    <div className="space-y-3 rounded-lg border border-border bg-surface p-3">
+      <p>
+        {off && "Ainda não está ligado. "}O ensaio manda uma mensagem ao grupo da equipa e um email para si, a dizer que é um ensaio.
+      </p>
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() => start(async () => setResult(await testWatchAction().catch(() => ({ error: "Sem ligação: não ficou confirmado. Veja o grupo e o email antes de repetir." }))))}
+        className={cn(btn, "border border-border hover:bg-muted")}
+      >
+        {pending ? "A enviar…" : "Experimentar os avisos"}
+      </button>
+      <div aria-live="polite">
+        {result.error && <p className="text-negative">{result.error}</p>}
+        {result.message && <p className="text-muted-foreground">{result.message}</p>}
+      </div>
+    </div>
   );
 }
 

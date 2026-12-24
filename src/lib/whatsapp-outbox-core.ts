@@ -90,15 +90,18 @@ export function canAutoApprove(input: {
 
 /** Travão contra repetições: mensagens por dia no grupo da equipa. */
 export const TEAM_DAILY_CAP = 30;
+/** Lugares só para os avisos do vigia das automações, além dos outros. */
+export const ALARM_DAILY_CAP = 10;
 
 /**
  * Grupo da equipa ("Chefe JEL"): as mensagens saem sem aprovação (Emanuel, 20/12/2026 23:47).
  * Só pára no travão diário, para uma rotina com erro não encher o grupo.
  */
-export function canAutoSendTeam(input: { destino: string; sentToday: number }): { ok: boolean; why: string } {
+export function canAutoSendTeam(input: { destino: string; sentToday: number; alarm?: boolean }): { ok: boolean; why: string } {
   if (input.destino !== "equipa") return { ok: false, why: "só o grupo da equipa recebe mensagens sem aprovação" };
-  if (input.sentToday >= TEAM_DAILY_CAP)
-    return { ok: false, why: `já seguiram hoje ${input.sentToday} mensagens para o grupo da equipa (travão de ${TEAM_DAILY_CAP})` };
+  const cap = input.alarm ? ALARM_DAILY_CAP : TEAM_DAILY_CAP;
+  if (input.sentToday >= cap)
+    return { ok: false, why: `já seguiram hoje ${input.sentToday} mensagens para o grupo da equipa (travão de ${cap})` };
   return { ok: true, why: "grupo da equipa: sai sem aprovação" };
 }
 

@@ -86,7 +86,7 @@ export async function requestOutbox(input: {
   category?: string | null;
   miaMessageIds?: string[];
   /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
-  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta" | "ber";
+  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta" | "ber" | "vigia";
   /** Só com kind "resposta": o tipo, até onde o grupo foi lido e a mensagem a citar. */
   reply?: { type: ReplyType; seenAt: Date; quote: { msgId: string; participant: string; text: string } };
   /**
@@ -168,8 +168,10 @@ export async function requestOutbox(input: {
   } else if (destino === "equipa") {
     // Grupo da equipa: sem aprovação (Emanuel, 20/12/2026 23:47), com travão diário.
     const day = lisbonDay(now);
-    const sentToday = await WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, autoDay: day });
-    const auto = canAutoSendTeam({ destino, sentToday });
+    // Os avisos do vigia contam à parte: um dia cheio de mensagens não pode calar o alarme.
+    const alarm = input.kind === "vigia";
+    const sentToday = await WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, autoDay: day, kind: alarm ? "vigia" : { $ne: "vigia" } });
+    const auto = canAutoSendTeam({ destino, sentToday, alarm });
     why = auto.why;
     if (auto.ok) {
       status = "aprovada";
