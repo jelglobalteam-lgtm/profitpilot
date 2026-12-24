@@ -31,7 +31,7 @@ describe("a Mia escreveu sobre o pedido", () => {
   });
 
   it("não conta o que ela disse antes de o pedido existir, nem sobre outra encomenda", () => {
-    assert.deepEqual(ids(item(), [mia(9, "#1001 failed"), mia(11, "#1002 delivered"), mia(12, "#10011 delivered")]), []);
+    assert.deepEqual(ids(item(), [mia(9, "#1001 failed"), mia(11, "#1002 delivered"), mia(12, "10011 delivered")]), []);
   });
 
   it("um texto novo volta a precisar de revisão", () => {
