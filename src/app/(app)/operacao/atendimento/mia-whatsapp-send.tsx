@@ -45,7 +45,7 @@ export function OriginalText({ text, label = "Texto original (inglês, é o que 
 
 const STATUS: Record<string, { label: string; tone: string }> = {
   por_aprovar: { label: "À espera do seu sim", tone: "text-warning" },
-  aprovada: { label: "Aprovada, sai na próxima leitura (até 15 min)", tone: "text-accent" },
+  aprovada: { label: "Aprovada, por enviar", tone: "text-accent" },
   a_enviar: { label: "A enviar", tone: "text-accent" },
   enviada: { label: "Enviada", tone: "text-muted-foreground" },
   por_confirmar: { label: "Por confirmar: veja no grupo se saiu antes de reenviar", tone: "text-negative" },
