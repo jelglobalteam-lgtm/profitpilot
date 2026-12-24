@@ -8,7 +8,7 @@ export const MiaAskedSchema = new Schema(
     at: { type: Date, default: null },
     by: { type: String, default: "" },
     hash: { type: String, default: "" },
-    result: { type: String, enum: ["", "ja_perguntado", "em_parte", "reposto"], default: "" },
+    result: { type: String, enum: ["", "ja_perguntado", "em_parte", "corrigido", "retirado", "respondido", "reposto"], default: "" },
     reason: { type: String, default: "" },
     /** A mensagem do grupo que já o perguntava. */
     group: {

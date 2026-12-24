@@ -24,5 +24,5 @@ export async function markCaseAskedMia(workspaceId: Id, caseId: Id, at: Date, ho
     if (r.modifiedCount) return;
   }
   // O caso está a mudar sem parar: fica só o registo, sem mexer no estado.
-  await CsCase.updateOne({ _id: caseId, workspaceId }, { $push: { timeline: { at, summary: miaAskedEntry(how, true) } } });
+  await CsCase.updateOne({ _id: caseId, workspaceId }, { $push: { timeline: { at, summary: miaAskedEntry(how, true) } } }, { timestamps: false });
 }

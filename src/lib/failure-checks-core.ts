@@ -30,7 +30,8 @@ export const CHECKS = {
   mia_por_enviar: { source: "mia", label: "Mensagem à Mia escrita e não enviada", action: "Pôr à aprovação do Emanuel." },
   mia_sem_fecho: { source: "mia", label: "Pergunta à Mia sem fecho há mais de 3 dias", action: "Ler a conversa: pode ter saltado este ponto. Perguntar de novo só isto." },
   fila_whatsapp: { source: "fila", label: "Mensagem presa na fila do WhatsApp", action: "Ver o erro da mensagem em Operação, WhatsApp." },
-  mia_por_conferir: { source: "conferir", label: "Mensagem à Mia segurada há mais de 1 h, à espera de se ver se já foi perguntada no grupo", action: "Correr whatsapp_mia_check_pending, comparar pelo sentido e gravar com whatsapp_mia_check_save." },
+  mia_por_conferir: { source: "conferir", label: "Mensagem à Mia segurada há mais de 1 h, à espera de ser revista", action: "Correr whatsapp_mia_check_pending, ver em 'mudou' o que a segurou e gravar com whatsapp_mia_check_save." },
+  pergunta_desatualizada: { source: "conferir", label: "Pergunta para o Emanuel escrita antes da última resposta da Mia", action: "Ler o que ela respondeu e atualizar a pergunta e a proposta antes de ele decidir." },
   dinheiro_sem_resposta: { source: "fila", label: "Mensagem sobre dinheiro à Mia há mais de 24 h", action: "Confirmar na conversa se respondeu a este ponto." },
   sem_custo: { source: "encomendas", label: "Venda com custo zero há mais de 3 dias", action: "Pedir ou registar a cotação: o lucro está inflacionado." },
   por_expedir: { source: "encomendas", label: "Encomenda paga e por expedir há mais de 3 dias", action: "Saber a causa na PrimeFlow." },
@@ -147,6 +148,12 @@ export function askedFindings(m: { key: string; text: string; since: D }, now: D
   if (!m.since || now.getTime() - ms(m.since) <= ASKED_LATE_MS) return [];
   const orders = subjects(m.text).orders.map((n) => `#${n}`).join(", ");
   return [finding("mia_por_conferir", m.key, orders || "Mensagem sem encomenda", "", m.since)];
+}
+
+/** A Mia escreveu depois da pergunta: ao fim de uma hora a rotina já a devia ter atualizado. */
+export function staleQuestionFindings(q: { id: string; orderNumber: string; store: string; miaAt: D }, now: Date): Finding[] {
+  if (!q.miaAt || now.getTime() - ms(q.miaAt) <= ASKED_LATE_MS) return [];
+  return [finding("pergunta_desatualizada", q.id, q.orderNumber || "Caso sem número", q.store, q.miaAt)];
 }
 
 export type OutboxFact = {

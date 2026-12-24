@@ -7,6 +7,7 @@ import { listOutbox } from "@/lib/whatsapp-outbox";
 import { MIA_ASKS, planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
 import type { MiaCoverageData } from "@/lib/mia-coverage";
 import { loadAsked, removedAsks } from "@/lib/mia-asked";
+import { heldReason } from "@/lib/mia-review-core";
 import { openPoints } from "@/lib/mia-joint-message";
 import { CsMiaChat } from "@/models/CsMiaChat";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
@@ -73,7 +74,9 @@ export async function loadMiaPanel(user: { workspaceId: string; role: string }) 
     unanswered,
     asked: {
       readAt: asked.readAt?.toISOString() ?? null,
-      held: asked.items.filter((i) => i.blocking.length).map((i) => ({ key: i.key, text: i.textPt || i.text, approved: i.status === "aprovada" })),
+      trackingAt: asked.tracking.at?.toISOString() ?? null,
+      trackingFailed: asked.tracking.failed,
+      held: asked.items.filter((i) => i.blocking.length).map((i) => ({ key: i.key, text: i.textPt || i.text, approved: i.status === "aprovada", why: heldReason(i.blocking) })),
       removed,
     },
   };

@@ -220,6 +220,11 @@ export async function orderParts(store: string, order: string, gql: StoreGql): P
   return fetchParts(await readCall(), { shopify_order_id: id }, wait);
 }
 
+/** O mesmo, quando já se sabe o número interno da encomenda na Shopify (só leitura). */
+export async function partsOfShopifyOrder(id: number): Promise<{ parts: Part[]; complete: boolean }> {
+  return fetchParts(await readCall(), { shopify_order_id: id }, wait);
+}
+
 /** Estados em que uma peça sem rastreio ainda pode estar por enviar. */
 const OPEN_STATUS = ["processando", "nao_cotado", "em_espera", "erro_morada", "aguarda_rastreio", "reenvio"];
 
