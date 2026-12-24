@@ -128,8 +128,8 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
   return (
     <div className="border-b border-border bg-surface px-3 py-2 sm:px-4 sm:py-2.5 md:px-6">
       <div className="mx-auto max-w-7xl">
-        {/* No telemóvel fica numa só linha que desliza de lado, para a lista da página caber no primeiro ecrã. */}
-        <div className="flex flex-nowrap items-center gap-x-2 overflow-x-auto overscroll-x-contain [scrollbar-width:none] sm:gap-4 sm:overflow-visible">
+        {/* No telemóvel fica numa só linha que desliza de lado (a ponta esbatida mostra que há mais), para a lista da página caber no primeiro ecrã. */}
+        <div className="-my-1 flex flex-nowrap items-center gap-x-2 overflow-x-auto overscroll-x-contain py-1 pr-8 [mask-image:linear-gradient(to_right,black_80%,transparent)] [scrollbar-width:none] sm:my-0 sm:gap-4 sm:overflow-visible sm:py-0 sm:pr-0 sm:[mask-image:none]">
           <div className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
             <BellRing aria-hidden className="bell-ring h-4 w-4 shrink-0 text-warning" />
             Para decidir
@@ -151,14 +151,14 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
             {board.items.map((i) => {
               const wait = waitingFor(i.oldestAt);
               return (
-                <li key={i.key} className="shrink-0">
+                <li key={i.key} className="max-sm:shrink-0">
                   <PendingLink
                     tab={i.tab}
                     item={i.key}
                     title={`${i.count} ${i.label}: ${i.hint}`}
                     className={cn(
                       TAP_PRESS,
-                      "group inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-background px-2.5 py-1 text-sm text-foreground hover:bg-muted active:border-accent active:bg-muted sm:gap-2 sm:px-3 sm:py-1.5",
+                      "group inline-flex items-center gap-1.5 rounded-lg max-sm:whitespace-nowrap border border-border bg-background px-2.5 py-1 text-sm text-foreground hover:bg-muted active:border-accent active:bg-muted sm:gap-2 sm:px-3 sm:py-1.5",
                     )}
                   >
                     <span className="font-semibold tabular-nums text-accent">{i.count}</span>
