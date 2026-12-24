@@ -118,7 +118,7 @@ export function ProductsProfitTable({
                     <Package className="h-4 w-4 text-muted-foreground" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <Sensitive className="font-medium leading-snug">
+                    <Sensitive className="break-words font-medium leading-snug">
                       {p.title}
                     </Sensitive>
                     <p className="mt-2 text-xs text-muted-foreground">

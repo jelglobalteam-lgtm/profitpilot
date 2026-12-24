@@ -107,7 +107,18 @@ export function PricesTab({ products, cogsChanges, canEdit, initialFilter = "por
                     className="cursor-pointer border-t border-border hover:bg-muted/40"
                     onClick={() => setOpenId(p.productId)}
                   >
-                    <td className="p-3 font-medium">{p.title}</td>
+                    <td className="p-3 font-medium">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenId(p.productId);
+                        }}
+                        className="break-words rounded text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        {p.title}
+                      </button>
+                    </td>
                     <td className="p-3 tabular-nums">
                       {p.units}
                       <span className="ml-1 text-xs text-muted-foreground">(+{p.recentUnits} em 30 dias)</span>

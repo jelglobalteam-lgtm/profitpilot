@@ -147,7 +147,7 @@ export default async function NotasPage({
                     )}
                   </div>
                   {n.text && (
-                    <p className="mt-2 whitespace-pre-wrap text-sm text-foreground" data-sensitive>
+                    <p className="mt-2 whitespace-pre-wrap break-words text-sm text-foreground" data-sensitive>
                       {n.text}
                     </p>
                   )}

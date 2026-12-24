@@ -615,7 +615,7 @@ function PeopleDialog({
             {people.map((p) => (
               <li key={p.userId} className="flex items-center gap-3 px-3 py-2">
                 <Avatar name={p.name} id={p.userId} />
-                <span className="flex-1 text-sm">{p.name}</span>
+                <span className="min-w-0 flex-1 break-words text-sm">{p.name}</span>
                 <button
                   type="button"
                   disabled={pending}
@@ -647,7 +647,7 @@ function TaskCard({ task, dragging, onOpen }: { task: OperationTaskView; draggin
         dragging && "opacity-40",
       )}
     >
-      <p className={cn("line-clamp-3 text-sm leading-snug", task.status === "done" && "text-muted-foreground line-through")}>
+      <p className={cn("line-clamp-3 break-words text-sm leading-snug", task.status === "done" && "text-muted-foreground line-through")}>
         {task.title}
       </p>
       {(task.storeName || task.dueDateLabel) && (

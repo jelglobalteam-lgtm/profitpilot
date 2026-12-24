@@ -72,7 +72,7 @@ export function CollapsibleSection({
           open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
         )}
       >
-        <div className={cn("overflow-hidden", !flush && "border-t border-border")}>
+        <div className={cn("overflow-hidden", !flush && "border-t border-border")} inert={!open}>
           <div className={cn(!flush && "space-y-4 px-4 pb-4 pt-4 sm:px-5 sm:pb-5")}>
             {children}
           </div>
