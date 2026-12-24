@@ -653,8 +653,8 @@ async function markSent(wid: Wid, id: string, waMsgId: string, now: Date) {
     { _id: { $in: msgs.map((m) => m._id) }, status: { $in: ["rascunho", "enviada"] } },
     { $set: { status: "enviada" }, $inc: { sentCount: 1 } },
   );
-  // Seguiu mesmo: o que antes se tinha tirado por já estar perguntado deixa de se poder repor.
-  await CsMiaMessage.updateMany({ _id: { $in: msgs.map((m) => m._id) }, "asked.result": { $in: ["ja_perguntado", "em_parte"] } }, { $set: { "asked.result": "" } });
+  // Seguiu mesmo: o que antes se tinha tirado ou corrigido deixa de se poder repor.
+  await CsMiaMessage.updateMany({ _id: { $in: msgs.map((m) => m._id) }, "asked.result": { $in: ["ja_perguntado", "em_parte", "corrigido"] } }, { $set: { "asked.result": "" } });
   for (const m of msgs) {
     if (m.caseId) await markCaseAskedMia(wid, m.caseId, now, "pelo WhatsApp");
   }

@@ -88,7 +88,7 @@ export function heldReason(blocking: GroupMessage[]): string {
   return kinds.map((k) => (k ? WHAT[k] : "Já se escreveu no grupo sobre esta encomenda")).join(". ") + (kinds.length ? "." : "");
 }
 
-export type QuestionFacts = { orderNumber: string; question: string; decision: string; updatedAt: Date | null };
+export type QuestionFacts = { orderNumber: string; question: string; /** Quando a pergunta foi escrita. */ since: Date | null; decision: string };
 export type MiaNews = { at: string; from: string; text: string };
 
 /** As linhas de uma resposta sobre várias encomendas que dizem respeito a esta. */
@@ -104,10 +104,10 @@ export function aboutOrder(text: string, orders: string[]): string {
   return (out.join("\n") || text).slice(0, 600);
 }
 
-/** A última mensagem da Mia sobre a encomenda, se chegou depois da última alteração do caso: a pergunta pode já não estar certa. */
+/** A última mensagem da Mia sobre a encomenda, se chegou (ou só foi lida) depois de a pergunta ser escrita: a pergunta pode já não estar certa. */
 export function miaAfterQuestion(c: QuestionFacts, mia: GroupMessage[]): MiaNews | null {
   const orders = c.orderNumber.match(/\d{3,}/g) ?? [];
-  if (!c.question.trim() || c.decision || !c.updatedAt || !orders.length) return null;
-  const last = mia.filter((m) => m.at > (c.updatedAt as Date) && sameSubject({ orders, tracking: [], products: [] }, m.text)).at(-1);
+  if (!c.question.trim() || c.decision || !c.since || !orders.length) return null;
+  const last = mia.filter((m) => Math.max(m.at.getTime(), m.seenAt?.getTime() ?? 0) > (c.since as Date).getTime() && sameSubject({ orders, tracking: [], products: [] }, m.text)).at(-1);
   return last ? { at: last.at.toISOString(), from: last.from, text: aboutOrder(last.text, orders) } : null;
 }

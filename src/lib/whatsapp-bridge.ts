@@ -9,7 +9,7 @@ import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { createHash } from "node:crypto";
 import { DOC_MAX_BYTES, modeAfterRun, startMode, type BridgeMessageInput, type BridgeRequest } from "@/lib/whatsapp-bridge-core";
 import { extractDocText } from "@/lib/whatsapp-docs";
-import { refreshAsksTracking } from "@/lib/mia-review";
+import { noteQuestions, refreshAsksTracking } from "@/lib/mia-review";
 import { catchUpMiaFromWhatsApp, importMiaDocumentText, importMiaMessageText, MIA_LEDGER_KINDS, refreshDisputes, refreshParcels, refreshReships } from "@/lib/mia-whatsapp-sync";
 import { after } from "next/server";
 import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
@@ -228,6 +228,7 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
   // Leitura completa com o grupo da Mia escolhido: a conversa na app está em dia até agora (a rotina confere esta hora).
   if (req.resultado === "lido" && b.miaChatJid && b.teamChatJid) {
     await CsMiaCoverage.updateOne({ workspaceId: b.workspaceId }, { $set: { bridgeReadAt: now } }, { upsert: true }).catch(() => null);
+    await noteQuestions(new mongoose.Types.ObjectId(String(b.workspaceId))).catch((e) => console.error("[whatsapp-ponte] perguntas dos casos por registar:", e));
   }
   console.info(`[whatsapp-ponte] execução ${runId}: ${req.resultado}`);
   return { ok: true, modo: next };
@@ -238,7 +239,7 @@ async function refreshPrimeflow(wid: string, now: Date): Promise<void> {
   if ((await loadPauses()).of("primeflow_leitura").paused) return;
   let ok = 0;
   const errors: string[] = [];
-  for (const [what, refresh] of [["mensagens à Mia", (id: string) => refreshAsksTracking(id, now)], ["pacotes", refreshParcels], ["reenvios", refreshReships], ["disputas", refreshDisputes]] as const) {
+  for (const [what, refresh] of [["pacotes", refreshParcels], ["reenvios", refreshReships], ["disputas", refreshDisputes], ["mensagens à Mia", (id: string) => refreshAsksTracking(id, now)]] as const) {
     try {
       if (await refresh(wid)) ok++;
     } catch (e) {

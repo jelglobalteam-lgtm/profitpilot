@@ -104,7 +104,7 @@ describe("caso e motivo", () => {
 });
 
 describe("pergunta de decisão de um caso", () => {
-  const c = { orderNumber: "#1001", question: "Reenviamos? A Mia ainda não respondeu.", decision: "", updatedAt: at(10) };
+  const c = { orderNumber: "#1001", question: "Reenviamos? A Mia ainda não respondeu.", decision: "", since: at(10) };
   const reply = "#1002: shipped\n#1001: we asked the carrier.\nWe are waiting.\n#1003: shipped";
 
   it("mostra só o que a Mia disse sobre a encomenda, se foi depois da pergunta", () => {
@@ -112,6 +112,10 @@ describe("pergunta de decisão de um caso", () => {
     assert.equal(miaAfterQuestion(c, [mia(9, reply)]), null);
     assert.equal(miaAfterQuestion({ ...c, orderNumber: "#1009" }, [mia(11, reply)]), null);
     assert.equal(aboutOrder("no number here", ["1001"]), "no number here");
+  });
+
+  it("uma mensagem escrita antes mas só lida depois também conta", () => {
+    assert.ok(miaAfterQuestion(c, [{ ...mia(9, reply), seenAt: at(11) }]));
   });
 
   it("não avisa num caso já decidido ou sem pergunta", () => {

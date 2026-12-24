@@ -43,6 +43,7 @@ const CsMiaCoverageSchema = new Schema(
     },
     /** Estado na PrimeFlow das encomendas citadas nos pedidos à Mia por enviar (mia-review.ts), refeito no máximo de meia em meia hora. */
     asksTracking: {
+      startedAt: { type: Date, default: null },
       at: { type: Date, default: null },
       failed: { type: [String], default: [] },
       items: {

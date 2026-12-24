@@ -268,7 +268,11 @@ export async function loadCsData(workspaceId: string) {
       .limit(200)
       .lean<CsMiaMessageDoc[]>(),
   ]);
-  const news = await miaAfterQuestions(wid, cases);
+  // Só um aviso: se não se conseguir ler, a página abre na mesma.
+  const news = await miaAfterQuestions(wid, cases).catch((e): Awaited<ReturnType<typeof miaAfterQuestions>> => {
+    console.error("[atendimento] mensagens da Mia por cruzar com as perguntas:", e);
+    return new Map();
+  });
   const imgs = await CsCaseImage.find(
     // Os anexos da nossa resposta mostram-se à parte, não nas fotografias do cliente.
     { workspaceId: wid, caseId: { $in: cases.map((c) => c._id) }, purpose: { $ne: "resposta" } },

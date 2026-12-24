@@ -17,6 +17,7 @@ import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 /** Leitura do que muda à volta de um pedido à Mia por enviar: o que ela escreve, o rastreio e o caso. */
 
 type Wid = mongoose.Types.ObjectId;
+const DAY_MS = 86_400_000;
 
 /** O que o fornecedor escreveu no grupo, incluindo legendas de imagens, sem as faturas. */
 export async function miaSaid(wid: Wid, b: { miaChatJid: string; teamChatJid?: string | null }, since: Date): Promise<GroupMessage[]> {
@@ -44,19 +45,36 @@ export async function miaSaid(wid: Wid, b: { miaChatJid: string; teamChatJid?: s
   return out.filter((m) => !isMiaInvoice(m.text)).sort((a, z) => a.at.getTime() - z.at.getTime());
 }
 
-type OpenQuestion = { _id: Wid; orderNumber?: string | null; decisionQuestion?: string | null; decision?: string | null; updatedAt?: Date | null };
+type OpenQuestion = { _id: Wid; orderNumber?: unknown; decisionQuestion?: unknown; decision?: string | null; updatedAt?: Date | null; questionSeen?: { text?: string | null; at?: Date | null } | null };
 
-/** Perguntas por decidir em que a Mia escreveu sobre a encomenda depois de o caso ser atualizado. */
+/** updatedAt também muda com um anexo ou um pedido enviado à Mia: vale a hora em que a app viu esta pergunta pela primeira vez. */
+const writtenAt = (c: OpenQuestion, question: string) => (c.questionSeen?.at && c.questionSeen.text === question ? c.questionSeen.at : (c.updatedAt ?? null));
+
+/** Regista a hora das perguntas novas ou reescritas. Corre a cada leitura do grupo. */
+export async function noteQuestions(wid: Wid): Promise<void> {
+  const rows = await CsCase.find({ workspaceId: wid, deletedAt: null, decision: null, decisionQuestion: /\S/ }).select("decisionQuestion updatedAt questionSeen").lean<OpenQuestion[]>();
+  for (const c of rows) {
+    const text = plainText(c.decisionQuestion);
+    if (!c.updatedAt || c.questionSeen?.text === text) continue;
+    await CsCase.updateOne({ _id: c._id, workspaceId: wid, updatedAt: c.updatedAt }, { $set: { questionSeen: { text, at: c.updatedAt } } }, { timestamps: false });
+  }
+}
+
+/** Perguntas por decidir em que a Mia escreveu sobre a encomenda depois de a pergunta ser escrita. */
 export async function miaAfterQuestions(wid: Wid, cases: OpenQuestion[]): Promise<Map<string, MiaNews>> {
-  const open = cases.filter((c) => c.decisionQuestion?.trim() && !c.decision && c.updatedAt);
+  const open = cases.flatMap((c) => {
+    const question = plainText(c.decisionQuestion);
+    const since = question.trim() && !c.decision ? writtenAt(c, question) : null;
+    return since ? [{ id: String(c._id), orderNumber: plainText(c.orderNumber), question, decision: "", since }] : [];
+  });
   const b = open.length ? await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("miaChatJid teamChatJid").lean() : null;
   if (!b?.miaChatJid) return new Map();
-  const since = new Date(Math.min(...open.map((c) => (c.updatedAt as Date).getTime())));
-  const mia = await miaSaid(wid, { miaChatJid: b.miaChatJid, teamChatJid: b.teamChatJid }, since);
+  // Um dia antes: uma mensagem pode ser lida pela ponte horas depois de escrita.
+  const mia = await miaSaid(wid, { miaChatJid: b.miaChatJid, teamChatJid: b.teamChatJid }, new Date(Math.min(...open.map((c) => c.since.getTime())) - DAY_MS));
   return new Map(
     open.flatMap((c) => {
-      const news = miaAfterQuestion({ orderNumber: c.orderNumber ?? "", question: c.decisionQuestion ?? "", decision: c.decision ?? "", updatedAt: c.updatedAt ?? null }, mia);
-      return news ? [[String(c._id), news] as const] : [];
+      const news = miaAfterQuestion(c, mia);
+      return news ? [[c.id, news] as const] : [];
     }),
   );
 }
@@ -67,44 +85,60 @@ export async function caseChangesBy(wid: Wid, ids: string[]): Promise<Map<string
   return new Map(rows.map((c) => [String(c._id), caseChanges({ id: String(c._id), status: c.status, updatedAt: c.updatedAt ?? null, lastCustomerEmailAt: c.lastCustomerEmailAt ?? null })]));
 }
 
-export type Tracking = { at: Date | null; failed: string[]; items: TrackedOrder[] };
+export type Tracking = { startedAt: Date | null; at: Date | null; failed: string[]; items: TrackedOrder[] };
 
 export async function loadTracking(wid: Wid): Promise<Tracking> {
   const cov = await CsMiaCoverage.findOne({ workspaceId: wid }).select("asksTracking").lean<{ asksTracking?: Partial<Tracking> } | null>();
   const t = cov?.asksTracking;
-  return { at: t?.at ?? null, failed: t?.failed ?? [], items: t?.items ?? [] };
+  return { startedAt: t?.startedAt ?? null, at: t?.at ?? null, failed: t?.failed ?? [], items: t?.items ?? [] };
 }
 
 const EVERY_MS = 30 * 60_000;
-/** Cada encomenda é um pedido à PrimeFlow: um travão contra uma lista fora do normal. */
+/** Cada encomenda é um pedido à PrimeFlow, na mesma execução das outras leituras: o que não couber fica para a seguinte. */
 const MAX_ORDERS = 40;
+const BUDGET_MS = 15_000;
 
 /** Lê na PrimeFlow as encomendas dos pedidos por aprovar. false = ainda não era hora ou não há nada por aprovar. */
 export async function refreshAsksTracking(workspaceId: string, now = new Date()): Promise<boolean> {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(workspaceId);
   const prev = await loadTracking(wid);
-  if (prev.at && now.getTime() - prev.at.getTime() < EVERY_MS) return false;
+  if (prev.startedAt && now.getTime() - prev.startedAt.getTime() < EVERY_MS) return false;
   const { loadAsked } = await import("@/lib/mia-asked");
   const cited = new Map<string, CitedOrder>();
   for (const i of (await loadAsked(wid, now)).items) for (const c of i.status === "aprovada" ? [] : citedOrders(i.text)) cited.set(`${c.store}|${c.order}`, c);
-  const wanted = [...cited.values()];
-  if (!wanted.length) return false;
+  if (!cited.size) return false;
+  // Antes de ler: se a execução for cortada a meio, a seguinte não recomeça logo.
+  await CsMiaCoverage.updateOne({ workspaceId: wid }, { $set: { "asksTracking.startedAt": now } }, { upsert: true });
   const { partsOfShopifyOrder } = await import("@/lib/primeflow");
+  // Primeiro as nunca lidas, depois as lidas há mais tempo (as que ficam por ler guardam-se à frente).
+  const place = (c: CitedOrder) => prev.items.findIndex((t) => t.store === c.store && t.order === c.order);
+  const wanted = [...cited.values()].sort((a, b) => place(a) - place(b));
+  const started = Date.now();
+  const kept: TrackedOrder[] = [];
   const items: TrackedOrder[] = [];
-  const failed: string[] = wanted.slice(MAX_ORDERS).map((c) => c.order);
-  for (const c of wanted.slice(0, MAX_ORDERS)) {
-    const before = prev.items.find((t) => t.store === c.store && t.order === c.order);
-    const parts = await readParts(wid, c, partsOfShopifyOrder).catch(() => null);
+  const failed: string[] = [];
+  let error = "";
+  for (const [n, c] of wanted.entries()) {
+    const before = prev.items[place(c)];
+    let parts: Awaited<ReturnType<typeof readParts>> = null;
+    if (!error && n < MAX_ORDERS && Date.now() - started < BUDGET_MS) {
+      try {
+        parts = await readParts(wid, c, partsOfShopifyOrder);
+      } catch (e) {
+        // A PrimeFlow não respondeu: não se insiste nas outras.
+        error = e instanceof Error ? e.message : "erro";
+      }
+    }
     if (parts) items.push(mergeTracking(before, { store: c.store, order: c.order, parts }, now));
     else {
       failed.push(c.order);
-      if (before) items.push(before);
+      if (before) kept.push(before);
     }
   }
-  await CsMiaCoverage.updateOne({ workspaceId: wid }, { $set: { asksTracking: { at: now, failed, items } } }, { upsert: true });
-  if (failed.length) throw new Error(`por ler na PrimeFlow: ${failed.map((n) => `#${n}`).join(", ")}`);
-  return true;
+  await CsMiaCoverage.updateOne({ workspaceId: wid }, { $set: { "asksTracking.failed": failed, "asksTracking.items": [...kept, ...items], ...(items.length ? { "asksTracking.at": now } : {}) } });
+  if (error) throw new Error(`${error} (por ler: ${failed.map((n) => `#${n}`).join(", ")})`);
+  return items.length > 0;
 }
 
 async function readParts(wid: Wid, c: CitedOrder, read: (id: number) => Promise<{ parts: { number: string; status: string; tracking: string; localTracking: string; lastUpdate: string }[]; complete: boolean }>) {
