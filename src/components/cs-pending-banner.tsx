@@ -135,8 +135,9 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
             Para decidir
             {/* No telemóvel a linha desliza de lado: o total diz quantas coisas há, mesmo as que ficam fora do ecrã. */}
             {board.items.length > 1 && (
-              <span className="rounded-full bg-muted px-1.5 text-xs font-semibold tabular-nums text-muted-foreground sm:hidden" aria-label={`${board.items.reduce((n, i) => n + i.count, 0)} no total`}>
+              <span className="rounded-full bg-muted px-1.5 text-xs font-semibold tabular-nums text-muted-foreground sm:hidden">
                 {board.items.reduce((n, i) => n + i.count, 0)}
+                <span className="sr-only"> no total</span>
               </span>
             )}
             <button
