@@ -409,6 +409,8 @@ const GROUP_SECTIONS: { title: string; short?: string; keys: CaseGroup[] }[] = [
   { title: "Fechados", keys: ["respondido", "resolvido"] },
 ];
 
+const CLOSED_KEYS = GROUP_SECTIONS.find((s) => s.title === "Fechados")?.keys ?? [];
+
 const FOCUS_RING = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 /** Filtro em forma de comprimido compacto: nome e contagem; vazio fica esbatido mas continua a funcionar. */
@@ -620,9 +622,10 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase, only, onLeaveOnly
       {/* No telemóvel, durante a procura, os filtros dão lugar aos resultados (o teclado já ocupa meio ecrã). */}
       <div className={cn("space-y-1 rounded-xl border border-border bg-surface/60 p-2 sm:space-y-1.5 sm:p-3", searching && "hidden sm:block")}>
         {GROUP_SECTIONS.map((sec) => (
-          <section key={sec.title} aria-label={sec.title} className="flex items-center gap-2">
+          // Telemóvel: «Fechados» desliza no fim da linha da rotina, para a lista de casos caber no primeiro ecrã (24/12/2026).
+          <section key={sec.title} aria-label={sec.title} className={cn("flex items-center gap-2", sec.title === "Fechados" && "hidden sm:flex")}>
             <h2 className="w-[4.5rem] shrink-0 text-[10px] font-semibold uppercase leading-tight tracking-wide text-muted-foreground sm:w-44 sm:text-xs">
-              <span className="sm:hidden">{sec.short ?? sec.title}</span>
+              <span className="sm:hidden">{sec.title === "Com a rotina ou à espera" ? "Rotina e fechados" : (sec.short ?? sec.title)}</span>
               <span className="hidden sm:inline">{sec.title}</span>
             </h2>
             {/* Telemóvel: uma linha por grupo, a deslizar, com a ponta esbatida a mostrar que há mais (decisão de 20/12: lista no 1.º ecrã). */}
@@ -630,6 +633,13 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase, only, onLeaveOnly
               {sec.keys.map((g) => (
                 <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={!only && !(searching && everywhere) && status === g} onClick={() => leaveUnsaved(() => pick(g))} />
               ))}
+              {sec.title === "Com a rotina ou à espera" && (
+                <span className="contents sm:hidden">
+                  {CLOSED_KEYS.map((g) => (
+                    <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={!only && !(searching && everywhere) && status === g} onClick={() => leaveUnsaved(() => pick(g))} />
+                  ))}
+                </span>
+              )}
             </div>
           </section>
         ))}
