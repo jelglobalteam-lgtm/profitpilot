@@ -21,6 +21,7 @@ import { configurePrimeflowGroup } from "@/lib/primeflow-group";
 import { claimForRun, reconcileEchoes, reportSend } from "@/lib/whatsapp-outbox";
 import { queueTeamReminders } from "@/lib/team-reminders";
 import { noteAsks, repliesEnabled, teamConversation } from "@/lib/team-asks";
+import { clearMediaRefs } from "@/lib/whatsapp-image";
 
 /** Lógica de servidor da ponte WhatsApp: o que a execução no GitHub pede e entrega. */
 
@@ -87,6 +88,7 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     }
     // Pedidos ao Chefe no grupo da equipa. Uma falha aqui não trava a ponte.
     await noteAsks(b, req.mensagens, req.apagadas, now).catch((e) => console.error("[whatsapp-ponte] pedidos do grupo:", e?.message ?? e));
+    await clearMediaRefs(wid, req.apagadas, now).catch((e) => console.error("[whatsapp-ponte] referências antigas:", e?.message ?? e));
     if (req.grupos.length) {
       await WhatsAppChat.bulkWrite(
         req.grupos.map((g) => ({
