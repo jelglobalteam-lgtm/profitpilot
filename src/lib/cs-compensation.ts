@@ -136,19 +136,26 @@ export function confirmationText(
 }
 
 /** O que ele viu além do valor: tipo, percentagem e base. O servidor compara com o que está gravado. */
+export const compensationKey = (c: NegotiableComp) => [normalizeCompensationKind(c.kind) ?? c.kind, c.percent, c.baseAmount ?? ""].join("|");
+
 /** Devolução por fazer que ainda não está a caminho: ao aprovar, ele diz se o email espera por ela. */
-export const asksOnlyOffer = (status: string | null | undefined) => status === "proposta" || status === "falhada";
+export const asksWhenToSend = (status: string | null | undefined) => status === "proposta" || status === "falhada";
+
+/** A escolha dele ao aprovar, gravada no caso e dentro do selo. Vazia: não havia devolução por fazer. */
+export const WAIT_FOR_MONEY = "espera";
+/** «Enviar já» vale só para a devolução que ele viu: se o tipo ou o valor mudarem, o email volta a esperar. */
+export const sendNow = (c: NegotiableComp & { amount: number }) => `ja:${compensationKey(c)}|${c.amount}`;
 
 /**
  * O email aprovado espera pela devolução do caso? Quem o decide é o Emanuel ao aprovar, e não uma leitura do texto: há
- * sempre mais uma maneira de dizer que o dinheiro já foi. Sem a marca dele, espera.
+ * sempre mais uma maneira de dizer que o dinheiro já foi. Sem a escolha dele, espera. Se escolheu esperar e a devolução
+ * desapareceu do caso, continua à espera.
  */
-export function waitsForMoney(status: string | null | undefined, onlyOffer: boolean): boolean {
-  if (!status || status === "executada") return false;
-  return asksOnlyOffer(status) ? !onlyOffer : true;
+export function waitsForMoney(comp: (NegotiableComp & { amount: number; status?: unknown }) | null | undefined, choice: string): boolean {
+  if (!comp) return choice === WAIT_FOR_MONEY;
+  if (comp.status === "executada") return false;
+  return !(asksWhenToSend(String(comp.status)) && choice === sendNow(comp));
 }
-
-export const compensationKey = (c: NegotiableComp) => [normalizeCompensationKind(c.kind) ?? c.kind, c.percent, c.baseAmount ?? ""].join("|");
 
 /**
  * Texto do botão que aprova o email, com o custo que esse toque autoriza. Nunca leva uma compensação: aprovar não a paga.

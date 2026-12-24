@@ -9,7 +9,6 @@
 
 import { parseReply, replyPlainText } from "@/lib/mail/reply-table";
 import { approvedBeforeResume } from "@/lib/automation-pause-core";
-import { waitsForMoney } from "@/lib/cs-compensation";
 import { repliesAsPaid, scanReplyPromises } from "@/lib/cost-guard-core";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 
@@ -50,8 +49,8 @@ export type SendCase = {
   compensationStatus: string | null;
   /** O texto, o cliente e a loja são os que o Emanuel aprovou na app (approval-seal.ts). */
   replySealOk?: boolean;
-  /** Aprovado para sair sem esperar pela devolução do caso (entra no selo). */
-  onlyOffer?: boolean;
+  /** O email espera pela devolução do caso? A escolha dele ao aprovar, que entra no selo (waitsForMoney). Sem ela, espera. */
+  waitsMoney?: boolean;
   /** O Emanuel autorizou na app o custo do que este texto promete, e o texto não mudou depois. */
   promiseAuthorized?: boolean;
   cancelSecondDueAt?: Date | null;
@@ -206,10 +205,12 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
   if (!sender.signature.test(tail)) return "o texto não acaba com a assinatura da loja: pode estar cortado.";
 
   // Uma devolução por fazer retém o email, a não ser que o Emanuel o tenha aprovado para sair sem ela. O envio sem
-  // aprovação não tem essa marca: só sai uma proposta cujo texto não fala do dinheiro como dado.
-  const free = c.auto ? c.compensationStatus === "proposta" && !repliesAsPaid(body) : c.onlyOffer === true;
-  if (waitsForMoney(c.compensationStatus, free)) {
-    return `a compensação está «${c.compensationStatus}»: a resposta só sai depois de executada. Se o texto não promete o dinheiro, ele reverte a aprovação na app e aprova com «Enviar já».`;
+  // aprovação não tem essa escolha: só sai uma proposta cujo texto não fala do dinheiro como dado.
+  const open = c.compensationStatus !== null && c.compensationStatus !== "executada";
+  if (c.auto ? open && (c.compensationStatus !== "proposta" || repliesAsPaid(body)) : (c.waitsMoney ?? open)) {
+    if (!c.compensationStatus) return "esperava por uma compensação que já não está no caso: ele aprova outra vez na app.";
+    const exit = c.compensationStatus === "em_execucao" ? "" : " Se o texto não promete o dinheiro, ele reverte a aprovação na app e aprova com «Enviar já».";
+    return `a compensação está «${c.compensationStatus}»: a resposta só sai depois de executada.${exit}`;
   }
   const promises = c.promiseAuthorized ? [] : scanReplyPromises(body, c.compensationStatus);
   if (promises.length) {

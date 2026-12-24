@@ -49,7 +49,7 @@ const at = (d: unknown) => (d instanceof Date ? d.getTime() : NaN);
  * quando já aprovou o email e não disse que ele pode sair sem a devolução feita.
  */
 export function compensationNeeds(
-  c: { id: string; status?: unknown; decision?: unknown; onlyOffer?: unknown; compensation?: Stored | null },
+  c: { id: string; status?: unknown; decision?: unknown; moneyChoice?: unknown; replyHold?: string | null; compensation?: Stored | null },
   now: Date,
 ): string | null {
   const k = c.compensation;
@@ -65,8 +65,9 @@ export function compensationNeeds(
     if (error) return error;
     return now.getTime() - at(k.confirmedAt) > DAY ? "Confirmada há mais de um dia e ainda por fazer." : null;
   }
-  const approved = c.decision === "aprovado" || c.decision === "aprovado_com_edicao";
-  if (k.status === "proposta" && approved && (c.status === "para_aprovar" || c.status === "reembolso") && waitsForMoney(k.status, c.onlyOffer === true)) {
+  // Com a aprovação sem valer, o aviso é só o de aprovar outra vez (reply-hold.ts).
+  const approved = !c.replyHold && (c.decision === "aprovado" || c.decision === "aprovado_com_edicao");
+  if (k.status === "proposta" && approved && (c.status === "para_aprovar" || c.status === "reembolso") && waitsForMoney(k as Parameters<typeof waitsForMoney>[0], String(c.moneyChoice ?? ""))) {
     return "O email aprovado espera por esta devolução. Se o email só a propõe, reverta a aprovação e aprove com «Enviar já».";
   }
   return null;

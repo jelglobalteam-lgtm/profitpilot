@@ -146,18 +146,19 @@ describe("caseBlocker", () => {
       const proposedReply = REPLY.replace(/\n/, `\n${text}\n`);
       for (const compensationStatus of ["proposta", "falhada"]) {
         for (const promiseAuthorized of [false, true]) assert.match(why({ compensationStatus, proposedReply, promiseAuthorized })!, /só sai depois de executada/);
-        assert.equal(why({ compensationStatus, proposedReply, onlyOffer: true }), null);
+        assert.equal(why({ compensationStatus, proposedReply, waitsMoney: false }), null);
       }
       // A marca não passa à frente de uma devolução já confirmada ou a meio.
-      for (const compensationStatus of ["confirmada", "em_execucao"]) assert.match(why({ compensationStatus, proposedReply, onlyOffer: true })!, /compensação/);
+      for (const compensationStatus of ["confirmada", "em_execucao"]) assert.match(why({ compensationStatus, proposedReply })!, /compensação/);
       assert.equal(why({ compensationStatus: "executada", proposedReply }), null);
     }
+    assert.match(why({ compensationStatus: null, waitsMoney: true })!, /já não está no caso/);
   });
   it("no envio sem aprovação, só sai uma proposta que não fala do dinheiro como dado", () => {
     const paid = REPLY.replace(/\n/, "\nAbbiamo effettuato il rimborso parziale del 10%.\n");
     assert.equal(why({ auto: true, compensationStatus: "proposta" }), null);
     assert.match(why({ auto: true, compensationStatus: "proposta", proposedReply: paid })!, /compensação/);
-    assert.match(why({ auto: true, compensationStatus: "falhada", onlyOffer: true })!, /compensação/);
+    assert.match(why({ auto: true, compensationStatus: "falhada", waitsMoney: false })!, /compensação/);
   });
   it("sem o selo da app, a aprovação não vale; o envio dos templates sem aprovação não o usa", () => {
     for (const replySealOk of [undefined, false]) {

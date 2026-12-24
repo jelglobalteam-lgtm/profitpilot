@@ -9,8 +9,8 @@ import { storedCompensationSealed } from "@/lib/compensation-hold";
 import { payFilter, payStep } from "@/lib/compensation-pay-core";
 import { payCaseCompensation, reconcileCaseCompensation } from "@/lib/compensation-run";
 import { automationsBelongTo, loadPause } from "@/lib/automation-pause";
-import { asksOnlyOffer } from "@/lib/cs-compensation";
-import { storedReplySealed } from "@/lib/reply-hold";
+import { asksWhenToSend, sendNow, WAIT_FOR_MONEY } from "@/lib/cs-compensation";
+import { replyHold } from "@/lib/reply-hold";
 import { revertFilter } from "@/lib/cs-revert-core";
 import { storeGql } from "@/lib/shop-gql";
 import { sealCompensation, sealPromise, sealReply } from "@/lib/approval-seal";
@@ -38,6 +38,15 @@ async function editor() {
 
 const oid = (s: string) => mongoose.isValidObjectId(s);
 
+/** Desconta do template a aprovação que lhe tinha sido somada. */
+async function uncountTemplate(c: { _id: unknown; templateId?: unknown; templateCountedAs?: string | null; decision?: string | null }, wid: mongoose.Types.ObjectId) {
+  if (!c.templateId || !oid(String(c.templateId))) return;
+  const counted = c.templateCountedAs;
+  const field = counted === "approvedClean" || counted === "approvedEdited" ? counted : c.decision === "aprovado" ? "approvedClean" : "approvedEdited";
+  await CsTemplate.updateOne({ _id: c.templateId, workspaceId: wid, [field]: { $gt: 0 } }, { $inc: { [field]: -1 } });
+  await CsCase.updateOne({ _id: String(c._id), workspaceId: wid }, { $set: { templateCountedAs: "" } });
+}
+
 const decideSchema = z.object({
   caseId: z.string().min(1),
   decision: z.enum(["aprovado", "aprovado_com_edicao", "rejeitado", "escalado", "nao_responder"]),
@@ -48,8 +57,8 @@ const decideSchema = z.object({
   seenEmail: z.string().max(320).optional(),
   /** Máximo que autoriza gastar com o que a resposta promete (0 = nada). */
   promiseMax: z.string().max(20).optional(),
-  /** Com uma devolução por fazer: true se o email sai já, porque não a promete; false se espera por ela. */
-  onlyOffer: z.boolean().optional(),
+  /** Com uma devolução por fazer: o email espera por ela, ou sai já (sendNow, com a devolução que ele viu). */
+  moneyChoice: z.string().max(200).optional(),
 });
 
 /**
@@ -76,19 +85,26 @@ export async function decideCsCaseAction(
   const wasApproved = c.decision === "aprovado" || c.decision === "aprovado_com_edicao";
   const waiting = wasApproved && (c.status === "para_aprovar" || c.status === "reembolso");
   // Sem o selo, a aprovação não vale nem sai: pode rejeitar-se sem a reverter primeiro.
-  if (waiting && !approving && storedReplySealed(c)) return { error: "Reverta primeiro a aprovação deste caso." };
+  if (waiting && !approving && !replyHold(c)) return { error: "Reverta primeiro a aprovação deste caso." };
   // Já aprovado e ainda por enviar: aprovar outra vez não muda nada, só confunde. A rotina limpa a decisão quando escreve
   // nova proposta. Sem o selo da app a aprovação não vale, e então aprova-se de novo.
-  if (waiting && storedReplySealed(c)) {
+  if (waiting && !replyHold(c)) {
     return { error: "Este caso já está aprovado e a aguardar envio pela rotina. Não é preciso aprovar outra vez." };
   }
   if (approving && (seenReply !== (c.proposedReply ?? "") || seenEmail !== (c.customerEmail ?? ""))) {
     return { error: "O texto ou o email do cliente mudaram entretanto e nada foi aprovado. Atualize a página e leia outra vez." };
   }
-  if (approving && asksOnlyOffer(comp?.status) && p.data.onlyOffer === undefined) {
-    return { error: "Este caso tem uma devolução por fazer. Atualize a página e diga se o email sai já ou espera por ela." };
+  // Com uma devolução por fazer, o email espera por ela, a não ser que o proprietário o mande sair já.
+  let moneyChoice = "";
+  if (approving && comp && comp.status !== "executada") {
+    moneyChoice = asksWhenToSend(comp.status) ? (p.data.moneyChoice ?? "") : WAIT_FOR_MONEY;
+    if (moneyChoice !== WAIT_FOR_MONEY && moneyChoice !== sendNow(comp)) {
+      return { error: "A devolução deste caso mudou entretanto e nada foi aprovado. Atualize a página e diga se o email sai já ou espera por ela." };
+    }
+    if (moneyChoice !== WAIT_FOR_MONEY && user.role !== "owner") {
+      return { error: "Só o Emanuel (proprietário) pode mandar sair o email antes da devolução. Pode aprovar com «Enviar só depois da devolução»." };
+    }
   }
-  const onlyOffer = approving && asksOnlyOffer(comp?.status) && p.data.onlyOffer === true;
   // Uma resposta que promete um reenvio, um gasto nosso ou um reembolso só se aprova com o máximo que ele autoriza.
   const now = new Date();
   const reply = decision === "aprovado_com_edicao" && editedReply ? editedReply : (c.proposedReply ?? "");
@@ -107,9 +123,9 @@ export async function decideCsCaseAction(
     decidedAt: now,
     decidedBy: new mongoose.Types.ObjectId(user.id),
     replySeal: approving
-      ? sealReply({ caseId: String(c._id), reply, customerEmail: c.customerEmail ?? "", store: c.store, onlyOffer, decidedAt: now })
+      ? sealReply({ caseId: String(c._id), reply, customerEmail: c.customerEmail ?? "", store: c.store, moneyChoice, decidedAt: now })
       : "",
-    onlyOffer,
+    moneyChoice,
   };
   if (decision === "aprovado_com_edicao" && editedReply) set.proposedReply = editedReply;
   if (decision === "escalado") set.status = "escalar";
@@ -152,6 +168,9 @@ export async function decideCsCaseAction(
     }
   }
 
+  // Rejeitar uma aprovação que já não valia desconta-a do template, como reverter.
+  if (waiting && !approving && c.templateCountedAs) await uncountTemplate(c, wid);
+
   await CsEvent.create({
     workspaceId: wid,
     caseId: c._id,
@@ -191,7 +210,7 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
     return { error: "A devolução está a ser feita neste momento. Espere que acabe para reverter o email." };
   }
 
-  const set: Record<string, unknown> = { decision: null, decidedAt: null, decidedBy: null, replySeal: "", onlyOffer: false, costPromise: null, managerNote: "", templateCountedAs: "" };
+  const set: Record<string, unknown> = { decision: null, decidedAt: null, decidedBy: null, replySeal: "", moneyChoice: "", costPromise: null, managerNote: "", templateCountedAs: "" };
   if (c.decision === "nao_responder") {
     set.status = "para_aprovar";
     set.emailFiledAt = null;
@@ -219,16 +238,7 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
   if (r.modifiedCount === 0) return { error: "O caso mudou entretanto (o email pode já ter saído ou a devolução ter começado). Atualize a página." };
 
   // A aprovação tinha somado um ao template; ao reverter, desconta-se.
-  if (approved && c.templateId && oid(c.templateId)) {
-    const counted = c.templateCountedAs;
-    const field =
-      counted === "approvedClean" || counted === "approvedEdited"
-        ? counted
-        : c.decision === "aprovado"
-          ? "approvedClean"
-          : "approvedEdited";
-    await CsTemplate.updateOne({ _id: c.templateId, workspaceId: wid, [field]: { $gt: 0 } }, { $inc: { [field]: -1 } });
-  }
+  if (approved) await uncountTemplate(c, wid);
   await CsEvent.create({
     workspaceId: wid,
     caseId: c._id,

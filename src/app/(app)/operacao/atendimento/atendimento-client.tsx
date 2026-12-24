@@ -6,7 +6,7 @@ import { parseLocaleNumber } from "@/lib/parse-number";
 import { HelpTip } from "@/components/help-tip";
 import { MailReadLine } from "./mail-read-line";
 import type { MailboxReadSummary } from "@/lib/mailbox-read-summary";
-import { approvalLabel, asksOnlyOffer, waitsForMoney } from "@/lib/cs-compensation";
+import { approvalLabel, asksWhenToSend, sendNow, WAIT_FOR_MONEY } from "@/lib/cs-compensation";
 import { CompensationBox } from "./compensation-box";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -1573,7 +1573,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
   const [confirming, setConfirming] = useState(false);
   const [promiseMax, setPromiseMax] = useState("");
   const [skipping, setSkipping] = useState(false);
-  const [onlyOffer, setOnlyOffer] = useState(false);
+  const [offerNow, setOfferNow] = useState(false);
   const [sureOffer, setSureOffer] = useState(false);
   const comp = c.compensation;
   // O que a resposta promete e nos pode custar dinheiro mostra-se antes de aprovar (cost-guard-core.ts).
@@ -1586,9 +1586,9 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
   useUnsavedText(canEdit && !saved && (edited || !!decisionText.trim() || !!reason.trim()));
   const decide = (input: Parameters<typeof decideCsCaseAction>[0]) => run(() => decideCsCaseAction(input), () => setSaved(true));
   // Com uma devolução por fazer, é ele que diz se o email sai já ou espera por ela.
-  const asksOffer = asksOnlyOffer(comp?.status);
+  const asksOffer = asksWhenToSend(comp?.status);
   const claim = asksOffer ? moneyClaim(reply) : null;
-  const approve = (offer = onlyOffer) =>
+  const approve = (offer = offerNow) =>
     decide({
       caseId: c.id,
       decision: edited ? "aprovado_com_edicao" : "aprovado",
@@ -1599,7 +1599,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       seenReply: c.proposedReply,
       seenEmail: c.customerEmail,
       promiseMax: !promises.length ? undefined : promiseCost !== null ? String(promiseCost) : promiseMax.trim() || "0",
-      onlyOffer: asksOffer ? offer : undefined,
+      moneyChoice: comp && asksOffer ? (offer ? sendNow(comp) : WAIT_FOR_MONEY) : undefined,
     });
   // Uma promessa sem valor no caso pergunta-se primeiro.
   const asksFirst = promises.length > 0 && promiseCost === null;
@@ -1678,7 +1678,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       {c.decision && (
         <p className="text-xs text-muted-foreground">
           Última decisão: {CS_DECISION_LABEL[c.decision] ?? c.decision}
-          {waitsSending && !heldApproval && (waitsForMoney(comp?.status, c.onlyOffer) ? ". Já aprovado: o email espera pela devolução, em cima." : ". Já aprovado, a aguardar envio pela rotina da caixa.")}
+          {waitsSending && !heldApproval && (c.waitsMoney ? ". Já aprovado: o email espera pela devolução, em cima." : ". Já aprovado, a aguardar envio pela rotina da caixa.")}
           {c.decision === "nao_responder" &&
             (c.emailFiledAt
               ? ". Nada foi enviado ao cliente; o Claude arrumou o email."
@@ -1708,7 +1708,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
               type="button"
               disabled={pending}
               onClick={() => {
-                if (offer !== null) setOnlyOffer(offer);
+                if (offer !== null) setOfferNow(offer);
                 if (offer && claim === "feito" && !sureOffer) return setSureOffer(true);
                 if (asksFirst) setConfirming(true);
                 else approve(offer ?? false);
@@ -1843,6 +1843,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
                 className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
               >
                 {approvalLabel(verb, !promises.length ? null : (promiseCost ?? typedMax ?? 0))}
+                {asksOffer && (offerNow ? ". Enviar já" : ". Enviar só depois da devolução")}
               </button>
             </div>
           </div>

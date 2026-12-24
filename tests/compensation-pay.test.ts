@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { sealCompensation } from "@/lib/approval-seal";
 import { compensationNeeds } from "@/lib/compensation-hold";
 import { payFilter, payStep, type PayInput } from "@/lib/compensation-pay-core";
-import { compensationKey } from "@/lib/cs-compensation";
+import { compensationKey, sendNow, waitsForMoney } from "@/lib/cs-compensation";
 import { revertFilter } from "@/lib/cs-revert-core";
 import { pendingDecisions } from "@/lib/cs-pending-items";
 
@@ -63,10 +63,23 @@ test("«Para decidir» mostra a devolução que não avança sem ele, com o moti
 });
 
 test("um email aprovado para sair já não espera por ele; sem essa marca, sim", () => {
-  assert.equal(needs(comp, { onlyOffer: true }), null);
+  assert.equal(needs(comp, { moneyChoice: sendNow(comp) }), null);
+  assert.match(needs(comp, { moneyChoice: "espera" })!, /espera por esta devolução/);
+  // Com a aprovação sem valer, só se pede para aprovar outra vez.
+  assert.equal(needs(comp, { replyHold: "motivo" }), null);
   assert.match(needs(comp)!, /espera por esta devolução/);
   // Ainda por aprovar, já está em «casos de clientes».
   assert.equal(needs(comp, { decision: null }), null);
+});
+
+test("«Enviar já» vale só para a devolução que ele viu, e nunca com ela a meio", () => {
+  const now1 = sendNow(comp);
+  for (const status of ["proposta", "falhada"]) assert.equal(waitsForMoney({ ...comp, status }, now1), false);
+  for (const change of [{ amount: comp.amount + 1 }, { percent: 60 }, { status: "confirmada" }, { status: "em_execucao" }]) assert.equal(waitsForMoney({ ...comp, ...change }, now1), true, JSON.stringify(change));
+  for (const choice of ["", "espera"]) assert.equal(waitsForMoney(comp, choice), true);
+  assert.equal(waitsForMoney({ ...comp, status: "executada" }, "espera"), false);
+  assert.equal(waitsForMoney(null, ""), false);
+  assert.equal(waitsForMoney(null, "espera"), true);
 });
 
 test("um caso com a devolução parada conta numa só linha", () => {

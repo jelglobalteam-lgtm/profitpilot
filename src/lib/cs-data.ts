@@ -6,7 +6,7 @@ import { CsCase, type CsCaseDoc } from "@/models/CsCase";
 import { CsTemplate, type CsTemplateDoc } from "@/models/CsTemplate";
 import { CsCaseImage } from "@/models/CsCaseImage";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
-import { normalizeCompensationKind, type CompensationStatus } from "@/lib/cs-compensation";
+import { normalizeCompensationKind, waitsForMoney, type CompensationStatus } from "@/lib/cs-compensation";
 import { compensationNeeds } from "@/lib/compensation-hold";
 import { replyHold } from "@/lib/reply-hold";
 import { plainText } from "@/lib/cs-case-search";
@@ -124,7 +124,7 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
     decisionQuestion: d.decisionQuestion ?? "",
     decision: (d.decision as CsDecision | null) ?? null,
     replyHold: replyHold(d),
-    onlyOffer: d.onlyOffer === true,
+    waitsMoney: waitsForMoney(d.compensation, d.moneyChoice ?? ""),
     compensation: d.compensation
       ? {
           // Mostra "reembolso" (nome que as rotinas também escrevem) como reembolso_parcial.
@@ -139,7 +139,7 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
           transactionId: d.compensation.transactionId ?? "",
           error: d.compensation.error ?? "",
           startedAt: d.compensation.startedAt ? new Date(d.compensation.startedAt).toISOString() : null,
-          hold: compensationNeeds({ id: String(d._id), status: d.status, decision: d.decision, onlyOffer: d.onlyOffer, compensation: d.compensation }, new Date(now)),
+          hold: compensationNeeds({ id: String(d._id), status: d.status, decision: d.decision, moneyChoice: d.moneyChoice, replyHold: replyHold(d), compensation: d.compensation }, new Date(now)),
         }
       : null,
     pfDispute: d.pfDispute

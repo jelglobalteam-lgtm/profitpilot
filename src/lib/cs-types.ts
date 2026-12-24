@@ -139,8 +139,8 @@ export type CsCaseView = {
   decision: CsDecision | null;
   /** Porque é que o email aprovado não sai sem ele o aprovar outra vez, ou null (reply-hold.ts). */
   replyHold: string | null;
-  /** Aprovado para sair sem esperar pela devolução do caso. */
-  onlyOffer: boolean;
+  /** Aprovado, mas à espera da devolução do caso (waitsForMoney). */
+  waitsMoney: boolean;
   compensation: CompensationView | null;
   pfDispute: { status: string; openedAt: string | null; supplierReply: string; inOurInterest: boolean | null } | null;
   addressAdjusted: { done: boolean; at: string | null; orderName: string; address: string; customerNotifiedAt: string | null } | null;

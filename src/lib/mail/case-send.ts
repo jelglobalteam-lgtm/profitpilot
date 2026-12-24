@@ -1,5 +1,6 @@
 import "server-only";
 import { promiseSealOk } from "@/lib/approval-seal";
+import { waitsForMoney } from "@/lib/cs-compensation";
 import { storedReplySealed } from "@/lib/reply-hold";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
@@ -87,7 +88,7 @@ function toSendCase(d: Json, resumedAt: Date | null): SendCase {
     lastCustomerEmailAt: date(d.lastCustomerEmailAt),
     compensationStatus: comp?.status ?? null,
     replySealOk: storedReplySealed(d as Json & { _id: unknown }),
-    onlyOffer: d.onlyOffer === true,
+    waitsMoney: waitsForMoney(d.compensation as Parameters<typeof waitsForMoney>[0], str(d.moneyChoice)),
     promiseAuthorized: promise
       ? promiseSealOk({ caseId: String(d._id), reply: str(d.proposedReply), maxEur: Number(promise.maxEur), at: date(promise.at) }, str(promise.seal))
       : false,
