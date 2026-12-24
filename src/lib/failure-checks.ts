@@ -7,10 +7,12 @@ import { loadPauses } from "@/lib/automation-pause";
 import { connectToDatabase } from "@/lib/db";
 import { plainText } from "@/lib/cs-case-search";
 import { loadAsked } from "@/lib/mia-asked";
+import { loadRules } from "@/lib/mia-rules";
 import { miaAfterQuestions } from "@/lib/mia-review";
 import {
   askedFindings,
   caseFindings,
+  CHECKS,
   disputeFindings,
   emptyReport,
   invoiceFindings,
@@ -21,6 +23,7 @@ import {
   reshipFindings,
   reviewFindings,
   routineFindings,
+  ruleFindings,
   SENT_ENTRY,
   staleQuestionFindings,
   summarize,
@@ -108,8 +111,8 @@ async function readOutbox(wid: Wid, now: Date): Promise<Finding[]> {
     status: { $ne: "cancelada" },
     $or: [{ status: { $ne: "enviada" } }, { sentAt: { $gt: new Date(now.getTime() - 7 * 86_400_000) } }],
   })
-    .select("status category kind createdAt approvedAt sentAt miaMessageIds")
-    .lean<{ _id: Wid; status: string; category: string; kind?: string; createdAt?: Date; approvedAt?: Date | null; sentAt?: Date | null; miaMessageIds?: Wid[] }[]>();
+    .select("status category kind createdAt approvedAt sentAt miaMessageIds error")
+    .lean<{ _id: Wid; status: string; category: string; kind?: string; createdAt?: Date; approvedAt?: Date | null; sentAt?: Date | null; miaMessageIds?: Wid[]; error?: string }[]>();
   const ids = rows.flatMap((r) => r.miaMessageIds ?? []);
   const open = new Set(
     ids.length ? (await CsMiaMessage.find({ _id: { $in: ids }, deletedAt: null, status: { $ne: "respondida" } }).select("_id").lean()).map((m) => String(m._id)) : [],
@@ -121,6 +124,7 @@ async function readOutbox(wid: Wid, now: Date): Promise<Finding[]> {
         status: r.status,
         category: r.category,
         kind: r.kind ?? "",
+        error: r.error ?? "",
         createdAt: r.createdAt,
         approvedAt: r.approvedAt,
         sentAt: r.sentAt,
@@ -208,7 +212,10 @@ async function readAsked(wid: Wid, now: Date): Promise<Finding[]> {
   ];
 }
 
+const readRules = async (wid: Wid, now: Date): Promise<Finding[]> => ruleFindings(await loadRules(wid, now));
+
 const READERS: Record<CheckSource, (wid: Wid, now: Date) => Promise<Finding[]>> = {
+  regras: readRules,
   casos: readCases,
   mia: readMia,
   fila: readOutbox,
@@ -289,7 +296,7 @@ export const FAILURE_TOOLS = [
   {
     name: "failure_checks",
     description:
-      "Controlo de falhas silenciosas: promessas a clientes sem notícias, perguntas escondidas, respostas aprovadas que não saíram, mensagens à Mia por enviar, sem fecho ou seguradas por conferir, " +
+      "Controlo de falhas silenciosas: promessas a clientes sem notícias, perguntas escondidas, respostas aprovadas que não saíram, mensagens à Mia por enviar, sem fecho ou seguradas por conferir, mensagens da Mia por comparar com as nossas regras ou que as contradizem, " +
       "compensações presas, reenvios que apareceram na PrimeFlow (com o preço, se nos cobraram), disputas à espera de resposta nossa, taxas fora do normal nas faturas da Mia, vendas com custo zero, encomendas por expedir, rotinas paradas ou sem prova de terem lido as regras e pontos por avaliar. A app corre-o a cada leitura da ponte (15 em 15 minutos), sem Claude. " +
       "Devolve a frase para o resumo das 18:00, os avisos (incluindo quando o próprio controlo não correu ou não leu uma parte) e a lista com o que fazer. " +
       "Se estiver parado, corre-o agora e avisa na mesma. Só leitura dos dados. É para o Chefe: não é o quadro «Para decidir» do Emanuel.",
@@ -333,6 +340,7 @@ export async function callFailureTool(name: string, args: Json) {
     const report = await loadFailureReport(wid);
     const item = report.items.find((i) => i.key === key);
     if (!item) return text("Essa falha já não está na lista.", true);
+    if (CHECKS[item.check]?.source === "regras") return text("Esta falha não se põe de lado: resolve-se com whatsapp_mia_rules_save.", true);
     await FailureControl.updateOne({ workspaceId: wid }, { $pull: { dismissed: { key } } });
     await FailureControl.updateOne({ workspaceId: wid }, { $push: { dismissed: { key, reason, at: new Date() } } });
     return text(`${item.ref} posta de lado: ${reason}`);

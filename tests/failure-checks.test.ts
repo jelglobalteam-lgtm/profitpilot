@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { RULES_WAIT } from "@/lib/mia-rules-core";
 import {
   caseFindings,
   SENT_ENTRY,
@@ -98,6 +99,11 @@ describe("controlo de falhas: Mia, fila, encomendas e pontos", () => {
     const o: OutboxFact = { id: "o", status: "enviada", category: "dinheiro", kind: "", createdAt: ago(30), approvedAt: ago(30), sentAt: ago(29), openMiaMessages: null };
     assert.deepEqual(checks(outboxFindings(o, NOW)), ["dinheiro_sem_resposta"]);
     assert.deepEqual(outboxFindings({ ...o, openMiaMessages: 0 }, NOW), []);
+    // Segurada até se comparar o que a Mia escreveu: espera até 2 h, só depois conta como presa.
+    const held = { ...o, status: "aprovada", sentAt: null, error: RULES_WAIT };
+    assert.deepEqual(outboxFindings({ ...held, approvedAt: ago(1.5) }, NOW), []);
+    assert.deepEqual(checks(outboxFindings({ ...held, approvedAt: ago(1.5), error: "" }, NOW)), ["fila_whatsapp"]);
+    assert.deepEqual(checks(outboxFindings({ ...held, approvedAt: ago(3.5) }, NOW)), ["fila_whatsapp"]);
     assert.deepEqual(outboxFindings({ ...o, category: "operacional" }, NOW), []);
     assert.deepEqual(checks(outboxFindings({ ...o, status: "aprovada", sentAt: null, approvedAt: ago(2) }, NOW)), ["fila_whatsapp"]);
     assert.deepEqual(outboxFindings({ ...o, status: "aprovada", sentAt: null, approvedAt: ago(0.5) }, NOW), []);

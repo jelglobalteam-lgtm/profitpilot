@@ -8,6 +8,8 @@ import { loadPauses } from "@/lib/automation-pause";
 import { outboxRoutine } from "@/lib/automations-core";
 import { heldKeys, loadAsked, seenUntil } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash } from "@/lib/mia-asked-core";
+import { loadRules } from "@/lib/mia-rules";
+import { onlyWaitForRules, RULES_WAIT } from "@/lib/mia-rules-core";
 import { checkBeforeSend, orderOfKey } from "@/lib/mia-daily-list";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 import {
@@ -256,6 +258,7 @@ export async function decideOutbox(
       { _id: id, workspaceId, status: { $in: ["por_aprovar", "aprovada", "por_confirmar", "falhou"] } },
       { $set: { status: "cancelada", cancelledBy: uid } },
     );
+    await WhatsAppOutbox.updateOne({ _id: id, workspaceId, status: "cancelada", error: RULES_WAIT }, { $set: { error: "" } });
     // Cancelar a mensagem única devolve à lista as mensagens da fila que ela juntou: nenhum pedido se perde.
     if (r.modifiedCount) await releaseJoined(workspaceId, id);
     return r.modifiedCount ? { ok: true } : changed;
@@ -435,7 +438,7 @@ export async function releaseHeldMessages(
     : null;
   const back = await WhatsAppOutbox.updateMany(
     { ...mine, workspaceId, status: "aprovada" },
-    { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", autoDay: "", why: "esteve parada: confirme que ainda faz sentido" } },
+    { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", autoDay: "", error: "", why: "esteve parada: confirme que ainda faz sentido" } },
   );
   return { toApprove: back.modifiedCount, dropped: dropped?.modifiedCount ?? 0 };
 }
@@ -475,6 +478,23 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
   const waiting = open.filter((o) => o.status === "aprovada" && o.chatJid === target);
   const asked = destino === "mia" && waiting.length ? await loadAsked(wid, now) : null;
   const held = destino === "equipa" && waiting.length ? unread(waiting, await lastWriteAt(wid, target)) : new Set((asked?.items ?? []).filter((i) => i.blocking.length).map((i) => i.key));
+  // Com uma mensagem dela por comparar com as nossas regras, o que se escreveu para ela espera até 2 horas: a regra pode ter mudado.
+  // O sim do Emanuel mantém-se e a mensagem segue na leitura a seguir à comparação.
+  if (destino === "mia" && waiting.length) {
+    // Se não se conseguir ler, espera como se houvesse atraso: as 2 horas e as escritas pelo servidor continuam a valer.
+    const hold = await loadRules(wid, now).then(
+      (s) => s.hold,
+      (e) => {
+        console.error("Regras da Mia por ler:", e instanceof Error ? e.message : e);
+        return true;
+      },
+    );
+    const free = waiting.filter((o) => !isServerWritten(o.kind)).map((o) => ({ _id: o._id, key: `f:${String(o._id)}`, approvedAt: o.approvedAt }));
+    const wait = hold ? onlyWaitForRules(free, held, now).map((o) => o._id) : [];
+    for (const id of wait) held.add(`f:${String(id)}`);
+    if (wait.length) await WhatsAppOutbox.updateMany({ _id: { $in: wait }, status: "aprovada" }, { $set: { error: RULES_WAIT } });
+    await WhatsAppOutbox.updateMany({ workspaceId: wid, _id: { $nin: wait }, status: "aprovada", error: RULES_WAIT }, { $set: { error: "" } });
+  }
   // O que o servidor escreveu não espera por comparação: confere-se aqui com o grupo acabado de ler.
   if (asked) {
     const serverIds = new Set(

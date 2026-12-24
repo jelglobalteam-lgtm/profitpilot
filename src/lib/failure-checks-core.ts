@@ -6,6 +6,7 @@
 
 import { ASKED_LATE_MS, subjects } from "@/lib/mia-asked-core";
 import { eur } from "@/lib/cost-guard-core";
+import { RULES_WAIT, type MiaMessage } from "@/lib/mia-rules-core";
 import { extraInvoiceLines, type Reship } from "@/lib/reship-watch";
 
 const MIN = 60_000;
@@ -20,6 +21,8 @@ const RESOLVED_KEPT_MS = 2 * DAY;
 const MAX_GAPS = 20;
 
 export const CHECKS = {
+  mia_contradiz: { source: "regras", label: "A Mia contradiz uma regra nossa", action: "Decidir em 24 h qual das duas vale, corrigir a regra e fechar com whatsapp_mia_rules_save. Até lá não escrever sobre esse tema." },
+  mia_por_comparar: { source: "regras", label: "Mensagens da Mia por comparar com as nossas regras há mais de 4 h (sem contar das 22:00 às 8:00)", action: "Correr whatsapp_mia_rules_pending, comparar uma a uma e gravar com whatsapp_mia_rules_save. Até lá, o que se escreve para ela espera até 2 h depois de aprovado." },
   promessa: { source: "casos", label: "Promessa ao cliente sem notícias há mais de 48 h", action: "Ver se a resposta já existe. Se existe, propor o email; se não, perguntar à Mia hoje." },
   pergunta_escondida: { source: "casos", label: "Pergunta para o Emanuel fora do quadro «Para decidir»", action: "Se ainda faz sentido, levá-la ao Emanuel. Se não, pôr de lado." },
   seguimento_fechado_cedo: { source: "casos", label: "Seguimento dado por feito logo depois de prometer", action: "Ler o último email. Se a promessa continua por cumprir, tratar como promessa aberta." },
@@ -150,6 +153,14 @@ export function askedFindings(m: { key: string; text: string; since: D }, now: D
   return [finding("mia_por_conferir", m.key, orders || "Mensagem sem encomenda", "", m.since)];
 }
 
+/** As atrasadas contam como uma só falha, com a data da mais antiga; cada contradição por decidir é uma falha. */
+export function ruleFindings(r: { late: MiaMessage[]; contradictions: { msgId: string; at: Date; source: string }[] }): Finding[] {
+  const out = r.contradictions.map((c) => finding("mia_contradiz", c.msgId, `Mensagem de ${hhmm(c.at)} (${c.source})`, "", c.at));
+  const n = r.late.length;
+  if (n) out.push(finding("mia_por_comparar", "grupo", n === 1 ? "1 mensagem" : `${n} mensagens`, "", r.late[0].at));
+  return out;
+}
+
 /** A Mia escreveu depois da pergunta: ao fim de uma hora a rotina já a devia ter atualizado. */
 export function staleQuestionFindings(q: { id: string; orderNumber: string; store: string; miaAt: D }, now: Date): Finding[] {
   if (!q.miaAt || now.getTime() - ms(q.miaAt) <= ASKED_LATE_MS) return [];
@@ -166,6 +177,7 @@ export type OutboxFact = {
   sentAt: D;
   /** Pedidos à Mia que a mensagem levou e que continuam sem resposta; null quando não leva nenhum. */
   openMiaMessages: number | null;
+  error?: string;
 };
 
 export function outboxFindings(o: OutboxFact, now: Date): Finding[] {
@@ -176,7 +188,8 @@ export function outboxFindings(o: OutboxFact, now: Date): Finding[] {
   const stuck =
     o.status === "falhou" ||
     o.status === "por_confirmar" ||
-    (["aprovada", "a_enviar"].includes(o.status) && t - ms(o.approvedAt) > HOUR) ||
+    // Segurada pela comparação com as regras espera até 2 h, e essa falha já se mostra à parte.
+    (["aprovada", "a_enviar"].includes(o.status) && t - ms(o.approvedAt) > (o.error === RULES_WAIT ? 3 : 1) * HOUR) ||
     (o.status === "por_aprovar" && t - ms(o.createdAt) > DAY);
   if (stuck) return [finding("fila_whatsapp", o.id, ref, "", at)];
   const age = t - ms(o.sentAt);

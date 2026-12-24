@@ -42,6 +42,8 @@ const READ_ONLY_TOOLS = new Set([
   "whatsapp_image",
   "whatsapp_outbox",
   "whatsapp_mia_check_pending",
+  "whatsapp_mia_rules_pending",
+  "whatsapp_mia_answers",
   "whatsapp_team_pending",
 ]);
 

@@ -100,7 +100,7 @@ export function miaAskStatus(
   const dm = (iso: string) => new Date(iso).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit" });
   if (!out || out.status === "cancelada" || out.status === "falhou") return { state: "por_reportar", text: "Por reportar à Mia (a mensagem prepara-se sozinha)" };
   if (out.status === "por_aprovar") return { state: "por_aprovar", text: "Mensagem à Mia por aprovar na página WhatsApp" };
-  if (!out.sentAt) return { state: "aprovada", text: "Aprovada, segue para a Mia na próxima leitura do WhatsApp" };
+  if (!out.sentAt) return { state: "aprovada", text: "Aprovada, ainda por enviar à Mia pelo WhatsApp" };
   const sent = out.sentAt;
   const reply = [...replies].sort((a, b) => a.at.localeCompare(b.at)).find((r) => r.at > sent && r.text.trim());
   if (!reply) return { state: "reportado", text: `Reportado à Mia a ${dm(sent)}, a aguardar resposta` };

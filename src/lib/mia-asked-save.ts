@@ -63,7 +63,7 @@ async function saveOne(wid: Wid, item: AskedRow, v: AskedVerdict, until: Date, g
       ? await WhatsAppOutbox.updateOne({ _id: item.id, workspaceId: wid, status: item.status as QueueStatus, text: item.text }, { $set: { asked: await withCheck(wid, item, base) } }, { timestamps: false })
       : await CsMiaMessage.updateOne({ _id: item.id, workspaceId: wid, status: item.status as AskStatus, deletedAt: null }, { $set: { asked: await withCheck(wid, item, base) } }, { timestamps: false });
     if (!r.matchedCount) return no(CHANGED);
-    return yes(item.status === "aprovada" ? "Ainda não foi perguntado: sai na próxima leitura." : "Ainda não foi perguntado: pode seguir para aprovação.");
+    return yes(item.status === "aprovada" ? "Ainda não foi perguntado: sai na próxima leitura, se nada mais a segurar." : "Ainda não foi perguntado: pode seguir para aprovação.");
   }
   const reason = String(v.reason ?? "").trim().slice(0, 300);
   const msg = group.find((m) => m.id === v.groupId);
