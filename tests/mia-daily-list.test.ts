@@ -160,14 +160,14 @@ describe("conferência com o grupo acabado de ler", () => {
 
 describe("saída sem aprovação", () => {
   const base = { policy: "tudo_com_sim", category: "operacional" as const, autoApprovedToday: AUTO_SEND_DAILY_CAP, firstInChat: false };
-  it("no formato novo a lista fica por aprovar, seja qual for a política", () => {
-    assert.equal(canAutoApprove({ ...base, dailyList: true }).ok, false);
-    assert.equal(canAutoApprove({ ...base, policy: "sensiveis_com_sim", autoApprovedToday: 0, dailyList: true }).ok, false);
-  });
-  it("ligada, sai fora do limite de 3 por dia; a primeira mensagem no grupo não", () => {
-    assert.equal(canAutoApprove({ ...base, dailyList: true, dailyListAuto: true }).ok, true);
-    assert.equal(canAutoApprove({ ...base, dailyList: true, dailyListAuto: true, firstInChat: true }).ok, false);
+  it("a da RivaSylt sai sem o sim e fora do limite de 3 por dia; a primeira mensagem no grupo não", () => {
+    assert.equal(canAutoApprove({ ...base, dailyList: "rivasylt-it" }).ok, true);
+    assert.equal(canAutoApprove({ ...base, dailyList: "rivasylt-it", firstInChat: true }).ok, false);
     assert.equal(canAutoApprove(base).ok, false);
+  });
+  it("a das outras lojas fica por aprovar, seja qual for a política", () => {
+    for (const store of ["essenza-vera", "?"])
+      assert.equal(canAutoApprove({ ...base, policy: "sensiveis_com_sim", autoApprovedToday: 0, dailyList: store }).ok, false);
   });
   it("não pede confirmação de custo nem entra na mensagem única", () => {
     const { text, textPt } = dailyListMessage("rivasylt-it", "RivaSylt IT", ["1001-A-1"]);

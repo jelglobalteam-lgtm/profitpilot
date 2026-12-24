@@ -117,10 +117,10 @@ export const WHATSAPP_TOOLS = [
   {
     name: "whatsapp_mia_daily_list",
     description:
-      "Lista diária para a Mia, no formato que ela pediu a 24/12/2026: uma peça por linha (1001-A-1), com tudo o que a loja tem pago e ainda sem rastreio na PrimeFlow, também as encomendas de uma só peça. Fica 'por_aprovar' até o Emanuel dizer sim. " +
+      "Lista diária para a Mia, no formato que ela pediu a 24/12/2026: uma peça por linha (1001-A-1), com tudo o que a loja tem pago e ainda sem rastreio na PrimeFlow, também as encomendas de uma só peça. A da RivaSylt sai SEM aprovação na leitura seguinte (decisão do Emanuel 24/12/2026); a das outras lojas fica 'por_aprovar'. " +
       "Não aceita texto nem encomendas: indica-se a loja e o servidor lê a PrimeFlow e escreve a lista completa. Uma encomenda com uma peça por pagar, por cotar ou presa (morada, em espera, estorno) fica toda de fora, com o motivo em 'de_fora', tal como a que se pediu à Mia para não enviar. " +
       "As já faladas no grupo continuam na lista. 'leave_out': encomendas a deixar de fora desta vez (opcional). Se uma leitura falhar, nada segue. " +
-      "Uma lista por loja e por dia (as duas RivaSylt contam como uma), e nenhuma se hoje já seguiu uma à mão no grupo. O dia é o da China: até às 11:30 de lá é hoje, depois é amanhã. Sem confirm=true só mostra o texto.",
+      "Uma lista por loja e por dia (as duas RivaSylt contam como uma), e nenhuma se hoje já seguiu uma à mão no grupo. O dia é o da China: até às 11:30 de lá é hoje, depois é amanhã. Antes de sair, a ponte relê o grupo. Sem confirm=true só mostra o texto.",
     inputSchema: {
       type: "object",
       properties: {

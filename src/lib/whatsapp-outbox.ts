@@ -8,7 +8,7 @@ import { loadPauses } from "@/lib/automation-pause";
 import { outboxRoutine } from "@/lib/automations-core";
 import { heldKeys, loadAsked } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash } from "@/lib/mia-asked-core";
-import { checkBeforeSend } from "@/lib/mia-daily-list";
+import { checkBeforeSend, orderOfKey } from "@/lib/mia-daily-list";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 import {
   canApproveSpoken,
@@ -126,7 +126,7 @@ export async function requestOutbox(input: {
   if (!b || !chatJid)
     return { ok: false, error: `O grupo ${GROUP_LABEL[destino]} ainda não está ligado em Operação > WhatsApp.` };
   const written = destino === "mia" && isServerWritten(input.kind) && Boolean(input.verifiedOrderKeys?.length);
-  const dailyList = written && input.kind === "lista_diaria";
+  const dailyList = written && input.kind === "lista_diaria" ? (orderOfKey(input.verifiedOrderKeys?.[0] ?? "")?.store ?? "?") : undefined;
   const shipTogether = written && !dailyList;
   const cost = outside ? (input.cost ?? null) : null;
   if (outside && !written) {
