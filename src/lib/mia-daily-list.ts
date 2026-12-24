@@ -2,45 +2,66 @@ import type { Part } from "@/lib/primeflow/core";
 import { asksShipTogether } from "@/lib/mia-ship-together";
 
 /**
- * Lista diária para a Mia: as encomendas com várias partes, todas pagas, que ela deve enviar nesse dia, cada uma junta.
- * Sai sem o sim do Emanuel (decisão dele, 23/12/2026 18:39), mas só com este formato. Quem pede indica a loja e os
- * números; o texto e o dia são escritos aqui, depois de os dados da PrimeFlow confirmarem cada encomenda.
+ * Lista diária para a Mia no formato que ela pediu a 24/12/2026: uma peça por linha (1001-A-1), com tudo o que está pago e
+ * ainda sem rastreio, também das encomendas de uma só peça. Ela só trata o que lá está, por isso a lista é sempre completa:
+ * o que já se falou no grupo não sai dela. Quem pede indica a loja; as peças e o texto são escritos aqui, pelos dados da PrimeFlow.
  */
 
-/** Encomendas por lista. */
-export const DAILY_LIST_MAX_ORDERS = 40;
 /** Uma mensagem à mão no grupo conta como o mesmo pedido durante este tempo. */
 export const GROUP_REPEAT_MS = 3 * 86_400_000;
 
-/** Estados em que a parte está paga, por enviar e sem nada que a prenda. */
-const READY = new Set(["processing", "waiting for tracking update"]);
-const CANCELLED = /^cancell?ed$/i;
+/** Estados em que uma peça paga espera só pelo envio. */
+const READY = new Set(["processing", "waiting for tracking update", "resend"]);
+/** Peças que já não contam: canceladas ou reembolsadas. */
+const GONE = /^(cancell?ed|refund(ed)?)$/i;
+/** Peças que já saíram, mesmo que falte o rastreio nos dados. */
+const SHIPPED = /transit|fulfilled|deliver/i;
+/** Número de uma peça: encomenda, letra e número (a PrimeFlow também tem partes sem o último número). */
+const PIECE = /^(\d+)-([A-Z]+)(?:-(\d+))?$/;
 
-export type DailyOrder = { number: string; key: string };
+export type DailyOrder = { number: string; key: string; pieces: string[] };
+export type DailyPlan = { orders: DailyOrder[]; out: string[] };
 
-/** A encomenda pode ir na lista? Cada linha da PrimeFlow é uma parte (A-1 e A-2 também saem em separado). Na dúvida, fica de fora. */
-export function planDailyOrder(input: { store: string; number: string; complete: boolean }, all: Part[]): { ok: true; order: DailyOrder } | { ok: false; why: string } {
-  const no = (why: string) => ({ ok: false as const, why });
-  if (!input.complete) return no("a PrimeFlow não devolveu todas as partes");
-  const parts = all.filter((p) => !CANCELLED.test(p.status));
-  const lines = new Set<string>();
+const hasLeft = (p: Part) => Boolean(p.tracking || p.localTracking || p.shippedOn) || SHIPPED.test(p.status);
+
+/** As peças a enviar de uma encomenda. null = não há nada por enviar. Uma parte por pagar ou presa deixa a encomenda toda de fora. */
+function planOrder(store: string, number: string, all: Part[]): DailyOrder | { why: string } | null {
+  const parts = all.filter((p) => !GONE.test(p.status));
+  const open = parts.filter((p) => !hasLeft(p));
+  if (!open.length) return null;
   for (const p of parts) {
-    const m = /^(\d+)-([A-Z]+(?:-\d+)?)$/.exec(p.number);
-    if (!m || m[1] !== input.number) return no(`parte com número inesperado (${p.number})`);
-    if (p.shippedOn) return no(`a parte ${p.number} já saiu`);
-    if (p.refunded) return no(`a parte ${p.number} tem um estorno`);
-    if (!p.paid) return no(`a parte ${p.number} está por pagar`);
-    if (!READY.has(p.status.toLowerCase())) return no(`a parte ${p.number} não está pronta para enviar (estado ${p.status || "desconhecido"})`);
-    lines.add(m[2]);
+    if (PIECE.exec(p.number)?.[1] !== number) return { why: `peça com número inesperado (${p.number})` };
+    if (!p.paid) return { why: `a peça ${p.number} está por ${p.quote > 0 ? "pagar" : "cotar"}` };
   }
-  if (lines.size < 2) return no("não tem duas partes por enviar");
-  const labels = new Set(parts.map((p) => p.tracking));
-  if (labels.size === 1 && !labels.has("")) return no("as partes já têm o mesmo rastreio");
-  return { ok: true, order: { number: input.number, key: `${input.store}#${input.number}:${letters(lines)}|` } };
+  for (const p of open) {
+    if (p.refunded) return { why: `a peça ${p.number} tem um estorno` };
+    if (!READY.has(p.status.toLowerCase())) return { why: `a peça ${p.number} não está pronta para enviar (estado ${p.status || "desconhecido"})` };
+  }
+  const pieces = [...new Set(open.map((p) => p.number))].sort(byPiece);
+  return { number, key: `${store}#${number}:${letters(pieces)}|`, pieces };
 }
 
+/** Todas as encomendas de uma loja com peças por enviar, pela ordem do número. `parts` tem de trazer as encomendas inteiras. */
+export function planDailyList(store: string, parts: Part[]): DailyPlan {
+  const by = new Map<string, Part[]>();
+  for (const p of parts) {
+    const n = /^\d+/.exec(p.number)?.[0] ?? p.number;
+    by.set(n, [...(by.get(n) ?? []), p]);
+  }
+  const plan: DailyPlan = { orders: [], out: [] };
+  for (const [number, own] of [...by].sort(([a], [b]) => Number(a) - Number(b))) {
+    const r = planOrder(store, number, own);
+    if (r && "why" in r) plan.out.push(`#${number}: ${r.why}.`);
+    else if (r) plan.orders.push(r);
+  }
+  return plan;
+}
+
+/** 1001-A-2 antes de 1001-A-10 e de 1001-B-1. */
+const byPiece = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
+
 /** Mesma forma da chave de planShipTogether com tudo pago, para um pedido não repetir o outro. */
-const letters = (lines: Set<string>) => [...new Set([...lines].map((l) => l.split("-")[0]))].sort((a, b) => a.localeCompare(b)).join("+");
+const letters = (pieces: string[]) => [...new Set(pieces.map((p) => PIECE.exec(p)?.[2] ?? ""))].sort((a, b) => a.localeCompare(b)).join("+");
 
 /** Loja e número guardados na chave de um pedido verificado. */
 export function orderOfKey(key: string): { store: string; number: string; allPaid: boolean } | null {
@@ -59,17 +80,63 @@ export function listDay(now: Date): string {
   return china.toISOString().slice(0, 10);
 }
 
+/** Hoje já não vai a tempo: uma lista pedida agora seria a do dia seguinte. */
+export const pastCutoff = (now: Date) => listDay(now) !== new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
+
+/** Tentativas de cada noite e a espera entre elas. */
+export const NIGHTLY_TRIES = 3;
+export const NIGHTLY_WAIT_MS = 30_000;
+/** Primeira lista que a app envia sozinha: a de 24/12/2026 já tinha saído à mão. */
+const NIGHTLY_FROM = "2026-12-25";
+export const nightlyStarted = (now: Date) => listDay(now) >= NIGHTLY_FROM;
+
+/** Resultado de um pedido de lista. Só "leitura" vale a pena repetir. */
+export type ListState = "pedida" | "por_aprovar" | "ja_havia" | "repetida" | "vazia" | "leitura" | "recusada";
+
+/** O que dizer ao grupo da equipa depois da lista da noite. "" = correu bem, nada a dizer. */
+export function nightlyAlert(r: { state: ListState; message: string; missing?: string[]; out?: string[] }, now: Date): string {
+  const limit = new Date(`${listDay(now)}T03:30:00Z`).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  if (r.state === "repetida" && r.missing?.length)
+    return `A lista de hoje para a Mia já tinha seguido no grupo e a app não a repetiu. Faltam nela estas peças, já pagas:\n${r.missing.join("\n")}\nPara seguirem hoje, têm de lhe ser pedidas até às ${limit}.`;
+  if (r.state === "vazia" && r.out?.length) return `Hoje não seguiu lista para a Mia: nenhuma encomenda está pronta. Ficaram de fora:\n${r.out.join("\n")}`;
+  if (r.state === "leitura") return `A lista de hoje para a Mia não saiu: a app não conseguiu ler a PrimeFlow completa, mesmo depois de repetir. Para seguir hoje, tem de ser enviada à mão até às ${limit}.`;
+  if (r.state === "recusada" || r.state === "por_aprovar") return `A lista de hoje para a Mia não saiu sozinha. ${r.state === "por_aprovar" ? "Está na app à espera do sim, em Operação, WhatsApp" : r.message.slice(0, 300)}. O limite dela é às ${limit}.`;
+  return "";
+}
+
 export const listRef = (day: string, store: string) => `${day} ${store}`;
 export const refDay = (ref: string) => ref.slice(0, 10);
 
-/** O texto que o Emanuel viu e autorizou. Qualquer outro formato precisa do sim dele. */
-export function dailyListMessage(day: string, storeLabel: string, numbers: string[]): { text: string; textPt: string } {
-  const [, m, d] = day.split("-");
-  const list = numbers.map((n) => `#${n}`).join(", ");
+/**
+ * O formato aprovado para a RivaSylt a 24/12/2026. Nas outras lojas diz-se qual é, porque os números de encomenda podem
+ * coincidir entre lojas. Se o texto mudar, volta a precisar de ser visto pelo Emanuel.
+ */
+export function dailyListMessage(store: string, storeLabel: string, pieces: string[]): { text: string; textPt: string } {
+  const main = store === "rivasylt-it";
+  const list = pieces.join("\n");
   return {
-    text: `Orders for ${d}/${m} (${storeLabel}). All parts are paid, please ship each order together:\n${list}`,
-    textPt: `Encomendas para ${d}/${m} (${storeLabel}). Todas as partes estão pagas, envie cada encomenda junta:\n${list}`,
+    text: `Here is today's list${main ? "" : ` for ${storeLabel}`}. Everything is paid, please keep items of the same order together:\n\n${list}`,
+    textPt: `Aqui está a lista de hoje${main ? "" : ` da ${storeLabel}`}. Está tudo pago, mantenha juntas as peças da mesma encomenda:\n\n${list}`,
   };
+}
+
+/** As peças de uma lista, também à mão, com marcas ou várias na mesma linha: só contam as linhas que não têm mais nada. */
+export function listedPieces(text: string): string[] {
+  return text.split("\n").flatMap((l) => {
+    const words = l.toUpperCase().split(/[\s,;#•*–—]+|(?<!\S)(?:-|\d+[.)])(?!\S)/).map((w) => w.replace(/[.:]+$/, "")).filter(Boolean);
+    return words.every((w) => PIECE.test(w)) ? words : [];
+  });
+}
+
+/**
+ * Das peças dadas, as que já seguiram para o grupo em lista neste mesmo dia de envio. Menos de metade não é a mesma lista (pode
+ * ser uma mensagem sobre uma peça): conta como nenhuma, porque a Mia só trata o que vai na lista e ela tem de sair.
+ */
+export function listedToday(group: Said[], pieces: string[], now: Date): string[] {
+  const day = listDay(now);
+  const sent = new Set(group.filter((g) => listDay(g.at) === day).flatMap((g) => listedPieces(g.text)));
+  const again = pieces.filter((p) => sent.has(p));
+  return again.length * 2 >= pieces.length ? again : [];
 }
 
 /** Pontos de uma mensagem numerada: o que se diz de uma encomenda não conta para as outras. */
@@ -95,37 +162,48 @@ export type SendCheck =
   | { do: "enviar" }
   | { do: "cancelar"; why: string }
   | { do: "pedir_sim"; why: string }
-  /** Lista diária sem as que já estão no grupo. */
+  /** Lista diária sem as que se pediu para não enviar. */
   | { do: "encurtar"; keys: string[]; text: string; textPt: string };
 
 const names = (ns: string[]) => ns.map((n) => `#${n}`).join(", ");
+
+type SendRow = { kind: string; orderKeys: string[]; ref: string; approvedHow: string; text: string };
 
 /**
  * Última conferência de um pedido escrito pelo servidor, com o grupo acabado de ler. A 23/12/2026 a lista foi enviada à mão
  * às 18:38 e a app repetiu-a às 18:40, porque a última leitura era das 18:25.
  */
-export function checkBeforeSend(
-  row: { kind: string; orderKeys: string[]; ref: string; approvedHow: string },
-  group: Said[],
-  now: Date,
-  storeLabel: (store: string) => string,
-): SendCheck {
+export function checkBeforeSend(row: SendRow, group: Said[], now: Date, storeLabel: (store: string) => string): SendCheck {
   const orders = row.orderKeys.map((key) => ({ key, ...orderOfKey(key) }));
-  const known = orders.filter((o): o is { key: string; store: string; number: string; allPaid: boolean } => Boolean(o.number));
+  const known = orders.filter((o): o is Known => Boolean(o.number));
   if (!known.length || known.length !== orders.length) return { do: "pedir_sim", why: "não se conseguiu conferir com o grupo: confirme" };
   const said = group.filter((g) => now.getTime() - g.at.getTime() < GROUP_REPEAT_MS);
   const stopped = known.filter((o) => said.some((g) => askedNotToShip(g.text, o.number)));
+  if (row.kind === "lista_diaria") return checkList(row, known, stopped, group, now, storeLabel);
   const asked = known.filter((o) => !stopped.includes(o) && said.some((g) => alreadyAsked(g.text, o.number, o.allPaid)));
-  const left = known.filter((o) => !stopped.includes(o) && !asked.includes(o));
-  if (!left.length && !stopped.length) return { do: "cancelar", why: `Já estava pedido no grupo (${names(asked.map((o) => o.number))}): não saiu.` };
+  if (asked.length === known.length) return { do: "cancelar", why: `Já estava pedido no grupo (${names(asked.map((o) => o.number))}): não saiu.` };
   // Com o sim dele, só não se repete o que já lá está inteiro.
   if (row.approvedHow !== "politica") return { do: "enviar" };
-  if (stopped.length && (row.kind !== "lista_diaria" || !left.length))
-    return { do: "pedir_sim", why: `no grupo pediu-se para não enviar ${names(stopped.map((o) => o.number))}: confirme` };
-  if (row.kind === "lista_diaria") {
-    if (refDay(row.ref) !== listDay(now)) return { do: "pedir_sim", why: "passou a hora limite da lista: confirme se ainda faz sentido" };
-    if (left.length === known.length) return { do: "enviar" };
-    return { do: "encurtar", keys: left.map((o) => o.key), ...dailyListMessage(refDay(row.ref), storeLabel(left[0].store), left.map((o) => o.number)) };
-  }
+  if (stopped.length) return { do: "pedir_sim", why: stoppedWhy(stopped) };
   return asked.length ? { do: "pedir_sim", why: `${names(asked.map((o) => o.number))} já está no grupo: confirme se quer repetir` } : { do: "enviar" };
+}
+
+type Known = { key: string; store: string; number: string; allPaid: boolean };
+const stoppedWhy = (stopped: Known[]) => `no grupo pediu-se para não enviar ${names(stopped.map((o) => o.number))}: confirme`;
+
+/** A lista é completa: falar de uma encomenda no grupo não a tira. Só não sai a mesma lista duas vezes no mesmo dia. */
+function checkList(row: SendRow, known: Known[], stopped: Known[], group: Said[], now: Date, storeLabel: (store: string) => string): SendCheck {
+  const pieces = listedPieces(row.text);
+  if (!pieces.length) return { do: "pedir_sim", why: "não se conseguiu ler as peças da lista: confirme" };
+  const repeated = listedToday(group, pieces, now);
+  if (repeated.length === pieces.length) return { do: "cancelar", why: "Esta lista já estava hoje no grupo: não saiu outra vez." };
+  if (row.approvedHow !== "politica") return { do: "enviar" };
+  if (refDay(row.ref) !== listDay(now)) return { do: "pedir_sim", why: "passou a hora limite da lista: confirme se ainda faz sentido" };
+  if (repeated.length) return { do: "pedir_sim", why: "parte desta lista já seguiu hoje no grupo: confirme se quer repetir" };
+  if (!stopped.length) return { do: "enviar" };
+  const left = known.filter((o) => !stopped.includes(o));
+  if (!left.length) return { do: "pedir_sim", why: stoppedWhy(stopped) };
+  const keep = new Set(left.map((o) => o.number));
+  const store = left[0].store;
+  return { do: "encurtar", keys: left.map((o) => o.key), ...dailyListMessage(store, storeLabel(store), pieces.filter((p) => keep.has(p.split("-")[0]))) };
 }
