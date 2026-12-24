@@ -732,8 +732,9 @@ function Toasts({
   onClose: () => void;
 }) {
   // Acima do visualizador (z-50): um erro ao substituir a imagem tem de se ver ali.
+  // No telemóvel fica em cima, para não tapar a lista de carregamentos nem a barra de baixo.
   return (
-    <div aria-live="polite" className="fixed bottom-24 right-4 z-[60] w-[min(26rem,calc(100vw-2rem))] space-y-2 lg:bottom-4">
+    <div aria-live="polite" className="fixed right-4 top-40 z-[60] w-[min(26rem,calc(100vw-2rem))] space-y-2 lg:bottom-4 lg:top-auto">
       {busy && <p className="rounded-lg border border-border bg-surface px-3 py-2 text-sm shadow-lg">{busy}…</p>}
       {(error || notice) && (
         <div

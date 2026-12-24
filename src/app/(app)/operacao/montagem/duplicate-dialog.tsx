@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Copy } from "lucide-react";
 import { duplicateBuildAction } from "./actions";
 
@@ -26,6 +26,15 @@ export function DuplicateDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Na janela, para fechar mesmo quando o foco já não está dentro do diálogo.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !saving) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [saving, onClose]);
+
   async function submit() {
     setSaving(true);
     setError(null);
@@ -45,7 +54,6 @@ export function DuplicateDialog({
       role="dialog"
       aria-modal="true"
       aria-labelledby="duplicar-pasta"
-      onKeyDown={(e) => e.key === "Escape" && !saving && onClose()}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       onClick={() => !saving && onClose()}
     >
