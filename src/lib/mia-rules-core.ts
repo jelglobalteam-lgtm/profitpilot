@@ -61,6 +61,14 @@ export function waitsForRules(approvedAt: Date | null | undefined, now: Date): b
   return Boolean(approvedAt) && now.getTime() - approvedAt!.getTime() < RULES_HOLD_MS;
 }
 
+/**
+ * As aprovadas que só esperam pela comparação com as regras. As que já esperam por ser revistas (mia-asked.ts) ficam de fora:
+ * essa espera não tem prazo, e dizer-lhes que seguem em 2 horas não era verdade. As duas correm ao mesmo tempo e não se somam.
+ */
+export function onlyWaitForRules<T extends { key: string; approvedAt?: Date | null }>(approved: T[], reviewing: ReadonlySet<string>, now: Date): T[] {
+  return approved.filter((o) => !reviewing.has(o.key) && waitsForRules(o.approvedAt, now));
+}
+
 export type RuleVerdict = { msgId: string; kind: string; compared?: string; ours?: string; source?: string };
 export type RuleRecord = { kind: RuleKind; compared: RuleResult | ""; ours: string; source: string };
 

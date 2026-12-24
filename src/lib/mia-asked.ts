@@ -6,6 +6,8 @@ import { MIA_ASKS, planMiaBatch, queuedMiaIds, reminderText, MIA_REMINDER_HOURS 
 import { connectToDatabase } from "@/lib/db";
 import { ASKED_WINDOW_MS, canRestore, heldSince, uncompared, type AskedCheck, type AskedItem, type GroupMessage } from "@/lib/mia-asked-core";
 import { miaChatKey, repeatedMessages } from "@/lib/mia-chat-bridge";
+import { caseChangesBy, loadTracking, miaSaid } from "@/lib/mia-review";
+import { trackingChanges } from "@/lib/mia-review-core";
 import { isServerWritten } from "@/lib/whatsapp-outbox-limits";
 import { CsMiaChat } from "@/models/CsMiaChat";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
@@ -13,19 +15,33 @@ import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 
-/** Leitura do que está por enviar à Mia contra o que já se escreveu no grupo. As gravações estão em mia-asked-save.ts. */
+/** Leitura do que está por enviar à Mia contra o que já se escreveu no grupo e o que mudou desde então. As gravações estão em mia-asked-save.ts. */
 
 type Wid = mongoose.Types.ObjectId;
 
 export type AskedRow = AskedItem & {
   id: string;
   status: string;
-  /** Mensagens do grupo por comparar. Com alguma, o pedido fica segurado. */
+  /** Mensagens do grupo e mudanças por comparar. Com alguma, o pedido fica segurado. */
   blocking: GroupMessage[];
   since: Date | null;
 };
 
-export type AskedState = { readAt: Date | null; group: GroupMessage[]; items: AskedRow[] };
+export type AskedState = {
+  readAt: Date | null;
+  /** O que nós escrevemos no grupo. */
+  group: GroupMessage[];
+  /** O que a Mia escreveu no grupo. */
+  mia: GroupMessage[];
+  tracking: { at: Date | null; failed: string[] };
+  items: AskedRow[];
+};
+
+/** Até onde esta leitura vê: o que se gravar como conferido vale até aqui. */
+export function seenUntil(s: Pick<AskedState, "group" | "mia" | "items">): Date | null {
+  const all = [...s.group.slice(-1), ...s.mia.slice(-1), ...s.items.flatMap((i) => i.blocking)].map((m) => m.at.getTime());
+  return all.length ? new Date(Math.max(...all)) : null;
+}
 
 /** Quem escreve no grupo da equipa também é o nosso lado no grupo da Mia. */
 export async function miaTeamJids(wid: Wid, teamChatJid?: string | null): Promise<string[]> {
@@ -70,11 +86,13 @@ async function ourMessages(wid: Wid, b: { miaChatJid: string; teamChatJid?: stri
 export async function loadAsked(wid: Wid, now = new Date()): Promise<AskedState> {
   await connectToDatabase();
   const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("miaChatJid teamChatJid lastReadAt").lean();
-  if (!b?.miaChatJid) return { readAt: null, group: [], items: [] };
-  const [docs, open, group] = await Promise.all([
+  if (!b?.miaChatJid) return { readAt: null, group: [], mia: [], tracking: { at: null, failed: [] }, items: [] };
+  const [docs, open, group, mia, tracking] = await Promise.all([
     CsMiaMessage.find({ workspaceId: wid, deletedAt: null, status: { $in: ["rascunho", "enviada"] }, ...MIA_ASKS }).lean<(CsMiaMessageDoc & { updatedAt?: Date })[]>(),
     WhatsAppOutbox.find({ workspaceId: wid, chatJid: b.miaChatJid, status: { $nin: ["enviada", "cancelada"] } }).lean(),
     ourMessages(wid, { miaChatJid: b.miaChatJid, teamChatJid: b.teamChatJid }, now),
+    miaSaid(wid, { miaChatJid: b.miaChatJid, teamChatJid: b.teamChatJid }, new Date(now.getTime() - ASKED_WINDOW_MS)),
+    loadTracking(wid),
   ]);
   const plan = planMiaBatch(docs.map(toMiaView), now.getTime(), queuedMiaIds(open.map((o) => ({ status: o.status, miaMessageIds: (o.miaMessageIds ?? []).map(String) }))));
   const byId = new Map(docs.map((d) => [String(d._id), d]));
@@ -99,6 +117,7 @@ export async function loadAsked(wid: Wid, now = new Date()): Promise<AskedState>
       sentAt: reminder ? new Date(lastSent || updated) : null,
       carriedBy: sent.map((c) => c.waMsgId ?? "").filter(Boolean),
       check: d.asked as AskedCheck,
+      followUp: reminder && Boolean(m.followUp.trim()),
     };
   });
   for (const o of open) {
@@ -116,13 +135,25 @@ export async function loadAsked(wid: Wid, now = new Date()): Promise<AskedState>
       check: o.asked as AskedCheck,
     });
   }
+  // Um pedido da fila segue os casos dos pedidos que leva.
+  const queued = open.flatMap((o) => o.miaMessageIds ?? []);
+  const linked = queued.length ? await CsMiaMessage.find({ _id: { $in: queued }, workspaceId: wid }).select("caseId").lean() : [];
+  const caseOf = new Map([...docs, ...linked].filter((d) => d.caseId).map((d) => [String(d._id), String(d.caseId)]));
+  const casesFor = new Map(open.map((o) => [`f:${String(o._id)}`, (o.miaMessageIds ?? []).map(String)]));
+  const cases = await caseChangesBy(wid, [...new Set(caseOf.values())]);
   const statusOf = new Map(open.map((o) => [`f:${String(o._id)}`, o.status as string]));
   return {
     readAt: b.lastReadAt ?? null,
     group,
+    mia,
+    tracking: { at: tracking.at, failed: tracking.failed },
     items: items.map((i) => {
-      const blocking = uncompared(i, group);
-      return { ...i, id: i.key.slice(2), status: statusOf.get(i.key) ?? (i.reminder ? "enviada" : "rascunho"), blocking, since: blocking.length ? heldSince(i, blocking) : null };
+      const status = statusOf.get(i.key) ?? (i.reminder ? "enviada" : "rascunho");
+      // Uma aprovada só volta atrás pelo que se escreveu no grupo: um novo evento do rastreio não desfaz um sim.
+      const changes =
+        status === "aprovada" ? [] : [...trackingChanges(i.text, tracking.items), ...(casesFor.get(i.key) ?? [i.key.slice(2)]).flatMap((id) => cases.get(caseOf.get(id) ?? "") ?? [])];
+      const blocking = uncompared(i, [...group, ...mia, ...changes]);
+      return { ...i, id: i.key.slice(2), status, blocking, since: blocking.length ? heldSince(i, blocking) : null };
     }),
   };
 }
@@ -132,20 +163,29 @@ export async function heldKeys(wid: Wid, now = new Date()): Promise<Set<string>>
   return new Set((await loadAsked(wid, now)).items.filter((i) => i.blocking.length).map((i) => i.key));
 }
 
+export type AskedResult = "ja_perguntado" | "em_parte" | "corrigido" | "retirado" | "respondido";
+const RESULTS: AskedResult[] = ["ja_perguntado", "em_parte", "corrigido", "retirado", "respondido"];
+
 export type RemovedAsk = {
   key: string;
+  result: AskedResult;
+  /** Continua na lista, com outro texto. */
   part: boolean;
   textPt: string;
   reason: string;
   at: string;
-  group: { from: string; at: string | null; text: string };
+  /** A mensagem do grupo que levou à alteração; null quando foi o rastreio ou o caso. */
+  group: { from: string; at: string | null; text: string } | null;
   /** Já não se repõe quando a Mia respondeu ou o pedido voltou a seguir. */
   canRestore: boolean;
 };
 
-/** Retirados por já terem sido perguntados no grupo, com o motivo, para se poderem repor. */
+/** O que a Mia respondeu sai muitas vezes por dia: mostra-se só o recente. */
+const ANSWERED_MS = 2 * 86_400_000;
+
+/** Pedidos por aprovar que foram corrigidos ou retirados, com o motivo, para quem aprova o ver e os poder repor. */
 export async function removedAsks(wid: Wid, now = new Date()): Promise<RemovedAsk[]> {
-  const recent = { workspaceId: wid, "asked.result": { $in: ["ja_perguntado" as const, "em_parte" as const] }, "asked.at": { $gt: new Date(now.getTime() - ASKED_WINDOW_MS) } };
+  const recent = { workspaceId: wid, "asked.result": { $in: RESULTS }, "asked.at": { $gt: new Date(now.getTime() - ASKED_WINDOW_MS) } };
   const [asks, queue] = await Promise.all([
     CsMiaMessage.find({ ...recent, deletedAt: null }).select("status asked").lean(),
     WhatsAppOutbox.find(recent).select("status asked miaMessageIds").lean(),
@@ -154,15 +194,20 @@ export async function removedAsks(wid: Wid, now = new Date()): Promise<RemovedAs
   const inQueue = new Set(queue.flatMap((o) => (o.miaMessageIds ?? []).map(String)));
   const view = (key: string, status: string, a: NonNullable<(typeof asks)[number]["asked"]>): RemovedAsk => ({
     key,
-    part: a.result === "em_parte",
+    result: a.result as AskedResult,
+    part: a.result === "em_parte" || a.result === "corrigido",
     textPt: plainText((a.before as { textPt?: unknown } | null)?.textPt),
     reason: a.reason ?? "",
     at: a.at ? a.at.toISOString() : "",
-    group: { from: a.group?.from ?? "", at: a.group?.at ? a.group.at.toISOString() : null, text: a.group?.text ?? "" },
+    group: a.group?.text ? { from: a.group.from ?? "", at: a.group.at ? a.group.at.toISOString() : null, text: a.group.text } : null,
     canRestore: canRestore(key, a.result, status, (a.before as { status?: string } | null)?.status),
   });
   return [
     ...asks.filter((m) => m.asked && !inQueue.has(String(m._id))).map((m) => view(`m:${String(m._id)}`, m.status, m.asked!)),
     ...queue.filter((o) => o.asked).map((o) => view(`f:${String(o._id)}`, o.status, o.asked!)),
-  ].sort((a, b) => b.at.localeCompare(a.at));
+  ]
+    // Um pedido corrigido que já seguiu, ou um retirado que a rotina reabriu, já não é uma alteração por ver.
+    .filter((r) => r.result === "ja_perguntado" || r.result === "em_parte" || r.canRestore)
+    .filter((r) => r.result !== "respondido" || now.getTime() - Date.parse(r.at) < ANSWERED_MS)
+    .sort((a, b) => b.at.localeCompare(a.at));
 }

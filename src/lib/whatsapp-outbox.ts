@@ -6,10 +6,10 @@ import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { connectToDatabase } from "@/lib/db";
 import { loadPauses } from "@/lib/automation-pause";
 import { outboxRoutine } from "@/lib/automations-core";
-import { heldKeys, loadAsked } from "@/lib/mia-asked";
+import { heldKeys, loadAsked, seenUntil } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash } from "@/lib/mia-asked-core";
 import { loadRules } from "@/lib/mia-rules";
-import { RULES_WAIT, waitsForRules } from "@/lib/mia-rules-core";
+import { onlyWaitForRules, RULES_WAIT } from "@/lib/mia-rules-core";
 import { checkBeforeSend, orderOfKey } from "@/lib/mia-daily-list";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 import {
@@ -323,7 +323,7 @@ export async function approveJoint(
   if (!made.ok) return { error: made.error };
   // Cada pedido que leva está conferido: a mensagem única só volta a esperar pelo que se escrever a partir daqui.
   const own = await WhatsAppOutbox.findById(made.id).select("text textPt").lean();
-  const until = asked.group.at(-1)?.at;
+  const until = seenUntil(asked);
   if (own && until) await WhatsAppOutbox.updateOne({ _id: made.id }, { $set: { asked: { until, at: new Date(), by: "app", hash: askedHash(own) } } });
   const taken = await WhatsAppOutbox.updateMany(
     { _id: { $in: joins }, workspaceId, status: "por_aprovar" },
@@ -370,7 +370,7 @@ export async function approveSpoken(
   const blocked = miaApprovalBlocker({ ...row, cost: storedCost(row.cost) }, { amount: spokenAmount(approval.quote, row.cost?.maxEur) });
   if (blocked) return { ok: false, error: `${blocked} Por palavras, só com o valor escrito por ele; o resto aprova-se na app.` };
   if ((await heldKeys(workspaceId)).has(`f:${id}`))
-    return { ok: false, error: `${ASKED_WAIT} Correr whatsapp_mia_check_pending, comparar e gravar com whatsapp_mia_check_save; se não estiver perguntado, aprovar a seguir.` };
+    return { ok: false, error: `${ASKED_WAIT} Correr whatsapp_mia_check_pending, comparar e gravar com whatsapp_mia_check_save; se continuar a fazer sentido, aprovar a seguir.` };
   // O texto entra no filtro: se mudar entre a leitura e a gravação, não aprova.
   const r = await WhatsAppOutbox.updateOne(
     { _id: id, workspaceId, status: "por_aprovar", text: row.text, textPt: row.textPt, ...costFilter(row.cost) },
@@ -489,7 +489,8 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
         return true;
       },
     );
-    const wait = hold ? waiting.filter((o) => !isServerWritten(o.kind) && waitsForRules(o.approvedAt, now)).map((o) => o._id) : [];
+    const free = waiting.filter((o) => !isServerWritten(o.kind)).map((o) => ({ _id: o._id, key: `f:${String(o._id)}`, approvedAt: o.approvedAt }));
+    const wait = hold ? onlyWaitForRules(free, held, now).map((o) => o._id) : [];
     for (const id of wait) held.add(`f:${String(id)}`);
     if (wait.length) await WhatsAppOutbox.updateMany({ _id: { $in: wait }, status: "aprovada" }, { $set: { error: RULES_WAIT } });
     await WhatsAppOutbox.updateMany({ workspaceId: wid, _id: { $nin: wait }, status: "aprovada", error: RULES_WAIT }, { $set: { error: "" } });
@@ -672,8 +673,8 @@ async function markSent(wid: Wid, id: string, waMsgId: string, now: Date) {
     { _id: { $in: msgs.map((m) => m._id) }, status: { $in: ["rascunho", "enviada"] } },
     { $set: { status: "enviada" }, $inc: { sentCount: 1 } },
   );
-  // Seguiu mesmo: o que antes se tinha tirado por já estar perguntado deixa de se poder repor.
-  await CsMiaMessage.updateMany({ _id: { $in: msgs.map((m) => m._id) }, "asked.result": { $in: ["ja_perguntado", "em_parte"] } }, { $set: { "asked.result": "" } });
+  // Seguiu mesmo: o que antes se tinha tirado ou corrigido deixa de se poder repor.
+  await CsMiaMessage.updateMany({ _id: { $in: msgs.map((m) => m._id) }, "asked.result": { $in: ["ja_perguntado", "em_parte", "corrigido"] } }, { $set: { "asked.result": "" } });
   for (const m of msgs) {
     if (m.caseId) await markCaseAskedMia(wid, m.caseId, now, "pelo WhatsApp");
   }

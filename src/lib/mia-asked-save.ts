@@ -5,7 +5,7 @@ import { plainText } from "@/lib/cs-case-search";
 import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { connectToDatabase } from "@/lib/db";
 import { askedHash, canRestore, droppedFrom, newOrders, type GroupMessage } from "@/lib/mia-asked-core";
-import { loadAsked, type AskedRow } from "@/lib/mia-asked";
+import { loadAsked, seenUntil, type AskedResult, type AskedRow } from "@/lib/mia-asked";
 import { internalNotes, withoutGreeting } from "@/lib/mia-message-format";
 import { releaseJoined } from "@/lib/whatsapp-outbox";
 import { cleanOutboxText, effectiveCategory, textHash } from "@/lib/whatsapp-outbox-core";
@@ -13,23 +13,23 @@ import { CsCase } from "@/models/CsCase";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { WhatsAppOutbox, type WhatsAppOutboxDoc } from "@/models/WhatsAppOutbox";
 
-/** Grava a comparação feita pelo Claude entre um pedido à Mia e o que já se escreveu à mão no grupo. */
+/** Grava a revisão feita pelo Claude a um pedido à Mia: o que já se escreveu no grupo e o que mudou entretanto. */
 
 type Wid = mongoose.Types.ObjectId;
 type AskStatus = CsMiaMessageDoc["status"];
 type QueueStatus = WhatsAppOutboxDoc["status"];
 type Done = { ok: true; message: string } | { ok: false; error: string };
 
-export const ASKED_RESULTS = ["por_perguntar", "ja_perguntado", "em_parte"] as const;
+export const ASKED_RESULTS = ["por_perguntar", "ja_perguntado", "em_parte", "corrigido", "retirado"] as const;
 export type AskedVerdict = {
   key: string;
   /** Impressão do texto que se comparou (askedHash). */
   fingerprint: string;
   result: string;
-  /** Id da mensagem do grupo que já o pergunta. */
+  /** Id da mensagem do grupo que já o pergunta ou, em "corrigido" e "retirado", da que o mudou, se houver. */
   groupId?: string;
   reason?: string;
-  /** Só em "em_parte": o que falta perguntar. */
+  /** Só em "em_parte" (o que falta perguntar) e "corrigido" (o pedido como fica). */
   text?: string;
   textPt?: string;
 };
@@ -49,8 +49,8 @@ export async function saveAsked(wid: Wid, input: { items: AskedVerdict[]; seenUn
     // Lê-se de novo para cada um: o anterior pode ter mudado a fila.
     const state = await loadAsked(wid);
     const item = state.items.find((i) => i.key === v.key);
-    const until = new Date(Math.min(seen, state.group.at(-1)?.at.getTime() ?? seen));
-    out.push({ key: v.key, result: item ? await saveOne(wid, item, v, until, state.group, input.by.slice(0, 60)) : no("Já não está por enviar, ou o id está errado.") });
+    const until = new Date(Math.min(seen, seenUntil(state)?.getTime() ?? seen));
+    out.push({ key: v.key, result: item ? await saveOne(wid, item, v, until, [...state.group, ...state.mia], input.by.slice(0, 60)) : no("Já não está por enviar, ou o id está errado.") });
   }
   return out;
 }
@@ -65,24 +65,36 @@ async function saveOne(wid: Wid, item: AskedRow, v: AskedVerdict, until: Date, g
     if (!r.matchedCount) return no(CHANGED);
     return yes(item.status === "aprovada" ? "Ainda não foi perguntado: sai na próxima leitura, se nada mais a segurar." : "Ainda não foi perguntado: pode seguir para aprovação.");
   }
-  if (v.result !== "ja_perguntado" && v.result !== "em_parte") return no(`'resultado' tem de ser ${ASKED_RESULTS.join(", ")}.`);
   const reason = String(v.reason ?? "").trim().slice(0, 300);
   const msg = group.find((m) => m.id === v.groupId);
+  if (v.result === "corrigido" || v.result === "retirado") {
+    if (!reason) return no("Falta 'motivo': o que mudou, em português simples. É o que lê quem aprova.");
+    if (v.groupId && !msg) return no("'mensagem' não é uma mensagem do grupo. Se foi o rastreio ou o caso que mudou, deixar vazio.");
+    // O sim já foi dado: só se mexe se a app a segurou por alguma coisa nova.
+    if (item.status === "aprovada" && !item.blocking.length) return no("Já está aprovada e nada mudou desde então: não se altera.");
+    const asked: Asked = { ...base, reason, group: msg ? inGroup(msg) : null };
+    if (v.result === "retirado") return item.key.startsWith("f:") ? queueClose(wid, item, asked, msg) : askClose(wid, item.id, item.status as AskStatus, asked, msg);
+    return item.key.startsWith("f:") ? queuePart(wid, item, v, asked, msg, "corrigido") : askPart(wid, item, v, asked, "corrigido");
+  }
+  if (v.result !== "ja_perguntado" && v.result !== "em_parte") return no(`'resultado' tem de ser ${ASKED_RESULTS.join(", ")}.`);
   if (!msg) return no("Falta 'mensagem': o id da mensagem do grupo que já faz esta pergunta.");
+  if (msg.kind === "mia" && v.result === "ja_perguntado") return no("Essa mensagem é da Mia: se ela já respondeu, usar 'retirado' (ou 'corrigido', com o que falta).");
   if (!reason) return no("Falta 'motivo': o que essa mensagem já pergunta, em português.");
-  const asked = { ...base, reason, group: { msgId: msg.msgId, at: msg.at, from: msg.from, text: msg.text.slice(0, 2000) } };
+  const asked = { ...base, reason, group: inGroup(msg) };
   if (v.result === "ja_perguntado") return item.key.startsWith("f:") ? queueAsked(wid, item, asked, msg) : askAsked(wid, item.id, item.status as AskStatus, asked, msg);
-  return item.key.startsWith("f:") ? queuePart(wid, item, v, asked, msg) : askPart(wid, item, v, asked);
+  return item.key.startsWith("f:") ? queuePart(wid, item, v, asked, msg, "em_parte") : askPart(wid, item, v, asked, "em_parte");
 }
 
 type Check = { until: Date; at: Date; by: string; hash: string };
-type Asked = Check & { reason: string; group: { msgId: string; at: Date; from: string; text: string } };
+type InGroup = { msgId: string; at: Date; from: string; text: string };
+type Asked = Check & { reason: string; group: InGroup | null };
+const inGroup = (m: GroupMessage): InGroup => ({ msgId: m.msgId, at: m.at, from: m.from, text: m.text.slice(0, 2000) });
 
-/** Um pedido de que já se tirou uma parte continua a poder ser reposto depois de uma conferência nova. */
+/** Um pedido corrigido, ou de que já se tirou uma parte, continua a poder ser reposto depois de uma conferência nova. */
 async function withCheck(wid: Wid, item: AskedRow, c: Check) {
   const q = { _id: item.id, workspaceId: wid };
   const d = item.key.startsWith("f:") ? await WhatsAppOutbox.findOne(q).select("asked").lean() : await CsMiaMessage.findOne(q).select("asked").lean();
-  return d?.asked?.result === "em_parte" ? { ...d.asked, ...c } : c;
+  return d?.asked?.result === "em_parte" || d?.asked?.result === "corrigido" ? { ...d.asked, ...c } : c;
 }
 
 /** O pedido fica como enviado à hora da mensagem do grupo, tal como num envio normal: conta o envio e muda o caso. */
@@ -100,9 +112,53 @@ async function askAsked(wid: Wid, id: string, status: AskStatus, asked: Asked, m
   return yes("Retirado: já foi perguntado no grupo. Fica à espera da resposta da Mia.");
 }
 
+type Answered = Snapshot & { reply?: string; replyReviewed?: boolean | null };
 type Snapshot = { status: AskStatus; textEn?: string; textPt?: string; followUp?: string; sentCount?: number; updatedAt?: Date };
 /** Em texto: as rotinas também gravam estes campos como listas, que depois não se conseguiam repor. */
 const snapshot = (d: Snapshot) => ({ status: d.status, textEn: plainText(d.textEn), textPt: plainText(d.textPt), followUp: plainText(d.followUp), sentCount: d.sentCount ?? 0, ...(d.updatedAt ? { updatedAt: d.updatedAt } : {}) });
+
+/** Deixou de fazer sentido: fecha-se sem seguir. Se foi a Mia que respondeu, a rotina ainda tem de ler a resposta para o caso. */
+async function askClose(wid: Wid, id: string, status: AskStatus, asked: Asked, msg?: GroupMessage): Promise<Done> {
+  const d = await CsMiaMessage.findOne({ _id: id, workspaceId: wid, status, deletedAt: null }).lean<Answered & { caseId?: Wid | null } | null>();
+  if (!d) return no(CHANGED);
+  const answered = msg?.kind === "mia";
+  const reply = answered ? `${msg.at.toISOString().slice(0, 16).replace("T", " ")}: ${msg.text}` : `Retirado sem ser enviado: ${asked.reason}`;
+  const r = await CsMiaMessage.updateOne(
+    { _id: id, workspaceId: wid, status, updatedAt: d.updatedAt ?? null },
+    { $set: { status: "respondida", reply: reply.slice(0, 2000), replyReviewed: !answered, asked: { ...asked, result: "retirado", before: withReply(d) } } },
+  );
+  if (!r.modifiedCount) return no(CHANGED);
+  if (d.caseId) await CsCase.updateOne({ _id: d.caseId, workspaceId: wid }, { $push: { timeline: { at: new Date(), summary: `Pedido à Mia retirado antes de seguir: ${asked.reason}` } } }, { timestamps: false });
+  return yes("Retirado, com o motivo à vista na app.");
+}
+
+async function queueClose(wid: Wid, item: AskedRow, asked: Asked, msg?: GroupMessage): Promise<Done> {
+  const d = await WhatsAppOutbox.findOne({ _id: item.id, workspaceId: wid, status: item.status as QueueStatus, text: item.text }).lean();
+  if (!d) return no(CHANGED);
+  if (d.requestedBy === "emanuel") return splitJoint(wid, item, d);
+  const r = await WhatsAppOutbox.updateOne(
+    { _id: d._id, status: d.status, text: d.text },
+    { $set: { ...UNAPPROVED, status: "cancelada", error: `Retirada antes de seguir: ${asked.reason}`, asked: { ...asked, result: "retirado", before: { status: d.status, textEn: d.text, textPt: d.textPt } } } },
+  );
+  if (!r.modifiedCount) return no(CHANGED);
+  await closeLinked(wid, d.miaMessageIds ?? [], asked, msg);
+  return yes("Retirada da fila, com o motivo à vista na app.");
+}
+
+async function closeLinked(wid: Wid, ids: Wid[], asked: Asked, msg?: GroupMessage) {
+  const docs = await CsMiaMessage.find({ _id: { $in: ids }, workspaceId: wid, deletedAt: null, status: { $in: ["rascunho", "enviada"] } }).select("status").lean();
+  for (const d of docs) await askClose(wid, String(d._id), d.status, asked, msg);
+}
+
+const UNAPPROVED = { approvedBy: null, approvedHow: "" as const, approvedAt: null, approvalSeal: "" };
+
+/** A mensagem única volta a ser cada um dos seus pedidos, e conferem-se um a um. */
+async function splitJoint(wid: Wid, item: AskedRow, d: { _id: Wid; status: QueueStatus; text: string }): Promise<Done> {
+  const r = await WhatsAppOutbox.updateOne({ _id: d._id, status: d.status, text: d.text }, { $set: { status: "cancelada", error: "Desfeita: uma parte precisava de ser revista. Os pedidos voltaram à lista." } });
+  if (!r.modifiedCount) return no(CHANGED);
+  await releaseJoined(wid, item.id);
+  return yes("Era a mensagem que juntava vários pedidos: foi desfeita. Ler outra vez whatsapp_mia_check_pending e gravar cada pedido.");
+}
 
 async function markLinked(wid: Wid, ids: Wid[], asked: Asked, msg: GroupMessage) {
   const docs = await CsMiaMessage.find({ _id: { $in: ids }, workspaceId: wid, deletedAt: null, status: { $in: ["rascunho", "enviada"] } }).select("status").lean();
@@ -125,11 +181,13 @@ async function queueAsked(wid: Wid, item: AskedRow, asked: Asked, msg: GroupMess
   return yes("Retirada da fila: já foi perguntado no grupo. Fica à espera da resposta da Mia.");
 }
 
-/** Textos do que falta perguntar, com as mesmas regras de qualquer texto para a Mia. */
+const withReply = (d: Answered) => ({ ...snapshot(d), reply: plainText(d.reply), replyReviewed: d.replyReviewed ?? null });
+
+/** Textos do pedido como fica, com as mesmas regras de qualquer texto para a Mia. */
 function remainder(item: AskedRow, v: AskedVerdict): { text: string; textPt: string } | { error: string } {
   const clean = cleanOutboxText(withoutGreeting(String(v.text ?? "")));
   const textPt = withoutGreeting(String(v.textPt ?? "")).trim().slice(0, 6000);
-  if (!clean.ok || !textPt) return { error: "Em 'em_parte' são precisos 'texto' (inglês) e 'texto_pt' só com o que falta perguntar." };
+  if (!clean.ok || !textPt) return { error: "Em 'em_parte' e 'corrigido' são precisos 'texto' (inglês) e 'texto_pt', com o pedido como fica." };
   if (askedHash({ text: clean.text, textPt }) === askedHash(item)) return { error: "O texto é igual: se falta perguntar tudo, usar 'por_perguntar'." };
   const extra = newOrders(item.text, clean.text);
   if (extra.length) return { error: `O que falta não pode trazer encomendas novas (${extra.map((n) => `#${n}`).join(", ")}): isso é um pedido à parte.` };
@@ -138,30 +196,26 @@ function remainder(item: AskedRow, v: AskedVerdict): { text: string; textPt: str
   return { text: clean.text, textPt };
 }
 
-async function askPart(wid: Wid, item: AskedRow, v: AskedVerdict, asked: Asked): Promise<Done> {
+type Rewrite = Extract<AskedResult, "em_parte" | "corrigido">;
+
+async function askPart(wid: Wid, item: AskedRow, v: AskedVerdict, asked: Asked, result: Rewrite): Promise<Done> {
   const rest = remainder(item, v);
   if ("error" in rest) return no(rest.error);
   const d = await CsMiaMessage.findOne({ _id: item.id, workspaceId: wid, status: item.status as AskStatus, deletedAt: null }).lean<Snapshot | null>();
   if (!d) return no(CHANGED);
   const r = await CsMiaMessage.updateOne(
     { _id: item.id, workspaceId: wid, status: item.status as AskStatus, updatedAt: d.updatedAt ?? null },
-    { $set: { ...(item.reminder ? { followUp: rest.text } : { textEn: rest.text }), textPt: rest.textPt, asked: { ...asked, hash: askedHash(rest), result: "em_parte", before: snapshot(d) } } },
+    { $set: { ...(item.reminder ? { followUp: rest.text } : { textEn: rest.text }), textPt: rest.textPt, asked: { ...asked, hash: askedHash(rest), result, before: snapshot(d) } } },
     { timestamps: false },
   );
-  return r.modifiedCount ? yes("Ficou só o que falta perguntar.") : no(CHANGED);
+  return r.modifiedCount ? yes(result === "corrigido" ? "Corrigido, com o motivo à vista na app." : "Ficou só o que falta perguntar.") : no(CHANGED);
 }
 
-async function queuePart(wid: Wid, item: AskedRow, v: AskedVerdict, asked: Asked, msg: GroupMessage): Promise<Done> {
+async function queuePart(wid: Wid, item: AskedRow, v: AskedVerdict, asked: Asked, msg: GroupMessage | undefined, result: Rewrite): Promise<Done> {
   const d = await WhatsAppOutbox.findOne({ _id: item.id, workspaceId: wid, status: item.status as QueueStatus, text: item.text }).lean();
   if (!d) return no(CHANGED);
   const now = { _id: d._id, status: d.status, text: d.text };
-  if (d.requestedBy === "emanuel") {
-    // A mensagem única volta a ser cada um dos seus pedidos, e comparam-se um a um.
-    const r = await WhatsAppOutbox.updateOne(now, { $set: { status: "cancelada", error: "Desfeita: uma parte já tinha sido perguntada no grupo. Os pedidos voltaram à lista." } });
-    if (!r.modifiedCount) return no(CHANGED);
-    await releaseJoined(wid, item.id);
-    return yes("Era a mensagem que juntava vários pedidos: foi desfeita. Ler outra vez whatsapp_mia_check_pending e gravar cada pedido.");
-  }
+  if (d.requestedBy === "emanuel") return splitJoint(wid, item, d);
   if (d.cost) return no("Esta mensagem tem um custo autorizado: retirá-la com whatsapp_outbox_withdraw e pedir outra só com o que falta.");
   const rest = remainder(item, v);
   if ("error" in rest) return no(rest.error);
@@ -173,13 +227,17 @@ async function queuePart(wid: Wid, item: AskedRow, v: AskedVerdict, asked: Asked
       category: effectiveCategory(rest.text, d.category),
       // O texto mudou: o sim que tinha era para outro.
       status: "por_aprovar",
-      approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", error: "",
-      asked: { ...asked, hash: askedHash(rest), result: "em_parte", before: { status: d.status, textEn: d.text, textPt: d.textPt } },
+      ...UNAPPROVED, error: "",
+      asked: { ...asked, hash: askedHash(rest), result, before: { status: d.status, textEn: d.text, textPt: d.textPt } },
     },
   });
   if (!r.modifiedCount) return no(CHANGED);
   const linked = await CsMiaMessage.find({ _id: { $in: d.miaMessageIds ?? [] }, workspaceId: wid }).select("textEn").lean();
   const gone = droppedFrom(rest.text, linked.map((l) => ({ id: String(l._id), text: l.textEn ?? "" })));
+  if (result === "corrigido" || !msg) {
+    await closeLinked(wid, gone.map(oid), asked, msg);
+    return yes("Corrigida na fila, por aprovar, com o motivo à vista na app.");
+  }
   await markLinked(wid, gone.map(oid), asked, msg);
   return yes("Ficou na fila só o que falta perguntar, por aprovar.");
 }
@@ -199,19 +257,19 @@ export async function restoreAsked(wid: Wid, key: string, by: string): Promise<{
   const r = await WhatsAppOutbox.updateOne(
     { _id: id, workspaceId: wid, status: d.status, "asked.at": d.asked?.at },
     // Volta sempre por aprovar, mesmo que já tivesse o sim.
-    { $set: { ...text, hash: textHash(text.text), status: "por_aprovar", sentAt: null, waMsgId: "", approvalSeal: "", asked: { ...d.asked, result: "reposto", at: new Date(), by, hash: askedHash(text) } } },
+    { $set: { ...text, hash: textHash(text.text), status: "por_aprovar", sentAt: null, waMsgId: "", approvalSeal: "", error: "", asked: { ...d.asked, result: "reposto", at: new Date(), by, hash: askedHash(text) } } },
   );
   if (!r.modifiedCount) return late;
-  for (const m of d.miaMessageIds ?? []) await restoreAsk(wid, String(m), by, d.asked?.group?.msgId ?? "");
+  for (const m of d.miaMessageIds ?? []) await restoreAsk(wid, String(m), by, { at: d.asked?.at ?? null, msgId: d.asked?.group?.msgId ?? "" });
   return { ok: true };
 }
 
-/** via: só se foi retirado por causa desta mensagem do grupo (os que vieram com uma mensagem da fila). */
-async function restoreAsk(wid: Wid, id: string, by: string, via?: string): Promise<boolean> {
+/** via: só se saiu na mesma altura que a mensagem da fila que o levava. */
+async function restoreAsk(wid: Wid, id: string, by: string, via?: { at: Date | null; msgId: string }): Promise<boolean> {
   const d = await CsMiaMessage.findOne({ _id: id, workspaceId: wid, deletedAt: null }).lean();
   const a = d?.asked;
   const before = a?.before as Snapshot | null | undefined;
-  if (!d || !a || !before || !canRestore(`m:${id}`, a.result, d.status, before.status) || (via !== undefined && a.group?.msgId !== via)) return false;
+  if (!d || !a || !before || !canRestore(`m:${id}`, a.result, d.status, before.status) || (via && (a.group?.msgId ?? "") !== via.msgId) || (via && !via.msgId && a.at?.getTime() !== via.at?.getTime())) return false;
   const reminder = before.status === "enviada";
   const hash = askedHash({ text: reminder ? before.followUp?.trim() || (before.textEn ?? "") : (before.textEn ?? ""), textPt: before.textPt ?? "" });
   const r = await CsMiaMessage.updateOne(
@@ -220,7 +278,7 @@ async function restoreAsk(wid: Wid, id: string, by: string, via?: string): Promi
     { timestamps: false },
   );
   if (!r.modifiedCount) return false;
-  if (d.caseId && a.result === "ja_perguntado")
-    await CsCase.updateOne({ _id: d.caseId, workspaceId: wid }, { $push: { timeline: { at: new Date(), summary: "O pedido à Mia voltou à lista por enviar: não era o que se perguntou no grupo." } } });
+  if (d.caseId && a.result !== "em_parte" && a.result !== "corrigido")
+    await CsCase.updateOne({ _id: d.caseId, workspaceId: wid }, { $push: { timeline: { at: new Date(), summary: "O pedido à Mia voltou à lista por enviar." } } }, { timestamps: false });
   return true;
 }

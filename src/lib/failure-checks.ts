@@ -5,8 +5,10 @@ import { launchPause } from "@/lib/automation-launch-core";
 import { recordRun } from "@/lib/automation-log";
 import { loadPauses } from "@/lib/automation-pause";
 import { connectToDatabase } from "@/lib/db";
+import { plainText } from "@/lib/cs-case-search";
 import { loadAsked } from "@/lib/mia-asked";
 import { loadRules } from "@/lib/mia-rules";
+import { miaAfterQuestions } from "@/lib/mia-review";
 import {
   askedFindings,
   caseFindings,
@@ -23,6 +25,7 @@ import {
   routineFindings,
   ruleFindings,
   SENT_ENTRY,
+  staleQuestionFindings,
   summarize,
   type CaseFact,
   type CheckSource,
@@ -201,7 +204,12 @@ async function readDisputes(wid: Wid, now: Date): Promise<Finding[]> {
 }
 
 async function readAsked(wid: Wid, now: Date): Promise<Finding[]> {
-  return (await loadAsked(wid, now)).items.flatMap((i) => askedFindings({ key: i.key, text: i.text, since: i.since }, now));
+  const cases = await CsCase.find({ workspaceId: wid, deletedAt: null, status: { $ne: "resolvido" }, decisionQuestion: /\S/, decision: null }).select("orderNumber store decisionQuestion decision updatedAt questionSeen").lean();
+  const news = await miaAfterQuestions(wid, cases);
+  return [
+    ...(await loadAsked(wid, now)).items.flatMap((i) => askedFindings({ key: i.key, text: i.text, since: i.since }, now)),
+    ...cases.flatMap((c) => staleQuestionFindings({ id: String(c._id), orderNumber: plainText(c.orderNumber), store: c.store, miaAt: news.has(String(c._id)) ? new Date(news.get(String(c._id))!.readAt) : null }, now)),
+  ];
 }
 
 const readRules = async (wid: Wid, now: Date): Promise<Finding[]> => ruleFindings(await loadRules(wid, now));

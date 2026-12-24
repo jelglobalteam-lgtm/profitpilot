@@ -72,7 +72,7 @@ const WhatsAppOutboxSchema = new Schema(
     sentAt: { type: Date, default: null },
     waMsgId: { type: String, default: "" },
     error: { type: String, default: "" },
-    /** Comparação com o que já se escreveu à mão no grupo (mia-asked.ts). result: "ja_perguntado" | "em_parte" | "reposto" | "". */
+    /** Comparação com o que já se escreveu à mão no grupo (mia-asked.ts). Os resultados estão em MiaAsked.ts. */
     asked: { type: MiaAskedSchema, default: null },
     cancelledBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },

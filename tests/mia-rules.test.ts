@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { answersAbout, checkVerdict, holdsSends, lateMessages, searchTerms, waitsForRules, uncheckedMessages, type MiaMessage } from "@/lib/mia-rules-core";
+import { answersAbout, checkVerdict, holdsSends, lateMessages, onlyWaitForRules, searchTerms, waitsForRules, uncheckedMessages, type MiaMessage } from "@/lib/mia-rules-core";
 import { CHECK_IDS, ruleFindings } from "@/lib/failure-checks-core";
 import { toolRunsWhilePaused } from "@/lib/automation-pause-core";
 
@@ -38,6 +38,16 @@ describe("mensagens da Mia por comparar", () => {
     assert.ok(waitsForRules(at(10), at(11.9)));
     assert.ok(!waitsForRules(at(10), at(12)));
     assert.ok(!waitsForRules(null, at(12)));
+  });
+
+  it("a revisão do pedido e a comparação com as regras correm ao mesmo tempo e não se somam", () => {
+    const o = { key: "f:a", approvedAt: at(10) };
+    // Em revisão: essa espera não tem prazo, por isso não se diz que segue em 2 horas.
+    assert.deepEqual(onlyWaitForRules([o], new Set(["f:a"]), at(11)), []);
+    // Revista uma hora depois do sim: só falta o resto das 2 horas, contadas desde a aprovação.
+    assert.deepEqual(onlyWaitForRules([o], new Set(), at(11)), [o]);
+    // Revista mais tarde do que isso: segue logo.
+    assert.deepEqual(onlyWaitForRules([o], new Set(), at(12)), []);
   });
 
   it("só segura os envios depois de a comparação ter começado a ser gravada", () => {

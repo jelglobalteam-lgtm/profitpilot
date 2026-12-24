@@ -136,6 +136,8 @@ export type CsCaseView = {
   proposedReplyPt: string;
   managerNote: string;
   decisionQuestion: string;
+  /** A Mia escreveu sobre a encomenda depois de a pergunta ser feita: pode já não estar certa. */
+  miaNews?: { at: string; from: string; text: string } | null;
   decision: CsDecision | null;
   compensation: CompensationView | null;
   pfDispute: { status: string; openedAt: string | null; supplierReply: string; inOurInterest: boolean | null } | null;

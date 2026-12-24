@@ -9,7 +9,7 @@ import { buildJoint, costHeld, isJoinable, isMoneyAsk, jointGroups, jointItems, 
 import { isJoined, isServerWritten } from "@/lib/whatsapp-outbox-limits";
 import type { AskedPanel } from "@/lib/mia-panel-data";
 import { MiaAskedHeld, MiaRemovedCard } from "../atendimento/mia-asked-cards";
-import { MiaJointCard, MiaOutboxCard, MiaPolicySelect, type MiaMessageKind, type MiaWhatsAppSend } from "../atendimento/mia-whatsapp-send";
+import { MiaJointCard, MiaOutboxCard, MiaPolicySelect, when, type MiaChange, type MiaMessageKind, type MiaWhatsAppSend } from "../atendimento/mia-whatsapp-send";
 import { MiaSendGuard, type MiaCoverageView } from "../atendimento/mia-send-guard";
 
 type PanelProps = { messages: CsMiaMessageView[]; whatsapp: MiaWhatsAppSend; coverage: MiaCoverageView; unanswered: OpenPoint[]; asked: AskedPanel; now: string };
@@ -47,6 +47,8 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: 
   // O que está a ser comparado com o grupo não entra na mensagem nem se aprova até lá.
   const held = new Set(asked.held.map((h) => h.key));
   const removed = new Set(asked.removed.map((r) => r.key));
+  const changes: MiaChange[] = asked.removed.filter((r) => r.part && r.canRestore).map((r) => ({ key: r.key, orders: orderNums(r.textPt), reason: r.reason, at: r.at }));
+  const changesOf = (key: string) => changes.filter((c) => c.key === key);
   const items = jointItems(plan, outbox).filter((i) => !held.has(i.key));
   const costly = costHeld(plan);
   const forUser = plan.held.filter((h) => h.forUser);
@@ -57,7 +59,7 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: 
   const toApprove = outbox.filter((o) => o.status === "por_aprovar" && !held.has(`f:${o.id}`) && (single.has(o.id) || !isJoinable(o)));
   const problems = outbox.filter((o) => (o.status === "falhou" && !held.has(`f:${o.id}`)) || o.status === "por_confirmar");
   const onTheWay = outbox.filter((o) => (o.status === "aprovada" && !held.has(`f:${o.id}`)) || o.status === "a_enviar");
-  const done = outbox.filter((o) => (o.status === "enviada" && !removed.has(`f:${o.id}`)) || (o.status === "cancelada" && !isJoined(o))).slice(0, 10);
+  const done = outbox.filter((o) => (o.status === "enviada" && !removed.has(`f:${o.id}`)) || (o.status === "cancelada" && !isJoined(o) && !removed.has(`f:${o.id}`))).slice(0, 10);
   // Pontos já enviados sem resposta que não têm um pedido das rotinas a acompanhá-los.
   const tracked = new Set([...plan.waiting, ...plan.reminders, ...plan.fresh, ...plan.held.map((h) => h.message)].flatMap((m) => orderNums(m.textEn)));
   const loose = unanswered.filter((p) => p.orders.some((n) => !tracked.has(n)));
@@ -80,9 +82,16 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: 
           Tudo o que espera o seu sim para seguir para o grupo da Mia está aqui: o que fala de dinheiro numa mensagem e as perguntas do dia a dia noutra. Cada uma é um envio separado, com o seu sim. Lê em português; à Mia segue sempre o
           texto em inglês, que pode abrir em «Texto original». Aprova-se aqui ou por palavras, na conversa com o Chefe. Depois do
           sim, sai na leitura seguinte (até 15 minutos) ou, se faltar
-          comparar mensagens da Mia com as nossas regras, no máximo 2 horas depois. As mensagens para o grupo da equipa não precisam de aprovação.
+          comparar mensagens da Mia com as nossas regras, no máximo 2 horas depois. Se entretanto alguém escrever no grupo sobre a mesma encomenda, é revista
+          primeiro. As mensagens para o grupo da equipa não precisam de aprovação.
         </HelpTip>
       </div>
+      {asked.readAt && (
+        <p className="text-xs text-muted-foreground">
+          Grupo da Mia lido até {when(asked.readAt)}.{asked.trackingAt ? ` Rastreios vistos a ${when(asked.trackingAt)}.` : ""}
+          {asked.trackingFailed.length > 0 ? ` Sem leitura do rastreio: ${asked.trackingFailed.map((n) => `#${n}`).join(", ")}.` : ""}
+        </p>
+      )}
       {!whatsapp.available && (
         <p className="rounded-lg border border-border bg-surface p-3 text-sm text-muted-foreground">
           O envio para a Mia está desligado: falta ligar o WhatsApp ou escolher o grupo dela.
@@ -101,9 +110,9 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: 
           {cards.map(({ kind, joint, row }, i) => {
             const place = { kind, n: i + 1, total: cards.length };
             return joint ? (
-              <MiaJointCard key={kind} send={whatsapp} items={joint.items} unsent={[...joints.filter((j) => j !== joint).map((j) => j.text), ...unsent.map((o) => o.text)]} place={place} />
+              <MiaJointCard key={kind} send={whatsapp} items={joint.items} unsent={[...joints.filter((j) => j !== joint).map((j) => j.text), ...unsent.map((o) => o.text)]} place={place} changes={changes} />
             ) : (
-              <MiaOutboxCard key={row.id} send={whatsapp} message={row} shared={sharedOrders(row.text, othersOf(row.id))} place={place} />
+              <MiaOutboxCard key={row.id} send={whatsapp} message={row} shared={sharedOrders(row.text, othersOf(row.id))} place={place} changes={changesOf(`f:${row.id}`)} />
             );
           })}
           {problems.map((o) => (
@@ -154,7 +163,7 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: 
         </Closed>
       )}
       {asked.removed.length > 0 && (
-        <Closed title="Retiradas: já perguntadas no grupo" count={asked.removed.length}>
+        <Closed title="Corrigidas e retiradas antes de seguir" count={asked.removed.length}>
           <ul className="space-y-3">
             {asked.removed.map((r) => (
               <MiaRemovedCard key={r.key} ask={r} canRestore={whatsapp.canApprove} />
