@@ -261,7 +261,7 @@ export function ColecoesVendasClient({ storeId }: { storeId: string }) {
                   key={`${p.title}-${p.collectionTitle}`}
                   className="rounded-lg border border-border bg-background p-4"
                 >
-                  <Sensitive className="font-medium leading-snug">{p.title}</Sensitive>
+                  <Sensitive className="break-words font-medium leading-snug">{p.title}</Sensitive>
                   <p className="mt-1 text-xs text-muted-foreground">
                     <Sensitive>{p.collectionTitle}</Sensitive>
                   </p>

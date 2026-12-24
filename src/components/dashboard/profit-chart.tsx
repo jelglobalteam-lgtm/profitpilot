@@ -45,8 +45,8 @@ export function profitChartSingleDayHasContent(
 
 function compactAxisValue(v: number): string {
   const abs = Math.abs(v);
-  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${(v / 1_000).toFixed(1)}k`;
+  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(".", ",")}M`;
+  if (abs >= 1_000) return `${(v / 1_000).toFixed(1).replace(".", ",")}k`;
   return String(Math.round(v));
 }
 
@@ -283,8 +283,8 @@ function collectKeyValues(
 function compactBarLabel(v: number): string {
   const abs = Math.abs(v);
   const sign = v < 0 ? "−" : "";
-  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(1)}k`;
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1).replace(".", ",")}M`;
+  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(1).replace(".", ",")}k`;
   return `${sign}${Math.round(abs)}`;
 }
 

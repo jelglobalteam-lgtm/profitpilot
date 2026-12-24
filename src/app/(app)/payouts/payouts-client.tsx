@@ -107,7 +107,7 @@ export function PayoutsClient() {
           </p>
           <ul className="mt-2 space-y-1">
             {data.payoutErrors.map((s) => (
-              <li key={s.storeId} className="text-xs text-muted-foreground">
+              <li key={s.storeId} className="break-words text-xs text-muted-foreground">
                 <Sensitive as="span" className="font-medium text-foreground">
                   {s.name}
                 </Sensitive>

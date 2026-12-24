@@ -94,7 +94,7 @@ export default async function LojasPage() {
                   </span>
                 </div>
                 {s.lastSyncError && (
-                  <p className="mt-2 text-xs text-negative">
+                  <p className="mt-2 break-words text-xs text-negative">
                     Último erro: {s.lastSyncError}
                   </p>
                 )}

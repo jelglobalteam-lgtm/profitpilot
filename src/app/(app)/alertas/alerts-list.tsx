@@ -59,7 +59,7 @@ export function AlertsList({ alerts }: { alerts: WorkspaceAlert[] }) {
                   </span>
                 )}
               </div>
-              <p className="mt-1 text-sm text-muted-foreground">
+              <p className="mt-1 break-words text-sm text-muted-foreground">
                 {alert.description}
               </p>
             </div>
