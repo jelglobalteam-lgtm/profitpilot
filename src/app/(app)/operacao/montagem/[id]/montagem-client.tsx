@@ -4,7 +4,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { zipSync } from "fflate";
 import {
   AlertCircle,
@@ -14,11 +14,14 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  CheckSquare,
   Copy,
   Download,
   ExternalLink,
+  ImageUp,
   Info,
   Link2,
+  Loader2,
   Lock,
   MessageSquare,
   Package,
@@ -30,6 +33,7 @@ import {
 } from "lucide-react";
 import type { BuildView } from "@/lib/collection-build/views";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
+import { assetSrc, isNotSquare } from "@/lib/collection-build/creatives";
 import { STATUS_DOT, STATUS_LABEL, buildStatus, isCreativesOnly } from "@/lib/collection-build/status";
 import { cn } from "@/lib/utils";
 import {
@@ -50,7 +54,7 @@ import {
   toggleWinningHunterAction,
   updateBuildAction,
 } from "../actions";
-import { DropZone, LinkRows, MAX_BYTES, extFor, fitUnder1MB, kb, uploadFiles, type PendingFile } from "../shared";
+import { DropZone, LinkRows, MAX_BYTES, extFor, fitUnder1MB, kb, replaceFile, uploadFiles, type PendingFile } from "../shared";
 import { startUpload } from "../upload-queue";
 import { DuplicateDialog } from "../duplicate-dialog";
 import { ImportReportPanel } from "./import-report-panel";
@@ -59,11 +63,6 @@ import { ImportReportPanel } from "./import-report-panel";
 /** Ícone do WinningHunter (o mesmo do site deles). */
 const WH_ICON = "https://framerusercontent.com/images/tR8GyqcqJrpXjNecc4i33lBFYo.png?width=64";
 const WH_TITLE = "Validado pelo WinningHunter: o criativo teve um gasto superior a 1000 €";
-
-/** Mais de 1% de diferença entre largura e altura. */
-function isNotSquare(a: { width: number; height: number }) {
-  return a.width > 0 && a.height > 0 && Math.abs(a.width - a.height) / Math.max(a.width, a.height) > 0.01;
-}
 
 /** Antes de descarregar: avisa se há imagens fora de 1:1. true = continuar. */
 function confirmSquare(list: Array<{ width: number; height: number; originalName: string }>): boolean {
@@ -80,10 +79,10 @@ function confirmSquare(list: Array<{ width: number; height: number; originalName
 }
 
 /** Descarrega uma imagem no tamanho original, com o nome com que foi carregada. */
-function downloadOne(a: { id: string; originalName: string; width: number; height: number }) {
+function downloadOne(a: { id: string; version: string; originalName: string; width: number; height: number }) {
   if (!confirmSquare([a])) return;
   const link = document.createElement("a");
-  link.href = `/api/collection-builds/assets/${a.id}`;
+  link.href = assetSrc(a);
   link.download = a.originalName || `criativo-${a.id}.jpg`;
   document.body.appendChild(link);
   link.click();
@@ -142,7 +141,7 @@ async function downloadChosenZip(
   for (const a of ordered) {
     i += 1;
     onProgress(i, ordered.length);
-    const res = await fetch(`/api/collection-builds/assets/${a.id}`);
+    const res = await fetch(assetSrc(a));
     if (!res.ok) throw new Error(`Não foi possível obter ${a.originalName || a.id}.`);
     let blob = await res.blob();
     if (blob.size > MAX_BYTES) {
@@ -165,7 +164,9 @@ async function downloadChosenZip(
 }
 
 function downloadMessage(r: { count: number; reduced: number }) {
-  return `${r.count} criativos descarregados${r.reduced ? `, ${r.reduced} ajustados para menos de 1 MB` : ", todos já tinham menos de 1 MB"}.`;
+  const head = r.count === 1 ? "1 criativo descarregado" : `${r.count} criativos descarregados`;
+  if (!r.reduced) return `${head}, ${r.count === 1 ? "já tinha" : "todos já tinham"} menos de 1 MB.`;
+  return `${head}, ${r.reduced} ${r.reduced === 1 ? "ajustado" : "ajustados"} para menos de 1 MB.`;
 }
 
 export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: boolean }) {
@@ -604,20 +605,25 @@ function OwnCollection({
           value={ownUrl}
           onChange={(e) => setOwnUrl(e.target.value)}
           disabled={disabled}
-          placeholder="https://rivasylt.com/collections/casacos (opcional)"
+          placeholder="Link da coleção ou de um produto dela (opcional)"
           className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
         />
         <button
           type="button"
           disabled={disabled || !changed}
           onClick={() =>
-            run("A ler a sua coleção", () => setImportSettingsAction({ id: view.id, ownCollectionUrl: ownUrl }), (r) =>
+            run("A ler o link", () => setImportSettingsAction({ id: view.id, ownCollectionUrl: ownUrl }), (r) => {
+              if (r.addedSource) {
+                setOwnUrl(info.ownCollectionUrl);
+                setNotice(`Este produto é de outra loja (${r.addedSource}): ficou nos links de origem, no separador Produtos.`);
+                return;
+              }
               setNotice(
                 r.collectionTitle
                   ? `Coleção «${r.collectionTitle}» (etiqueta ${r.collectionTag}): os produtos vão entrar nela.`
                   : "Sem coleção própria: a app cria uma nova.",
-              ),
-            )
+              );
+            })
           }
           className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-60"
         >
@@ -633,7 +639,7 @@ function OwnCollection({
           </>
         ) : (
           <>
-            Se a coleção já existe numa das suas lojas, cole aqui o link. Sem link, a importação cria «
+            Se a coleção já existe numa das suas lojas, cole aqui o link dela ou de um dos seus produtos. Sem link, a importação cria «
             {view.sources.find((s) => s.kind === "collection" && s.title)?.title || view.title}» com a etiqueta {view.tag}.
           </>
         )}
@@ -724,9 +730,9 @@ function Toasts({
   busy: string | null;
   onClose: () => void;
 }) {
-  if (!error && !notice && !busy) return null;
+  // Acima do visualizador (z-50): um erro ao substituir a imagem tem de se ver ali.
   return (
-    <div className="fixed bottom-4 right-4 z-40 w-[min(26rem,calc(100vw-2rem))] space-y-2">
+    <div aria-live="polite" className="fixed bottom-4 right-4 z-[60] w-[min(26rem,calc(100vw-2rem))] space-y-2">
       {busy && <p className="rounded-lg border border-border bg-surface px-3 py-2 text-sm shadow-lg">{busy}…</p>}
       {(error || notice) && (
         <div
@@ -1547,6 +1553,16 @@ type LocalAsset = Asset;
  */
 type Show = "all" | "chosen" | "best" | "notes" | "square" | "discarded";
 
+/** Nome do zip quando se descarregam só as imagens de um filtro. */
+const ZIP_SUFFIX: Record<Show, string> = {
+  all: "todos-os-criativos",
+  chosen: "criativos",
+  best: "best-seller",
+  notes: "com-comentario",
+  square: "nao-1x1",
+  discarded: "descartados",
+};
+
 function CreativesTab({
   view,
   creatives,
@@ -1556,6 +1572,7 @@ function CreativesTab({
   setBusy,
   setNotice,
   onChosen,
+  onUploaded,
 }: {
   view: BuildView;
   creatives: Asset[];
@@ -1573,22 +1590,40 @@ function CreativesTab({
   const [items, setItems] = useState<LocalAsset[]>(() => [...creatives].sort((a, b) => rankAsset(a) - rankAsset(b)));
   const [show, setShow] = useState<Show>("all");
   const [exporting, setExporting] = useState(false);
-  const [viewer, setViewer] = useState<number | null>(null);
+  /**
+   * Visualizador aberto. `held`: imagens que passaram a 1:1 com ele aberto; continuam
+   * na lista até fechar, para o visualizador não saltar para outra imagem.
+   */
+  const [viewer, setViewer] = useState<{ index: number; held: string[] } | null>(null);
+  /** Imagens selecionadas para descarregar; null = fora do modo de seleção. */
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const [replacing, setReplacing] = useState<ReadonlySet<string>>(new Set());
+  const replaceInput = useRef<HTMLInputElement>(null);
+  const replaceTarget = useRef<string | null>(null);
   /** Abre o visualizador já no campo do comentário. */
   const [focusNote, setFocusNote] = useState(false);
   const openViewer = (i: number, note = false) => {
     setFocusNote(note);
-    setViewer(i);
+    setViewer((cur) => ({ index: i, held: cur?.held ?? [] }));
   };
 
   // Imagens novas vindas do servidor entram no fim, sem mexer na ordem atual.
-  const idsKey = creatives.map((a) => a.id).join(",");
+  // Se um ficheiro foi substituído (noutro separador ou por outra pessoa), entra só o ficheiro novo.
+  const idsKey = creatives.map((a) => `${a.id}:${a.version}:${a.width}x${a.height}`).join(",");
   const [seenKey, setSeenKey] = useState(idsKey);
   if (idsKey !== seenKey) {
     setSeenKey(idsKey);
     const known = new Set(items.map((a) => a.id));
-    const alive = new Set(creatives.map((a) => a.id));
-    setItems([...items.filter((a) => alive.has(a.id)), ...creatives.filter((a) => !known.has(a.id))]);
+    const server = new Map(creatives.map((a) => [a.id, a]));
+    setItems([
+      ...items.flatMap((a) => {
+        const s = server.get(a.id);
+        if (!s) return [];
+        const { version, originalName, size, width, height } = s;
+        return [{ ...a, version, originalName, size, width, height }];
+      }),
+      ...creatives.filter((a) => !known.has(a.id)),
+    ]);
   }
 
   const live = items.filter((a) => a.state !== "discarded");
@@ -1611,14 +1646,34 @@ function CreativesTab({
         : filter === "notes"
           ? items.filter((a) => a.note.trim())
           : filter === "square"
-            ? [...wrongRatio].sort((a, b) => topRank(a) - topRank(b))
+            ? live.filter((a) => notSquare(a) || viewer?.held.includes(a.id)).sort((a, b) => topRank(a) - topRank(b))
             : filter === "discarded"
               ? items.filter((a) => a.state === "discarded")
               : [...live].sort((a, b) => topRank(a) - topRank(b));
   /** Com a escolha bloqueada: os que não foram escolhidos (e não descartados) aparecem à parte. */
   const outside = locked ? live.filter((a) => a.state !== "chosen") : [];
   const viewList = [...visible, ...outside];
+  // A imagem aberta saiu da lista (por exemplo, a última foi descartada): fecha mesmo, e larga as retidas.
+  if (viewer && !viewList[viewer.index]) setViewer(null);
   useEffect(() => onChosen(chosenCount), [chosenCount, onChosen]);
+  const pickedList = picked ? items.filter((a) => picked.has(a.id)) : [];
+  const allPicked = viewList.length > 0 && viewList.every((a) => picked?.has(a.id));
+  const togglePick = (id: string) =>
+    setPicked((cur) => {
+      const next = new Set(cur ?? []);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  /** Seleciona tudo o que está à vista, ou retira-o se já estiver tudo selecionado. */
+  const togglePickAll = () =>
+    setPicked((cur) => {
+      const next = new Set(cur ?? []);
+      for (const a of viewList) {
+        if (allPicked) next.delete(a.id);
+        else next.add(a.id);
+      }
+      return next;
+    });
   const renderCard = (a: LocalAsset, i: number) => (
             <li
               key={a.id}
@@ -1627,16 +1682,39 @@ function CreativesTab({
                 a.state === "chosen" && !a.bestSeller && "border-2 border-accent",
                 a.state === "candidate" && !a.bestSeller && "border-border",
                 a.state === "discarded" && "border-border opacity-40",
+                picked?.has(a.id) && "opacity-100 ring-2 ring-foreground ring-offset-2 ring-offset-background",
               )}
               style={a.bestSeller ? { borderWidth: 3, borderColor: GOLD } : undefined}
             >
-              <button type="button" className="block w-full" onClick={() => openViewer(i)} aria-label="Ver em grande">
+              <button
+                type="button"
+                className="relative block w-full"
+                onClick={() => (picked ? togglePick(a.id) : openViewer(i))}
+                aria-label={picked ? `Selecionar ${a.originalName || "imagem"} para descarregar` : "Ver em grande"}
+                aria-pressed={picked ? picked.has(a.id) : undefined}
+              >
                 <img
-                  src={`/api/collection-builds/assets/${a.id}?w=400`}
+                  src={assetSrc(a, 400)}
                   alt={a.originalName}
                   loading="lazy"
                   className="aspect-square w-full bg-muted object-cover"
                 />
+                {picked && (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "absolute bottom-2 left-2 flex h-6 w-6 items-center justify-center rounded-md border-2",
+                      picked.has(a.id) ? "border-foreground bg-foreground text-background" : "border-border bg-surface",
+                    )}
+                  >
+                    {picked.has(a.id) && <Check className="h-4 w-4" />}
+                  </span>
+                )}
+                {replacing.has(a.id) && (
+                  <span className="absolute inset-0 flex items-center justify-center gap-1.5 bg-background/75 text-xs font-medium">
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> A substituir…
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -1692,6 +1770,18 @@ function CreativesTab({
                 >
                   <Download className="h-3.5 w-3.5" />
                 </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    title="Substituir esta imagem (mantém a escolha, o best seller, o WinningHunter e o comentário)"
+                    aria-label="Substituir imagem"
+                    disabled={replacing.has(a.id)}
+                    onClick={() => askReplace(a)}
+                    className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+                  >
+                    <ImageUp className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 {notSquare(a) && (
                   <span
                     title={`Não está em 1:1 (${a.width}×${a.height})`}
@@ -1774,6 +1864,33 @@ function CreativesTab({
     }
   }
 
+  function askReplace(a: LocalAsset) {
+    replaceTarget.current = a.id;
+    replaceInput.current?.click();
+  }
+
+  /** Troca só o ficheiro: a escolha e as marcações ficam como estão, mesmo com os criativos OK. */
+  async function replaceWith(id: string, file: File) {
+    setError(null);
+    setNotice(null);
+    setReplacing((cur) => new Set(cur).add(id));
+    try {
+      const next = await replaceFile(id, { blob: file, name: file.name });
+      patch(id, next);
+      setViewer((cur) => cur && { ...cur, held: [...cur.held, id] });
+      setNotice("Imagem substituída. As marcações ficaram iguais.");
+      onUploaded();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Não foi possível substituir a imagem.");
+    } finally {
+      setReplacing((cur) => {
+        const next = new Set(cur);
+        next.delete(id);
+        return next;
+      });
+    }
+  }
+
   /** Carrega em segundo plano (progresso no canto); pode continuar a escolher entretanto. */
   function upload(files: PendingFile[]) {
     setError(null);
@@ -1805,17 +1922,19 @@ function CreativesTab({
     return () => window.removeEventListener("paste", onPaste);
   }, [disabled, view.id, view.tag, setError]);
 
-  /** Escolhidos (o zip para carregar) ou todos menos os descartados. */
-  async function exportZip(all = false) {
-    if (!confirmSquare(all ? live : items.filter((a) => a.state === "chosen"))) return;
+  /** Descarrega num zip as imagens dadas. */
+  async function exportZip(list: LocalAsset[], suffix = "criativos") {
+    // Só imagens fora de 1:1: foram pedidas de propósito (para as trabalhar), não é preciso avisar.
+    const onlyWrong = suffix === ZIP_SUFFIX.square && list.every(notSquare);
+    if (!onlyWrong && !confirmSquare(list)) return;
     setError(null);
     setExporting(true);
     try {
       const r = await downloadChosenZip(
         view.tag,
-        all ? live : items.filter((a) => a.state === "chosen"),
+        list,
         (d, t) => setBusy(`A preparar o zip (${d}/${t})`),
-        all ? `${view.tag}-todos-os-criativos.zip` : undefined,
+        `${view.tag}-${suffix}.zip`,
       );
       setNotice(downloadMessage(r));
     } catch (e) {
@@ -1825,6 +1944,17 @@ function CreativesTab({
       setExporting(false);
     }
   }
+
+  const selectButton = !picked && items.length > 0 && (
+    <button
+      type="button"
+      onClick={() => setPicked(new Set())}
+      title="Escolher à mão que imagens descarregar"
+      className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium hover:bg-muted"
+    >
+      <CheckSquare className="h-4 w-4" /> Selecionar
+    </button>
+  );
 
   return (
     <div
@@ -1837,6 +1967,18 @@ function CreativesTab({
         if (files.length) void upload(files.map((f) => ({ blob: f, name: f.name })));
       }}
     >
+      <input
+        ref={replaceInput}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          const id = replaceTarget.current;
+          e.target.value = "";
+          if (file && id) void replaceWith(id, file);
+        }}
+      />
       {locked && (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-positive/40 bg-positive/5 px-4 py-3 text-sm">
           <Lock className="h-4 w-4 shrink-0 text-positive" />
@@ -1855,10 +1997,11 @@ function CreativesTab({
               Reabrir
             </button>
           )}
+          {selectButton}
           <button
             type="button"
             disabled={exporting || live.length === 0}
-            onClick={() => void exportZip(true)}
+            onClick={() => void exportZip(live, "todos-os-criativos")}
             title="Todos os criativos menos os descartados (escolhidos primeiro)"
             className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-60"
           >
@@ -1867,7 +2010,7 @@ function CreativesTab({
           <button
             type="button"
             disabled={exporting || chosenCount === 0}
-            onClick={() => void exportZip()}
+            onClick={() => void exportZip(items.filter((a) => a.state === "chosen"))}
             className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-60"
           >
             <Download className="h-4 w-4" /> Descarregar {chosenCount} (máx. 1 MB cada)
@@ -1915,10 +2058,22 @@ function CreativesTab({
             ))}
             <span className="flex-1" />
             <DropZone compact label="" buttonLabel="Adicionar criativos" disabled={disabled} onFiles={(f) => void upload(f)} />
+            {selectButton}
+            {show !== "all" && show !== "chosen" && visible.length > 0 && (
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => void exportZip(visible, ZIP_SUFFIX[show])}
+                title="Só as imagens deste filtro; cada uma fica com menos de 1 MB"
+                className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
+              >
+                <Download className="h-4 w-4" /> Descarregar só {visible.length === 1 ? "esta" : "estas"} ({visible.length})
+              </button>
+            )}
             <button
               type="button"
               disabled={exporting || live.length === 0}
-              onClick={() => void exportZip(true)}
+              onClick={() => void exportZip(live, "todos-os-criativos")}
               title="Todos os criativos menos os descartados (escolhidos primeiro); cada imagem fica com menos de 1 MB"
               className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-60"
             >
@@ -1927,7 +2082,7 @@ function CreativesTab({
             <button
               type="button"
               disabled={exporting || chosenCount === 0}
-              onClick={() => void exportZip()}
+              onClick={() => void exportZip(items.filter((a) => a.state === "chosen"))}
               title="Pela ordem, best seller primeiro; cada imagem fica com menos de 1 MB"
               className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-60"
             >
@@ -1964,9 +2119,43 @@ function CreativesTab({
           )}
           <p className="text-xs text-muted-foreground">
             Clique numa imagem para a ver em grande. No visualizador: Espaço escolhe, S marca best seller, D descarta, C comenta, ← → muda de imagem.
+            Para trocar uma imagem sem perder as marcações, use o botão de substituir.
             Use o balão para deixar um comentário quando a imagem precisa de ser trabalhada (por exemplo, «pôr em 1:1»).
           </p>
         </>
+      )}
+      {picked && (
+        <div className="sticky top-24 z-20 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-sm shadow-lg lg:top-16">
+          <p className="min-w-0 flex-1 basis-40" aria-live="polite">
+            <b className="tabular-nums">
+              {pickedList.length} {pickedList.length === 1 ? "imagem selecionada" : "imagens selecionadas"}
+            </b>{" "}
+            <span className="hidden text-muted-foreground sm:inline">Clique nas imagens que quer descarregar.</span>
+          </p>
+          <button
+            type="button"
+            disabled={viewList.length === 0}
+            onClick={togglePickAll}
+            className="rounded-lg border border-border px-3 py-1.5 font-medium hover:bg-muted disabled:opacity-60"
+          >
+            {allPicked ? "Limpar seleção" : `Selecionar todas (${viewList.length})`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPicked(null)}
+            className="rounded-lg border border-border px-3 py-1.5 font-medium hover:bg-muted"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={exporting || pickedList.length === 0}
+            onClick={() => void exportZip(pickedList, "selecionados")}
+            className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 font-medium text-accent-foreground disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" /> Descarregar {pickedList.length}
+          </button>
+        </div>
       )}
       {wrongRatio.length > 0 && (
         <p className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-4 py-2.5 text-sm">
@@ -2005,7 +2194,7 @@ function CreativesTab({
       {outside.length > 0 && (
         <div className="space-y-2 pt-2">
           <p className="text-sm font-semibold">
-            Fora da seleção ({outside.length}){" "}
+            Não escolhidos ({outside.length}){" "}
             <span className="font-normal text-muted-foreground">Não entram nos 20, mas vão no «Todos ({live.length})».</span>
           </p>
           <ul className="grid grid-cols-2 gap-3 opacity-70 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
@@ -2013,10 +2202,10 @@ function CreativesTab({
           </ul>
         </div>
       )}
-      {viewer != null && viewList[viewer] && (
+      {viewer && viewList[viewer.index] && (
         <Lightbox
           items={viewList}
-          index={viewer}
+          index={viewer.index}
           onIndex={(n) => openViewer(n)}
           onClose={() => setViewer(null)}
           focusNote={focusNote}
@@ -2028,6 +2217,8 @@ function CreativesTab({
           onState={setState}
           onStar={toggleStar}
           onWinning={toggleWinning}
+          onReplace={askReplace}
+          replacing={replacing}
         />
       )}
     </div>
@@ -2089,6 +2280,8 @@ function Lightbox({
   onState,
   onStar,
   onWinning,
+  onReplace,
+  replacing,
   focusNote,
   noteDisabled,
   onNote,
@@ -2103,6 +2296,8 @@ function Lightbox({
   onState: (a: Asset, s: Asset["state"]) => void;
   onStar: (a: Asset) => void;
   onWinning?: (a: Asset) => void;
+  onReplace: (a: Asset) => void;
+  replacing: ReadonlySet<string>;
   focusNote: boolean;
   noteDisabled: boolean;
   onNote: (a: Asset, note: string) => void;
@@ -2169,7 +2364,7 @@ function Lightbox({
           <ChevronLeft className="h-6 w-6" />
         </button>
         <img
-          src={`/api/collection-builds/assets/${a.id}?w=1200`}
+          src={assetSrc(a, 1200)}
           alt={a.originalName}
           onClick={(e) => e.stopPropagation()}
           className="max-h-full max-w-full rounded object-contain"
@@ -2187,7 +2382,7 @@ function Lightbox({
           <ChevronRight className="h-6 w-6" />
         </button>
       </div>
-      <div className="flex items-center justify-center gap-2 bg-surface px-4 py-3" onClick={(e) => e.stopPropagation()}>
+      <div className="flex flex-wrap items-center justify-center gap-2 bg-surface px-4 py-3" onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
           disabled={disabled}
@@ -2219,6 +2414,18 @@ function Lightbox({
         >
           <Download className="h-4 w-4" /> Descarregar
         </button>
+        {!noteDisabled && (
+          <button
+            type="button"
+            disabled={replacing.has(a.id)}
+            title="Troca o ficheiro e mantém a escolha, o best seller, o WinningHunter e o comentário"
+            onClick={() => onReplace(a)}
+            className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-60"
+          >
+            {replacing.has(a.id) ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <ImageUp className="h-4 w-4" />}
+            {replacing.has(a.id) ? "A substituir…" : "Substituir"}
+          </button>
+        )}
         <StateButtons a={a} chosenFull={chosenFull} disabled={disabled} onState={onState} />
         <span className="ml-2 hidden text-xs text-muted-foreground sm:inline">
           {disabled ? "C comentar · ← → mudar de imagem · Esc fechar" : "Espaço escolher · S best seller · D descartar · C comentar · ← → mudar · Esc fechar"}
@@ -2360,8 +2567,8 @@ function ReferencesTab({
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {references.map((a) => (
             <li key={a.id} className="overflow-hidden rounded-lg border border-border bg-surface">
-              <a href={`/api/collection-builds/assets/${a.id}`} target="_blank" rel="noreferrer">
-                <img src={`/api/collection-builds/assets/${a.id}?w=600`} alt="" loading="lazy" className="max-h-80 w-full bg-muted object-contain" />
+              <a href={assetSrc(a)} target="_blank" rel="noreferrer">
+                <img src={assetSrc(a, 600)} alt="" loading="lazy" className="max-h-80 w-full bg-muted object-contain" />
               </a>
               <div className="space-y-2 p-2">
                 <NoteField

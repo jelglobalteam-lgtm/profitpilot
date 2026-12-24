@@ -7,6 +7,7 @@ import { Store } from "@/models/Store";
 import { CollectionBuild } from "@/models/CollectionBuild";
 import { CollectionBuildAsset } from "@/models/CollectionBuildAsset";
 import { buildWarnings } from "@/lib/collection-build/service";
+import { fileVersion, publishedLast } from "@/lib/collection-build/creatives";
 import type { ImportPlan, ImportReport } from "@/lib/collection-build/import-checks";
 
 export type BuildListRow = {
@@ -20,8 +21,10 @@ export type BuildListRow = {
   chosen: number;
   /** Criativos carregados (sem os descartados). */
   creatives: number;
+  /** Criativos por avaliar (nem escolhidos nem descartados). */
+  candidates: number;
   /** Até 3 criativos para a capa da pasta: escolhidos primeiro. */
-  thumbs: string[];
+  thumbs: Array<{ id: string; version: string }>;
   applied: boolean;
   creativesOkAt: string | null;
   publishedAt: string | null;
@@ -49,25 +52,27 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
     state: { $ne: "discarded" },
     deletedAt: null,
   })
-    .select("buildId state bestSeller winningHunter")
+    .select("buildId state bestSeller winningHunter fileId")
     .sort({ position: 1, createdAt: 1 })
     .lean();
-  const byBuild = new Map<string, { chosen: number; total: number; chosenIds: string[]; otherIds: string[] }>();
+  const byBuild = new Map<string, { chosen: number; total: number; chosenThumbs: BuildListRow["thumbs"]; otherThumbs: BuildListRow["thumbs"] }>();
   // Miniaturas da pasta: best seller + WinningHunter à frente, depois WinningHunter e best seller.
   const rank = (a: { bestSeller?: boolean | null; winningHunter?: boolean | null }) =>
     a.bestSeller && a.winningHunter ? 0 : a.winningHunter ? 1 : a.bestSeller ? 2 : 3;
   assets.sort((x, y) => rank(x) - rank(y));
   for (const a of assets) {
     const key = String(a.buildId);
-    const e = byBuild.get(key) ?? { chosen: 0, total: 0, chosenIds: [], otherIds: [] };
+    const e = byBuild.get(key) ?? { chosen: 0, total: 0, chosenThumbs: [], otherThumbs: [] };
     e.total += 1;
+    const thumb = { id: String(a._id), version: fileVersion(a.fileId) };
     if (a.state === "chosen") {
       e.chosen += 1;
-      e.chosenIds.push(String(a._id));
-    } else e.otherIds.push(String(a._id));
+      e.chosenThumbs.push(thumb);
+    } else e.otherThumbs.push(thumb);
     byBuild.set(key, e);
   }
-  return visible.map((b) => {
+  // As publicadas em último lugar (pedido do Emanuel).
+  return publishedLast(visible, (b) => !!b.publishedAt).map((b) => {
     const a = byBuild.get(String(b._id));
     return {
     id: String(b._id),
@@ -79,7 +84,8 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
     sourceCount: b.sources.length,
     chosen: a?.chosen ?? 0,
     creatives: a?.total ?? 0,
-    thumbs: a ? [...a.chosenIds, ...a.otherIds].slice(0, 3) : [],
+    candidates: a ? a.total - a.chosen : 0,
+    thumbs: a ? [...a.chosenThumbs, ...a.otherThumbs].slice(0, 3) : [],
     applied: Boolean(b.appliedAt),
     creativesOkAt: b.creativesOkAt ? new Date(b.creativesOkAt).toISOString() : null,
     publishedAt: b.publishedAt ? new Date(b.publishedAt).toISOString() : null,
@@ -169,6 +175,8 @@ export type BuildView = {
   otherStores: Array<{ id: string; name: string }>;
   assets: Array<{
     id: string;
+    /** Identifica o ficheiro atual (muda ao substituir a imagem). */
+    version: string;
     kind: "creative" | "reference";
     state: "candidate" | "chosen" | "discarded";
     bestSeller: boolean;
@@ -299,6 +307,7 @@ export async function getBuildView(user: CurrentUser, id: string): Promise<Build
       .map((s) => ({ id: String(s._id), name: s.name })),
     assets: assets.map((a) => ({
       id: String(a._id),
+      version: fileVersion(a.fileId),
       kind: a.kind as "creative" | "reference",
       state: a.state as "candidate" | "chosen" | "discarded",
       bestSeller: Boolean(a.bestSeller),
