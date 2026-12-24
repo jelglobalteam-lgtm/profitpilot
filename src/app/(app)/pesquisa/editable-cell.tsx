@@ -73,7 +73,10 @@ export function EditableCell({
         title={canEdit ? "Clique para editar" : undefined}
         onClick={open}
         onKeyDown={(e) => {
-          if (e.key === "Enter") open();
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            open();
+          }
         }}
         className={cn(
           "-mx-1 min-h-[1.5rem] rounded px-1",

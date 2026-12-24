@@ -183,6 +183,15 @@ export function StoreDailyMetricsTable({
               <MetricValue label="Checkout %" value={row.checkoutPct} />
               <MetricValue label="CVR %" value={row.cvrPct} />
             </div>
+            {/* No telemóvel não há «passar o rato»: o detalhe do lucro abre com um toque. */}
+            {row.profitTitle && (
+              <details className="mt-3 text-xs">
+                <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Como se chega ao lucro</summary>
+                <Sensitive as="p" className="mt-1 break-words text-muted-foreground">
+                  {row.profitTitle}
+                </Sensitive>
+              </details>
+            )}
           </div>
         ))}
       </div>

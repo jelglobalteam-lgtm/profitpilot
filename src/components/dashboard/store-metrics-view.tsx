@@ -77,7 +77,8 @@ export function StoreMetricsView({
           <div className="border-b border-border p-4 sm:p-5">
             <h2 className="text-lg font-semibold">Métricas por dia</h2>
             <p className="text-sm text-muted-foreground">
-              Passa o rato no Net Profit para o breakdown.
+              <span className="hidden lg:inline">Passe o rato no Net Profit para ver como se chega ao lucro.</span>
+              <span className="lg:hidden">Em cada dia, toque em «Como se chega ao lucro» para ver o detalhe.</span>
             </p>
           </div>
           <StoreDailyMetricsTable
