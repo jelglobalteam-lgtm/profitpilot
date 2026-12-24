@@ -65,7 +65,7 @@ export function stripInternal(text: string): string {
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 /**
- * Um pedido arrumado: "*#1208* (Loja)", ou "*#1208-A* (Loja)" quando é só uma parte, e o resto da 1.ª frase (rastreio) por baixo, o pedido num parágrafo
+ * Um pedido arrumado: "*#1001* (Loja)", ou "*#1001-A* (Loja)" quando é só uma parte, e o resto da 1.ª frase (rastreio) por baixo, o pedido num parágrafo
  * e os dados de entrega, uma linha cada, debaixo de "Dados de entrega:" / "Delivery details:".
  */
 export function formatMiaItem(text: string, lang: "en" | "pt"): string {

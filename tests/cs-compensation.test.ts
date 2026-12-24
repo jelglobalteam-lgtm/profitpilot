@@ -37,10 +37,10 @@ describe("compensationError", () => {
 
 describe("confirmationText", () => {
   it("pergunta se tem a certeza com tipo, percentagem e valor", () => {
-    const t = confirmationText({ kind: "credito", percent: 75, amount: 44.96 }, "#1071");
+    const t = confirmationText({ kind: "credito", percent: 75, amount: 44.96 }, "#1001");
     assert.match(t, /Tem a certeza/);
     assert.match(t, /crédito de loja de 75%/);
-    assert.match(t, /#1071/);
+    assert.match(t, /#1001/);
   });
 });
 

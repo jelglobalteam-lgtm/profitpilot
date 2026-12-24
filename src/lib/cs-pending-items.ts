@@ -1,6 +1,6 @@
 import { eur } from "@/lib/cost-guard-core";
 
-/** Um exemplo dentro de uma linha do quadro (ex.: "#1364" e a pergunta de decisão). */
+/** Um exemplo dentro de uma linha do quadro (ex.: "#1001" e a pergunta de decisão). */
 export type PendingDetail = { ref: string; text: string; at: string | null };
 
 /** Uma linha do quadro "Para decidir": quantas, o quê, o que fazer, onde, e os primeiros casos. */
