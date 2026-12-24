@@ -11,7 +11,7 @@ import { asksShipTogether } from "@/lib/mia-ship-together";
 export const GROUP_REPEAT_MS = 3 * 86_400_000;
 
 /** Estados em que uma peça paga espera só pelo envio. */
-const READY = new Set(["processing", "waiting for tracking update"]);
+const READY = new Set(["processing", "waiting for tracking update", "resend"]);
 /** Peças que já não contam: canceladas ou reembolsadas. */
 const GONE = /^(cancell?ed|refund(ed)?)$/i;
 /** Peças que já saíram, mesmo que falte o rastreio nos dados. */
@@ -94,11 +94,12 @@ export const nightlyStarted = (now: Date) => listDay(now) >= NIGHTLY_FROM;
 export type ListState = "pedida" | "por_aprovar" | "ja_havia" | "repetida" | "vazia" | "leitura" | "recusada";
 
 /** O que dizer ao grupo da equipa depois da lista da noite. "" = correu bem, nada a dizer. */
-export function nightlyAlert(r: { state: ListState; message: string; missing?: string[] }, now: Date): string {
+export function nightlyAlert(r: { state: ListState; message: string; missing?: string[]; out?: string[] }, now: Date): string {
   const limit = new Date(`${listDay(now)}T03:30:00Z`).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   if (r.state === "repetida" && r.missing?.length)
     return `A lista de hoje para a Mia já tinha seguido no grupo e a app não a repetiu. Faltam nela estas peças, já pagas:\n${r.missing.join("\n")}\nPara seguirem hoje, têm de lhe ser pedidas até às ${limit}.`;
-  if (r.state === "leitura") return `A lista de hoje para a Mia não saiu: a app não conseguiu ler a PrimeFlow completa, mesmo depois de ${NIGHTLY_TRIES} tentativas. Para seguir hoje, tem de ser enviada à mão até às ${limit}.`;
+  if (r.state === "vazia" && r.out?.length) return `Hoje não seguiu lista para a Mia: nenhuma encomenda está pronta. Ficaram de fora:\n${r.out.join("\n")}`;
+  if (r.state === "leitura") return `A lista de hoje para a Mia não saiu: a app não conseguiu ler a PrimeFlow completa, mesmo depois de repetir. Para seguir hoje, tem de ser enviada à mão até às ${limit}.`;
   if (r.state === "recusada" || r.state === "por_aprovar") return `A lista de hoje para a Mia não saiu sozinha. ${r.state === "por_aprovar" ? "Está na app à espera do sim, em Operação, WhatsApp" : r.message.slice(0, 300)}. O limite dela é às ${limit}.`;
   return "";
 }
@@ -122,16 +123,20 @@ export function dailyListMessage(store: string, storeLabel: string, pieces: stri
 /** As peças de uma lista, também à mão, com marcas ou várias na mesma linha: só contam as linhas que não têm mais nada. */
 export function listedPieces(text: string): string[] {
   return text.split("\n").flatMap((l) => {
-    const words = l.toUpperCase().split(/[\s,;#•*]+|(?<!\S)(?:-|\d+[.)])(?!\S)/).filter(Boolean);
+    const words = l.toUpperCase().split(/[\s,;#•*–—]+|(?<!\S)(?:-|\d+[.)])(?!\S)/).map((w) => w.replace(/[.:]+$/, "")).filter(Boolean);
     return words.every((w) => PIECE.test(w)) ? words : [];
   });
 }
 
-/** Das peças dadas, as que já seguiram para o grupo em lista neste mesmo dia de envio. */
+/**
+ * Das peças dadas, as que já seguiram para o grupo em lista neste mesmo dia de envio. Menos de metade não é a mesma lista (pode
+ * ser uma mensagem sobre uma peça): conta como nenhuma, porque a Mia só trata o que vai na lista e ela tem de sair.
+ */
 export function listedToday(group: Said[], pieces: string[], now: Date): string[] {
   const day = listDay(now);
   const sent = new Set(group.filter((g) => listDay(g.at) === day).flatMap((g) => listedPieces(g.text)));
-  return pieces.filter((p) => sent.has(p));
+  const again = pieces.filter((p) => sent.has(p));
+  return again.length * 2 >= pieces.length ? again : [];
 }
 
 /** Pontos de uma mensagem numerada: o que se diz de uma encomenda não conta para as outras. */

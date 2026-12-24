@@ -36,8 +36,10 @@ describe("o que entra na lista", () => {
       part("1002-A-1", TRACK),
       part("1003-A-1", { status: "Cancelled", paid: false }),
       part("1004-A-1", { status: "Waiting for tracking update" }),
+      part("1005-A-1", { status: "Resend" }),
+      part("1006-A-1", { status: "Resend", tracking: "4PX0000000001CN" }),
     );
-    assert.deepEqual(r.orders.flatMap((o) => o.pieces), ["1001-A-1", "1004-A-1"]);
+    assert.deepEqual(r.orders.flatMap((o) => o.pieces), ["1001-A-1", "1004-A-1", "1005-A-1"]);
     assert.deepEqual(r.out, []);
   });
   it("uma peça por pagar, por cotar ou presa deixa a encomenda toda de fora, com o motivo", () => {
@@ -94,12 +96,16 @@ describe("o que já está no grupo", () => {
 describe("a mesma lista duas vezes no mesmo dia", () => {
   it("só as linhas com uma peça e mais nada contam como lista", () => {
     assert.deepEqual(listedPieces(`${HEAD}\n\n1001-A-1\n#1002-B-2 \n1003-A-1: wrong colour\n#1004, #1005`), ["1001-A-1", "1002-B-2"]);
-    assert.deepEqual(listedPieces("- 1001-A-1\n2. 1001-B-1\n1002-A-1, 1002-A-2\n• 1003-A-1"), ["1001-A-1", "1001-B-1", "1002-A-1", "1002-A-2", "1003-A-1"]);
+    assert.deepEqual(listedPieces("- 1001-A-1\n2. 1001-B-1\n1002-A-1, 1002-A-2\n• 1003-A-1\n– 1004-A-1."), ["1001-A-1", "1001-B-1", "1002-A-1", "1002-A-2", "1003-A-1", "1004-A-1"]);
   });
   it("conta o dia da China, com a mesma hora limite", () => {
     const group = [{ at: new Date("2026-12-24T01:40:00Z"), text: "1001-A-1\n1002-A-1" }];
     assert.deepEqual(listedToday(group, ["1001-A-1", "1003-A-1"], new Date("2026-12-24T03:00:00Z")), ["1001-A-1"]);
     assert.deepEqual(listedToday(group, ["1001-A-1"], new Date("2026-12-24T18:00:00Z")), []);
+  });
+  it("uma mensagem sobre uma peça não trava a lista inteira", () => {
+    const group = [{ at: new Date("2026-12-24T01:40:00Z"), text: "This one is broken:\n1001-A-1" }];
+    assert.deepEqual(listedToday(group, ["1001-A-1", "1002-A-1", "1003-A-1"], new Date("2026-12-24T03:00:00Z")), []);
   });
 });
 
@@ -174,6 +180,7 @@ describe("a lista de cada noite", () => {
     assert.match(nightlyAlert({ state: "leitura", message: "" }, night), /não saiu.*até às 03:30/);
     assert.match(nightlyAlert({ state: "leitura", message: "" }, new Date("2027-07-01T03:00:00Z")), /até às 04:30/);
     assert.match(nightlyAlert({ state: "repetida", message: "", missing: ["1001-A-1"] }, night), /Faltam nela.*\n1001-A-1\n/s);
+    assert.match(nightlyAlert({ state: "vazia", message: "", out: ["#1001: a peça 1001-A-1 está por pagar."] }, night), /#1001: a peça/);
     assert.match(nightlyAlert({ state: "recusada", message: "Sem grupo" }, night), /Sem grupo/);
   });
 });

@@ -11,7 +11,7 @@ import { isDailyListAuto } from "@/lib/whatsapp-outbox-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 
-export type ListResult = { ok: boolean; message: string; state: ListState; missing?: string[] };
+export type ListResult = { ok: boolean; message: string; state: ListState; missing?: string[]; out?: string[] };
 
 /** Lê na PrimeFlow tudo o que a loja tem pago e sem rastreio, escreve a lista do dia e põe-na na fila. */
 export async function requestDailyList(input: {
@@ -72,7 +72,7 @@ export async function requestDailyList(input: {
   }
   const left = out.length ? `\nFicam de fora:\n${out.join("\n")}` : "";
   const pieces = orders.flatMap((o) => o.pieces);
-  if (!pieces.length) return no(`Nada foi pedido: não há peças pagas por enviar em ${label}.${left}`, "vazia");
+  if (!pieces.length) return { ...no(`Nada foi pedido: não há peças pagas por enviar em ${label}.${left}`, "vazia"), out };
 
   // Uma lista em texto livre ainda na fila conta como já enviada.
   const repeated = new Set(listedToday([...asked.group, ...free.map((q) => ({ at: now, text: q.text }))], pieces, now));
@@ -115,7 +115,10 @@ export async function requestDailyList(input: {
 export async function sendNightlyList(now = new Date()): Promise<{ queued: number }> {
   if (!nightlyStarted(now) || pastCutoff(now)) return { queued: 0 };
   let r: ListResult = { ok: false, state: "leitura", message: "" };
+  const start = Date.now();
   for (let i = 0; i < NIGHTLY_TRIES && r.state === "leitura"; i++) {
+    // Tem de sobrar tempo para o aviso antes de a execução acabar (300 s).
+    if (i && Date.now() - start > 120_000) break;
     if (i) await new Promise((done) => setTimeout(done, NIGHTLY_WAIT_MS));
     try {
       r = await requestDailyList({ store: "rivasylt-it", leaveOut: [], reason: "Lista diária, pedida pela app às 03:00 UTC.", requestedBy: "app", confirm: true });

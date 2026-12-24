@@ -487,7 +487,7 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
       const o = byId.get(r.id);
       if (!o || r.status !== "aprovada" || r.chatJid !== target || !isServerWritten(o.kind)) continue;
       // Uma lista compara-se também com as que o servidor enviou: aprovada tarde, a da véspera sai no dia da seguinte.
-      if (!(await passesGroupCheck(o, o.kind === "lista_diaria" ? asked.group : said, now))) held.add(`f:${r.id}`);
+      if (!(await passesGroupCheck(wid, o, o.kind === "lista_diaria" ? asked.group : said, now))) held.add(`f:${r.id}`);
       else if (o.kind === "lista_diaria") {
         if (lists.has(o.ref)) held.add(`f:${r.id}`);
         lists.add(o.ref);
@@ -518,6 +518,7 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
  * Uma lista encurtada volta a ser selada e segue já com o texto novo.
  */
 async function passesGroupCheck(
+  wid: Wid,
   o: { _id: Wid; kind?: string | null; orderKeys?: string[] | null; ref?: string | null; approvedHow?: string | null; approvedAt?: Date | null; approvalSeal?: string | null; chatJid: string; text: string; textPt?: string | null; cost?: StoredCost },
   said: { at: Date; text: string }[],
   now: Date,
@@ -535,7 +536,10 @@ async function passesGroupCheck(
     return false;
   }
   if (check.do === "pedir_sim") {
-    await WhatsAppOutbox.updateOne(mine, { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", why: check.why.slice(0, 200) } });
+    const back = await WhatsAppOutbox.updateOne(mine, { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", why: check.why.slice(0, 200) } });
+    // Ninguém está à espera desta: sem aviso, a Mia ficava sem lista e só se dava por isso na app.
+    if (back.modifiedCount && o.kind === "lista_diaria")
+      await requestOutbox({ workspaceId: wid, destino: "equipa", text: `A lista diária da Mia ainda não saiu: ${check.why}. Está na app, em Operação, WhatsApp.`, requestedBy: "app", reason: "A lista diária da Mia precisa de atenção" }).catch(() => null);
     return false;
   }
   // Só se encurta o que a app selou: um texto mexido na base de dados não pode ganhar aqui um selo novo.
