@@ -151,7 +151,7 @@ export const ROUTINES: Routine[] = [
     key: "mia_lista",
     group: G.mia,
     label: "Lista diária para a Mia",
-    does: "Envia à Mia a lista das encomendas do dia, no formato combinado, sem precisar do seu sim.",
+    does: "Envia à Mia, depois do seu sim, a lista do dia com todas as peças pagas e por enviar.",
     unit: "listas enviadas",
     every: "Na leitura do WhatsApp, quando a lista do dia está pronta",
     schedule: { kind: "ponte" },

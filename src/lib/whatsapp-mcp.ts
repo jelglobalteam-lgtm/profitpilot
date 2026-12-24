@@ -14,7 +14,6 @@ import { REPLY_TYPES, type ReplyType } from "@/lib/team-asks-core";
 import { heldKeys, loadAsked } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash, subjects } from "@/lib/mia-asked-core";
 import { ASKED_RESULTS, restoreAsked, saveAsked } from "@/lib/mia-asked-save";
-import { DAILY_LIST_MAX_ORDERS } from "@/lib/mia-daily-list";
 import { requestDailyList } from "@/lib/mia-daily-list-send";
 import { requestShipTogether } from "@/lib/mia-ship-together-send";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
@@ -118,28 +117,27 @@ export const WHATSAPP_TOOLS = [
   {
     name: "whatsapp_mia_daily_list",
     description:
-      "Lista diária para a Mia: as encomendas de uma loja com várias partes, todas pagas, que ela deve enviar nesse dia, cada uma junta. Sai SEM aprovação (decisão do Emanuel 23/12/2026), só com este formato: " +
-      "«Orders for 24/12 (RivaSylt IT). All parts are paid, please ship each order together:» e os números. Não aceita texto. Indicam-se a loja e os números; o servidor confirma na PrimeFlow, encomenda a encomenda, " +
-      "que há pelo menos duas partes por enviar, todas pagas, nenhuma saída, e escreve o dia e o texto. Fica de fora, com o motivo em 'de_fora', a que não cumprir ou já tiver sido pedida à Mia (pela app ou à mão no grupo). " +
-      "Se uma leitura falhar, nada segue. Uma lista por loja e por dia, por isso juntar tudo antes; não conta para o limite de 3 por dia. O dia é o da China: até às 11:30 de lá é hoje, depois é amanhã. " +
-      "Imediatamente antes de sair, a ponte relê o grupo: o que já lá estiver sai da lista. Sem confirm=true só mostra o texto.",
+      "Lista diária para a Mia, no formato que ela pediu a 24/12/2026: uma peça por linha (1001-A-1), com tudo o que a loja tem pago e ainda sem rastreio na PrimeFlow, também as encomendas de uma só peça. Fica 'por_aprovar' até o Emanuel dizer sim. " +
+      "Não aceita texto nem encomendas: indica-se a loja e o servidor lê a PrimeFlow e escreve a lista completa. Uma encomenda com uma peça por pagar, por cotar ou presa (morada, em espera, estorno) fica toda de fora, com o motivo em 'de_fora', tal como a que se pediu à Mia para não enviar. " +
+      "As já faladas no grupo continuam na lista. 'leave_out': encomendas a deixar de fora desta vez (opcional). Se uma leitura falhar, nada segue. " +
+      "Uma lista por loja e por dia (as duas RivaSylt contam como uma), e nenhuma se hoje já seguiu uma à mão no grupo. O dia é o da China: até às 11:30 de lá é hoje, depois é amanhã. Sem confirm=true só mostra o texto.",
     inputSchema: {
       type: "object",
       properties: {
         store: { type: "string", enum: Object.keys(SHOP_BY_STORE) },
-        orders: { type: "array", maxItems: DAILY_LIST_MAX_ORDERS, items: { type: "string", description: "Número da Shopify, ex. #1001" } },
+        leave_out: { type: "array", items: { type: "string", description: "Número da Shopify, ex. #1001" } },
         reason: { type: "string" },
         requested_by: { type: "string" },
         confirm: { type: "boolean" },
       },
-      required: ["store", "orders", "reason"],
+      required: ["store", "reason"],
       additionalProperties: false,
     },
   },
   {
     name: "whatsapp_mia_ship_together",
     description:
-      "Pede à Mia que segure uma parte e envie todas as partes de uma encomenda juntas. Sai SEM aprovação (decisão do Emanuel 22/12/2026), como a lista do dia (whatsapp_mia_daily_list). " +
+      "Pede à Mia que segure uma parte e envie todas as partes de uma encomenda juntas. Sai SEM aprovação (decisão do Emanuel 22/12/2026). Para a lista do dia, whatsapp_mia_daily_list. " +
       "Não aceita texto: indicam-se as encomendas ('orders', até 6) e o servidor lê as partes na PrimeFlow, confirma que há pelo menos duas por enviar, que nenhuma saiu e que uma está paga, " +
       "e escreve a mensagem em inglês e português. Se uma encomenda não cumprir, ou se o pedido já foi feito, nada segue e diz porquê. " +
       "Conta para o limite de 3 mensagens por dia sem sim; acima disso fica por aprovar. " +
@@ -315,16 +313,13 @@ export async function callWhatsAppTool(name: string, args: Json, gql: StoreGql) 
   if (name === "whatsapp_mia_daily_list") {
     const reason = String(args.reason ?? "").trim();
     if (!reason) return text("Falta 'reason' (porquê, para o Emanuel).", true);
-    const r = await requestDailyList(
-      {
-        store: String(args.store ?? ""),
-        orders: (Array.isArray(args.orders) ? args.orders : []).map(String),
-        reason,
-        requestedBy: String(args.requested_by ?? "chefe") || "chefe",
-        confirm: args.confirm === true,
-      },
-      gql,
-    );
+    const r = await requestDailyList({
+      store: String(args.store ?? ""),
+      leaveOut: (Array.isArray(args.leave_out) ? args.leave_out : []).map(String),
+      reason,
+      requestedBy: String(args.requested_by ?? "chefe") || "chefe",
+      confirm: args.confirm === true,
+    });
     return text(r.message, !r.ok);
   }
   if (name === "whatsapp_mia_ship_together") {

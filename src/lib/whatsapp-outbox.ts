@@ -90,7 +90,7 @@ export async function requestOutbox(input: {
   /** Só com kind "resposta": o tipo, até onde o grupo foi lido e a mensagem a citar. */
   reply?: { type: ReplyType; seenAt: Date; quote: { msgId: string; participant: string; text: string } };
   /**
-   * Só para requestShipTogether e requestDailyList, que escrevem o texto e o confirmam na PrimeFlow: a mensagem sai sem o sim.
+   * Só para requestShipTogether e requestDailyList, que escrevem o texto e o confirmam na PrimeFlow: a mensagem pode sair sem o sim (canAutoApprove).
    * Nunca passar aqui nada que venha de quem pede.
    */
   verifiedOrderKeys?: string[];
@@ -484,7 +484,8 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
     for (const r of rows) {
       const o = byId.get(r.id);
       if (!o || r.status !== "aprovada" || r.chatJid !== target || !isServerWritten(o.kind)) continue;
-      if (!(await passesGroupCheck(o, said, now))) held.add(`f:${r.id}`);
+      // Uma lista compara-se também com as que o servidor enviou: aprovada tarde, a da véspera sai no dia da seguinte.
+      if (!(await passesGroupCheck(o, o.kind === "lista_diaria" ? asked.group : said, now))) held.add(`f:${r.id}`);
     }
   }
   const picked = pickForRun(rows.filter((r) => !replies.has(r.id) && !held.has(`f:${r.id}`)), allowedSendChats(b).filter((j) => j === target), limit);
@@ -516,7 +517,7 @@ async function passesGroupCheck(
   now: Date,
 ): Promise<boolean> {
   const check = checkBeforeSend(
-    { kind: o.kind ?? "", orderKeys: (o.orderKeys ?? []).map(String), ref: o.ref ?? "", approvedHow: o.approvedHow ?? "" },
+    { kind: o.kind ?? "", orderKeys: (o.orderKeys ?? []).map(String), ref: o.ref ?? "", approvedHow: o.approvedHow ?? "", text: o.text },
     said,
     now,
     (store) => CS_STORE_LABEL[store as CsStoreKey] ?? store,
@@ -535,7 +536,7 @@ async function passesGroupCheck(
   if (!sealValid(o)) return true;
   const next = { text: check.text, textPt: check.textPt, orderKeys: check.keys };
   const approvalSeal = sealRow(String(o._id), { chatJid: o.chatJid, ...next }, o.approvedAt ?? now);
-  const r = await WhatsAppOutbox.updateOne(mine, { $set: { ...next, hash: textHash(next.text), approvalSeal, why: "lista diária: saíram as que já estavam no grupo" } });
+  const r = await WhatsAppOutbox.updateOne(mine, { $set: { ...next, hash: textHash(next.text), approvalSeal, why: "lista diária: sem as que se pediu à Mia para não enviar" } });
   if (!r.modifiedCount) return false;
   Object.assign(o, next, { approvalSeal });
   return true;

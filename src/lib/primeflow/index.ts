@@ -219,6 +219,36 @@ export async function orderParts(store: string, order: string, gql: StoreGql): P
   return fetchParts(await readCall(), { shopify_order_id: id }, wait);
 }
 
+/** Estados em que uma peça ainda pode estar no armazém. */
+const OPEN_STATUS = ["processando", "nao_cotado", "em_espera", "erro_morada", "aguarda_rastreio"];
+
+/**
+ * As encomendas de uma loja com peças ainda sem rastreio, com todas as peças de cada uma (só leitura). Primeiro veem-se as que
+ * estão por enviar; depois lê-se tudo desde a mais antiga, para apanhar também as outras peças. Uma leitura a meio dá erro.
+ */
+export async function openOrderParts(shop: string): Promise<Part[]> {
+  const name = shop.replace(/\.myshopify\.com$/, "");
+  const call = await readCall();
+  const cut = () => new PrimeFlowError("a PrimeFlow não devolveu a lista completa. Tentar outra vez.");
+  const open: Part[] = [];
+  for (const s of OPEN_STATUS) {
+    const r = await fetchParts(call, { order_status: ORDER_STATUS[s] }, wait);
+    if (!r.complete) throw cut();
+    open.push(...r.parts.filter((p) => p.store === name && !p.tracking && !p.localTracking));
+  }
+  if (!open.length) return [];
+  const days = open.map((p) => p.created.slice(0, 10));
+  if (days.some((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d))) throw new PrimeFlowError("a PrimeFlow devolveu uma peça sem data.");
+  // Um dia de folga, pelo fuso da PrimeFlow.
+  const from = new Date(Date.parse(days.sort()[0]) - 86_400_000).toISOString().slice(0, 10);
+  const all = await partsSince(from, 60);
+  if (!all.complete) throw cut();
+  const number = (p: Part) => p.number.split("-")[0];
+  const wanted = new Set(open.map(number));
+  const byId = new Map([...open, ...all.parts.filter((p) => p.store === name && wanted.has(number(p)))].map((p) => [p.id, p]));
+  return [...byId.values()];
+}
+
 /** Disputas à espera de resposta nossa, desde sempre (só leitura), para o controlo de falhas. */
 export async function disputesWaitingForUs(): Promise<WaitingDispute[]> {
   const call = await readCall();

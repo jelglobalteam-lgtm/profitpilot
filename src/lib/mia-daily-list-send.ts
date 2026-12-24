@@ -2,30 +2,35 @@ import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
-import type { StoreGql } from "@/lib/mail/case-send";
+import { SHOP_BY_STORE } from "@/lib/mail/case-send";
 import { loadAsked } from "@/lib/mia-asked";
-import { DAILY_LIST_MAX_ORDERS, GROUP_REPEAT_MS, alreadyAsked, askedNotToShip, dailyListMessage, listDay, listRef, planDailyOrder, type DailyOrder } from "@/lib/mia-daily-list";
-import { orderParts } from "@/lib/primeflow";
+import { GROUP_REPEAT_MS, askedNotToShip, dailyListMessage, listDay, listRef, listedToday, planDailyList, type DailyOrder } from "@/lib/mia-daily-list";
+import { openOrderParts } from "@/lib/primeflow";
 import { requestOutbox } from "@/lib/whatsapp-outbox";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 
-/** Confirma cada encomenda na PrimeFlow, escreve a lista do dia com as que cumprem e põe-na na fila sem precisar do sim. */
-export async function requestDailyList(
-  input: { store: string; orders: string[]; reason: string; requestedBy: string; confirm: boolean },
-  gql: StoreGql,
-): Promise<{ ok: boolean; message: string }> {
+/** Lê na PrimeFlow tudo o que a loja tem pago e sem rastreio, escreve a lista do dia e põe-na na fila. */
+export async function requestDailyList(input: {
+  store: string;
+  /** Encomendas a deixar de fora desta vez. */
+  leaveOut: string[];
+  reason: string;
+  requestedBy: string;
+  confirm: boolean;
+}): Promise<{ ok: boolean; message: string }> {
   const no = (message: string) => ({ ok: false, message });
-  const label = CS_STORE_LABEL[input.store as CsStoreKey];
-  if (!label) return no("Loja inválida.");
-  const numbers = new Set<string>();
-  for (const o of input.orders) {
+  const shop = SHOP_BY_STORE[input.store];
+  if (!shop) return no("Loja inválida.");
+  // As duas RivaSylt são a mesma loja na PrimeFlow: uma só lista, para não ir a mesma duas vezes.
+  const store = Object.keys(SHOP_BY_STORE).find((s) => SHOP_BY_STORE[s] === shop) ?? input.store;
+  const label = CS_STORE_LABEL[store as CsStoreKey] ?? store;
+  const leaveOut = new Set<string>();
+  for (const o of input.leaveOut) {
     const n = /^#?(\d{3,8})$/.exec(o.trim())?.[1];
-    if (!n) return no(`Número de encomenda inválido: ${o || "(vazio)"}. Usar, por exemplo, #1001.`);
-    numbers.add(n);
+    if (!n) return no(`Número de encomenda inválido em 'leave_out': ${o || "(vazio)"}. Usar, por exemplo, #1001.`);
+    leaveOut.add(n);
   }
-  if (!numbers.size) return no("Indique 'orders': os números das encomendas.");
-  if (numbers.size > DAILY_LIST_MAX_ORDERS) return no(`No máximo ${DAILY_LIST_MAX_ORDERS} encomendas por lista.`);
 
   await connectToDatabase();
   const bridge = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId miaChatJid").lean();
@@ -34,46 +39,61 @@ export async function requestDailyList(
   const chat = { workspaceId: wid, chatJid: bridge.miaChatJid };
   const now = new Date();
   const day = listDay(now);
-  const ref = listRef(day, input.store);
-  const today = await WhatsAppOutbox.findOne({ ...chat, kind: "lista_diaria", ref, status: { $nin: ["cancelada", "falhou"] } }).select("status").lean();
-  if (today) return no(`Já há uma lista de ${label} para ${day} (${String(today._id)}, ${today.status}). O que faltar pede-se com whatsapp_mia_ship_together.`);
+  const ref = listRef(day, store);
+  // Uma lista de outro dia ainda por sair também conta: aprovadas as duas, a mesma lista seguia duas vezes.
+  const other = await WhatsAppOutbox.findOne({
+    ...chat,
+    kind: "lista_diaria",
+    $or: [
+      { ref, status: { $nin: ["cancelada", "falhou"] } },
+      { ref: { $regex: ` ${store}$` }, status: { $in: ["por_aprovar", "aprovada", "a_enviar", "por_confirmar"] } },
+    ],
+  })
+    .select("status ref")
+    .lean();
+  if (other) {
+    const what = `Já há uma lista de ${label} de ${other.ref.slice(0, 10)} (${String(other._id)}, ${other.status}).`;
+    return no(other.status === "por_aprovar" ? `${what} Para a refazer, retirar primeiro essa com whatsapp_outbox_withdraw.` : what);
+  }
 
-  const [queued, asked] = await Promise.all([
-    WhatsAppOutbox.find({ ...chat, status: { $in: ["por_aprovar", "aprovada", "a_enviar", "por_confirmar", "enviada"] } }).select("status text orderKeys sentAt waMsgId").lean(),
+  const [free, asked] = await Promise.all([
+    WhatsAppOutbox.find({ ...chat, kind: { $nin: ["envio_junto", "lista_diaria"] }, status: { $in: ["por_aprovar", "aprovada", "a_enviar", "por_confirmar"] } }).select("text").lean(),
     loadAsked(wid, now),
   ]);
-  const recent = (d: Date | null | undefined) => Boolean(d && now.getTime() - d.getTime() < GROUP_REPEAT_MS);
-  // As que o servidor escreveu comparam-se pela chave, que distingue as partes; aqui só conta o que se escreveu à mão ou em texto livre.
-  const written = new Set(queued.filter((q) => q.orderKeys?.length && q.waMsgId).map((q) => q.waMsgId));
-  const said = [
-    ...asked.group.filter((g) => recent(g.at) && !written.has(g.msgId)).map((g) => g.text),
-    ...queued.filter((q) => !q.orderKeys?.length && (q.status !== "enviada" || recent(q.sentAt))).map((q) => q.text),
-  ];
+  const said = [...asked.group.filter((g) => now.getTime() - g.at.getTime() < GROUP_REPEAT_MS).map((g) => g.text), ...free.map((q) => q.text)];
 
+  let plan: ReturnType<typeof planDailyList>;
+  try {
+    plan = planDailyList(store, await openOrderParts(shop));
+  } catch (e) {
+    // Ela só trata o que está na lista: uma leitura a meio não pode dar uma lista incompleta.
+    return no(`Nada foi pedido: ${e instanceof Error ? e.message : "erro ao ler a PrimeFlow"}`);
+  }
   const orders: DailyOrder[] = [];
-  const out: string[] = [];
-  for (const number of numbers) {
-    let plan: ReturnType<typeof planDailyOrder>;
-    try {
-      const { parts, complete } = await orderParts(input.store, number, gql);
-      plan = planDailyOrder({ store: input.store, number, complete }, parts);
-    } catch (e) {
-      // Só há uma lista por dia: uma falha de leitura não pode deixar uma encomenda boa de fora.
-      return no(`Nada foi pedido. #${number}: ${e instanceof Error ? e.message : "erro ao ler a PrimeFlow"}. Repetir, ou tirar esta encomenda da lista.`);
-    }
-    if (!plan.ok) out.push(`#${number}: ${plan.why}.`);
-    else {
-      const { key } = plan.order;
-      if (said.some((t) => askedNotToShip(t, number))) out.push(`#${number}: pediu-se à Mia para não a enviar.`);
-      else if (queued.some((q) => (q.orderKeys ?? []).includes(key)) || said.some((t) => alreadyAsked(t, number, true))) out.push(`#${number}: já foi pedida à Mia.`);
-      else orders.push(plan.order);
-    }
+  const out = [...plan.out];
+  for (const o of plan.orders) {
+    if (leaveOut.has(o.number)) out.push(`#${o.number}: deixada de fora por quem pediu a lista.`);
+    else if (said.some((t) => askedNotToShip(t, o.number))) out.push(`#${o.number}: pediu-se à Mia para não a enviar.`);
+    else orders.push(o);
   }
   const left = out.length ? `\nFicam de fora:\n${out.join("\n")}` : "";
-  if (!orders.length) return no(`Nada foi pedido: nenhuma encomenda cumpre.${left}`);
+  const pieces = orders.flatMap((o) => o.pieces);
+  if (!pieces.length) return no(`Nada foi pedido: não há peças pagas por enviar em ${label}.${left}`);
 
-  const msg = dailyListMessage(day, label, orders.map((o) => o.number));
-  if (!input.confirm) return { ok: true, message: `PRÉ-VISUALIZAÇÃO (nada pedido; repetir com confirm=true):\n${msg.text}\n\n${msg.textPt}${left}` };
+  // Uma lista em texto livre ainda na fila conta como já enviada.
+  const repeated = new Set(listedToday([...asked.group, ...free.map((q) => ({ at: now, text: q.text }))], pieces, now));
+  if (repeated.size) {
+    const missing = pieces.filter((p) => !repeated.has(p));
+    return no(
+      `Nada foi pedido: hoje já seguiu no grupo, ou está na fila, uma lista com ${repeated.size} destas ${pieces.length} peças.` +
+        (missing.length ? ` Faltam nela ${missing.join(", ")}: pedir só essas com whatsapp_send_request.` : "") +
+        left,
+    );
+  }
+
+  const msg = dailyListMessage(store, label, pieces);
+  const total = `${pieces.length} peça(s) de ${orders.length} encomenda(s)`;
+  if (!input.confirm) return { ok: true, message: `PRÉ-VISUALIZAÇÃO (nada pedido; repetir com confirm=true). ${total}:\n${msg.text}\n\n${msg.textPt}${left}` };
   const r = await requestOutbox({
     workspaceId: wid,
     ...msg,
@@ -84,5 +104,5 @@ export async function requestDailyList(
     verifiedOrderKeys: orders.map((o) => o.key),
   });
   if (!r.ok) return no(r.error);
-  return { ok: true, message: JSON.stringify({ id: r.id, estado: r.status, porque: r.why, texto: msg.text, de_fora: out }, null, 2) };
+  return { ok: true, message: JSON.stringify({ id: r.id, estado: r.status, porque: r.why, total, texto: msg.text, de_fora: out }, null, 2) };
 }
