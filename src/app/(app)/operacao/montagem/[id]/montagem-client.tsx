@@ -730,9 +730,9 @@ function Toasts({
   busy: string | null;
   onClose: () => void;
 }) {
-  if (!error && !notice && !busy) return null;
+  // Acima do visualizador (z-50): um erro ao substituir a imagem tem de se ver ali.
   return (
-    <div className="fixed bottom-4 right-4 z-40 w-[min(26rem,calc(100vw-2rem))] space-y-2">
+    <div aria-live="polite" className="fixed bottom-4 right-4 z-[60] w-[min(26rem,calc(100vw-2rem))] space-y-2">
       {busy && <p className="rounded-lg border border-border bg-surface px-3 py-2 text-sm shadow-lg">{busy}…</p>}
       {(error || notice) && (
         <div
@@ -1604,13 +1604,22 @@ function CreativesTab({
   };
 
   // Imagens novas vindas do servidor entram no fim, sem mexer na ordem atual.
-  const idsKey = creatives.map((a) => a.id).join(",");
+  // Se um ficheiro foi substituído (noutro separador ou por outra pessoa), entra só o ficheiro novo.
+  const idsKey = creatives.map((a) => `${a.id}:${a.version}:${a.width}x${a.height}`).join(",");
   const [seenKey, setSeenKey] = useState(idsKey);
   if (idsKey !== seenKey) {
     setSeenKey(idsKey);
     const known = new Set(items.map((a) => a.id));
-    const alive = new Set(creatives.map((a) => a.id));
-    setItems([...items.filter((a) => alive.has(a.id)), ...creatives.filter((a) => !known.has(a.id))]);
+    const server = new Map(creatives.map((a) => [a.id, a]));
+    setItems([
+      ...items.flatMap((a) => {
+        const s = server.get(a.id);
+        if (!s) return [];
+        const { version, originalName, size, width, height } = s;
+        return [{ ...a, version, originalName, size, width, height }];
+      }),
+      ...creatives.filter((a) => !known.has(a.id)),
+    ]);
   }
 
   const live = items.filter((a) => a.state !== "discarded");
@@ -1860,7 +1869,10 @@ function CreativesTab({
     setNotice(null);
     setReplacing((cur) => new Set(cur).add(id));
     try {
-      patch(id, await replaceFile(id, { blob: file, name: file.name }));
+      const next = await replaceFile(id, { blob: file, name: file.name });
+      patch(id, next);
+      // Já em 1:1, a imagem sai deste filtro: fecha o visualizador em vez de saltar para outra.
+      if (filter === "square" && !isNotSquare(next)) setViewer(null);
       setNotice("Imagem substituída. As marcações ficaram iguais.");
       onUploaded();
     } catch (e) {
@@ -1908,7 +1920,7 @@ function CreativesTab({
   /** Descarrega num zip as imagens dadas. */
   async function exportZip(list: LocalAsset[], suffix = "criativos") {
     // Só imagens fora de 1:1: foram pedidas de propósito (para as trabalhar), não é preciso avisar.
-    const onlyWrong = suffix !== "criativos" && list.every(notSquare);
+    const onlyWrong = suffix === ZIP_SUFFIX.square && list.every(notSquare);
     if (!onlyWrong && !confirmSquare(list)) return;
     setError(null);
     setExporting(true);
@@ -2121,7 +2133,7 @@ function CreativesTab({
             onClick={togglePickAll}
             className="rounded-lg border border-border px-3 py-1.5 font-medium hover:bg-muted disabled:opacity-60"
           >
-            {allPicked ? "Retirar todas" : `Selecionar todas (${viewList.length})`}
+            {allPicked ? "Limpar seleção" : `Selecionar todas (${viewList.length})`}
           </button>
           <button
             type="button"
@@ -2177,7 +2189,7 @@ function CreativesTab({
       {outside.length > 0 && (
         <div className="space-y-2 pt-2">
           <p className="text-sm font-semibold">
-            Fora da seleção ({outside.length}){" "}
+            Não escolhidos ({outside.length}){" "}
             <span className="font-normal text-muted-foreground">Não entram nos 20, mas vão no «Todos ({live.length})».</span>
           </p>
           <ul className="grid grid-cols-2 gap-3 opacity-70 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">

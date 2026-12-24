@@ -469,14 +469,15 @@ export async function resolveOwnCollection(
       { q: `handle:${collectionHandle}` },
     );
     const c = d.collections.nodes.find((n) => n.handle === collectionHandle);
-    if (!c) throw new Error(`Não encontrei a coleção «${collectionHandle}» em ${store.name}.`);
-    const tag = collectionTagRule(c.ruleSet);
-    if (!tag) {
+    const tag = c ? collectionTagRule(c.ruleSet) : "";
+    if (c && tag) return { tag, title: c.title, storeId: String(store._id), collectionId: c.id };
+    // Num link de produto, a coleção do endereço pode ser «all» ou uma manual: procura-se pelo produto.
+    if (link.kind === "collection" && !c) throw new Error(`Não encontrei a coleção «${collectionHandle}» em ${store.name}.`);
+    if (link.kind === "collection" && c) {
       throw new Error(
         `A coleção «${c.title}» não é automática por etiqueta. A importação precisa de uma coleção com a regra «etiqueta é igual a …».`,
       );
     }
-    return { tag, title: c.title, storeId: String(store._id), collectionId: c.id };
   }
 
   const d = await gql<{

@@ -195,10 +195,9 @@ export async function setCreativesOkAction(input: { id: string; ok: boolean }): 
       { _id: input.id, workspaceId: user.workspaceId },
       { $set: { creativesOkAt: input.ok ? new Date() : null } },
     );
-    if (input.ok) {
-      await closeReviewTask(user.workspaceId, input.id);
-      refreshTasks();
-    }
+    if (input.ok) await closeReviewTask(user.workspaceId, input.id);
+    else await openReviewTask({ ...build, creativesOkAt: null });
+    refreshTasks();
     refresh(input.id);
     return { ok: true };
   } catch (e) {
@@ -439,6 +438,7 @@ export async function duplicateBuildAction(input: {
         })),
       );
     }
+    if (await openReviewTask(doc)) refreshTasks();
     refresh();
     return { ok: true, id: String(doc._id), skipped: assets.length - usable.length };
   } catch (e) {

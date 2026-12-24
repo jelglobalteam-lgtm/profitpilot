@@ -33,7 +33,11 @@ export async function GET(request: Request, ctx: { params: Promise<{ assetId: st
           asset.url = ready.url;
           asset.width = ready.width;
           asset.height = ready.height;
-          await asset.save();
+          // Só se o ficheiro ainda for este: pode ter sido substituído entretanto.
+          await CollectionBuildAsset.updateOne(
+            { _id: asset._id, fileId: asset.fileId },
+            { $set: { url: ready.url, width: ready.width, height: ready.height } },
+          );
         }
       }
       if (!asset.url) return NextResponse.json({ error: "A imagem ainda está a ser processada." }, { status: 404 });
