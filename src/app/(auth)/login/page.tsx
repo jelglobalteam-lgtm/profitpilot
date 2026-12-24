@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
+import { registrationOpen } from "@/lib/registration";
 import { LoginForm } from "../login-form";
 
 export const metadata: Metadata = { title: "Entrar" };
@@ -10,6 +11,7 @@ export const metadata: Metadata = { title: "Entrar" };
 export default async function LoginPage() {
   const user = await getCurrentUser();
   if (user) redirect("/dashboard");
+  const canRegister = await registrationOpen();
 
   return (
     <div>
@@ -20,12 +22,14 @@ export default async function LoginPage() {
       <Suspense fallback={null}>
         <LoginForm />
       </Suspense>
-      <p className="mt-4 text-center text-sm text-muted-foreground">
-        Não tens conta?{" "}
-        <Link href="/registo" className="font-medium text-accent">
-          Criar conta
-        </Link>
-      </p>
+      {canRegister && (
+        <p className="mt-4 text-center text-sm text-muted-foreground">
+          Não tens conta?{" "}
+          <Link href="/registo" className="font-medium text-accent">
+            Criar conta
+          </Link>
+        </p>
+      )}
     </div>
   );
 }

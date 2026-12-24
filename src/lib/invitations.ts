@@ -102,6 +102,11 @@ export async function resolveInviteIdentifier(
     const email = raw.toLowerCase();
     const emailError = validateEmail(email);
     if (emailError) return { ok: false, error: emailError };
+    // A criação de contas está fechada: um convite para quem não tem conta nunca podia ser aceite.
+    await connectToDatabase();
+    if (!(await User.exists({ email }))) {
+      return { ok: false, error: "Esta pessoa ainda não tem conta e a criação de contas está fechada." };
+    }
     return { ok: true, target: { type: "email", email } };
   }
 
@@ -115,7 +120,7 @@ export async function resolveInviteIdentifier(
     return {
       ok: false,
       error:
-        "Utilizador não encontrado. Para convidar alguém sem conta, usa o email.",
+        "Utilizador não encontrado. Só se convida quem já tem conta.",
     };
   }
 

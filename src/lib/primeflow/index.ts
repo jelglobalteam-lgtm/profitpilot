@@ -3,6 +3,7 @@ import { disputeCostBlocker, specialRequestCostBlocker } from "@/lib/cost-guard-
 import { connectToDatabase } from "@/lib/db";
 import { assertNotPaused } from "@/lib/automation-pause";
 import { decrypt } from "@/lib/crypto";
+import { ownerWorkspaceId } from "@/lib/owner-workspace";
 import { WorkspaceAccessCredential } from "@/models/WorkspaceAccessCredential";
 import { readEmailPhotos } from "@/lib/mail/case-photos";
 import { MailError, fail, ok, type McpResult } from "@/lib/mail/imap-tools";
@@ -85,7 +86,7 @@ const str = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "nu
 async function apiKey(write = false): Promise<string> {
   await connectToDatabase();
   const title = write ? /prime\s*flow.*(escrita|edi[cç][aã]o|edit|write)/i : /prime\s*flow.*api|api.*prime\s*flow/i;
-  const row = await WorkspaceAccessCredential.findOne({ title, deletedAt: null })
+  const row = await WorkspaceAccessCredential.findOne({ workspaceId: await ownerWorkspaceId(), title, deletedAt: null })
     .sort({ updatedAt: -1 })
     .lean();
   let key = "";

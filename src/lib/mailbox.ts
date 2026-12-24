@@ -6,6 +6,7 @@ import { Store } from "@/models/Store";
 import { READ_TOOLS, recordMailboxRead } from "@/lib/mailbox-reads";
 import { loadPause } from "@/lib/automation-pause";
 import { pauseNotice } from "@/lib/automation-pause-core";
+import { ownerWorkspaceId } from "@/lib/owner-workspace";
 import { mailboxRoutine } from "@/lib/automations-core";
 import { storesOfMailbox } from "@/lib/mail/case-send-core";
 import {
@@ -62,6 +63,7 @@ export async function resolveMailbox(arg: unknown): Promise<MailboxCred> {
   }
   await connectToDatabase();
   const rows = await WorkspaceAccessCredential.find({
+    workspaceId: await ownerWorkspaceId(),
     category: "email",
     deletedAt: null,
   })
