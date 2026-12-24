@@ -44,6 +44,7 @@ function makeCase(over: Partial<SendCase> = {}): SendCase {
     openedAt: new Date("2026-12-18T08:00:00Z"),
     lastCustomerEmailAt: null,
     compensationStatus: null,
+    replySealOk: true,
     cancelSecondDueAt: null,
     addressAdjusted: null,
     attachments: [],
@@ -138,6 +139,19 @@ describe("caseBlocker", () => {
   });
   it("deixa sair a oferta com a compensação só em proposta, sem a executar", () => {
     assert.equal(why({ compensationStatus: "proposta" }), null);
+    const offer = REPLY.replace(/\n/, "\nLe proponiamo, a sua scelta, un rimborso parziale del 10% oppure un credito del 50%.\n");
+    assert.equal(why({ compensationStatus: "proposta", proposedReply: offer }), null);
+  });
+  it("o email que dá o dinheiro como devolvido espera pelo botão, mesmo com um máximo autorizado", () => {
+    const paid = REPLY.replace(/\n/, "\nAbbiamo effettuato il rimborso parziale del 10%.\n");
+    for (const promiseAuthorized of [false, true]) assert.match(why({ compensationStatus: "proposta", proposedReply: paid, promiseAuthorized })!, /carregar em «Devolver»/);
+    assert.equal(why({ compensationStatus: "executada", proposedReply: paid }), null);
+  });
+  it("sem o selo da app, a aprovação não vale; o envio dos templates sem aprovação não o usa", () => {
+    for (const replySealOk of [undefined, false]) {
+      assert.match(why({ replySealOk })!, /não foi feita na app/);
+      assert.equal(why({ replySealOk, auto: true }), null);
+    }
   });
   it("retém a promessa de um reenvio ou de um gasto nosso sem o máximo autorizado pelo Emanuel", () => {
     const promise = (text: string) => makeCase().proposedReply.replace(/\n/, `\n${text}\n`);
@@ -145,7 +159,8 @@ describe("caseBlocker", () => {
     assert.match(why({ proposedReply })!, /máximo autorizado/);
     assert.equal(why({ proposedReply, promiseAuthorized: true }), null);
     const refund = promise("Procederemo con il rimborso parziale del 10%.");
-    assert.match(why({ proposedReply: refund, compensationStatus: "proposta" })!, /máximo autorizado/);
+    // Sem compensação no caso não há botão que o pague: continua a precisar do valor autorizado.
+    assert.match(why({ proposedReply: refund })!, /máximo autorizado/);
     assert.equal(why({ proposedReply: refund, compensationStatus: "executada" }), null);
   });
   it("retém marcadores, avisos da rotina e textos cortados", () => {

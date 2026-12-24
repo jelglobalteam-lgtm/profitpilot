@@ -137,6 +137,8 @@ export type CsCaseView = {
   managerNote: string;
   decisionQuestion: string;
   decision: CsDecision | null;
+  /** Porque é que o email aprovado não sai sem ele o aprovar outra vez, ou null (reply-hold.ts). */
+  replyHold: string | null;
   compensation: CompensationView | null;
   pfDispute: { status: string; openedAt: string | null; supplierReply: string; inOurInterest: boolean | null } | null;
   addressAdjusted: { done: boolean; at: string | null; orderName: string; address: string; customerNotifiedAt: string | null } | null;

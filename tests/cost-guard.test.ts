@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { amountConfirmed, checkCostAuthorization, costInCase, miaApprovalBlocker, moneyMutations, quoteGaps, scanMiaCost, scanReplyPromises, specialRequestCostBlocker, spokenAmount, type CostAuthorization } from "../src/lib/cost-guard-core.ts";
+import { amountConfirmed, checkCostAuthorization, costInCase, miaApprovalBlocker, moneyMutations, quoteGaps, repliesAsPaid, scanMiaCost, scanReplyPromises, specialRequestCostBlocker, spokenAmount, type CostAuthorization } from "../src/lib/cost-guard-core.ts";
 
 const accepts = (en: string, pt = "") => scanMiaCost(en, pt).accepts.length > 0;
 const maybe = (en: string, pt = "") => scanMiaCost(en, pt).maybe.length > 0;
@@ -182,4 +182,48 @@ test("o máximo já escrito no caso usa-se sem o perguntar", () => {
     "CUSTO se decidir reenviar: até 21,75 €.",
   ]) assert.equal(costInCase(s), null, s);
   for (const s of ["", "Respondemos assim?", "O cliente pagou 80,00 €.", "O reenvio é sem custo?"]) assert.equal(costInCase(s), null, s);
+});
+
+test("emails que dão o dinheiro ou o crédito como feito só saem depois de pago", () => {
+  for (const s of [
+    "Abbiamo effettuato il rimborso parziale del 10% (12.40 €) sul metodo di pagamento originale.",
+    "Come concordato, abbiamo effettuato un rimborso.",
+    "Procederemo con il rimborso parziale del 10%.",
+    "Come da sua richiesta, le riconosciamo un credito del 50% sul prossimo acquisto.",
+    "Il credito sarà caricato sul suo account entro oggi.",
+    "Abbiamo emesso il credito del 50%, pari a 20,00 €.",
+    "Abbiamo effettuato l'accredito del credito.",
+    "Le abbiamo accreditato la differenza di 5,00 € come credito.",
+    "Il credito del 50% sarà applicato automaticamente al prossimo ordine.",
+    "Abbiamo preso nota della sua scelta: rimborso parziale.",
+    "Le abbiamo rimborsato l'importo e non deve restituire nulla.",
+    "Il rimborso è stato emesso oggi e lo vedrà quando la banca lo registra.",
+    "È stato emesso un credito di 20,00 €.",
+    "We have issued your partial refund of 10%.",
+    "Your store credit has been added to your account.",
+    "We will refund £12.40 to your card today.",
+    "Wir haben Ihnen den Betrag heute erstattet.",
+    "Ihre Gutschrift wurde heute gebucht.",
+    "Wij hebben het bedrag teruggestort.",
+    "Het tegoed is toegevoegd aan uw account.",
+  ]) assert.equal(repliesAsPaid(s), true, s);
+});
+
+test("ofertas por aceitar, pedidos registados e condições não esperam por pagamento", () => {
+  for (const s of [
+    "Le proponiamo, a sua scelta, un rimborso parziale del 10% oppure un credito del 50% da utilizzare nel nostro negozio.",
+    "Manteniamo la nostra offerta: un rimborso parziale del 10% oppure un credito del 50%.",
+    "Le opzioni che possiamo offrirle sono un rimborso parziale o un credito.",
+    "Tenere la giacca, con un rimborso parziale del 10% oppure un credito.",
+    "Our offer remains a partial refund of 10% or a store credit of 50%.",
+    "Dopo aver ricevuto e verificato l'articolo, effettueremo il rimborso totale.",
+    "Il rimborso viene effettuato dopo il ricevimento della merce.",
+    "The credit already received can be used on your next order.",
+    "Se accetta, procederemo con il rimborso parziale.",
+    "Ci confermi la sua scelta e procederemo con il rimborso.",
+    "Abbiamo inviato la sua richiesta di rimborso al reparto competente.",
+    "Non abbiamo ancora effettuato il rimborso.",
+    "Le offriamo il codice 20RIVA per il prossimo acquisto.",
+    "La ringraziamo per la pazienza e restiamo a disposizione.",
+  ]) assert.equal(repliesAsPaid(s), false, s);
 });

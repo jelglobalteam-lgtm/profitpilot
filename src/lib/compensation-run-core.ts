@@ -61,16 +61,17 @@ export interface CompDeps {
   refund(c: CompCase, order: CompOrder, parts: Array<{ parentId: string; gateway: string; amount: number }>, note: string): Promise<ShopResult>;
   credit(c: CompCase, order: CompOrder): Promise<ShopResult>;
   cancel(c: CompCase, order: CompOrder, note: string): Promise<ShopResult>;
-  finish(c: CompCase, status: "executada" | "confirmada" | "falhada", info: { transactionId?: string; error?: string; summary: string }, now: Date): Promise<void>;
+  /** «em_execucao» só para guardar o motivo de um resultado desconhecido: continua reservada. */
+  finish(c: CompCase, status: "executada" | "confirmada" | "falhada" | "em_execucao", info: { transactionId?: string; error?: string; summary: string }, now: Date): Promise<void>;
 }
 
-export type CompOutcome = { done: boolean; preview?: boolean; message: string };
+/** why: o motivo sem o cabeçalho das rotinas, para mostrar no caso. */
+export type CompOutcome = { done: boolean; preview?: boolean; message: string; why?: string };
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 const near = (a: number, b: number) => Math.abs(a - b) <= 0.01 + 1e-9;
 const money = (n: number, cur: string) => `${n.toFixed(2).replace(".", ",")} ${cur}`;
 export const compNote = (id: string) => `ProfitPilot caso ${id}`;
-const MAX_ATTEMPTS = 3;
 
 /**
  * Conta certa: parcial e crédito sobre os artigos, sem portes; cancelamento devolve tudo o que o cliente pagou.
@@ -149,14 +150,14 @@ async function findPrevious(deps: CompDeps, c: CompCase, o: CompOrder): Promise<
 
 export async function runCompensation(
   deps: CompDeps,
-  input: { caseId: string; confirm?: boolean; now?: Date },
+  input: { caseId: string; confirm?: boolean; now?: Date; /** Só registar o fim de uma tentativa interrompida. */ onlySettle?: boolean },
 ): Promise<CompOutcome> {
   const now = input.now ?? new Date();
   const c = await deps.loadCase(input.caseId);
   if (!c || c.deletedAt) return { done: false, message: "Caso não encontrado." };
   const k = c.compensation;
   const label = `${c.orderNumber} ${c.customerName}`.trim();
-  const held = (why: string): CompOutcome => ({ done: false, message: `NÃO EXECUTADA ${label}: ${why}` });
+  const held = (why: string): CompOutcome => ({ done: false, message: `NÃO EXECUTADA ${label}: ${why}`, why });
   if (!k) return held("o caso não tem compensação.");
   if (!["confirmada", "em_execucao"].includes(k.status)) return held(`a compensação está «${k.status}»; só se executa depois de o Emanuel a confirmar na app.`);
   if (!k.confirmedAt || !k.confirmedBy) return held("não tem o registo da confirmação do Emanuel.");
@@ -178,10 +179,13 @@ export async function runCompensation(
       await deps.finish(c, "executada", { transactionId: id, summary: `${what} confirmado no Shopify (${id}) depois de uma execução interrompida.` }, now);
       return { done: true, message: `REGISTADA ${label}: ${what} já existia no Shopify.` };
     }
-    await deps.finish(c, "confirmada", { summary: `${what}: execução anterior interrompida e nada emitido no Shopify; volta a confirmada.` }, now);
-    return held("a execução anterior não emitiu nada; voltou a confirmada. Executar de novo.");
+    // Fica com a mesma confirmação: uma nova tentativa leva a mesma chave e o Shopify não a repete.
+    const why = "A tentativa anterior parou a meio e nada saiu no Shopify.";
+    await deps.finish(c, "confirmada", { error: why, summary: `${what}: ${why}` }, now);
+    return { ...held("a execução anterior não emitiu nada; voltou a confirmada. Executar de novo."), why };
   }
 
+  if (input.onlySettle) return held("não há nenhuma tentativa a meio.");
   const blocked = compBlocker(c, o);
   if (blocked) {
     if (blocked.fatal && input.confirm === true) {
@@ -222,15 +226,12 @@ export async function runCompensation(
     return { done: true, message: `EXECUTADA ${label}: ${what} (${r.id}). A resposta do caso já pode ser enviada.` };
   }
   if (!r.certain) {
+    const why = `A ligação ao Shopify caiu a meio (${r.error}) e não se sabe se ficou feita. Nada se repete.`;
+    await deps.finish(c, "em_execucao", { error: why, summary: `${what}: ${why}` }, now);
     return held(`a ligação à Shopify falhou a meio (${r.error}). Não repetir: a execução seguinte lê o Shopify e regista o que aconteceu.`);
   }
-  const attempt = k.attempts + 1;
-  const last = attempt >= MAX_ATTEMPTS;
-  await deps.finish(
-    c,
-    last ? "falhada" : "confirmada",
-    { error: r.error, summary: `Tentativa ${attempt} de ${MAX_ATTEMPTS} falhada: ${r.error}${last ? "; fica para o Emanuel" : "; volta a tentar na próxima execução"}` },
-    now,
-  );
-  return held(`a Shopify recusou (${r.error}). Tentativa ${attempt} de ${MAX_ATTEMPTS}.`);
+  // Uma recusa não se repete sozinha: fica no caso, com o motivo, até ele carregar outra vez no botão.
+  const why = `a Shopify recusou (${r.error}).`;
+  await deps.finish(c, "falhada", { error: why, summary: `${what} não executado: ${why}` }, now);
+  return held(why);
 }

@@ -59,7 +59,7 @@ describe("ao retomar", () => {
     id: "1", store: "essenza-vera", status: "para_aprovar", decision: "aprovado", decidedAt: new Date("2026-12-22T08:00:00Z"),
     customerName: "Ana", customerEmail: "ana@example.com", language: "it", orderNumber: "#1000", templateLabel: "",
     proposedReply: "Gentile Ana, grazie per il messaggio.\nServizio Clienti Essenza Vera", proposedReplyPt: "",
-    timeline: [], compensationStatus: null, attachments: [], sendState: null,
+    timeline: [], compensationStatus: null, replySealOk: true, attachments: [], sendState: null,
   };
   const resumedAt = new Date("2026-12-22T11:00:00Z");
   it("a resposta aprovada antes fica retida até se reler a encomenda", () => {

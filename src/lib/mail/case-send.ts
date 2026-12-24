@@ -1,5 +1,6 @@
 import "server-only";
 import { promiseSealOk } from "@/lib/approval-seal";
+import { storedReplySealed } from "@/lib/reply-hold";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { recordMailCheck } from "@/lib/automation-log";
@@ -85,6 +86,7 @@ function toSendCase(d: Json, resumedAt: Date | null): SendCase {
     openedAt: date(d.openedAt),
     lastCustomerEmailAt: date(d.lastCustomerEmailAt),
     compensationStatus: comp?.status ?? null,
+    replySealOk: storedReplySealed(d as Json & { _id: unknown }),
     promiseAuthorized: promise
       ? promiseSealOk({ caseId: String(d._id), reply: str(d.proposedReply), maxEur: Number(promise.maxEur), at: date(promise.at) }, str(promise.seal))
       : false,
@@ -375,7 +377,7 @@ function liveDeps(gql: StoreGql): SendDeps {
         {
           _id: new mongoose.Types.ObjectId(c.id),
           // Sem aprovação, o caso tem de estar tal como foi lido e o template ainda ligado (visto há instantes).
-          ...(c.auto ? { decision: null, updatedAt: c.updatedAt ?? null, deletedAt: null } : { decision: c.decision, decidedAt: c.decidedAt }),
+          ...(c.auto ? { decision: null, updatedAt: c.updatedAt ?? null, deletedAt: null } : { decision: c.decision, decidedAt: c.decidedAt, customerEmail: c.customerEmail, store: c.store }),
           status: c.status,
           proposedReply: c.proposedReply,
           $or: free,

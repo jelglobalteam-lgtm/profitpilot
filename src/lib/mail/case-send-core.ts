@@ -9,7 +9,7 @@
 
 import { parseReply, replyPlainText } from "@/lib/mail/reply-table";
 import { approvedBeforeResume } from "@/lib/automation-pause-core";
-import { scanReplyPromises } from "@/lib/cost-guard-core";
+import { repliesAsPaid, scanReplyPromises } from "@/lib/cost-guard-core";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 
 export type TimelineEntry = {
@@ -47,6 +47,8 @@ export type SendCase = {
   openedAt?: Date | null;
   lastCustomerEmailAt?: Date | null;
   compensationStatus: string | null;
+  /** O texto, o cliente e a loja são os que o Emanuel aprovou na app (approval-seal.ts). */
+  replySealOk?: boolean;
   /** O Emanuel autorizou na app o custo do que este texto promete, e o texto não mudou depois. */
   promiseAuthorized?: boolean;
   cancelSecondDueAt?: Date | null;
@@ -185,6 +187,10 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
     return `esta aprovação já foi enviada a ${fmt(c.sendState.at)}.`;
   }
   if (!c.decidedAt || Number.isNaN(time(c.decidedAt))) return "não tem a data da aprovação.";
+  // O envio sem aprovação não tem selo: tem as suas próprias verificações (case-auto-core.ts).
+  if (!c.auto && c.replySealOk !== true) {
+    return "a aprovação não foi feita na app, ou o texto, o email do cliente ou a loja mudaram depois dela: ele aprova outra vez na app.";
+  }
   if (!EMAIL.test(c.customerEmail.trim())) return `o email do cliente não é válido («${c.customerEmail}»).`;
 
   const body = c.proposedReply.trim();
@@ -196,8 +202,11 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
   const tail = body.split("\n").map((l) => l.trim()).filter(Boolean).slice(-3).join(" ");
   if (!sender.signature.test(tail)) return "o texto não acaba com a assinatura da loja: pode estar cortado.";
 
-  // "proposta" é uma oferta ainda por aceitar: o email sai e a compensação fica por confirmar (não se executa).
-  // Confirmada, em execução ou falhada: a resposta só sai depois de executada.
+  // "proposta" é uma oferta ainda por aceitar: o email sai e nada se paga. Se o texto já dá o dinheiro como devolvido,
+  // espera pelo botão «Devolver». Confirmada, em execução ou falhada: a resposta só sai depois de executada.
+  if (c.compensationStatus === "proposta" && repliesAsPaid(body)) {
+    return "o texto diz que o dinheiro ou o crédito já foi dado e isso ainda não foi feito: só sai depois de o Emanuel carregar em «Devolver» no caso.";
+  }
   if (c.compensationStatus && c.compensationStatus !== "executada" && c.compensationStatus !== "proposta") {
     return `a compensação está «${c.compensationStatus}»: a resposta só sai depois de executada.`;
   }
