@@ -79,7 +79,7 @@ export function MiaImport() {
         mensagens que a app ainda não tem.
       </p>
       <label className={`inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-border px-4 py-2 font-medium ${pending ? "opacity-50" : ""}`}>
-        {pending ? "A ler..." : "Escolher ficheiro"}
+        {pending ? "A ler…" : "Escolher ficheiro"}
         <input
           type="file"
           accept=".txt,.zip,text/plain,application/zip"

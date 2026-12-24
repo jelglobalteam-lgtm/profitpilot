@@ -89,6 +89,7 @@ function NavLink({
           ? "bg-accent/10 text-accent dark:bg-muted"
           : "text-muted-foreground hover:bg-muted/80 hover:text-foreground",
       )}
+      aria-label={collapsed ? item.label : undefined}
     >
       <NavLinkStatus item={item} collapsed={collapsed} />
     </Link>

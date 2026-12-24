@@ -821,6 +821,7 @@ export function StoresSection({
                         title="Editar tudo"
                         onClick={() => setForm(fromRow(r))}
                         className="rounded-lg border border-border p-1.5 hover:bg-muted"
+                        aria-label="Editar tudo"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -830,6 +831,7 @@ export function StoresSection({
                         disabled={pending}
                         onClick={() => remove(r)}
                         className="rounded-lg border border-border p-1.5 text-negative hover:bg-negative/10"
+                        aria-label="Apagar"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

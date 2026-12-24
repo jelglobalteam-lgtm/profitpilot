@@ -55,7 +55,7 @@ function LineChecker({ canEdit }: { canEdit: boolean }) {
           className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
           onClick={() => start(async () => setResult(await checkMiaInvoiceAction(text, Number(fee.replace(",", ".")))))}
         >
-          {pending ? "A conferir..." : "Conferir fatura"}
+          {pending ? "A conferir…" : "Conferir fatura"}
         </button>
       )}
       {result?.error && <p className="text-sm text-negative">{result.error}</p>}
@@ -346,7 +346,7 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
                     });
                   }}
                 >
-                  {pending ? "A ler..." : "Importar fatura"}
+                  {pending ? "A ler…" : "Importar fatura"}
                 </button>
               </div>
               <p className="text-xs text-muted-foreground">PDF (ou zip) da Mia. A fatura é lida e registada logo; o saldo vem da conversa da Mia.</p>

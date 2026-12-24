@@ -636,6 +636,7 @@ function ExpenseRowActions({
           onClick={onCancelEdit}
           className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"
           title="Fechar edição"
+          aria-label="Fechar edição"
         >
           <X className="h-4 w-4" />
         </button>
@@ -645,6 +646,7 @@ function ExpenseRowActions({
           onClick={onEdit}
           className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
           title="Editar despesa"
+          aria-label="Editar despesa"
         >
           <Pencil className="h-4 w-4" />
         </button>
@@ -676,6 +678,7 @@ function DeleteSubmitButton() {
       disabled={pending}
       className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-negative disabled:opacity-50"
       title="Remover despesa"
+      aria-label="Remover despesa"
     >
       <Trash2 className="h-4 w-4" />
     </button>

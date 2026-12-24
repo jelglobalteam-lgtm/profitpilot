@@ -16,7 +16,8 @@ function NoteIcon({
         href={`/notas?store=${encodeURIComponent(storeId)}`}
         className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-accent"
       >
-        <Eye className="h-3.5 w-3.5" />
+        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+        <span className="sr-only">{preview ? `Nota: ${preview}` : "Ver nota do dia"}</span>
       </ScopeLink>
     </span>
   );
