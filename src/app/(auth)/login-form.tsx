@@ -27,7 +27,7 @@ export function LoginForm() {
         <label className="mb-1 block text-sm font-medium">
           Email ou utilizador
         </label>
-        <input
+        <input aria-label="Email ou utilizador"
           name="identifier"
           type="text"
           autoComplete="username"
@@ -38,7 +38,7 @@ export function LoginForm() {
       </div>
       <div>
         <label className="mb-1 block text-sm font-medium">Password</label>
-        <input
+        <input aria-label="Password"
           name="password"
           type="password"
           autoComplete="current-password"

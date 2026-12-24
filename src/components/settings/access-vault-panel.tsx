@@ -139,7 +139,7 @@ function AccessVaultForm({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label className={labelCls}>Tipo</label>
-          <select
+          <select aria-label="Tipo"
             name="category"
             defaultValue={initial?.category ?? "shopify"}
             className={inputCls}
@@ -154,7 +154,7 @@ function AccessVaultForm({
         </div>
         <div>
           <label className={labelCls}>Loja (opcional)</label>
-          <select
+          <select aria-label="Loja (opcional)"
             name="storeId"
             defaultValue={initial?.storeId ?? ""}
             className={inputCls}
@@ -170,7 +170,7 @@ function AccessVaultForm({
         </div>
         <div className="sm:col-span-2">
           <label className={labelCls}>Nome / descrição</label>
-          <input
+          <input aria-label="Nome / descrição"
             name="title"
             type="text"
             required
@@ -183,7 +183,7 @@ function AccessVaultForm({
         </div>
         <div>
           <label className={labelCls}>Utilizador / email</label>
-          <input
+          <input aria-label="Utilizador / email"
             name="username"
             type="text"
             autoComplete="off"
@@ -195,7 +195,7 @@ function AccessVaultForm({
         </div>
         <div>
           <label className={labelCls}>Palavra-passe</label>
-          <input
+          <input aria-label="Palavra-passe"
             name="password"
             type="password"
             autoComplete="new-password"
@@ -207,7 +207,7 @@ function AccessVaultForm({
         </div>
         <div className="sm:col-span-2">
           <label className={labelCls}>URL (opcional)</label>
-          <input
+          <input aria-label="URL (opcional)"
             name="url"
             type="url"
             inputMode="url"
@@ -218,7 +218,7 @@ function AccessVaultForm({
         </div>
         <div className="sm:col-span-2">
           <label className={labelCls}>Notas (opcional)</label>
-          <textarea
+          <textarea aria-label="Notas (opcional)"
             name="notes"
             rows={2}
             maxLength={2000}

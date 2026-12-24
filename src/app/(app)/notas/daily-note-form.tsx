@@ -49,7 +49,7 @@ export function DailyNoteForm({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label className={labelCls}>Data</label>
-          <input
+          <input aria-label="Data"
             name="date"
             type="date"
             defaultValue={defaultDate}
@@ -60,7 +60,7 @@ export function DailyNoteForm({
         </div>
         <div>
           <label className={labelCls}>Loja</label>
-          <select
+          <select aria-label="Loja"
             name="storeId"
             disabled={!canEdit}
             className={inputCls}
@@ -87,7 +87,7 @@ export function DailyNoteForm({
 
       <div>
         <label className={labelCls}>Humor do dia</label>
-        <select name="mood" disabled={!canEdit} className={inputCls}>
+        <select aria-label="Humor do dia" name="mood" disabled={!canEdit} className={inputCls}>
           <option value="">—</option>
           <option value="good">Bom</option>
           <option value="neutral">Normal</option>
@@ -97,7 +97,7 @@ export function DailyNoteForm({
 
       <div>
         <label className={labelCls}>Observações</label>
-        <textarea
+        <textarea aria-label="Observações"
           name="text"
           rows={4}
           disabled={!canEdit}
@@ -117,7 +117,7 @@ export function DailyNoteForm({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className={labelCls}>Produtos testados</label>
-            <input
+            <input aria-label="Produtos testados"
               name="productsTested"
               type="text"
               disabled={!canEdit}
@@ -127,7 +127,7 @@ export function DailyNoteForm({
           </div>
           <div>
             <label className={labelCls}>Coleções testadas</label>
-            <input
+            <input aria-label="Coleções testadas"
               name="collectionsTested"
               type="text"
               disabled={!canEdit}
@@ -137,7 +137,7 @@ export function DailyNoteForm({
           </div>
           <div className="sm:col-span-2">
             <label className={labelCls}>Quais coleções já testadas</label>
-            <input
+            <input aria-label="Quais coleções já testadas"
               name="collectionsTestedList"
               type="text"
               disabled={!canEdit}
@@ -147,7 +147,7 @@ export function DailyNoteForm({
           </div>
           <div>
             <label className={labelCls}>Próxima coleção a testar</label>
-            <input
+            <input aria-label="Próxima coleção a testar"
               name="nextCollection"
               type="text"
               disabled={!canEdit}
@@ -157,7 +157,7 @@ export function DailyNoteForm({
           </div>
           <div>
             <label className={labelCls}>Coleção best-seller</label>
-            <input
+            <input aria-label="Coleção best-seller"
               name="bestSellerCollection"
               type="text"
               disabled={!canEdit}
@@ -167,7 +167,7 @@ export function DailyNoteForm({
           </div>
           <div className="sm:col-span-2">
             <label className={labelCls}>Principais dificuldades</label>
-            <input
+            <input aria-label="Principais dificuldades"
               name="difficulties"
               type="text"
               disabled={!canEdit}

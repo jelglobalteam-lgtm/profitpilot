@@ -241,7 +241,7 @@ export function GoogleAdsStoreLink({
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
                 Gmail (workspace)
               </label>
-              <select
+              <select aria-label="Gmail (workspace)"
                 value={credentialId}
                 onChange={(e) => {
                   setCredentialId(e.target.value);
@@ -309,7 +309,7 @@ export function GoogleAdsStoreLink({
                 <label className="mb-1 block text-xs font-medium text-muted-foreground">
                   Conta Google Ads
                 </label>
-                <select
+                <select aria-label="Conta Google Ads"
                   name="externalAccountId"
                   required
                   value={selectedId}
@@ -372,7 +372,7 @@ export function GoogleAdsStoreLink({
                   <label className="mb-1 block text-xs font-medium text-muted-foreground">
                     Customer ID (10 dígitos)
                   </label>
-                  <input
+                  <input aria-label="Customer ID (10 dígitos)"
                     name="externalAccountId"
                     required
                     inputMode="numeric"
@@ -388,7 +388,7 @@ export function GoogleAdsStoreLink({
                   <label className="mb-1 block text-xs font-medium text-muted-foreground">
                     MCC / gestor (opcional)
                   </label>
-                  <input
+                  <input aria-label="MCC / gestor (opcional)"
                     name="googleLoginCustomerId"
                     inputMode="numeric"
                     placeholder="ID da conta gestora"

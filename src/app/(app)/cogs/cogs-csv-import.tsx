@@ -39,7 +39,7 @@ export function CogsCsvImport({
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
                 Loja
               </label>
-              <select
+              <select aria-label="Loja"
                 name="storeId"
                 defaultValue={defaultStoreId ?? stores[0]?.id ?? ""}
                 required
@@ -58,7 +58,7 @@ export function CogsCsvImport({
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
                 Ficheiro CSV
               </label>
-              <input
+              <input aria-label="Ficheiro CSV"
                 name="file"
                 type="file"
                 accept=".csv,text/csv"

@@ -131,7 +131,7 @@ export function StoreDataPanel({
 
             <div>
               <label className={labelCls}>Fuso horário</label>
-              <select
+              <select aria-label="Fuso horário"
                 name="timezone"
                 value={tzValue}
                 onChange={(e) => setTzValue(e.target.value)}
@@ -188,7 +188,7 @@ export function StoreDataPanel({
 
             <div>
               <label className={labelCls}>Importar dados desde</label>
-              <input
+              <input aria-label="Importar dados desde"
                 name="importStartDate"
                 type="date"
                 required
