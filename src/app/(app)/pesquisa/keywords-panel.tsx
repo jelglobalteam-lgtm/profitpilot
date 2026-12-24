@@ -172,7 +172,7 @@ export function KeywordsPanel({
                     title="Copiar país"
                     onClick={() => copy(`${k.id}-c`, k.country)}
                     className="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent hover:bg-accent/20"
-                    aria-label="Copiar país"
+                    aria-label={`Copiar país: ${k.country}`}
                   >
                     {k.country}
                     {copied === `${k.id}-c` ? (
