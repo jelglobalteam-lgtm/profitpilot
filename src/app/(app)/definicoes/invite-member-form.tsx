@@ -30,6 +30,12 @@ export function InviteMemberForm({
     inviteMemberAction,
     {},
   );
+  // Depois de cada envio o React repõe o formulário (o papel volta a Visualizador): a ajuda acompanha.
+  const [lastState, setLastState] = useState(state);
+  if (state !== lastState) {
+    setLastState(state);
+    setRole("viewer");
+  }
 
   function toggleStore(id: string) {
     setSelected((prev) => {
@@ -106,7 +112,7 @@ export function InviteMemberForm({
             <select
               id="invite-role"
               name="role"
-              value={role}
+              defaultValue="viewer"
               onChange={(e) => setRole(e.target.value)}
               className={inputCls}
             >

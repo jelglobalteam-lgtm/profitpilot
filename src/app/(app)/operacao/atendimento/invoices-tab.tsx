@@ -356,7 +356,7 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
             <>
           <div className="grid gap-2 sm:grid-cols-2">
             <input className={input} aria-label={kind === "mia_recarga" ? "Referência" : "Número da fatura"} placeholder={kind === "mia_recarga" ? "Referência" : "Número da fatura"} value={f.number ?? ""} onChange={set("number")} />
-            <input className={input} type="date" aria-label="Data da fatura" title="Data" value={f.issueDate ?? ""} onChange={set("issueDate")} />
+            <input className={input} type="date" aria-label={kind === "mia_recarga" ? "Data da recarga" : "Data da fatura"} title="Data" value={f.issueDate ?? ""} onChange={set("issueDate")} />
             <input className={input} aria-label="Valor" placeholder="Valor" value={f.amount ?? ""} onChange={set("amount")} />
             {kind === "agencia_google" && (
               <>
