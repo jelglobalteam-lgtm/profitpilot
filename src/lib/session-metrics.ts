@@ -32,6 +32,7 @@ import {
   blobToBuffer,
   type DaySessionCounts,
 } from "@/lib/session-metrics-codec";
+import { sessionDayIsClosed } from "@/lib/session-day-closed";
 import { SessionMetricsMonth } from "@/models/SessionMetricsMonth";
 import { Store } from "@/models/Store";
 
@@ -121,9 +122,7 @@ function isHistoricalDay(
   timeZone?: string | null,
   now = new Date(),
 ): boolean {
-  const tz = normalizeStoreTimezone(timeZone);
-  const todayKey = dateKeyInTimezone(now, tz);
-  return dateKey < todayKey;
+  return sessionDayIsClosed(dateKey, timeZone, now);
 }
 
 function groupContiguousRanges(
@@ -370,7 +369,8 @@ async function buildSessionSyncWork(
     tz,
   );
   const allKeys = dayKeysBetweenInTimezone(range.from, range.to, tz);
-  const todayKey = dateKeyInTimezone(startOfDay(new Date()), tz);
+  // «Hoje» no fuso da loja (a meia-noite do servidor dava ontem nas lojas a oeste de UTC).
+  const todayKey = dateKeyInTimezone(new Date(), tz);
   const keysToSync = [...allKeys];
   if (!keysToSync.includes(todayKey)) {
     keysToSync.push(todayKey);
