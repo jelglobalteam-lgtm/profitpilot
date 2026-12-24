@@ -438,7 +438,8 @@ export async function duplicateBuildAction(input: {
         })),
       );
     }
-    if (await openReviewTask(doc)) refreshTasks();
+    // A pasta já está duplicada: uma falha na tarefa não pode parecer uma falha da cópia.
+    if (await openReviewTask(doc).catch(() => false)) refreshTasks();
     refresh();
     return { ok: true, id: String(doc._id), skipped: assets.length - usable.length };
   } catch (e) {

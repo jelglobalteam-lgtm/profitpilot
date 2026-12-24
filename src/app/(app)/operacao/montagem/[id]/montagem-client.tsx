@@ -1590,7 +1590,11 @@ function CreativesTab({
   const [items, setItems] = useState<LocalAsset[]>(() => [...creatives].sort((a, b) => rankAsset(a) - rankAsset(b)));
   const [show, setShow] = useState<Show>("all");
   const [exporting, setExporting] = useState(false);
-  const [viewer, setViewer] = useState<number | null>(null);
+  /**
+   * Visualizador aberto. `held`: imagens que passaram a 1:1 com ele aberto; continuam
+   * na lista até fechar, para o visualizador não saltar para outra imagem.
+   */
+  const [viewer, setViewer] = useState<{ index: number; held: string[] } | null>(null);
   /** Imagens selecionadas para descarregar; null = fora do modo de seleção. */
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [replacing, setReplacing] = useState<ReadonlySet<string>>(new Set());
@@ -1600,7 +1604,7 @@ function CreativesTab({
   const [focusNote, setFocusNote] = useState(false);
   const openViewer = (i: number, note = false) => {
     setFocusNote(note);
-    setViewer(i);
+    setViewer((cur) => ({ index: i, held: cur?.held ?? [] }));
   };
 
   // Imagens novas vindas do servidor entram no fim, sem mexer na ordem atual.
@@ -1642,7 +1646,7 @@ function CreativesTab({
         : filter === "notes"
           ? items.filter((a) => a.note.trim())
           : filter === "square"
-            ? [...wrongRatio].sort((a, b) => topRank(a) - topRank(b))
+            ? live.filter((a) => notSquare(a) || viewer?.held.includes(a.id)).sort((a, b) => topRank(a) - topRank(b))
             : filter === "discarded"
               ? items.filter((a) => a.state === "discarded")
               : [...live].sort((a, b) => topRank(a) - topRank(b));
@@ -1871,8 +1875,7 @@ function CreativesTab({
     try {
       const next = await replaceFile(id, { blob: file, name: file.name });
       patch(id, next);
-      // Já em 1:1, a imagem sai deste filtro: fecha o visualizador em vez de saltar para outra.
-      if (filter === "square" && !isNotSquare(next)) setViewer(null);
+      setViewer((cur) => cur && { ...cur, held: [...cur.held, id] });
       setNotice("Imagem substituída. As marcações ficaram iguais.");
       onUploaded();
     } catch (e) {
@@ -2197,10 +2200,10 @@ function CreativesTab({
           </ul>
         </div>
       )}
-      {viewer != null && viewList[viewer] && (
+      {viewer && viewList[viewer.index] && (
         <Lightbox
           items={viewList}
-          index={viewer}
+          index={viewer.index}
           onIndex={(n) => openViewer(n)}
           onClose={() => setViewer(null)}
           focusNote={focusNote}
