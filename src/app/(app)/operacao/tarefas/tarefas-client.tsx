@@ -298,6 +298,7 @@ export function TarefasClient({
               "relative rounded-full ring-2 transition-transform hover:z-10 hover:-translate-y-0.5",
               people.includes("none") ? "z-10 ring-accent" : "ring-background",
             )}
+            aria-label="Sem responsável"
           >
             <Avatar name={null} id={null} size="md" />
           </button>
@@ -308,6 +309,7 @@ export function TarefasClient({
             onClick={() => setPeopleOpen(true)}
             title="Gerir pessoas (responsáveis sem conta)"
             className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-label="Gerir pessoas (responsáveis sem conta)"
           >
             <UserPlus className="h-4 w-4" />
           </button>
@@ -613,7 +615,7 @@ function PeopleDialog({
             {people.map((p) => (
               <li key={p.userId} className="flex items-center gap-3 px-3 py-2">
                 <Avatar name={p.name} id={p.userId} />
-                <span className="flex-1 text-sm">{p.name}</span>
+                <span className="min-w-0 flex-1 break-words text-sm">{p.name}</span>
                 <button
                   type="button"
                   disabled={pending}
@@ -622,6 +624,7 @@ function PeopleDialog({
                   }}
                   className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-negative"
                   title="Tirar da lista"
+                  aria-label="Tirar da lista"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -644,7 +647,7 @@ function TaskCard({ task, dragging, onOpen }: { task: OperationTaskView; draggin
         dragging && "opacity-40",
       )}
     >
-      <p className={cn("line-clamp-3 text-sm leading-snug", task.status === "done" && "text-muted-foreground line-through")}>
+      <p className={cn("line-clamp-3 break-words text-sm leading-snug", task.status === "done" && "text-muted-foreground line-through")}>
         {task.title}
       </p>
       {(task.storeName || task.dueDateLabel) && (
@@ -774,6 +777,7 @@ function TaskDialog({
               }}
               className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-negative"
               title="Apagar tarefa"
+              aria-label="Apagar tarefa"
             >
               <Trash2 className="h-4 w-4" />
             </button>

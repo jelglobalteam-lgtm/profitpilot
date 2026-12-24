@@ -34,7 +34,7 @@ import { CsCase } from "@/models/CsCase";
 type Wid = mongoose.Types.ObjectId;
 type Bridge = { workspaceId: unknown; teamChatJid?: string | null; taskMentions?: { key: string; jid: string }[] | null };
 
-const DEFAULT_APP_URL = "https://profitpilot-topaz.vercel.app";
+export const DEFAULT_APP_URL = "https://profitpilot-topaz.vercel.app";
 export const taskLink = (id: string) => `${appPublicBaseUrl() ?? DEFAULT_APP_URL}/operacao/tarefas?tarefa=${id}`;
 
 /** Responsáveis possíveis (membros com conta e pessoas sem conta), com a chave usada nos lembretes. */

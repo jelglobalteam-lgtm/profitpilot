@@ -250,7 +250,7 @@ export function AdAccountsPanel({
             <label className="mb-1 block text-xs font-medium text-muted-foreground">
               Escolher conta
             </label>
-            <select
+            <select aria-label="Escolher conta"
               name="externalAccountId"
               required
               value={selectedId}

@@ -31,7 +31,7 @@ describe("ferramentas com tudo parado", () => {
     assert.equal(toolRunsWhilePaused("nova_ferramenta", {}), false);
   });
   it("as leituras continuam", () => {
-    for (const name of ["list_stores", "mail_read", "primeflow_order", "whatsapp_messages", "case_replies_pending"]) {
+    for (const name of ["list_stores", "mail_read", "primeflow_order", "whatsapp_messages", "whatsapp_image", "case_replies_pending"]) {
       assert.equal(toolRunsWhilePaused(name, {}), true, name);
     }
   });

@@ -352,7 +352,7 @@ export function PeriodSelector({
                   <label className="mb-1 block text-[10px] text-muted-foreground">
                     De
                   </label>
-                  <input
+                  <input aria-label="De"
                     type="date"
                     value={customFrom}
                     max={todayIso}
@@ -364,7 +364,7 @@ export function PeriodSelector({
                   <label className="mb-1 block text-[10px] text-muted-foreground">
                     Até
                   </label>
-                  <input
+                  <input aria-label="Até"
                     type="date"
                     value={customTo}
                     max={todayIso}

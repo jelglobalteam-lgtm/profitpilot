@@ -105,3 +105,36 @@ test("a linha da Mia leva à página WhatsApp; as outras ao separador do Atendim
   assert.equal(pendingHref("mia"), "/operacao/whatsapp#mensagens");
   assert.equal(pendingHref("casos"), "/operacao/atendimento?tab=casos");
 });
+
+test("cada linha de casos abre só os casos que conta, e nenhum caso está em duas linhas (Emanuel, 23/12/2026)", () => {
+  const at = "2026-12-23T20:00:00.000Z";
+  const { items } = pendingDecisions({
+    ...base,
+    cases: Array.from({ length: 7 }, (_, n) => ({ id: `c${n}`, ref: "#1001", question: "", at })),
+    heldCompensations: [{ id: "k1", ref: "#1002", amount: 5, reason: "", at }],
+    lateNews: [{ id: "n1", ref: "#1003", text: "", at }, { id: "c0", ref: "#1001", text: "", at }],
+  });
+  for (const i of items) assert.equal(i.caseIds?.length, i.count, i.key);
+  const ids = items.flatMap((i) => i.caseIds ?? []);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(new Set(items.map((i) => pendingHref(i.tab, i.key))).size, items.length);
+  assert.equal(pendingHref("casos", "compensacoes"), "/operacao/atendimento?tab=casos&so=compensacoes");
+  assert.equal(pendingHref("precos"), "/operacao/atendimento?tab=precos");
+});
+
+test("perguntas em casos à espera contam no quadro e levam a «Prazos e alertas»", () => {
+  const r = pendingDecisions({
+    ...base,
+    cases: [{ id: "a", ref: "#1001", question: "", at: "2026-12-20T10:00:00Z" }],
+    waitingQuestions: [
+      { id: "a", ref: "#1001", question: "Repetida", at: "2026-12-20T10:00:00Z" },
+      { id: "b", ref: "#1002", question: "Reenviar ou reembolsar?", at: "2026-12-21T10:00:00Z" },
+      { id: "c", ref: "#1003", question: "  ", at: null },
+    ],
+  });
+  const line = r.items.find((x) => x.key === "perguntas");
+  assert.equal(line?.count, 1);
+  assert.equal(line?.tab, "prazos");
+  assert.equal(line?.details[0].ref, "#1002");
+  assert.equal(pendingHref(line!.tab, line!.key), "/operacao/atendimento?tab=prazos");
+});

@@ -8,7 +8,7 @@ import { adminGqlFor, userErrorsMessage, type AdminGql } from "@/lib/collection-
 import { connectToDatabase } from "@/lib/db";
 import { priceEuFeeEur } from "@/lib/eu-price-fee";
 import type { PeriodInput } from "@/lib/period";
-import { activeStoreQueryForUser } from "@/lib/store-scope";
+import { NON_ARCHIVED_STORE_FILTER, activeStoreQueryForUser } from "@/lib/store-scope";
 import { PriceChange } from "@/models/PriceChange";
 import { PriceHistory } from "@/models/PriceHistory";
 import { Store } from "@/models/Store";
@@ -19,14 +19,16 @@ const JEL_CHUNK = 25;
 /** Coleções de campanha: não são uma prateleira da loja, por isso não contam para os 3 primeiros. */
 const CAMPAIGN_COLLECTION = /^(10desconto|sconto|discount|korting|rabatt|sale)$/i;
 
-async function loadStores(user: CurrentUser) {
+const loadStores = (user: CurrentUser) => findStores(activeStoreQueryForUser(user));
+
+async function findStores(query: Record<string, unknown>) {
   await connectToDatabase();
-  return Store.find({ ...activeStoreQueryForUser(user), platform: "shopify", credentials: { $exists: true, $ne: null } })
+  return Store.find({ ...query, platform: "shopify", credentials: { $exists: true, $ne: null } })
     .select("name shopDomain credentials currency ianaTimezone analyticsSessionCountry")
     .sort({ createdAt: 1 })
     .lean();
 }
-type StoreRow = Awaited<ReturnType<typeof loadStores>>[number];
+type StoreRow = Awaited<ReturnType<typeof findStores>>[number];
 
 const currencyOf = (s: StoreRow) => (s.currency ?? "EUR").toUpperCase();
 
@@ -251,6 +253,22 @@ export async function loadPricingTable(
     readAt: new Date().toISOString(),
     errors,
   };
+}
+
+/** Produtos vendidos no período em todas as lojas do espaço, com preços e custos lidos agora. Para o aviso no grupo. */
+export async function loadSoldCells(workspaceId: string, period: PeriodInput): Promise<{ cells: PricingCell[]; failed: number }> {
+  const stores = await findStores({ workspaceId, deletedAt: null, ...NON_ARCHIVED_STORE_FILTER });
+  const read = await Promise.allSettled(
+    stores.map(async (s) => {
+      const info = await storeInfo({ workspaceId }, s, period);
+      const ids = [...info.sold.keys()].slice(0, MAX_PRODUCTS);
+      if (!ids.length) return [];
+      const live = await readLive(adminGqlFor(s), ids);
+      return [...live.values()].filter((p) => p.variants.nodes.length > 0).map((p) => cellOf(info, p));
+    }),
+  );
+  for (const r of read) if (r.status === "rejected") console.error("[aviso BER] loja por ler", r.reason);
+  return { cells: read.flatMap((r) => (r.status === "fulfilled" ? r.value : [])), failed: read.filter((r) => r.status === "rejected").length };
 }
 
 /* Alterar preços ---------------------------------------------------- */

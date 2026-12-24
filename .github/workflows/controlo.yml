@@ -1,0 +1,28 @@
+# Travão dos pedidos de junção (decisão de 23/12/2026): números de encomenda, secção «Controlo»,
+# commit que o controlador viu e revisão dos ecrãs. Num rascunho só avisa. Sem segredos e só leitura.
+# As regras estão em .github/controlo/controlo-pr-core.mjs.
+name: Controlo da entrega
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, edited, synchronize, ready_for_review, converted_to_draft]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: controlo-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  controlo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Conferir
+        run: node .github/controlo/controlo-pr.mjs

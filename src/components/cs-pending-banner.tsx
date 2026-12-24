@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { BellRing, ChevronRight, Info, LoaderCircle } from "lucide-react";
 import { pendingHref, type PendingBoardData } from "@/lib/cs-pending-items";
-import { REOPEN_TAB_EVENT, samePageTarget, showArrival } from "@/lib/reopen-tab";
+import { PENDING_CHANGED_EVENT, REOPEN_TAB_EVENT, samePageTarget, showArrival } from "@/lib/reopen-tab";
 import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
 
@@ -21,8 +21,6 @@ export function waitingFor(at: string | null, now = Date.now()): string | null {
   const d = Math.round(h / 24);
   return `há ${d} ${d === 1 ? "dia" : "dias"}`;
 }
-
-const tabHref = pendingHref;
 
 /** Quadro em todas as páginas com o que precisa de uma decisão do Emanuel. O trabalho das rotinas não aparece aqui. */
 export function CsPendingBanner() {
@@ -43,9 +41,11 @@ export function CsPendingBanner() {
     }
     load();
     const t = setInterval(load, 5 * 60_000);
+    window.addEventListener(PENDING_CHANGED_EVENT, load);
     return () => {
       alive = false;
       clearInterval(t);
+      window.removeEventListener(PENDING_CHANGED_EVENT, load);
     };
   }, [pathname]);
 
@@ -56,8 +56,8 @@ export function CsPendingBanner() {
  * Ligação do quadro. Se a página de destino já está aberta, mostra logo o separador (ou o bloco) pedido, sem esperar
  * pelo servidor: antes, tocar numa linha do separador onde já se estava não fazia nada visível.
  */
-function PendingLink({ tab, onClick, title, className, children }: { tab: string; onClick?: () => void; title?: string; className: string; children: ReactNode }) {
-  const href = tabHref(tab);
+function PendingLink({ tab, item, onClick, title, className, children }: { tab: string; /** Linha do quadro: a lista abre só com o que ela conta. */ item?: string; onClick?: () => void; title?: string; className: string; children: ReactNode }) {
+  const href = pendingHref(tab, item);
   return (
     <Link
       href={href}
@@ -128,10 +128,18 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
   return (
     <div className="border-b border-border bg-surface px-3 py-2 sm:px-4 sm:py-2.5 md:px-6">
       <div className="mx-auto max-w-7xl">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 sm:flex-nowrap sm:gap-4">
+        {/* No telemóvel fica numa só linha que desliza de lado (a ponta esbatida mostra que há mais), para a lista da página caber no primeiro ecrã. */}
+        <div className="-my-1 flex flex-nowrap items-center gap-x-2 overflow-x-auto overscroll-x-contain py-1 pr-8 [mask-image:linear-gradient(to_right,black_80%,transparent)] [scrollbar-width:none] sm:my-0 sm:gap-4 sm:overflow-visible sm:py-0 sm:pr-0 sm:[mask-image:none]">
           <div className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
             <BellRing aria-hidden className="bell-ring h-4 w-4 shrink-0 text-warning" />
             Para decidir
+            {/* No telemóvel a linha desliza de lado: o total diz quantas coisas há, mesmo as que ficam fora do ecrã. */}
+            {board.items.length > 1 && (
+              <span className="rounded-full bg-muted px-1.5 text-xs font-semibold tabular-nums text-muted-foreground sm:hidden">
+                {board.items.reduce((n, i) => n + i.count, 0)}
+                <span className="sr-only"> no total</span>
+              </span>
+            )}
             <button
               type="button"
               onClick={() => toggle("info")}
@@ -150,13 +158,14 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
             {board.items.map((i) => {
               const wait = waitingFor(i.oldestAt);
               return (
-                <li key={i.key}>
+                <li key={i.key} className="max-sm:shrink-0">
                   <PendingLink
                     tab={i.tab}
+                    item={i.key}
                     title={`${i.count} ${i.label}: ${i.hint}`}
                     className={cn(
                       TAP_PRESS,
-                      "group inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 text-sm text-foreground hover:bg-muted active:border-accent active:bg-muted sm:gap-2 sm:px-3 sm:py-1.5",
+                      "group inline-flex items-center gap-1.5 rounded-lg max-sm:whitespace-nowrap border border-border bg-background px-2.5 py-1 text-sm text-foreground hover:bg-muted active:border-accent active:bg-muted sm:gap-2 sm:px-3 sm:py-1.5",
                     )}
                   >
                     <span className="font-semibold tabular-nums text-accent">{i.count}</span>

@@ -85,6 +85,7 @@ export function CostRow({ row }: { row: CostRowData }) {
             <input type="hidden" name="variantId" value={row.variantId} />
             <DecimalInput
               name="manualCost"
+              aria-label="Custo do produto"
               placeholder={`custo (${row.inputCurrency})`}
               className={inputCls}
               data-sensitive
@@ -93,6 +94,7 @@ export function CostRow({ row }: { row: CostRowData }) {
             <input
               name="effectiveFrom"
               type="date"
+              aria-label="Custo válido desde (opcional)"
               defaultValue={dateDefault}
               title="Deixar vazio aplica a todas as vendas em falta de custo"
               className="rounded-lg border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-accent"

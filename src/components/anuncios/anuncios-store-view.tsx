@@ -170,7 +170,7 @@ export function AnunciosStoreView({
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium">{a.platformLabel}</p>
                       {a.accountName ? (
-                        <p className="text-sm text-muted-foreground" data-sensitive>
+                        <p className="break-words text-sm text-muted-foreground" data-sensitive>
                           {a.accountName}
                         </p>
                       ) : null}
@@ -181,7 +181,7 @@ export function AnunciosStoreView({
                         ID {a.externalAccountId}
                       </p>
                       {a.linkedLoginEmail && (
-                        <p className="text-xs text-muted-foreground" data-sensitive>
+                        <p className="break-all text-xs text-muted-foreground" data-sensitive>
                           {a.linkedLoginEmail}
                         </p>
                       )}
@@ -189,7 +189,7 @@ export function AnunciosStoreView({
                         <p className="mt-1 text-xs text-muted-foreground">
                           Fees:{" "}
                           {a.apiExtraFeeFixed > 0
-                            ? `${a.apiExtraFeeFixed.toFixed(2)} fixo`
+                            ? `${a.apiExtraFeeFixed.toFixed(2).replace(".", ",")} fixo`
                             : ""}
                           {a.apiExtraFeeFixed > 0 && a.apiAgencyFeePercent > 0
                             ? " + "
@@ -200,7 +200,7 @@ export function AnunciosStoreView({
                         </p>
                       )}
                       {a.lastSyncError && (
-                        <p className="mt-1 text-xs text-negative">
+                        <p className="mt-1 break-words text-xs text-negative">
                           {a.lastSyncError}
                         </p>
                       )}

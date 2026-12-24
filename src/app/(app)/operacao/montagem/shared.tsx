@@ -45,7 +45,7 @@ export function extFor(type: string) {
 }
 
 export function kb(n: number) {
-  return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(2)} MB` : `${Math.round(n / 1024)} KB`;
+  return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MB` : `${Math.round(n / 1024)} KB`;
 }
 
 export type PendingFile = { blob: Blob; name: string };
@@ -77,6 +77,23 @@ export async function uploadFiles(
   return errors;
 }
 
+/** Troca o ficheiro de uma imagem já carregada; as marcações ficam. */
+export async function replaceFile(
+  assetId: string,
+  file: PendingFile,
+): Promise<{ version: string; originalName: string; size: number; width: number; height: number }> {
+  const fitted = await fitUnder1MB(file.blob, file.name);
+  const form = new FormData();
+  form.append("file", fitted, fitted.name);
+  const res = await fetch(`/api/collection-builds/assets/${assetId}`, { method: "PUT", body: form });
+  const json = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    file?: { version: string; originalName: string; size: number; width: number; height: number };
+  };
+  if (!res.ok || !json.file) throw new Error(json.error ?? `A substituição falhou (${res.status}).`);
+  return json.file;
+}
+
 /** Uma linha por link; aparece sempre uma linha vazia no fim. */
 export function LinkRows({
   links,
@@ -102,6 +119,7 @@ export function LinkRows({
         <div key={i} className="flex items-center gap-2">
           <span className="w-5 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
           <input
+            aria-label={`Link ${i + 1}`}
             value={value}
             onChange={(e) => set(i, e.target.value)}
             disabled={disabled}
@@ -186,6 +204,14 @@ export function DropZone({
         e.stopPropagation();
         setOver(false);
         if (!disabled) pick(e.dataTransfer.files);
+      }}
+      role="button"
+      tabIndex={disabled ? -1 : 0}
+      aria-disabled={disabled}
+      onKeyDown={(e) => {
+        if (disabled || e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        input.current?.click();
       }}
       onClick={() => !disabled && input.current?.click()}
       className={cn(

@@ -359,7 +359,7 @@ export function StoresSection({
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="lg:col-span-2">
                 <label className={labelCls}>Competitor Link</label>
-                <input
+                <input aria-label="Competitor Link"
                   className={inputCls}
                   placeholder="https://loja.com"
                   value={form.competitorLink}
@@ -368,7 +368,7 @@ export function StoresSection({
               </div>
               <div>
                 <label className={labelCls}>Nome (opcional)</label>
-                <input
+                <input aria-label="Nome (opcional)"
                   className={inputCls}
                   value={form.name}
                   onChange={(e) => patch({ name: e.target.value })}
@@ -376,7 +376,7 @@ export function StoresSection({
               </div>
               <div>
                 <label className={labelCls}>Country / Market</label>
-                <input
+                <input aria-label="Country / Market"
                   className={inputCls}
                   placeholder="DE, FR, BE…"
                   value={form.country}
@@ -385,7 +385,7 @@ export function StoresSection({
               </div>
               <div>
                 <label className={labelCls}>Visitas mensais</label>
-                <input
+                <input aria-label="Visitas mensais"
                   className={inputCls}
                   inputMode="numeric"
                   placeholder="ex. 120000"
@@ -395,7 +395,7 @@ export function StoresSection({
               </div>
               <div>
                 <label className={labelCls}>Tendência</label>
-                <select
+                <select aria-label="Tendência"
                   className={inputCls}
                   value={form.trend}
                   onChange={(e) =>
@@ -415,7 +415,7 @@ export function StoresSection({
               </div>
               <div>
                 <label className={labelCls}>N. Products</label>
-                <input
+                <input aria-label="N. Products"
                   className={inputCls}
                   inputMode="numeric"
                   value={form.productCount}
@@ -424,7 +424,7 @@ export function StoresSection({
               </div>
               <div>
                 <label className={labelCls}>Active Ads</label>
-                <input
+                <input aria-label="Active Ads"
                   className={inputCls}
                   inputMode="numeric"
                   value={form.activeAds}
@@ -433,7 +433,7 @@ export function StoresSection({
               </div>
               <div>
                 <label className={labelCls}>Price Range</label>
-                <input
+                <input aria-label="Price Range"
                   className={inputCls}
                   placeholder="ex. 20€–60€"
                   value={form.priceRange}
@@ -442,7 +442,7 @@ export function StoresSection({
               </div>
               <div>
                 <label className={labelCls}>Nicho</label>
-                <input
+                <input aria-label="Nicho"
                   className={inputCls}
                   value={form.niche}
                   onChange={(e) => patch({ niche: e.target.value })}
@@ -450,7 +450,7 @@ export function StoresSection({
               </div>
               <div className="lg:col-span-2">
                 <label className={labelCls}>Categorias principais</label>
-                <input
+                <input aria-label="Categorias principais"
                   className={inputCls}
                   placeholder="Casacos, Botas…"
                   value={form.mainCategories}
@@ -459,7 +459,7 @@ export function StoresSection({
               </div>
               <div>
                 <label className={labelCls}>Last Verified</label>
-                <input
+                <input aria-label="Last Verified"
                   type="date"
                   className={inputCls}
                   value={form.lastVerifiedAt}
@@ -468,7 +468,7 @@ export function StoresSection({
               </div>
               <div>
                 <label className={labelCls}>Verificar daqui a</label>
-                <input
+                <input aria-label="Verificar daqui a"
                   className={inputCls}
                   placeholder="verificar daqui a 2 semanas"
                   value={form.recheckIn}
@@ -477,7 +477,7 @@ export function StoresSection({
               </div>
               <div>
                 <label className={labelCls}>Status</label>
-                <select
+                <select aria-label="Status"
                   className={inputCls}
                   value={form.status}
                   onChange={(e) =>
@@ -493,7 +493,7 @@ export function StoresSection({
               </div>
               <div className="sm:col-span-2">
                 <label className={labelCls}>Best Sellers</label>
-                <textarea
+                <textarea aria-label="Best Sellers"
                   rows={2}
                   className={inputCls}
                   placeholder="Produtos mais vendidos / links"
@@ -503,7 +503,7 @@ export function StoresSection({
               </div>
               <div className="sm:col-span-2">
                 <label className={labelCls}>Notes</label>
-                <textarea
+                <textarea aria-label="Notes"
                   rows={2}
                   className={inputCls}
                   value={form.notes}
@@ -526,7 +526,7 @@ export function StoresSection({
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-[180px] flex-1">
           <label className={labelCls}>Pesquisar</label>
-          <input
+          <input aria-label="Pesquisar"
             className={inputCls}
             placeholder="Loja, nicho, notas…"
             value={q}
@@ -535,7 +535,7 @@ export function StoresSection({
         </div>
         <div>
           <label className={labelCls}>País</label>
-          <select
+          <select aria-label="País"
             className={inputCls}
             value={country}
             onChange={(e) => setCountry(e.target.value)}
@@ -550,7 +550,7 @@ export function StoresSection({
         </div>
         <div>
           <label className={labelCls}>Status</label>
-          <select
+          <select aria-label="Status"
             className={inputCls}
             value={status}
             onChange={(e) => setStatus(e.target.value as StoreStatus | "")}
@@ -821,6 +821,7 @@ export function StoresSection({
                         title="Editar tudo"
                         onClick={() => setForm(fromRow(r))}
                         className="rounded-lg border border-border p-1.5 hover:bg-muted"
+                        aria-label="Editar tudo"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -830,6 +831,7 @@ export function StoresSection({
                         disabled={pending}
                         onClick={() => remove(r)}
                         className="rounded-lg border border-border p-1.5 text-negative hover:bg-negative/10"
+                        aria-label="Apagar"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

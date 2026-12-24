@@ -111,7 +111,7 @@ export function FeeSchedulePanel({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <label className={labelCls}>Válida a partir de</label>
-              <input
+              <input aria-label="Válida a partir de"
                 name="effectiveFromKey"
                 type="date"
                 min={importStartDateKey ?? undefined}

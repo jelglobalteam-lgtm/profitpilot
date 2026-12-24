@@ -302,7 +302,7 @@ export function PrecosClient({
             )}
             {!listLoading && filtered.length === 0 && (
               <p className="text-sm text-muted-foreground">
-                Nenhum produto vendido nesta loja.
+                {search.trim() ? `Nenhum produto encontrado para «${search.trim()}».` : "Nenhum produto vendido nesta loja."}
               </p>
             )}
             {filtered.map((v) => (
@@ -410,7 +410,7 @@ export function PrecosClient({
                     <label className="mb-1 block text-xs font-medium text-muted-foreground">
                       Preço simulado
                     </label>
-                    <input
+                    <input aria-label="Preço simulado"
                       className={cn(inputCls, "tabular-nums")}
                       inputMode="decimal"
                       placeholder={snap.currentPrice.toFixed(2)}
@@ -422,7 +422,7 @@ export function PrecosClient({
                     <label className="mb-1 block text-xs font-medium text-muted-foreground">
                       COGS simulado
                     </label>
-                    <input
+                    <input aria-label="COGS simulado"
                       className={cn(inputCls, "tabular-nums")}
                       inputMode="decimal"
                       placeholder={snap.currentCost.toFixed(2)}

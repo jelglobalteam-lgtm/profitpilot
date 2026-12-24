@@ -4,7 +4,7 @@ import { isPending } from "@/lib/cs-case-groups";
 /**
  * Procura do ecrã Casos (pedido do Emanuel de 23/12/2026): por número de encomenda, cliente, rastreio, artigo ou texto dos emails.
  * Procura nos casos já carregados, sem idas à base de dados. O ecrã limita os resultados ao filtro escolhido, e só alarga
- * a todos os casos quando o Emanuel o pede (23/12/2026: "se eu procurar 1384 no pendentes de si só quero encontrar o 1384").
+ * a todos os casos quando o Emanuel o pede (23/12/2026: "se eu procurar 1001 no pendentes de si só quero encontrar o 1001").
  */
 
 type SearchCase = Pick<
@@ -55,7 +55,7 @@ export function plainText(raw: unknown): string {
   return String(raw);
 }
 
-/** Palavras a procurar; "#1454" e "1454" são o mesmo. */
+/** Palavras a procurar; "#1002" e "1002" são o mesmo. */
 export function searchWords(query: string): string[] {
   return fold(query.normalize("NFC"))
     .split(/\s+/)
@@ -103,7 +103,7 @@ export function buildCaseSearch<C extends SearchCase>(cases: C[]): CaseSearchEnt
 
 /** Posição da palavra no campo, ou -1. */
 function indexIn(f: Field, word: string): number {
-  // Número curto fora da encomenda (1454, 39): só como número inteiro, senão aparecia dentro de rastreios, telefones e datas.
+  // Número curto fora da encomenda (1001, 39): só como número inteiro, senão aparecia dentro de rastreios, telefones e datas.
   if (f.rank !== 0 && /^\d{1,4}$/.test(word)) {
     const m = new RegExp(`(?<!\\d)${word}(?!\\d)`).exec(f.folded);
     return m ? m.index : -1;
@@ -143,7 +143,7 @@ export function searchCases<C extends SearchCase>(index: CaseSearchEntry<C>[], q
       for (const f of fields) {
         if (asOrder && f.rank !== 0) continue;
         if (best && f.rank >= best.f.rank) continue;
-        // Pelo início do número: 138 encontra a 1384 enquanto se escreve, mas 1384 não encontra a 11384.
+        // Pelo início do número: 100 encontra a 1001 enquanto se escreve, mas 1001 não encontra a 11001.
         const at = asOrder ? f.folded.search(new RegExp(`(?<!\\d)${word}`)) : indexIn(f, word);
         if (at >= 0) best = { f, at, word };
       }

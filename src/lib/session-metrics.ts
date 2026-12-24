@@ -32,6 +32,8 @@ import {
   blobToBuffer,
   type DaySessionCounts,
 } from "@/lib/session-metrics-codec";
+import { sessionRowsToWrite } from "@/lib/session-rows-to-write";
+import { sessionDayIsClosed } from "@/lib/session-day-closed";
 import { SessionMetricsMonth } from "@/models/SessionMetricsMonth";
 import { Store } from "@/models/Store";
 
@@ -121,9 +123,7 @@ function isHistoricalDay(
   timeZone?: string | null,
   now = new Date(),
 ): boolean {
-  const tz = normalizeStoreTimezone(timeZone);
-  const todayKey = dateKeyInTimezone(now, tz);
-  return dateKey < todayKey;
+  return sessionDayIsClosed(dateKey, timeZone, now);
 }
 
 function groupContiguousRanges(
@@ -350,6 +350,8 @@ type SyncCountryWork = {
   since: string;
   until: string;
   missing: string[];
+  /** Dias já guardados com valor acima de zero: não se apagam com 0. */
+  daysWithValue: Set<string>;
 };
 
 async function buildSessionSyncWork(
@@ -370,7 +372,8 @@ async function buildSessionSyncWork(
     tz,
   );
   const allKeys = dayKeysBetweenInTimezone(range.from, range.to, tz);
-  const todayKey = dateKeyInTimezone(startOfDay(new Date()), tz);
+  // «Hoje» no fuso da loja (a meia-noite do servidor dava ontem nas lojas a oeste de UTC).
+  const todayKey = dateKeyInTimezone(new Date(), tz);
   const keysToSync = [...allKeys];
   if (!keysToSync.includes(todayKey)) {
     keysToSync.push(todayKey);
@@ -424,12 +427,19 @@ async function buildSessionSyncWork(
     }
 
     if (!missing.length) continue;
+    const daysWithValue = new Set(
+      missing.filter((k) => {
+        const existing = stored.get(k);
+        return Boolean(existing && !isAllZero(existing) && !corruptedMonths.has(monthKeyFromDateKey(k)));
+      }),
+    );
     for (const { since, until } of groupContiguousRanges(missing, tz)) {
       work.push({
         countryKey,
         since,
         until,
         missing: missing.filter((k) => k >= since && k <= until),
+        daysWithValue,
       });
     }
   }
@@ -448,18 +458,7 @@ async function runSessionSyncWorkItem(
     item.until,
     countryCode,
   );
-  const byKey = new Map(rows.map((r) => [r.dateKey, r]));
-  const toWrite = item.missing.map((dateKey) => {
-    const hit = byKey.get(dateKey);
-    if (hit) return hit;
-    return {
-      dateKey,
-      sessions: 0,
-      cart: 0,
-      checkout: 0,
-      completed: 0,
-    };
-  });
+  const toWrite = sessionRowsToWrite(item.missing, rows, item.daysWithValue);
   return upsertDayRows(store._id, item.countryKey, toWrite);
 }
 

@@ -3,12 +3,13 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AttentionBang } from "@/components/attention-bang";
+import { X } from "lucide-react";
 import { HelpTip } from "@/components/help-tip";
 import { DoubleTaxList, MiaStatusLine, MiaWeekly } from "./mia-weekly";
 import type { InvoiceFinding } from "@/lib/cs-invoice-check";
 import { INVOICE_KIND_LABEL, invoiceActions, isPayIssue, type InvoiceKind } from "@/lib/cs-invoices";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
-import { isAwaitingProof } from "@/lib/cs-pending-items";
+import { isAwaitingProof, isPaymentIssue } from "@/lib/cs-pending-items";
 import { useConfirmMiaSend } from "./mia-send-guard";
 import { addCsInvoiceAction, importInvoicePdfAction, checkMiaInvoiceAction, setCsInvoicePaidAction } from "./invoice-actions";
 
@@ -54,7 +55,7 @@ function LineChecker({ canEdit }: { canEdit: boolean }) {
           className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
           onClick={() => start(async () => setResult(await checkMiaInvoiceAction(text, Number(fee.replace(",", ".")))))}
         >
-          {pending ? "A conferir..." : "Conferir fatura"}
+          {pending ? "A conferir…" : "Conferir fatura"}
         </button>
       )}
       {result?.error && <p className="text-sm text-negative">{result.error}</p>}
@@ -100,7 +101,7 @@ const day = (iso: string | null) =>
 const money = (n: number, c: string) =>
   new Intl.NumberFormat("pt-PT", { style: "currency", currency: c }).format(n);
 
-export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boolean }) {
+export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do «Para decidir» que abriu o separador: mostra só o que ela conta. */ only: "confirmar" | "pagamentos" | null; onLeaveOnly: () => void; data: InvoiceData; canEdit: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -112,10 +113,13 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
   const balance = data.balance;
   const actions = invoiceActions(data.issues);
   // Faturas da agência vencidas: as que o extrato mostra por pagar e as que ainda não dá para confirmar.
-  const agencyDue = data.invoices.flatMap((i) => {
+  const allDue = data.invoices.flatMap((i) => {
     const issue = i.kind === "agencia_google" && !i.paid ? data.issues.find((x) => x.invoiceId === i.id && (isPayIssue(x) || isAwaitingProof(x.message))) : undefined;
     return issue ? [{ invoice: i, unproven: isAwaitingProof(issue.message) }] : [];
   });
+  const agencyDue = only ? allDue.filter((d) => d.unproven === (only === "confirmar")) : allDue;
+  // Pagamentos por fazer que não são uma fatura da agência (saldo da Mia negativo).
+  const otherPay = only === "pagamentos" ? data.issues.filter((x) => isPaymentIssue(x.message) && !allDue.some((d) => d.invoice.id === x.invoiceId)) : [];
   const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
   function parseLines(text: string) {
@@ -158,6 +162,19 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
   const input = "w-full rounded-md border border-border bg-background px-2 py-1 text-sm";
   return (
     <div className="space-y-5">
+      {only && (
+        <button
+          type="button"
+          onClick={onLeaveOnly}
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-accent bg-accent/10 px-3.5 text-[13px] font-medium text-accent hover:bg-accent/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          <X aria-hidden className="h-4 w-4 shrink-0" />
+          Só {only === "confirmar" ? "pagamentos por confirmar" : "pagamentos por fazer"} ({agencyDue.length + otherPay.length}). Ver todos
+        </button>
+      )}
+      {otherPay.map((x) => (
+        <p key={x.message} className="rounded-2xl border border-border bg-surface p-4 text-sm">{x.message}</p>
+      ))}
       {agencyDue.length > 0 && (
         <section className="rounded-2xl border border-border bg-surface p-4">
           <h2 className="text-base font-semibold">
@@ -296,7 +313,7 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
       {canEdit && (
         <details className="space-y-2 rounded-lg border border-border bg-surface p-3">
           <summary className="cursor-pointer text-sm font-medium">Registar fatura à mão (só se a ponte do WhatsApp parar)</summary>
-          <select className={input} value={kind} onChange={(e) => { setKind(e.target.value as InvoiceKind); setF({}); }}>
+          <select className={input} aria-label="Tipo de fatura" value={kind} onChange={(e) => { setKind(e.target.value as InvoiceKind); setF({}); }}>
             {(Object.keys(INVOICE_KIND_LABEL) as InvoiceKind[]).map((k) => (
               <option key={k} value={k}>{INVOICE_KIND_LABEL[k]}</option>
             ))}
@@ -329,7 +346,7 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
                     });
                   }}
                 >
-                  {pending ? "A ler..." : "Importar fatura"}
+                  {pending ? "A ler…" : "Importar fatura"}
                 </button>
               </div>
               <p className="text-xs text-muted-foreground">PDF (ou zip) da Mia. A fatura é lida e registada logo; o saldo vem da conversa da Mia.</p>
@@ -338,9 +355,9 @@ export function InvoicesTab({ data, canEdit }: { data: InvoiceData; canEdit: boo
           {kind !== "mia_imposto" && (
             <>
           <div className="grid gap-2 sm:grid-cols-2">
-            <input className={input} placeholder={kind === "mia_recarga" ? "Referência" : "Número da fatura"} value={f.number ?? ""} onChange={set("number")} />
-            <input className={input} type="date" title="Data" value={f.issueDate ?? ""} onChange={set("issueDate")} />
-            <input className={input} placeholder="Valor" value={f.amount ?? ""} onChange={set("amount")} />
+            <input className={input} aria-label={kind === "mia_recarga" ? "Referência" : "Número da fatura"} placeholder={kind === "mia_recarga" ? "Referência" : "Número da fatura"} value={f.number ?? ""} onChange={set("number")} />
+            <input className={input} type="date" aria-label={kind === "mia_recarga" ? "Data da recarga" : "Data da fatura"} title="Data" value={f.issueDate ?? ""} onChange={set("issueDate")} />
+            <input className={input} aria-label="Valor" placeholder="Valor" value={f.amount ?? ""} onChange={set("amount")} />
             {kind === "agencia_google" && (
               <>
                 <input className={input} type="date" title="Vencimento" value={f.dueDate ?? ""} onChange={set("dueDate")} />

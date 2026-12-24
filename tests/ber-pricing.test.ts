@@ -8,6 +8,7 @@ import {
   isValidRule,
   minPriceForRule,
   priceByRule,
+  priceOptions,
   refusePrice,
   reprice,
   type PricePoint,
@@ -47,6 +48,32 @@ describe("regra de preço", () => {
         }
       }
     }
+  });
+
+  it("a lista a rever inclui o próprio limite, sem a exceção dos 3 primeiros", () => {
+    const at = (price: number, cost: number) => {
+      const c = checkPoints([p(price, cost)], 5, ambas, "EUR", null)!;
+      return [c.highBer, c.lowMargin, c.ok];
+    };
+    assert.deepEqual(at(59.5, 19.5), [true, true, true]); // BER 1,70 e margem 35 € certos
+    assert.deepEqual(at(60, 20), [true, true, false]); // BER 1,71
+    assert.deepEqual(at(20, 18), [true, true, false]);
+    assert.deepEqual(at(100, 20), [false, false, true]);
+  });
+
+  it("dá um preço por botão, e o BER escrito em cima junta-se aos de sempre", () => {
+    const points = [p(74.95, 35)];
+    assert.deepEqual(priceOptions(points, 5, ambas, "EUR"), [
+      { label: "BER 1,6", price: 109.95, ok: false },
+      { label: "BER 1,7", price: 99.95, ok: false },
+      { label: "Margem 35 €", price: 79.95, ok: false },
+    ]);
+    const labels = (ber: number, marginEur: number) => priceOptions(points, 5, { ...ambas, ber, marginEur }, "EUR").map((o) => o.label);
+    assert.deepEqual(labels(1.5, 40), ["BER 1,5", "BER 1,6", "BER 1,7", "Margem 35 €", "Margem 40 €"]);
+    // Um filtro mais largo (ver só os piores) não muda os preços sugeridos.
+    assert.deepEqual(labels(2.01, 20), ["BER 1,6", "BER 1,7", "Margem 35 €"]);
+    assert.deepEqual(priceOptions([p(90, 35)], 5, ambas, "EUR").map((o) => o.ok), [false, false, true]);
+    assert.deepEqual(priceOptions([p(50, null)], 5, ambas, "EUR"), []);
   });
 
   it("diz qual das duas falha", () => {

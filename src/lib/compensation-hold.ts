@@ -30,7 +30,7 @@ export function storedCompensationSealed(caseId: string, k: Stored): boolean {
 
 /**
  * Porque é que uma compensação confirmada não se executa sem o Emanuel, ou null. Sem isto o caso parecia aprovado
- * e a caminho, e ninguém lhe dizia que esperava por ele (#1384 e #1412, 23/12/2026).
+ * e a caminho, e ninguém lhe dizia que esperava por ele (#1001 e #1002, 23/12/2026).
  */
 export function compensationHold(caseId: string, k: Stored | null | undefined): string | null {
   if (!k || k.status !== "confirmada" || storedCompensationSealed(caseId, k)) return null;

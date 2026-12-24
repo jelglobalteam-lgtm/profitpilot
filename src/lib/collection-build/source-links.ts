@@ -34,6 +34,25 @@ export function parseSourceLink(raw: string): ParsedSourceLink | null {
   return null;
 }
 
+/** Coleção por onde se chegou a um produto («…/collections/casacos/products/x» → «casacos»). "" se não houver. */
+export function collectionInProductLink(raw: string): string {
+  const m = /\/collections\/([^/?#]+)\/products\//i.exec(raw);
+  return m ? decodeHandle(m[1]) : "";
+}
+
+type CollectionRules = {
+  appliedDisjunctively: boolean;
+  rules: Array<{ column: string; relation: string; condition: string }>;
+} | null;
+
+/** Etiqueta que alimenta uma coleção automática; "" quando a coleção não é automática por etiqueta. */
+export function collectionTagRule(ruleSet: CollectionRules): string {
+  const rules = ruleSet?.rules ?? [];
+  const tagRule = rules.find((r) => r.column === "TAG" && r.relation === "EQUALS");
+  if (!ruleSet || !tagRule || (rules.length > 1 && !ruleSet.appliedDisjunctively)) return "";
+  return tagRule.condition;
+}
+
 /**
  * Prefixo de língua do link («/en», «/en-gb»), quando a loja tem os produtos
  * noutra língua por defeito e o endereço só funciona com ele. "" se não houver.

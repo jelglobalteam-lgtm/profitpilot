@@ -115,11 +115,11 @@ export function StoreSettingsForm({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label className={labelCls}>Nome</label>
-          <input name="name" defaultValue={store.name} disabled={!canEdit} className={inputCls} data-sensitive />
+          <input aria-label="Nome" name="name" defaultValue={store.name} disabled={!canEdit} className={inputCls} data-sensitive />
         </div>
         <div>
           <label className={labelCls}>Estado</label>
-          <select
+          <select aria-label="Estado"
             name="status"
             defaultValue={store.status}
             disabled={!canEdit}
@@ -136,7 +136,7 @@ export function StoreSettingsForm({
         </div>
         <div className="sm:col-span-2">
           <label className={labelCls}>URL público da loja</label>
-          <input
+          <input aria-label="URL público da loja"
             name="displayUrl"
             type="text"
             defaultValue={store.displayUrl}
@@ -238,7 +238,7 @@ export function StoreSettingsForm({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className={labelCls}>Modo de COGS</label>
-            <select
+            <select aria-label="Modo de COGS"
               value={effectiveCogsMode}
               disabled={!canEdit || forceDayCogs}
               onChange={(e) => setCogsMode(e.target.value as CogsMode)}
@@ -262,7 +262,7 @@ export function StoreSettingsForm({
           </div>
           <div>
             <label className={labelCls}>Moeda de entrada</label>
-            <select
+            <select aria-label="Moeda de entrada"
               name="cogsInputCurrency"
               defaultValue={store.cogsInputCurrency}
               disabled={!canEdit}
@@ -314,7 +314,7 @@ export function StoreSettingsForm({
           </div>
           <div>
             <label className={labelCls}>Data do saldo</label>
-            <input
+            <input aria-label="Data do saldo"
               name="startingBalanceDate"
               type="date"
               defaultValue={store.startingBalanceDate}
@@ -327,7 +327,7 @@ export function StoreSettingsForm({
           <label className={labelCls}>
             Payout gateway externo (dias úteis)
           </label>
-          <input
+          <input aria-label="Payout gateway externo (dias úteis)"
             name="externalGatewayPayoutBusinessDays"
             type="number"
             min={0}

@@ -88,6 +88,7 @@ function MemberRow({
             <input type="hidden" name="membershipId" value={member.membershipId} />
             <select
               name="role"
+              aria-label="Papel do membro"
               defaultValue={member.role}
               disabled={updating}
               className={selectCls}
@@ -186,6 +187,7 @@ function TransferOwnershipBlock({
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <select
           name="membershipId"
+          aria-label="Novo proprietário"
           required
           className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent sm:max-w-xs"
         >

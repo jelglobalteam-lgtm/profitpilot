@@ -1,6 +1,6 @@
 import { eur } from "@/lib/cost-guard-core";
 
-/** Um exemplo dentro de uma linha do quadro (ex.: "#1364" e a pergunta de decisão). */
+/** Um exemplo dentro de uma linha do quadro (ex.: "#1001" e a pergunta de decisão). */
 export type PendingDetail = { ref: string; text: string; at: string | null };
 
 /** Uma linha do quadro "Para decidir": quantas, o quê, o que fazer, onde, e os primeiros casos. */
@@ -14,17 +14,34 @@ export type PendingItem = {
   oldestAt: string | null;
   /** Até 5 exemplos, do mais antigo para o mais recente. */
   details: PendingDetail[];
+  /** Os casos desta linha: a lista que ela abre mostra exatamente estes. */
+  caseIds?: string[];
 };
+
+/** Linhas do quadro que abrem uma lista de casos só com os seus, e o nome dessa lista (Emanuel, 23/12/2026). */
+export const PENDING_CASE_LISTS = {
+  compensacoes: "Compensações paradas",
+  casos: "Casos de clientes",
+  noticias: "À espera de notícias nossas",
+} as const;
+
+export type PendingCaseList = keyof typeof PENDING_CASE_LISTS;
+
+export const isPendingCaseList = (key: string | null): key is PendingCaseList => key !== null && Object.hasOwn(PENDING_CASE_LISTS, key);
 
 /** As mensagens para a Mia aprovam-se no topo da página WhatsApp (Emanuel e Chefe, 21/12/2026). */
 export const MIA_APPROVAL_HREF = "/operacao/whatsapp#mensagens";
 
-/** Para onde leva cada linha do quadro: o separador do Atendimento, a página WhatsApp (Mia) ou as Definições (cópias). */
-export function pendingHref(tab: string): string {
+/** Outras linhas que abrem um separador já filtrado no que contam. */
+const FILTERED_LINES = ["contrapropostas", "confirmar", "pagamentos"];
+
+/** Para onde leva cada linha do quadro: o separador do Atendimento (já só com o que a linha conta), a página WhatsApp (Mia) ou as Definições (cópias). */
+export function pendingHref(tab: string, key?: string): string {
   if (tab === "mia") return MIA_APPROVAL_HREF;
   if (tab === "primeflow") return "/operacao/whatsapp#primeflow";
   if (tab === "copias") return "/definicoes#copias";
-  return `/operacao/atendimento?tab=${tab}`;
+  const only = key && (isPendingCaseList(key) || FILTERED_LINES.includes(key)) ? `&so=${key}` : "";
+  return `/operacao/atendimento?tab=${tab}${only}`;
 }
 
 /** Trabalho que existe mas não precisa do Emanuel (aparece só na explicação do quadro). */
@@ -34,12 +51,14 @@ export type PendingBoardData = { items: PendingItem[]; notForYou: NotForYou[] };
 
 export type PendingInput = {
   /** Casos de clientes à espera de aprovação ou de escolha. */
-  cases: { ref: string; question: string; at: string | null }[];
+  cases: { id?: string; ref: string; question: string; at: string | null }[];
+  /** Casos à espera do cliente ou do fornecedor com uma pergunta da rotina ao Emanuel (separador «Prazos e alertas»). */
+  waitingQuestions?: { id?: string; ref: string; question: string; at: string | null }[];
   /** Compensações aprovadas que não se executam até o Emanuel as confirmar de novo. */
-  heldCompensations?: { ref: string; amount: number; reason: string; at: string | null }[];
+  heldCompensations?: { id?: string; ref: string; amount: number; reason: string; at: string | null }[];
   /** Clientes a quem prometemos notícias, com o prazo passado e sem resposta preparada a tempo. */
-  lateNews?: { ref: string; text: string; at: string | null }[];
-  /** Pedidos à Mia em rascunho (cs_mia_messages). */
+  lateNews?: { id?: string; ref: string; text: string; at: string | null }[];
+  /** Pedidos à Mia por aprovar (cs_mia_messages): rascunhos e lembretes que vão na mensagem junta. */
   miaDrafts: { id: string; ref: string; text: string; at: string | null }[];
   /** Fila de envio do WhatsApp ainda não enviada nem cancelada. */
   outbox: { id?: string; /** Vai para o grupo da PrimeFlow, não para o da Mia. */ primeflow?: boolean; status: string; miaMessageIds: string[]; reason: string; text: string; at: string | null }[];
@@ -95,26 +114,38 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
   const payments = i.invoiceMessages.filter(isPaymentIssue);
   const unproven = i.invoiceMessages.filter(isAwaitingProof);
   const otherInvoices = i.invoiceMessages.length - payments.length - unproven.length;
-  const cases = [...i.cases].sort(byAt).map((c) => ({ ref: c.ref, text: c.question ? shortText(c.question) : "Aprovar a resposta proposta.", at: c.at }));
+  const cases = [...i.cases].sort(byAt).map((c) => ({ id: c.id, ref: c.ref, text: c.question ? shortText(c.question) : "Aprovar a resposta proposta.", at: c.at }));
   const offers = [...i.counterOffers].sort(byAt).map((o) => ({ ref: "Preço", text: o.title, at: o.at }));
 
   const items: PendingItem[] = [];
-  const add = (key: string, list: PendingDetail[], one: string, many: string, hint: string, tab: string) => {
+  const add = (key: string, list: (PendingDetail & { id?: string })[], one: string, many: string, hint: string, tab: string) => {
     if (list.length === 0) return;
-    items.push({ key, count: list.length, label: word(list.length, one, many), hint, tab, oldestAt: oldest(list), details: list.slice(0, 5) });
+    const details = list.slice(0, 5).map(({ ref, text, at }) => ({ ref, text, at }));
+    const caseIds = isPendingCaseList(key) ? { caseIds: list.flatMap((x) => x.id ?? []) } : {};
+    items.push({ key, count: list.length, label: word(list.length, one, many), hint, tab, oldestAt: oldest(list), details, ...caseIds });
   };
   const heldComp = [...(i.heldCompensations ?? [])].sort(byAt);
   const total = eur(heldComp.reduce((sum, c) => sum + c.amount, 0));
   add(
     "compensacoes",
-    heldComp.map((c) => ({ ref: c.ref, text: `${eur(c.amount)}. ${c.reason}`, at: c.at })),
+    heldComp.map((c) => ({ id: c.id, ref: c.ref, text: `${eur(c.amount)}. ${c.reason}`, at: c.at })),
     `compensação parada (${total})`,
     `compensações paradas (${total})`,
     heldComp.length === 1 ? `${heldComp[0].ref}: ${heldComp[0].reason}` : "abrir cada caso e confirmar o valor",
     "casos",
   );
   add("casos", cases, "caso de cliente", "casos de clientes", "aprovar a resposta ou escolher a opção", "casos");
-  add("noticias", [...(i.lateNews ?? [])].sort(byAt), "cliente à espera de notícias nossas", "clientes à espera de notícias nossas", "prometemos voltar a escrever e o prazo passou", "casos");
+  // Um caso conta numa só linha: se já espera uma decisão, não aparece também à espera de notícias.
+  const listed = new Set([...i.cases, ...heldComp].flatMap((c) => c.id ?? []));
+  const lateNews = (i.lateNews ?? []).filter((c) => !c.id || !listed.has(c.id)).sort(byAt);
+  add("noticias", lateNews, "cliente à espera de notícias nossas", "clientes à espera de notícias nossas", "prometemos voltar a escrever e o prazo passou", "casos");
+  // Perguntas em casos à espera do cliente ou da Mia: não aparecem em «Casos» como pendentes (Qualidade, 24/12/2026).
+  const asked = new Set([...listed, ...lateNews.flatMap((c) => c.id ?? [])]);
+  const questions = (i.waitingQuestions ?? [])
+    .filter((c) => c.question.trim() && (!c.id || !asked.has(c.id)))
+    .sort(byAt)
+    .map((c) => ({ id: c.id, ref: c.ref, text: shortText(c.question), at: c.at }));
+  add("perguntas", questions, "pergunta num caso em espera", "perguntas em casos em espera", "responder em «Prazos e alertas»", "prazos");
   add("mia", mia, "mensagem à Mia", "mensagens à Mia", "aprovar antes de seguir pelo WhatsApp", "mia");
   add("primeflow", primeflow, "mensagem à PrimeFlow", "mensagens à PrimeFlow", "aprovar antes de seguir pelo WhatsApp", "primeflow");
   add("contrapropostas", offers, "contraproposta de preço", "contrapropostas de preço", "aceitar ou recusar o preço da Mia", "precos");

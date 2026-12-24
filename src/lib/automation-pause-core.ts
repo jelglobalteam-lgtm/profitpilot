@@ -39,6 +39,7 @@ const READ_ONLY_TOOLS = new Set([
   "primeflow_quote_history",
   "primeflow_collection_quotes",
   "whatsapp_messages",
+  "whatsapp_image",
   "whatsapp_outbox",
   "whatsapp_mia_check_pending",
   "whatsapp_mia_rules_pending",

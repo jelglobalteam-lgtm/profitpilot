@@ -6,7 +6,7 @@ export function ReplyText({ text }: { text: string }) {
     <div className="space-y-3">
       {parseReply(text).blocks.map((b, i) =>
         b.type === "text" ? (
-          <p key={i} className="whitespace-pre-wrap">{b.text}</p>
+          <p key={i} className="whitespace-pre-wrap break-words">{b.text}</p>
         ) : (
           <div key={i} className="overflow-x-auto">
             <table className="border-collapse text-xs tabular-nums sm:text-sm">

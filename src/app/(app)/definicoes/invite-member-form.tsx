@@ -112,9 +112,12 @@ export function InviteMemberForm({
               <option value="editor">Editor</option>
               <option value="viewer">Visualizador</option>
             </select>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {roleHelp.viewer}
-            </p>
+            {/* A ajuda mostra os três papéis: um estado ligado ao select separava-se dele depois dos envios (24/12/2026). */}
+            <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+              <li><span className="font-medium text-foreground">Administrador:</span> {roleHelp.admin}</li>
+              <li><span className="font-medium text-foreground">Editor:</span> {roleHelp.editor}</li>
+              <li><span className="font-medium text-foreground">Visualizador:</span> {roleHelp.viewer}</li>
+            </ul>
           </div>
 
           <fieldset className="space-y-2">

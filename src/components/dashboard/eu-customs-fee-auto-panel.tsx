@@ -64,7 +64,7 @@ export function EuCustomsFeeAutoPanel({
           open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
         )}
       >
-        <div className="overflow-hidden">
+        <div className="overflow-hidden" inert={!open}>
           <div className="space-y-4 border-t border-border px-4 pb-4 pt-4 sm:px-5 sm:pb-5">
             <p className="text-sm text-muted-foreground">
               Conta automaticamente nas encomendas pagas (report do dia). Se

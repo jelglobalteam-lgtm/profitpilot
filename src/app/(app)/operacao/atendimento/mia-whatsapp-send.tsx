@@ -244,7 +244,7 @@ export function MiaJointCard({ send, items, unsent, place }: { send: MiaWhatsApp
       {done && <Done text={done} />}
       {!done && text && send.available && send.canApprove && (
         <button type="button" disabled={busy || !seen} onClick={() => run(() => approveJointAction({ keys, text, textPt, confirm: { seen: maybe.length > 0 } }), APPROVED)} className={PRIMARY}>
-          {busy ? "A aprovar..." : "Aprovar e enviar"}
+          {busy ? "A aprovar…" : "Aprovar e enviar"}
         </button>
       )}
       {error && <p role="alert" className="text-sm text-negative">{error}</p>}

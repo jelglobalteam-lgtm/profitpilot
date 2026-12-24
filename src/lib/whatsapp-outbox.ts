@@ -10,7 +10,7 @@ import { heldKeys, loadAsked } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash } from "@/lib/mia-asked-core";
 import { loadRules } from "@/lib/mia-rules";
 import { RULES_WAIT, waitsForRules } from "@/lib/mia-rules-core";
-import { checkBeforeSend } from "@/lib/mia-daily-list";
+import { checkBeforeSend, orderOfKey } from "@/lib/mia-daily-list";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 import {
   canApproveSpoken,
@@ -88,11 +88,11 @@ export async function requestOutbox(input: {
   category?: string | null;
   miaMessageIds?: string[];
   /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
-  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta";
+  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta" | "ber";
   /** Só com kind "resposta": o tipo, até onde o grupo foi lido e a mensagem a citar. */
   reply?: { type: ReplyType; seenAt: Date; quote: { msgId: string; participant: string; text: string } };
   /**
-   * Só para requestShipTogether e requestDailyList, que escrevem o texto e o confirmam na PrimeFlow: a mensagem sai sem o sim.
+   * Só para requestShipTogether e requestDailyList, que escrevem o texto e o confirmam na PrimeFlow: a mensagem pode sair sem o sim (canAutoApprove).
    * Nunca passar aqui nada que venha de quem pede.
    */
   verifiedOrderKeys?: string[];
@@ -128,7 +128,7 @@ export async function requestOutbox(input: {
   if (!b || !chatJid)
     return { ok: false, error: `O grupo ${GROUP_LABEL[destino]} ainda não está ligado em Operação > WhatsApp.` };
   const written = destino === "mia" && isServerWritten(input.kind) && Boolean(input.verifiedOrderKeys?.length);
-  const dailyList = written && input.kind === "lista_diaria";
+  const dailyList = written && input.kind === "lista_diaria" ? (orderOfKey(input.verifiedOrderKeys?.[0] ?? "")?.store ?? "?") : undefined;
   const shipTogether = written && !dailyList;
   const cost = outside ? (input.cost ?? null) : null;
   if (outside && !written) {
@@ -500,10 +500,17 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
       (await WhatsAppOutbox.find({ workspaceId: wid, chatJid: target, kind: { $in: ["envio_junto", "lista_diaria"] }, waMsgId: { $ne: "" } }).select("waMsgId").sort({ createdAt: -1 }).limit(100).lean()).map((o) => o.waMsgId),
     );
     const said = asked.group.filter((g) => !g.msgId || !serverIds.has(g.msgId));
+    // Dois pedidos ao mesmo tempo podem criar duas listas do mesmo dia: segue uma, e a outra compara-se com o grupo na leitura seguinte.
+    const lists = new Set(open.filter((o) => o.kind === "lista_diaria" && o.status === "a_enviar").map((o) => o.ref));
     for (const r of rows) {
       const o = byId.get(r.id);
       if (!o || r.status !== "aprovada" || r.chatJid !== target || !isServerWritten(o.kind)) continue;
-      if (!(await passesGroupCheck(o, said, now))) held.add(`f:${r.id}`);
+      // Uma lista compara-se também com as que o servidor enviou: aprovada tarde, a da véspera sai no dia da seguinte.
+      if (!(await passesGroupCheck(wid, o, o.kind === "lista_diaria" ? asked.group : said, now))) held.add(`f:${r.id}`);
+      else if (o.kind === "lista_diaria") {
+        if (lists.has(o.ref)) held.add(`f:${r.id}`);
+        lists.add(o.ref);
+      }
     }
   }
   const picked = pickForRun(rows.filter((r) => !replies.has(r.id) && !held.has(`f:${r.id}`)), allowedSendChats(b).filter((j) => j === target), limit);
@@ -530,12 +537,13 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
  * Uma lista encurtada volta a ser selada e segue já com o texto novo.
  */
 async function passesGroupCheck(
+  wid: Wid,
   o: { _id: Wid; kind?: string | null; orderKeys?: string[] | null; ref?: string | null; approvedHow?: string | null; approvedAt?: Date | null; approvalSeal?: string | null; chatJid: string; text: string; textPt?: string | null; cost?: StoredCost },
   said: { at: Date; text: string }[],
   now: Date,
 ): Promise<boolean> {
   const check = checkBeforeSend(
-    { kind: o.kind ?? "", orderKeys: (o.orderKeys ?? []).map(String), ref: o.ref ?? "", approvedHow: o.approvedHow ?? "" },
+    { kind: o.kind ?? "", orderKeys: (o.orderKeys ?? []).map(String), ref: o.ref ?? "", approvedHow: o.approvedHow ?? "", text: o.text },
     said,
     now,
     (store) => CS_STORE_LABEL[store as CsStoreKey] ?? store,
@@ -547,14 +555,17 @@ async function passesGroupCheck(
     return false;
   }
   if (check.do === "pedir_sim") {
-    await WhatsAppOutbox.updateOne(mine, { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", why: check.why.slice(0, 200) } });
+    const back = await WhatsAppOutbox.updateOne(mine, { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", why: check.why.slice(0, 200) } });
+    // Ninguém está à espera desta: sem aviso, a Mia ficava sem lista e só se dava por isso na app.
+    if (back.modifiedCount && o.kind === "lista_diaria")
+      await requestOutbox({ workspaceId: wid, destino: "equipa", text: `A lista diária da Mia ainda não saiu: ${check.why}. Está na app, em Operação, WhatsApp.`, requestedBy: "app", reason: "A lista diária da Mia precisa de atenção" }).catch(() => null);
     return false;
   }
   // Só se encurta o que a app selou: um texto mexido na base de dados não pode ganhar aqui um selo novo.
   if (!sealValid(o)) return true;
   const next = { text: check.text, textPt: check.textPt, orderKeys: check.keys };
   const approvalSeal = sealRow(String(o._id), { chatJid: o.chatJid, ...next }, o.approvedAt ?? now);
-  const r = await WhatsAppOutbox.updateOne(mine, { $set: { ...next, hash: textHash(next.text), approvalSeal, why: "lista diária: saíram as que já estavam no grupo" } });
+  const r = await WhatsAppOutbox.updateOne(mine, { $set: { ...next, hash: textHash(next.text), approvalSeal, why: "lista diária: sem as que se pediu à Mia para não enviar" } });
   if (!r.modifiedCount) return false;
   Object.assign(o, next, { approvalSeal });
   return true;

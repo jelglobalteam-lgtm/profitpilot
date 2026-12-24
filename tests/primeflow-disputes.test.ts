@@ -61,14 +61,14 @@ describe("abrir uma disputa", () => {
     assert.equal(openDisputeBlocker([a], [row({ order_id: "99", store_name: "loja-b" })]), "", "o mesmo número noutra loja é outra encomenda");
     assert.notEqual(openDisputeBlocker([a], mergeDisputes([[row({ disputes: null })]])), "");
   });
-  it("duas letras com o mesmo id de encomenda são partes diferentes (1147-A e 1147-B)", () => {
-    const a = part("21", "1147-A-1", { order_group_id: "50" });
-    const b = part("22", "1147-B-2", { order_group_id: "50" });
-    const open = [row({ order_id: "50", app_order_detail_number: "1147-A" })];
-    assert.match(openDisputeBlocker([a], open), /1147-A/);
-    assert.match(openDisputeBlocker([a, b], open), /1147-A/);
+  it("duas letras com o mesmo id de encomenda são partes diferentes (1001-A e 1001-B)", () => {
+    const a = part("21", "1001-A-1", { order_group_id: "50" });
+    const b = part("22", "1001-B-2", { order_group_id: "50" });
+    const open = [row({ order_id: "50", app_order_detail_number: "1001-A" })];
+    assert.match(openDisputeBlocker([a], open), /1001-A/);
+    assert.match(openDisputeBlocker([a, b], open), /1001-A/);
     assert.equal(openDisputeBlocker([b], open), "");
-    assert.match(siblingDisputes([b], open), /disputa aberta para 1147-A: confirme/);
+    assert.match(siblingDisputes([b], open), /disputa aberta para 1001-A: confirme/);
     assert.equal(siblingDisputes([a], open), "");
     assert.deepEqual(openSpecials([b], open, input.message), { error: "", note: "" });
     assert.match(openDisputeBlocker([b], [row({ order_id: "50", app_order_detail_number: "" })]), /encomenda 50/, "sem número na lista, na dúvida trava");

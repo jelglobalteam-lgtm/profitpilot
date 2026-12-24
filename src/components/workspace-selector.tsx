@@ -166,6 +166,7 @@ export function WorkspaceSelector({
           <input
             name="name"
             placeholder="Nome do workspace"
+            aria-label="Nome do workspace"
             className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-accent"
             required
           />

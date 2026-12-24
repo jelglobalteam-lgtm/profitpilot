@@ -38,7 +38,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition }
 import { flushSync } from "react-dom";
 import { PageTabs } from "@/components/page-tabs";
 import { leaveUnsaved, useUnsavedText } from "@/components/unsaved-text";
-import { REOPEN_TAB_EVENT, showArrival } from "@/lib/reopen-tab";
+import { PENDING_CHANGED_EVENT, REOPEN_TAB_EVENT, showArrival } from "@/lib/reopen-tab";
 import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
 import { HISTORY_LABEL, decisionPoints, headline, highlightParts, historyKind, threadEmails, type HistoryKind } from "@/lib/cs-card-format";
@@ -76,7 +76,7 @@ import { addressProven } from "@/lib/cs-address";
 import type { ProductSalesData } from "@/lib/cs-product-complaints";
 import type { ReviewItemView } from "@/lib/cs-review-data";
 import { MiaSendGuard, type MiaCoverageView } from "./mia-send-guard";
-import { MIA_APPROVAL_HREF } from "@/lib/cs-pending-items";
+import { MIA_APPROVAL_HREF, PENDING_CASE_LISTS, isPendingCaseList } from "@/lib/cs-pending-items";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { computeCsAlerts } from "@/lib/cs-rules";
@@ -248,14 +248,18 @@ function useRun() {
 
 const TABS = ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"];
 
-export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, canEdit, miaCoverage, miaCount, mailReads }: { productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; miaCoverage: MiaCoverageView }) {
+export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, pendingLists, canEdit, miaCoverage, miaCount, mailReads }: { /** Os casos de cada linha do «Para decidir» (nas que não são de casos, só a contagem). */ pendingLists: Record<string, string[]>; productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; miaCoverage: MiaCoverageView }) {
   const router = useRouter();
   // O separador aberto é o do endereço (?tab=): assim o endereço nunca diz um separador diferente do que se vê.
-  const asked = useSearchParams().get("tab");
+  const address = useSearchParams();
+  const asked = address.get("tab");
+  /** Linha do «Para decidir» que abriu a página (?so=): a lista mostra só o que essa linha conta. */
+  const only = address.get("so");
   const tab = asked && TABS.includes(asked) ? asked : "casos";
   const setTab = (id: string) => {
     const params = new URLSearchParams(window.location.search);
     params.set("tab", id);
+    params.delete("so");
     window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
   };
   // Toque no «Para decidir» já dentro do Atendimento: a lista volta ao início (só o que espera por si), o ecrã vai até lá e realça-a.
@@ -273,6 +277,14 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
   useEffect(() => {
     if (reopened) showArrival(tabsRef.current, contentRef.current);
   }, [reopened]);
+  // Depois de uma decisão nesta página, a faixa «Para decidir» conta de novo: o número dela é sempre o da lista.
+  const listsKey = JSON.stringify(pendingLists);
+  const shownKey = useRef(listsKey);
+  useEffect(() => {
+    if (shownKey.current === listsKey) return;
+    shownKey.current = listsKey;
+    window.dispatchEvent(new Event(PENDING_CHANGED_EVENT));
+  }, [listsKey]);
   // Caso aberto a partir de «Prazos e alertas»; ao mudar de separador volta-se à lista.
   const [openedCase, setOpenedCase] = useState<string | null>(null);
   const openCase = (id: string) => {
@@ -323,12 +335,12 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
       />
       </div>
       <div ref={contentRef}>
-      {tab === "casos" && <CasesTab key={`${reopened}-${openedCase ?? "lista"}`} initialCase={openedCase} cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
+      {tab === "casos" && <CasesTab key={`${reopened}-${openedCase ?? "lista"}`} initialCase={openedCase} only={isPendingCaseList(only) ? { label: PENDING_CASE_LISTS[only], ids: pendingLists[only] ?? [] } : null} onLeaveOnly={() => setTab("casos")} cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
       {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
-      {tab === "precos" && <PricesTab products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
+      {tab === "precos" && <PricesTab key={reopened} initialFilter={only === "contrapropostas" ? "a_negociar" : undefined} products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
-      {tab === "faturas" && <InvoicesTab data={invoices} canEdit={canEdit} />}
+      {tab === "faturas" && <InvoicesTab only={only === "confirmar" || only === "pagamentos" ? only : null} onLeaveOnly={() => setTab("faturas")} data={invoices} canEdit={canEdit} />}
       {tab === "prazos" && <DeadlinesTab alerts={alerts} onOpenCase={openCase} />}
       {tab === "alteracoes" && (
         <ChangesTab
@@ -396,6 +408,8 @@ const GROUP_SECTIONS: { title: string; short?: string; keys: CaseGroup[] }[] = [
   { title: "Com a rotina ou à espera", short: "Rotina ou à espera", keys: ["aprovado", "rejeitado", "rotina", "a_aguardar_cliente", "a_aguardar_fornecedor"] },
   { title: "Fechados", keys: ["respondido", "resolvido"] },
 ];
+
+const CLOSED_KEYS = GROUP_SECTIONS.find((s) => s.title === "Fechados")?.keys ?? [];
 
 const FOCUS_RING = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
@@ -520,7 +534,7 @@ function inGroup(c: CsCaseView, group: CaseGroup): boolean {
   return groupOf(c) === group;
 }
 
-function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
+function CasesTab({ cases, mia, changes, canEdit, initialCase, only, onLeaveOnly }: { /** Lista aberta por uma linha do «Para decidir»: só estes casos. */ only: { label: string; ids: string[] } | null; onLeaveOnly: () => void; initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const [status, setStatus] = useState<CaseGroup>(() => {
     const c = cases.find((x) => x.id === initialCase);
     return c && !isPending(c) ? groupOf(c) : "pendente";
@@ -557,6 +571,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
   };
   // Mudar de filtro mantém o que está escrito: procura-se o mesmo no novo filtro.
   const pick = (g: CaseGroup) => {
+    if (only) onLeaveOnly();
     setEverywhere(false);
     setStatus(g);
     setAgeFilter(null);
@@ -576,7 +591,8 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
     return m;
   }, [cases]);
 
-  const inScope = (c: CsCaseView) => inGroup(c, status) && (store === "all" || c.store === store);
+  const scopeLabel = only ? only.label : GROUP_LABEL[status];
+  const inScope = (c: CsCaseView) => (only ? only.ids.includes(c.id) : inGroup(c, status)) && (store === "all" || c.store === store);
   const byStatus = cases.filter(inScope);
   const fromClient = byStatus.filter((c) => !c.outreach);
   const fromUs = byStatus.filter((c) => c.outreach);
@@ -606,29 +622,37 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
       {/* No telemóvel, durante a procura, os filtros dão lugar aos resultados (o teclado já ocupa meio ecrã). */}
       <div className={cn("space-y-1 rounded-xl border border-border bg-surface/60 p-2 sm:space-y-1.5 sm:p-3", searching && "hidden sm:block")}>
         {GROUP_SECTIONS.map((sec) => (
-          <section key={sec.title} aria-label={sec.title} className="flex items-center gap-2">
+          // Telemóvel: «Fechados» desliza no fim da linha da rotina, para a lista de casos caber no primeiro ecrã (24/12/2026).
+          <section key={sec.title} aria-label={sec.title} className={cn("flex items-center gap-2", sec.title === "Fechados" && "hidden sm:flex")}>
             <h2 className="w-[4.5rem] shrink-0 text-[10px] font-semibold uppercase leading-tight tracking-wide text-muted-foreground sm:w-44 sm:text-xs">
-              <span className="sm:hidden">{sec.short ?? sec.title}</span>
+              <span className="sm:hidden">{sec.title === "Com a rotina ou à espera" ? "Rotina e fechados" : (sec.short ?? sec.title)}</span>
               <span className="hidden sm:inline">{sec.title}</span>
             </h2>
             {/* Telemóvel: uma linha por grupo, a deslizar, com a ponta esbatida a mostrar que há mais (decisão de 20/12: lista no 1.º ecrã). */}
             <div className="-my-0.5 flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-0.5 pr-6 [mask-image:linear-gradient(to_right,black_85%,transparent)] [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pr-0 sm:[mask-image:none]">
               {sec.keys.map((g) => (
-                <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={!(searching && everywhere) && status === g} onClick={() => leaveUnsaved(() => pick(g))} />
+                <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={!only && !(searching && everywhere) && status === g} onClick={() => leaveUnsaved(() => pick(g))} />
               ))}
+              {sec.title === "Com a rotina ou à espera" && (
+                <span className="contents sm:hidden">
+                  {CLOSED_KEYS.map((g) => (
+                    <GroupChip key={g} group={g} count={counts.get(g) ?? 0} active={!only && !(searching && everywhere) && status === g} onClick={() => leaveUnsaved(() => pick(g))} />
+                  ))}
+                </span>
+              )}
             </div>
           </section>
         ))}
       </div>
-      {/* Telemóvel, durante a procura: o nome do filtro lê-se inteiro (a loja só aparece se houver uma escolhida, noutra linha). */}
-      <div className={cn("flex items-center gap-2", searching && store !== "all" && "flex-wrap sm:flex-nowrap")}>
-        <h2 ref={titleRef} tabIndex={-1} className={cn("flex min-w-0 flex-1 items-baseline gap-2 text-base font-semibold outline-none sm:text-lg", searching && store !== "all" && "basis-full sm:basis-0")}>
-          <span className="truncate">{searching && everywhere ? "Todos os casos" : GROUP_LABEL[status]}</span>
-          <span role="status" className={cn("shrink-0 text-sm font-normal text-muted-foreground tabular-nums sm:inline", !searching && "hidden")}>
+      {/* Telemóvel, durante a procura ou numa lista do «Para decidir»: o nome do filtro lê-se inteiro (a loja só aparece se houver uma escolhida, noutra linha). */}
+      <div className={cn("flex items-center gap-2", (searching || only) && store !== "all" && "flex-wrap sm:flex-nowrap")}>
+        <h2 ref={titleRef} tabIndex={-1} className={cn("flex min-w-0 flex-1 items-baseline gap-2 text-base font-semibold sm:text-lg", FOCUS_RING, (searching || only) && store !== "all" && "basis-full sm:basis-0")}>
+          <span className="truncate">{searching && everywhere ? "Todos os casos" : scopeLabel}</span>
+          <span role="status" className={cn("shrink-0 text-sm font-normal text-muted-foreground tabular-nums sm:inline", !searching && !only && "hidden")}>
             {list.length} {list.length === 1 ? "caso" : "casos"}
           </span>
         </h2>
-        <label className={cn("relative inline-flex shrink-0 items-center", searching && (everywhere ? "hidden" : store === "all" && "hidden sm:inline-flex"))}>
+        <label className={cn("relative inline-flex shrink-0 items-center", searching && everywhere ? "hidden" : (searching || only) && store === "all" && "hidden sm:inline-flex")}>
           <span className="sr-only">Loja</span>
           <Store aria-hidden className="pointer-events-none absolute left-2.5 h-4 w-4 text-muted-foreground" />
           <select
@@ -665,6 +689,21 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
           <span className="hidden sm:inline">Ajuda</span>
         </button>
       </div>
+      {only && !searching && (
+        <button
+          type="button"
+          onClick={() =>
+            leaveUnsaved(() => {
+              pick("pendente");
+              titleRef.current?.focus();
+            })
+          }
+          className={cn("inline-flex min-h-10 items-center gap-1.5 rounded-full border border-accent bg-accent/10 px-3.5 text-left text-[13px] font-medium text-accent hover:bg-accent/15", TAP_PRESS, FOCUS_RING)}
+        >
+          <X aria-hidden className="h-4 w-4 shrink-0" />
+          Ver todos os pendentes ({counts.get("pendente") ?? 0})
+        </button>
+      )}
       {searching && (everywhere || allHits.length > hits.length) && (
         <button
           type="button"
@@ -672,7 +711,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
           className={cn("inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-left text-[13px] font-medium hover:bg-muted", TAP_PRESS, FOCUS_RING)}
         >
           {everywhere ? <ChevronLeft aria-hidden className="h-4 w-4 shrink-0" /> : <Search aria-hidden className="h-4 w-4 shrink-0" />}
-          {everywhere ? `Procurar só em ${GROUP_LABEL[status]}` : `Ver em todos os casos (${allHits.length})`}
+          {everywhere ? `Procurar só em ${scopeLabel}` : `Ver em todos os casos (${allHits.length})`}
         </button>
       )}
       {help && <HelpFunnels onClose={() => setHelp(false)} />}
@@ -710,9 +749,9 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase }: { initialCase?:
             <div className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground">
               <p role="status">
                 {!searching
-                  ? "Sem casos neste estado."
+                  ? only ? "Já não há casos à espera nesta lista." : "Sem casos neste estado."
                   : elsewhere.size > 0
-                    ? `Nada em ${GROUP_LABEL[status]}${store === "all" ? "" : `, ${CS_STORE_LABEL[store]}`}. Está em:`
+                    ? `Nada em ${scopeLabel}${store === "all" ? "" : `, ${CS_STORE_LABEL[store]}`}. Está em:`
                     : allHits.length > 0
                       ? `Nenhum caso com este número de encomenda. ${allHits.length === 1 ? "Há 1 caso que o menciona" : `Há ${allHits.length} casos que o mencionam`}.`
                       : "Nada encontrado. Experimente só o número da encomenda, ou o nome ou email do cliente."}
@@ -865,11 +904,11 @@ function EmailBubble({ role, at, pt, original }: { role: "cliente" | "nos"; at: 
         {role === "cliente" ? "Email do cliente" : "Email enviado por nós"}
         {when ? ` · ${when}` : ""}
       </p>
-      <div className="mt-1">{role === "nos" ? <ReplyText text={main} /> : <p className="whitespace-pre-wrap">{main}</p>}</div>
+      <div className="mt-1">{role === "nos" ? <ReplyText text={main} /> : <p className="whitespace-pre-wrap break-words">{main}</p>}</div>
       {pt && original && pt !== original ? (
         <details className="mt-2 text-xs opacity-80">
           <summary className="cursor-pointer">Texto original</summary>
-          <div className="mt-1">{role === "nos" ? <ReplyText text={original} /> : <p className="whitespace-pre-wrap">{original}</p>}</div>
+          <div className="mt-1">{role === "nos" ? <ReplyText text={original} /> : <p className="whitespace-pre-wrap break-words">{original}</p>}</div>
         </details>
       ) : null}
     </div>
@@ -1130,7 +1169,7 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
           </>
         ) : hasClient ? (
           <>
-            <p className="whitespace-pre-wrap">{c.lastCustomerEmailPt || c.lastCustomerEmailOriginal}</p>
+            <p className="whitespace-pre-wrap break-words">{c.lastCustomerEmailPt || c.lastCustomerEmailOriginal}</p>
             {!c.lastCustomerEmailPt && c.language.toUpperCase() !== "PT" && (
               <p className="text-xs text-warning">Texto original ({c.language}): a rotina não gravou a tradução deste email.</p>
             )}
@@ -1739,7 +1778,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       <MoreDetails c={c} />
       {skipping && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md space-y-3 rounded-lg border border-border bg-surface p-4">
+          <div className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface p-4">
             <h3 className="text-base font-semibold">Não responder a este cliente?</h3>
             <p className="text-sm">
               Nada é enviado. Na próxima execução, o Claude arruma o email em Respondidos e o caso fica resolvido, com o
@@ -1769,7 +1808,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       )}
       {confirming && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md space-y-3 rounded-lg border border-border bg-surface p-4">
+          <div className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface p-4">
             <h3 className="text-base font-semibold">{needsConfirm ? "Confirmar compensação" : "Esta resposta pode custar dinheiro"}</h3>
             {needsConfirm && comp && (<>
             <CostBox amount={comp.amount} title="Sai da sua conta">
@@ -1822,7 +1861,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       )}
       {dialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md space-y-3 rounded-lg border border-border bg-surface p-4">
+          <div className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface p-4">
             <h3 className="text-base font-semibold">
               {dialog === "rejeitado" ? "Porque rejeita esta resposta?" : "Porque escala este caso?"}
             </h3>

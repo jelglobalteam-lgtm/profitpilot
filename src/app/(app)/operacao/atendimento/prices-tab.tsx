@@ -39,8 +39,8 @@ const eur = (n: number | null, cur = "EUR") =>
 const day = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" }) : "—";
 
-export function PricesTab({ products, cogsChanges, canEdit }: { products: QuoteProductView[]; cogsChanges: CogsChangeView[]; canEdit: boolean }) {
-  const [filter, setFilter] = useState<Filter>("por_pedir");
+export function PricesTab({ products, cogsChanges, canEdit, initialFilter = "por_pedir" }: { initialFilter?: Filter; products: QuoteProductView[]; cogsChanges: CogsChangeView[]; canEdit: boolean }) {
+  const [filter, setFilter] = useState<Filter>(initialFilter);
   const [openId, setOpenId] = useState<string | null>(null);
   const counts = useMemo(() => {
     const m = new Map<string, number>();
@@ -107,7 +107,18 @@ export function PricesTab({ products, cogsChanges, canEdit }: { products: QuoteP
                     className="cursor-pointer border-t border-border hover:bg-muted/40"
                     onClick={() => setOpenId(p.productId)}
                   >
-                    <td className="p-3 font-medium">{p.title}</td>
+                    <td className="p-3 font-medium">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenId(p.productId);
+                        }}
+                        className="break-words rounded text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        {p.title}
+                      </button>
+                    </td>
                     <td className="p-3 tabular-nums">
                       {p.units}
                       <span className="ml-1 text-xs text-muted-foreground">(+{p.recentUnits} em 30 dias)</span>

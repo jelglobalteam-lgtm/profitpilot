@@ -174,7 +174,7 @@ function CopyButton({
       ) : (
         <Copy className="h-3.5 w-3.5" />
       )}
-      {copied ? "Copiado" : "Copiar"}
+      {copied ? "Copiado" : label}
     </button>
   );
 }
@@ -191,7 +191,7 @@ function CampaignCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Sensitive className="font-medium leading-snug">{row.name}</Sensitive>
+            <Sensitive className="break-words font-medium leading-snug">{row.name}</Sensitive>
             <CampaignStatusApiBadge label={row.campaignStatusLabel} />
             {showPauseCause && <PauseCauseBadge cause={row.pauseCause} />}
           </div>
@@ -604,7 +604,7 @@ export function DecisaoClient() {
               <ul className="mt-4 divide-y divide-border">
                 {data.recentScales.map((s) => (
                   <li key={`${s.dateKey}-${s.campaignName}`} className="py-3 text-sm">
-                    <Sensitive className="font-medium">{s.campaignName}</Sensitive>
+                    <Sensitive className="break-words font-medium">{s.campaignName}</Sensitive>
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       <Sensitive>
                         {s.adAccountName} · {s.dateKey} · {s.previousBudget.toFixed(0)} →{" "}
@@ -623,7 +623,7 @@ export function DecisaoClient() {
               <ul className="mt-4 divide-y divide-border">
                 {data.recentPauses.map((p) => (
                   <li key={`${p.dateKey}-${p.campaignName}`} className="py-3 text-sm">
-                    <Sensitive className="font-medium">{p.campaignName}</Sensitive>
+                    <Sensitive className="break-words font-medium">{p.campaignName}</Sensitive>
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       <Sensitive>
                         {p.adAccountName} · {p.dateKey}

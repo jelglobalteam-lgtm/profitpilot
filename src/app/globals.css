@@ -9,6 +9,7 @@
   Sem gradientes, sem neon. Borda em vez de sombra.
 */
 :root {
+  color-scheme: light;
   --background: #f2f2f4;
   --sidebar: #eeeef0;
   --surface: #fafafa;
@@ -27,6 +28,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --background: #09090b;
   --sidebar: #0c0c0e;
   --surface: #141416;

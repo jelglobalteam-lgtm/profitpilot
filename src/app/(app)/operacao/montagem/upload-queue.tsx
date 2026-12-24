@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Check, Loader2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { creativesUploadedAction } from "./actions";
 import { uploadFiles, type PendingFile } from "./shared";
 
 export type UploadJob = {
@@ -56,6 +57,8 @@ export function startUpload(buildId: string, tag: string, files: PendingFile[]) 
   void uploadFiles(buildId, "creative", files, (done) => update(id, { done }))
     .then((errors) => {
       update(id, { errors, finished: true });
+      // Já há imagens para avaliar: fica a tarefa (se falhar, a pasta mostra «Por avaliar» na mesma).
+      if (errors.length < files.length) void creativesUploadedAction(buildId).catch(() => undefined);
       // Sem erros: o aviso sai sozinho ao fim de alguns segundos.
       if (!errors.length) setTimeout(() => dismiss(id), 6000);
     })
@@ -126,14 +129,14 @@ export function UploadTray() {
               {j.finished ? (
                 <Check className={cn("h-4 w-4 shrink-0", j.errors.length ? "text-warning" : "text-positive")} />
               ) : (
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground" />
               )}
               <p className="min-w-0 flex-1 truncate">
                 <b>{j.tag}</b>{" "}
                 <span className="text-muted-foreground tabular-nums">
                   {j.finished
                     ? `${ok} ${ok === 1 ? "criativo carregado" : "criativos carregados"}`
-                    : `a carregar ${j.done}/${j.total}`}
+                    : `a carregar ${j.done}/${j.total}…`}
                 </span>
               </p>
               <Link href={`/operacao/montagem/${j.buildId}`} className="text-xs font-medium text-accent hover:underline">

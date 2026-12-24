@@ -125,7 +125,7 @@ export function DailyReportPanel({ storeId, defaultOpen = false }: DailyReportPa
           open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
         )}
       >
-        <div className="overflow-hidden">
+        <div className="overflow-hidden" inert={!open}>
           <div className="space-y-4 border-t border-border px-4 pb-4 pt-4 sm:px-5 sm:pb-5">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div className="space-y-2">
@@ -133,6 +133,7 @@ export function DailyReportPanel({ storeId, defaultOpen = false }: DailyReportPa
                   <button
                     type="button"
                     onClick={() => setPeriod("day")}
+                    aria-pressed={period === "day"}
                     className={cn(
                       "rounded-md px-3 py-1.5 text-sm font-medium",
                       period === "day"
@@ -145,6 +146,7 @@ export function DailyReportPanel({ storeId, defaultOpen = false }: DailyReportPa
                   <button
                     type="button"
                     onClick={() => setPeriod("week")}
+                    aria-pressed={period === "week"}
                     className={cn(
                       "rounded-md px-3 py-1.5 text-sm font-medium",
                       period === "week"
@@ -194,6 +196,7 @@ export function DailyReportPanel({ storeId, defaultOpen = false }: DailyReportPa
                   <button
                     type="button"
                     onClick={() => setViewMode("visual")}
+                    aria-pressed={viewMode === "visual"}
                     className={cn(
                       "rounded-lg border px-3 py-1.5 text-sm font-medium",
                       viewMode === "visual"
@@ -206,6 +209,7 @@ export function DailyReportPanel({ storeId, defaultOpen = false }: DailyReportPa
                   <button
                     type="button"
                     onClick={() => setViewMode("text")}
+                    aria-pressed={viewMode === "text"}
                     className={cn(
                       "rounded-lg border px-3 py-1.5 text-sm font-medium",
                       viewMode === "text"

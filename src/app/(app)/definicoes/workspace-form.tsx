@@ -49,11 +49,11 @@ export function WorkspaceForm({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label className={labelCls}>Nome do workspace</label>
-          <input name="name" defaultValue={values.name} disabled={!canEdit} className={inputCls} data-sensitive />
+          <input aria-label="Nome do workspace" name="name" defaultValue={values.name} disabled={!canEdit} className={inputCls} data-sensitive />
         </div>
         <div>
           <label className={labelCls}>Moeda base</label>
-          <input
+          <input aria-label="Moeda base"
             name="baseCurrency"
             defaultValue={values.baseCurrency}
             maxLength={3}

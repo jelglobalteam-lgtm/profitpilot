@@ -125,7 +125,7 @@ export function GoogleWorkspaceLoginsPanel({
               key={l.id}
               className="flex items-center justify-between gap-3 px-4 py-3"
             >
-              <span className="text-sm font-medium" data-sensitive>
+              <span className="min-w-0 break-all text-sm font-medium" data-sensitive>
                 {l.loginEmail}
               </span>
               {canEdit && (
@@ -155,6 +155,7 @@ export function GoogleWorkspaceLoginsPanel({
             <input
               name="loginEmail"
               type="email"
+              aria-label="Email da conta Google"
               placeholder="gmail@exemplo.com"
               className={inputCls}
               required
@@ -162,6 +163,7 @@ export function GoogleWorkspaceLoginsPanel({
             <input
               name="refreshToken"
               type="password"
+              aria-label="Refresh token"
               placeholder="Refresh token"
               className={inputCls}
               required

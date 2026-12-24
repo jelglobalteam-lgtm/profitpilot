@@ -8,7 +8,7 @@
  */
 
 export type ParcelPart = {
-  /** Número da parte na PrimeFlow (ex.: 1413-B-1). */
+  /** Número da parte na PrimeFlow (ex.: 1001-B-1). */
   number: string;
   /** Identificador da loja Shopify (ex.: abc123-de). */
   store: string;
