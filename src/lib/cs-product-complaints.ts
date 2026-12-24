@@ -86,7 +86,7 @@ export function productName(items: string): string {
     .split(/;|\.\s/)[0] // notas e segundos artigos separados por ; ou ponto
     .split(/\s\+\s/)[0] // "A + B": fica só o primeiro artigo
     .replace(/^\s*\d+\s*x\s+/i, "") // "2x "
-    .replace(/^\s*#\d+\s+/, "") // "#1066 "
+    .replace(/^\s*#\d+\s+/, "") // "#1001 "
     .replace(/\s+x\d+$/i, "") // " x2" no fim
     .replace(/\s+/g, " ")
     .trim();

@@ -160,7 +160,7 @@ async function shopifyId(gql: StoreGql, store: string, number: string): Promise<
   const shop = SHOP_BY_STORE[store];
   if (!shop) throw new PrimeFlowError(`Loja desconhecida: ${store}. Usar ${Object.keys(SHOP_BY_STORE).join(", ")}.`);
   const digits = /^#?(\d{3,})/.exec(number)?.[1];
-  if (!digits) throw new PrimeFlowError("Indique o número da encomenda, por exemplo #1433.");
+  if (!digits) throw new PrimeFlowError("Indique o número da encomenda, por exemplo #1001.");
   const res = (await gql(shop, `query($q: String!) { orders(first: 5, query: $q) { nodes { name legacyResourceId } } }`, { q: `name:#${digits}` })) as {
     data?: { orders?: { nodes: Array<{ name: string; legacyResourceId: string }> } };
   };
@@ -196,7 +196,7 @@ async function shopifyAddress(gql: StoreGql, store: string, id: number): Promise
 }
 
 const DATE = { type: "string", description: "AAAA-MM-DD" };
-const ORDER_ARGS = { store: { type: "string", enum: Object.keys(SHOP_BY_STORE) }, order: { type: "string", description: "Número da Shopify, ex. #1433" } };
+const ORDER_ARGS = { store: { type: "string", enum: Object.keys(SHOP_BY_STORE) }, order: { type: "string", description: "Número da Shopify, ex. #1001" } };
 /**
  * Todas as partes com data de encomenda desde minDate (só leitura), para a conferência das taxas da Mia.
  * Páginas de 50; para no fim ou em maxPages. complete=false se ficou a meio.
@@ -311,10 +311,10 @@ export const PRIMEFLOW_TOOLS = [
   {
     name: "primeflow_order",
     description:
-      "PrimeFlow: todas as partes de uma encomenda da Shopify (#1433-A, -B...), com estado, se está paga por nós, preço, rastreio e última milha, último evento, nota do fornecedor e morada. Só leitura.",
+      "PrimeFlow: todas as partes de uma encomenda da Shopify (#1001-A, -B...), com estado, se está paga por nós, preço, rastreio e última milha, último evento, nota do fornecedor e morada. Só leitura.",
     inputSchema: {
       type: "object",
-      properties: { store: { type: "string", enum: Object.keys(SHOP_BY_STORE) }, order: { type: "string", description: "Número da Shopify, ex. #1433" } },
+      properties: { store: { type: "string", enum: Object.keys(SHOP_BY_STORE) }, order: { type: "string", description: "Número da Shopify, ex. #1001" } },
       required: ["store", "order"],
     },
   },
@@ -395,7 +395,7 @@ export const PRIMEFLOW_TOOLS = [
       type: "object",
       properties: {
         ...ORDER_ARGS,
-        parts: { type: "array", items: { type: "string" }, description: "Partes, ex. 1454-A-1; 1454-A apanha todas as linhas dessa letra" },
+        parts: { type: "array", items: { type: "string" }, description: "Partes, ex. 1002-A-1; 1002-A apanha todas as linhas dessa letra" },
         issue: { type: "string", enum: Object.keys(DISPUTE_ISSUE) },
         solution: { type: "string", enum: Object.keys(DISPUTE_SOLUTION) },
         message: { type: "string", description: "Mensagem ao fornecedor, em inglês, tal como vai" },
@@ -423,13 +423,13 @@ export const PRIMEFLOW_TOOLS = [
     description:
       "PrimeFlow: GRAVA a morada de envio de uma encomenda (o mesmo que Ver mais, lápis em Informações do cliente, Save). " +
       "Ou from_shopify=true (copia a morada atual do Shopify, o caminho normal depois de a corrigir lá), ou só os campos que mudam (os outros ficam como estão; '-' limpa um campo opcional). " +
-      "Muda todas as partes ainda não enviadas, ou só 'part' (ex. 1663-A; partes com o mesmo id de encomenda na PrimeFlow mudam juntas); telefone vai só com dígitos; partes com rastreio, em trânsito, entregues ou canceladas ficam como estão. " +
+      "Muda todas as partes ainda não enviadas, ou só 'part' (ex. 1003-A; partes com o mesmo id de encomenda na PrimeFlow mudam juntas); telefone vai só com dígitos; partes com rastreio, em trânsito, entregues ou canceladas ficam como estão. " +
       "Sem confirm=true só mostra antes e depois. Depois de gravar, volta a ler e diz se a PrimeFlow ficou com a morada pedida.",
     inputSchema: {
       type: "object",
       properties: {
         ...ORDER_ARGS,
-        part: { type: "string", description: "Opcional: só esta parte, ex. 1663-A" },
+        part: { type: "string", description: "Opcional: só esta parte, ex. 1003-A" },
         from_shopify: { type: "boolean" },
         ...Object.fromEntries(ADDRESS_FIELDS.map((k) => [k, { type: "string" }])),
         confirm: { type: "boolean" },
@@ -453,7 +453,7 @@ export const PRIMEFLOW_TOOLS = [
       type: "object",
       properties: {
         ...ORDER_ARGS,
-        part: { type: "string", description: "Opcional: só esta parte, ex. 1663-A" },
+        part: { type: "string", description: "Opcional: só esta parte, ex. 1003-A" },
         category: { type: "string", enum: Object.keys(SPECIAL_CATEGORY) },
         description: { type: "string" },
         quote: { type: "string" },

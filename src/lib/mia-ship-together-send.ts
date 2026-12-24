@@ -19,7 +19,7 @@ export async function requestShipTogether(
   const wanted = new Map<string, { store: string; number: string }>();
   for (const o of input.orders) {
     const number = /^#?(\d{3,8})$/.exec(o.order.trim())?.[1];
-    if (!number) return { ok: false, message: `Número de encomenda inválido: ${o.order || "(vazio)"}. Usar, por exemplo, #1433.` };
+    if (!number) return { ok: false, message: `Número de encomenda inválido: ${o.order || "(vazio)"}. Usar, por exemplo, #1001.` };
     wanted.set(`${o.store}#${number}`, { store: o.store, number });
   }
   if (!wanted.size) return { ok: false, message: "Indique 'orders': [{ store, order }]." };

@@ -89,16 +89,16 @@ export function waitingDisputes(rows: Thread[]): WaitingDispute[] {
 }
 
 const norm = (s: string) => s.trim().replace(/^#/, "").toUpperCase();
-/** «1454-A» é o conjunto de «1454-A-1», «1454-A-2»...: as listas mostram o primeiro, as encomendas o segundo. */
+/** «1001-A» é o conjunto de «1001-A-1», «1001-A-2»...: as listas mostram o primeiro, as encomendas o segundo. */
 const covers = (a: string, b: string) => Boolean(a && b) && (a === b || b.startsWith(`${a}-`));
 
-/** «1147-A-1» -> «1147-A»: as listas da PrimeFlow não mostram mais do que a letra. */
+/** «1002-A-1» -> «1002-A»: as listas da PrimeFlow não mostram mais do que a letra. */
 const letterOf = (n: string) => /^\d+-[A-Z]+/.exec(norm(n))?.[0] ?? "";
 const sameOrder = (o: Thread, p: Part) => Boolean(p.orderId) && str(o.order_id) === String(p.orderId);
 
 /**
- * A linha da lista é a desta parte? Só pelo número não chega: duas lojas podem ter a mesma #1259. Só pelo id da
- * encomenda também não: a 1147-A e a 1147-B têm o mesmo. Sem as duas letras para comparar, vale o id.
+ * A linha da lista é a desta parte? Só pelo número não chega: duas lojas podem ter a mesma #1003. Só pelo id da
+ * encomenda também não: a 1002-A e a 1002-B têm o mesmo. Sem as duas letras para comparar, vale o id.
  */
 function samePart(o: Thread, p: Part): boolean {
   if (sameOrder(o, p)) {
@@ -158,7 +158,7 @@ export function planDispute(parts: Part[], input: DisputeInput): { body: Json | 
   if (!Object.hasOwn(DISPUTE_SOLUTION, input.solution)) return fail(`Solução inválida: ${input.solution}. Usar ${Object.keys(DISPUTE_SOLUTION).join(", ")}.`);
   const wanted = [...new Set(input.parts.map(norm).filter(Boolean))];
   if (!wanted.length) return fail(`Indique as partes em 'parts' (há ${has}).`);
-  // «1454» sem letra seria a encomenda toda: não se aceita.
+  // «1001» sem letra seria a encomenda toda: não se aceita.
   const missing = wanted.filter((w) => !w.includes("-") || !parts.some((p) => covers(w, norm(p.number))));
   if (missing.length) return fail(`Não há a parte ${missing.join(", ")} nesta encomenda (há ${has}).`);
   const chosen = parts.filter((p) => wanted.some((w) => covers(w, norm(p.number))));

@@ -82,7 +82,7 @@ export type MiaReplyLink = { questionId: string; reply: string; at: Date };
 const orderNumbers = (s: string) => new Set([...s.matchAll(/#\s?(\d{3,6})\b/g)].map((m) => m[1]));
 
 /**
- * Liga respostas da Mia a pedidos em aberto, só quando a resposta cita o número da encomenda (#1081) que o pedido também cita
+ * Liga respostas da Mia a pedidos em aberto, só quando a resposta cita o número da encomenda (#1001) que o pedido também cita
  * e foi escrita depois de o pedido ser enviado. Respostas sem número ficam por ligar (ambíguas). Função pura.
  */
 export function linkMiaReplies(replies: { text: string; at: Date }[], questions: OpenMiaQuestion[]): MiaReplyLink[] {

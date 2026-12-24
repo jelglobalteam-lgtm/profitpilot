@@ -16,7 +16,7 @@ function msg(over: Partial<CsMiaMessageView> = {}): CsMiaMessageView {
     status: "enviada",
     caseId: null,
     textPt: `pedido ${n}`,
-    textEn: "Order #1340: has the parcel left the warehouse?",
+    textEn: "Order #1001: has the parcel left the warehouse?",
     reply: "",
     followUp: "",
     sentCount: 1,
@@ -30,7 +30,7 @@ function msg(over: Partial<CsMiaMessageView> = {}): CsMiaMessageView {
 
 describe("planMiaBatch", () => {
   it("lembra um pedido enviado há mais de 18 h e junta os rascunhos", () => {
-    const draft = msg({ status: "rascunho", textEn: "Order #1649: please cancel." });
+    const draft = msg({ status: "rascunho", textEn: "Order #1002: please cancel." });
     const old = msg();
     const p = planMiaBatch([draft, old], NOW);
     assert.deepEqual(p.fresh, [draft]);
@@ -69,7 +69,7 @@ describe("planMiaBatch", () => {
   });
 
   it("não repete uma encomenda que já está num rascunho novo", () => {
-    const draft = msg({ status: "rascunho", textEn: "Order #1340: new question." });
+    const draft = msg({ status: "rascunho", textEn: "Order #1001: new question." });
     const p = planMiaBatch([draft, msg()], NOW);
     assert.equal(p.reminders.length, 0);
     assert.equal(p.waiting.length, 1);
