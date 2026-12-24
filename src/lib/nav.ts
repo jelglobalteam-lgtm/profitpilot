@@ -153,6 +153,18 @@ export function navGroupsForStoreScope(
   ].filter((g) => g.items.length > 0);
 }
 
+/**
+ * O item do menu que fica aceso: o mais específico que corresponde à página.
+ * Sem isto, «Hoje» (/operacao) ficava aceso em todas as páginas da Operação, ao lado da página atual.
+ */
+export function activeNavHref(pathname: string, hrefs: readonly string[]): string | null {
+  let best: string | null = null;
+  for (const href of hrefs) {
+    if ((pathname === href || pathname.startsWith(`${href}/`)) && (!best || href.length > best.length)) best = href;
+  }
+  return best;
+}
+
 /** Mantém a rota ao mudar de loja quando faz sentido. */
 export function pathAllowedForStoreScope(
   pathname: string,
