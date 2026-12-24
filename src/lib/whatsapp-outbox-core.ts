@@ -8,7 +8,7 @@ import { OUTBOX_MAX_CHARS } from "@/lib/whatsapp-outbox-limits";
  * é a política "sensiveis_com_sim", que ele tem de ligar na app: aí os pedidos operacionais do Chefe
  * (sem dinheiro, reembolsos nem reclamações) seguem sozinhos, com limite por dia. Com qualquer política,
  * também sai sozinho o pedido de juntar partes escrito pelo servidor (mia-ship-together.ts), no mesmo limite,
- * e a lista diária de encomendas (mia-daily-list.ts), uma por loja e por dia.
+ * e, nas lojas de DAILY_LIST_AUTO_STORES, a lista diária de encomendas (mia-daily-list.ts), uma por dia.
  */
 
 /** tudo_com_sim = cada mensagem precisa do sim do Emanuel (por defeito). sensiveis_com_sim = só dinheiro, reembolsos e reclamações. */
@@ -29,6 +29,12 @@ export type OutboxStatus =
 
 /** Mensagens para a Mia que seguem sem o sim do Emanuel, por dia. */
 export const AUTO_SEND_DAILY_CAP = 3;
+/**
+ * Lojas cuja lista diária sai sem o sim, só no formato de uma peça por linha (Emanuel, 24/12/2026 01:53). Ele viu o texto da
+ * RivaSylt; o das outras lojas leva o nome da loja e fica por aprovar até ele o ver.
+ */
+const DAILY_LIST_AUTO_STORES = ["rivasylt-it"];
+export const isDailyListAuto = (store: string) => DAILY_LIST_AUTO_STORES.includes(store);
 /** Mensagens enviadas por execução da ponte (volume baixo, para não parecer envio em massa). */
 export const SENDS_PER_RUN = 3;
 /** Uma mensagem levada pela ponte sem confirmação passa a "por confirmar" ao fim deste tempo. */
@@ -67,9 +73,10 @@ export function canAutoApprove(input: {
   firstInChat: boolean;
   /** Pedido de juntar partes escrito e verificado pelo servidor: não depende da política (Emanuel, 22/12/2026 09:54). */
   shipTogether?: boolean;
-  /** Lista diária escrita e verificada pelo servidor (Emanuel, 23/12/2026 18:39). O limite é dela: uma por loja e por dia. */
-  dailyList?: boolean;
+  /** Loja da lista diária escrita e verificada pelo servidor. O limite é dela: uma por loja e por dia. */
+  dailyList?: string;
 }): { ok: boolean; why: string } {
+  if (input.dailyList && !isDailyListAuto(input.dailyList)) return { ok: false, why: "a lista diária desta loja ainda precisa do sim" };
   const written = input.shipTogether || input.dailyList;
   if (!written && input.policy !== "sensiveis_com_sim") return { ok: false, why: "a regra em vigor pede o sim para todas as mensagens" };
   if (input.firstInChat) return { ok: false, why: "é a primeira mensagem neste grupo" };
