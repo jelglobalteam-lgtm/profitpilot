@@ -45,7 +45,7 @@ export function extFor(type: string) {
 }
 
 export function kb(n: number) {
-  return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(2)} MB` : `${Math.round(n / 1024)} KB`;
+  return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MB` : `${Math.round(n / 1024)} KB`;
 }
 
 export type PendingFile = { blob: Blob; name: string };
@@ -119,6 +119,7 @@ export function LinkRows({
         <div key={i} className="flex items-center gap-2">
           <span className="w-5 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
           <input
+            aria-label={`Link ${i + 1}`}
             value={value}
             onChange={(e) => set(i, e.target.value)}
             disabled={disabled}
@@ -203,6 +204,14 @@ export function DropZone({
         e.stopPropagation();
         setOver(false);
         if (!disabled) pick(e.dataTransfer.files);
+      }}
+      role="button"
+      tabIndex={disabled ? -1 : 0}
+      aria-disabled={disabled}
+      onKeyDown={(e) => {
+        if (disabled || e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        input.current?.click();
       }}
       onClick={() => !disabled && input.current?.click()}
       className={cn(

@@ -129,14 +129,14 @@ export function UploadTray() {
               {j.finished ? (
                 <Check className={cn("h-4 w-4 shrink-0", j.errors.length ? "text-warning" : "text-positive")} />
               ) : (
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground" />
               )}
               <p className="min-w-0 flex-1 truncate">
                 <b>{j.tag}</b>{" "}
                 <span className="text-muted-foreground tabular-nums">
                   {j.finished
                     ? `${ok} ${ok === 1 ? "criativo carregado" : "criativos carregados"}`
-                    : `a carregar ${j.done}/${j.total}`}
+                    : `a carregar ${j.done}/${j.total}…`}
                 </span>
               </p>
               <Link href={`/operacao/montagem/${j.buildId}`} className="text-xs font-medium text-accent hover:underline">

@@ -397,7 +397,7 @@ function FolderCard({ row, onDuplicate }: { row: BuildListRow; onDuplicate?: (ro
     {onDuplicate && (
       <DuplicateButton
         onClick={() => onDuplicate(row)}
-        className="absolute right-2 top-[16%] z-20 opacity-0 transition-opacity focus:opacity-100 group-hover/card:opacity-100"
+        className="absolute right-2 top-[16%] z-20 transition-opacity pointer-fine:opacity-0 pointer-fine:focus:opacity-100 pointer-fine:group-hover/card:opacity-100"
       />
     )}
     <Link

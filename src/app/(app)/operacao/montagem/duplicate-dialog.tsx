@@ -43,12 +43,15 @@ export function DuplicateDialog({
   return (
     <div
       role="dialog"
+      aria-modal="true"
+      aria-labelledby="duplicar-pasta"
+      onKeyDown={(e) => e.key === "Escape" && !saving && onClose()}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       onClick={() => !saving && onClose()}
     >
       <div className="w-full max-w-md space-y-4 rounded-xl border border-border bg-surface p-5" onClick={(e) => e.stopPropagation()}>
         <div>
-          <h2 className="text-lg font-semibold">Duplicar pasta {build.tag}</h2>
+          <h2 id="duplicar-pasta" className="text-lg font-semibold">Duplicar pasta {build.tag}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             A cópia leva os links de origem e todas as imagens (com escolhidos, best seller, WinningHunter e comentários).
             Os produtos importados não são copiados.
@@ -57,6 +60,7 @@ export function DuplicateDialog({
         <label className="block space-y-1 text-sm">
           <span className="font-medium">Loja da cópia</span>
           <select
+            autoFocus
             value={storeId}
             onChange={(e) => setStoreId(e.target.value)}
             disabled={saving}
@@ -81,7 +85,7 @@ export function DuplicateDialog({
         {storeId !== build.storeId && (
           <p className="text-xs text-muted-foreground">As imagens são copiadas para os Ficheiros da loja escolhida.</p>
         )}
-        {error && <p className="rounded-lg bg-negative/10 px-3 py-2 text-sm text-negative">{error}</p>}
+        {error && <p role="alert" className="rounded-lg bg-negative/10 px-3 py-2 text-sm text-negative">{error}</p>}
         <div className="flex justify-end gap-2">
           <button
             type="button"
