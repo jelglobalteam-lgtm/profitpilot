@@ -79,7 +79,8 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: 
         <HelpTip label="Mensagens por aprovar">
           Tudo o que espera o seu sim para seguir para o grupo da Mia está aqui: o que fala de dinheiro numa mensagem e as perguntas do dia a dia noutra. Cada uma é um envio separado, com o seu sim. Lê em português; à Mia segue sempre o
           texto em inglês, que pode abrir em «Texto original». Aprova-se aqui ou por palavras, na conversa com o Chefe. Depois do
-          sim, sai na leitura seguinte (até 15 minutos). As mensagens para o grupo da equipa não precisam de aprovação.
+          sim, sai na leitura seguinte (até 15 minutos) ou, se faltar
+          comparar mensagens da Mia com as nossas regras, no máximo 2 horas depois. As mensagens para o grupo da equipa não precisam de aprovação.
         </HelpTip>
       </div>
       {!whatsapp.available && (
@@ -132,7 +133,7 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: 
         </div>
       )}
       {onTheWay.length > 0 && (
-        <Closed title="Aprovadas, a caminho da Mia" count={onTheWay.length}>
+        <Closed title="Aprovadas, por enviar" count={onTheWay.length}>
           <ul className="space-y-3">
             {onTheWay.map((o) => (
               <MiaOutboxCard key={o.id} send={whatsapp} message={o} />

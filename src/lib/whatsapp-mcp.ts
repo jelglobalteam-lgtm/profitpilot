@@ -603,7 +603,7 @@ async function callOutboxTool(name: string, args: Json) {
       String(args.requested_by ?? "chefe") || "chefe",
     );
     if (!a.ok) return text(a.error, true);
-    return text(`Aprovada com o sim da conversa. ${(await loadRules(wid).catch(() => null))?.hold ? `${RULES_WAIT} Correr whatsapp_mia_rules_pending e gravar com whatsapp_mia_rules_save.` : "Sai pelo WhatsApp na próxima leitura (até 15 min)."}`);
+    return text(`Aprovada com o sim da conversa. ${(await loadRules(wid).catch(() => ({ hold: true }))).hold ? `${RULES_WAIT} Correr whatsapp_mia_rules_pending e gravar com whatsapp_mia_rules_save.` : "Sai pelo WhatsApp na próxima leitura (até 15 min)."}`);
   }
   if (name === "whatsapp_team_check") {
     if (args.resultado !== "segue" && args.resultado !== "retirar") return text("'resultado' tem de ser segue ou retirar.", true);
