@@ -458,7 +458,7 @@ function Header({
             onClick={() => void download()}
             className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-60"
           >
-            <Download className="h-4 w-4" /> Descarregar {chosenCount} criativos
+            <Download className="h-4 w-4" /> Descarregar {chosenCount} {chosenCount === 1 ? "criativo" : "criativos"}
           </button>
         ) : (
           canEdit && (
@@ -665,6 +665,7 @@ function OwnCollection({
               <button
                 type="button"
                 title="Copiar link"
+                aria-label={`Copiar link de ${c.storeName || "loja"}`}
                 onClick={() => {
                   void navigator.clipboard.writeText(c.url);
                   setNotice(`Link de ${c.storeName} copiado.`);
@@ -731,8 +732,9 @@ function Toasts({
   onClose: () => void;
 }) {
   // Acima do visualizador (z-50): um erro ao substituir a imagem tem de se ver ali.
+  // No telemóvel fica em cima, para não tapar a lista de carregamentos nem a barra de baixo.
   return (
-    <div aria-live="polite" className="fixed bottom-4 right-4 z-[60] w-[min(26rem,calc(100vw-2rem))] space-y-2">
+    <div aria-live="polite" className="fixed right-4 top-40 z-[60] w-[min(26rem,calc(100vw-2rem))] space-y-2 lg:bottom-4 lg:top-auto">
       {busy && <p className="rounded-lg border border-border bg-surface px-3 py-2 text-sm shadow-lg">{busy}…</p>}
       {(error || notice) && (
         <div
@@ -1462,6 +1464,7 @@ function TemplatePicker({
                           {s.name}
                         </span>
                         <select
+                          aria-label={`Product page de ${s.name}`}
                           value={valid ? (v as string) : ""}
                           disabled={disabled || list.length === 0}
                           onChange={(e) => save({ ...sel, [s.id]: e.target.value === "__none" ? null : e.target.value })}
@@ -1690,7 +1693,7 @@ function CreativesTab({
                 type="button"
                 className="relative block w-full"
                 onClick={() => (picked ? togglePick(a.id) : openViewer(i))}
-                aria-label={picked ? `Selecionar ${a.originalName || "imagem"} para descarregar` : "Ver em grande"}
+                aria-label={picked ? `Selecionar ${a.originalName || "imagem"} para descarregar` : `Ver em grande: ${a.originalName || "imagem"}`}
                 aria-pressed={picked ? picked.has(a.id) : undefined}
               >
                 <img
@@ -1720,6 +1723,7 @@ function CreativesTab({
                 type="button"
                 title={a.bestSeller ? "Retirar best seller" : "Marcar como best seller"}
                 aria-label="Best seller"
+                aria-pressed={a.bestSeller}
                 disabled={disabled}
                 onClick={(e) => {
                   e.preventDefault();
@@ -2041,6 +2045,7 @@ function CreativesTab({
               <button
                 key={key}
                 type="button"
+                aria-pressed={show === key}
                 onClick={() => {
                   setShow(key);
                   setViewer(null);
@@ -2339,7 +2344,7 @@ function Lightbox({
   }, [prev, next, onClose, a, disabled, noteDisabled, chosenFull, onState, onStar]);
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black/95" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-50 flex flex-col overscroll-contain bg-black/95" onClick={onClose} role="dialog" aria-modal="true" aria-label={`Criativo ${index + 1} de ${items.length}: ${a.originalName || "imagem"}`}>
       <div className="flex items-center gap-3 px-4 py-3 text-sm text-white" onClick={(e) => e.stopPropagation()}>
         <span className="tabular-nums">
           {index + 1} / {items.length}
@@ -2568,7 +2573,7 @@ function ReferencesTab({
           {references.map((a) => (
             <li key={a.id} className="overflow-hidden rounded-lg border border-border bg-surface">
               <a href={assetSrc(a)} target="_blank" rel="noreferrer">
-                <img src={assetSrc(a, 600)} alt="" loading="lazy" className="max-h-80 w-full bg-muted object-contain" />
+                <img src={assetSrc(a, 600)} alt={a.originalName || "Referência"} loading="lazy" className="max-h-80 w-full bg-muted object-contain" />
               </a>
               <div className="space-y-2 p-2">
                 <NoteField
@@ -2602,6 +2607,7 @@ function NoteField({ initial, disabled, onSave }: { initial: string; disabled: b
       onBlur={() => value !== initial && onSave(value)}
       rows={2}
       disabled={disabled}
+      aria-label="Nota da referência"
       placeholder="Nota (o que procurar a partir desta imagem)"
       className="w-full rounded-lg border border-border bg-background px-2 py-1.5 text-sm"
     />

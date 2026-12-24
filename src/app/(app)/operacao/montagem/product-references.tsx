@@ -219,10 +219,10 @@ export function ProductReferences({
             )}
           >
             <ImagePlus className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-[10rem] flex-1 text-muted-foreground">
+            <span className="min-w-[10rem] flex-1 text-muted-foreground" aria-live="polite">
               {uploading ? (
                 <span className="inline-flex items-center gap-2 text-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" /> A guardar {uploading.done}/{uploading.total}
+                  <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> A guardar {uploading.done}/{uploading.total}…
                 </span>
               ) : (
                 <>
@@ -272,7 +272,7 @@ export function ProductReferences({
         )}
 
         {error && (
-          <p className="flex items-start gap-2 rounded-lg bg-negative/10 px-3 py-2 text-xs text-negative">
+          <p role="alert" className="flex items-start gap-2 rounded-lg bg-negative/10 px-3 py-2 text-xs text-negative">
             <span className="min-w-0 flex-1">{error}</span>
             <button type="button" aria-label="Fechar" onClick={() => setError(null)}>
               <X className="h-3.5 w-3.5" />
@@ -312,10 +312,11 @@ export function ProductReferences({
                     <Check className="h-3 w-3" /> Utilizada
                   </span>
                 )}
-                <div className="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                <div className="absolute right-1.5 top-1.5 flex gap-1 transition-opacity focus-within:opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-within:opacity-100">
                   <button
                     type="button"
                     title="Descarregar"
+                    aria-label={`Descarregar ${r.originalName || "referência"}`}
                     onClick={() => download(r)}
                     className="rounded-full border border-border bg-surface p-1.5"
                   >
@@ -325,6 +326,7 @@ export function ProductReferences({
                     <button
                       type="button"
                       title="Apagar da lista"
+                      aria-label={`Apagar ${r.originalName || "referência"} da lista`}
                       onClick={() => void remove(r)}
                       className="rounded-full border border-border bg-surface p-1.5 hover:text-negative"
                     >
@@ -374,6 +376,7 @@ export function ProductReferences({
                       <button
                         type="button"
                         title={r.note ? "Editar comentário" : "Comentar"}
+                        aria-label={r.note ? "Editar comentário" : "Comentar"}
                         onClick={() => setNoteFor(r.id)}
                         className={cn(
                           "ml-auto rounded-md p-1",
@@ -389,6 +392,7 @@ export function ProductReferences({
                       autoFocus
                       defaultValue={r.note}
                       rows={2}
+                      aria-label="Comentário da referência"
                       placeholder="Ex.: usar na pasta de casacos"
                       onBlur={(e) => void saveNote(r, e.target.value)}
                       onKeyDown={(e) => {
@@ -405,7 +409,7 @@ export function ProductReferences({
                   )}
                   <p className="truncate text-[10px] text-muted-foreground">
                     {!store && `${storeName(r.storeId)} · `}
-                    {new Date(r.usedAt ?? r.createdAt).toLocaleDateString("pt-PT")}
+                    {new Date(r.usedAt ?? r.createdAt).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" })}
                     {r.state === "used" ? " (utilizada)" : ""}
                   </p>
                 </div>
@@ -418,6 +422,9 @@ export function ProductReferences({
       {viewer && (
         <div
           role="dialog"
+          aria-modal="true"
+          aria-label={viewer.originalName || "Referência em grande"}
+          onKeyDown={(e) => e.key === "Escape" && setViewer(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6"
           onClick={() => setViewer(null)}
         >
@@ -428,6 +435,7 @@ export function ProductReferences({
           />
           <button
             type="button"
+            autoFocus
             aria-label="Fechar"
             onClick={() => setViewer(null)}
             className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
