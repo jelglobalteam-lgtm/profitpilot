@@ -6,6 +6,7 @@ import { recordRun } from "@/lib/automation-log";
 import { loadPauses } from "@/lib/automation-pause";
 import { connectToDatabase } from "@/lib/db";
 import { loadAsked } from "@/lib/mia-asked";
+import { miaAfterQuestions } from "@/lib/mia-review";
 import {
   askedFindings,
   caseFindings,
@@ -20,6 +21,7 @@ import {
   reviewFindings,
   routineFindings,
   SENT_ENTRY,
+  staleQuestionFindings,
   summarize,
   type CaseFact,
   type CheckSource,
@@ -197,7 +199,12 @@ async function readDisputes(wid: Wid, now: Date): Promise<Finding[]> {
 }
 
 async function readAsked(wid: Wid, now: Date): Promise<Finding[]> {
-  return (await loadAsked(wid, now)).items.flatMap((i) => askedFindings({ key: i.key, text: i.text, since: i.since }, now));
+  const cases = await CsCase.find({ workspaceId: wid, deletedAt: null, status: { $ne: "resolvido" }, decisionQuestion: /\S/, decision: null }).select("orderNumber store decisionQuestion decision updatedAt").lean();
+  const news = await miaAfterQuestions(wid, cases);
+  return [
+    ...(await loadAsked(wid, now)).items.flatMap((i) => askedFindings({ key: i.key, text: i.text, since: i.since }, now)),
+    ...cases.flatMap((c) => staleQuestionFindings({ id: String(c._id), orderNumber: c.orderNumber ?? "", store: c.store, miaAt: news.has(String(c._id)) ? new Date(news.get(String(c._id))!.at) : null }, now)),
+  ];
 }
 
 const READERS: Record<CheckSource, (wid: Wid, now: Date) => Promise<Finding[]>> = {

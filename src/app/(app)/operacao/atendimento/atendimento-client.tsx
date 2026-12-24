@@ -984,11 +984,17 @@ function Highlighted({ text }: { text: string }) {
 }
 
 /** Caixa "Preciso da sua decisão": o que se pede em cima, o contexto em tópicos e o campo da resposta. */
-function DecisionBox({ question, value, onChange, disabled }: { question: string; value: string; onChange: (v: string) => void; disabled: boolean }) {
+function DecisionBox({ question, news, value, onChange, disabled }: { question: string; news: CsCaseView["miaNews"]; value: string; onChange: (v: string) => void; disabled: boolean }) {
   const { ask, points } = decisionPoints(question);
   return (
     <div className="space-y-2 rounded-lg border border-warning/60 bg-warning/10 p-3">
       <p className="text-[13px] font-semibold text-warning">Preciso da sua decisão</p>
+      {news && (
+        <div className="rounded-md border border-negative/40 bg-surface p-2 text-sm">
+          <p className="font-medium text-negative">A Mia escreveu sobre isto a {fmtWhen(news.at)}, depois de esta pergunta ser feita. A pergunta pode já não estar certa.</p>
+          <p className="mt-1 whitespace-pre-line break-words">{news.text}</p>
+        </div>
+      )}
       {ask.length > 0 && (
         <div className="space-y-1 text-sm font-medium">
           {ask.map((s, i) => (
@@ -1677,7 +1683,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       <CaseChanges changes={changes} />
       <Latest c={c} reply={reply} setReply={setReply} canEdit={canEdit} />
       {c.decisionQuestion && (
-        <DecisionBox question={c.decisionQuestion} value={decisionText} onChange={setDecisionText} disabled={!canEdit} />
+        <DecisionBox question={c.decisionQuestion} news={c.miaNews} value={decisionText} onChange={setDecisionText} disabled={!canEdit} />
       )}
 
       {refundLocked && (

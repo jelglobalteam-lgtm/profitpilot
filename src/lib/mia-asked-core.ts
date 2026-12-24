@@ -14,10 +14,14 @@ export const ASKED_WINDOW_MS = 14 * 24 * HOUR;
 /** Uma mensagem à espera de ser conferida há mais do que isto é uma falha. */
 export const ASKED_LATE_MS = HOUR;
 
-export const ASKED_WAIT = "A conferir se já foi perguntado.";
+export const ASKED_WAIT = "A conferir se ainda faz sentido.";
 
-/** Mensagem do nosso lado no grupo da Mia. seenAt: quando a app a recebeu. */
-export type GroupMessage = { id: string; msgId: string; at: Date; seenAt: Date | null; from: string; text: string };
+/**
+ * O que pode mudar um pedido por enviar. Sem kind: mensagem do nosso lado no grupo da Mia. mia: escrita por ela.
+ * rastreio, caso: mudança na PrimeFlow ou no caso, já escolhida para este pedido (mia-review-core.ts).
+ * texto: lembrete com um texto que ninguém conferiu com o português. seenAt: quando a app a recebeu.
+ */
+export type GroupMessage = { id: string; msgId: string; at: Date; seenAt: Date | null; from: string; text: string; kind?: "mia" | "rastreio" | "caso" | "texto" };
 
 export type AskedCheck = { until?: Date | null; at?: Date | null; hash?: string | null } | null | undefined;
 
@@ -36,6 +40,8 @@ export type AskedItem = {
   /** Mensagens do grupo que levaram este mesmo pedido. */
   carriedBy: string[];
   check: AskedCheck;
+  /** Lembrete com um seguimento próprio: o português guardado pode ainda ser o da pergunta original. */
+  followUp?: boolean;
 };
 
 const list = (text: string, re: RegExp) => [...new Set([...text.matchAll(re)].map((m) => m[1]))];
@@ -61,17 +67,20 @@ export function askedHash(i: { text: string; textPt: string }): string {
 
 const ms = (d: Date | null | undefined) => (d ? new Date(d).getTime() : 0);
 
-/** Mensagens nossas sobre o mesmo assunto que ainda ninguém comparou com este pedido. */
+/** O que se escreveu sobre o mesmo assunto, ou mudou, e que ainda ninguém comparou com este pedido. */
 export function uncompared(i: AskedItem, group: GroupMessage[]): GroupMessage[] {
   const about = subjects(i.text);
-  const base = i.sentAt ? ms(i.sentAt) : ms(i.createdAt) - ASKED_LOOKBACK_MS;
   const valid = i.check?.until && i.check.hash === askedHash(i) ? i.check : null;
-  return group.filter((m) => {
-    if (i.carriedBy.includes(m.msgId) || ms(m.at) <= base) return false;
+  const found = group.filter((m) => {
+    // O que a Mia disse e o que mudou antes de o pedido existir já foi tido em conta por quem o escreveu.
+    const base = i.sentAt ? ms(i.sentAt) : ms(i.createdAt) - (m.kind ? 0 : ASKED_LOOKBACK_MS);
+    if ((m.msgId && i.carriedBy.includes(m.msgId)) || ms(m.at) <= base) return false;
     // Uma mensagem escrita antes da conferência mas só lida depois (telemóvel sem rede) também conta.
     const compared = valid && ms(m.at) <= ms(valid.until) && !(m.seenAt && ms(m.seenAt) > ms(valid.at));
-    return !compared && sameSubject(about, m.text);
+    return !compared && (m.kind === "rastreio" || m.kind === "caso" || sameSubject(about, m.text));
   });
+  if (i.followUp && !valid) found.push({ id: "texto", msgId: "", at: i.readyAt, seenAt: null, from: "App", kind: "texto", text: "O português pode ser o da pergunta original e não o do lembrete." });
+  return found;
 }
 
 /** Desde quando está segurada: já devia poder seguir e já se conhecia a mensagem do grupo. */
@@ -96,6 +105,7 @@ export function droppedFrom(rest: string, linked: { id: string; text: string }[]
 
 /** O estado em que ficou ao ser retirado ainda é o atual? */
 export function canRestore(key: string, result: string | null | undefined, status: string, before: string | undefined): boolean {
-  if (result === "em_parte") return key.startsWith("f:") ? status === "por_aprovar" : status === before;
+  if (result === "retirado" || result === "respondido") return status === (key.startsWith("f:") ? "cancelada" : "respondida");
+  if (result === "em_parte" || result === "corrigido") return key.startsWith("f:") ? status === "por_aprovar" : status === before;
   return result === "ja_perguntado" && status === "enviada";
 }

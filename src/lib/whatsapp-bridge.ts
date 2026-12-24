@@ -9,6 +9,7 @@ import { WhatsAppDocument } from "@/models/WhatsAppDocument";
 import { createHash } from "node:crypto";
 import { DOC_MAX_BYTES, modeAfterRun, startMode, type BridgeMessageInput, type BridgeRequest } from "@/lib/whatsapp-bridge-core";
 import { extractDocText } from "@/lib/whatsapp-docs";
+import { refreshAsksTracking } from "@/lib/mia-review";
 import { catchUpMiaFromWhatsApp, importMiaDocumentText, importMiaMessageText, MIA_LEDGER_KINDS, refreshDisputes, refreshParcels, refreshReships } from "@/lib/mia-whatsapp-sync";
 import { after } from "next/server";
 import { ingestMiaBridge } from "@/lib/mia-chat-ingest";
@@ -237,7 +238,7 @@ async function refreshPrimeflow(wid: string, now: Date): Promise<void> {
   if ((await loadPauses()).of("primeflow_leitura").paused) return;
   let ok = 0;
   const errors: string[] = [];
-  for (const [what, refresh] of [["pacotes", refreshParcels], ["reenvios", refreshReships], ["disputas", refreshDisputes]] as const) {
+  for (const [what, refresh] of [["mensagens à Mia", (id: string) => refreshAsksTracking(id, now)], ["pacotes", refreshParcels], ["reenvios", refreshReships], ["disputas", refreshDisputes]] as const) {
     try {
       if (await refresh(wid)) ok++;
     } catch (e) {

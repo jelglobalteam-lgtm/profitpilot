@@ -2,6 +2,7 @@ import "server-only";
 import mongoose from "mongoose";
 import { MIA_ASKS, isMiaAsk } from "@/lib/cs-mia-batch";
 import { connectToDatabase } from "@/lib/db";
+import { miaAfterQuestions } from "@/lib/mia-review";
 import { CsCase, type CsCaseDoc } from "@/models/CsCase";
 import { CsTemplate, type CsTemplateDoc } from "@/models/CsTemplate";
 import { CsCaseImage } from "@/models/CsCaseImage";
@@ -267,6 +268,7 @@ export async function loadCsData(workspaceId: string) {
       .limit(200)
       .lean<CsMiaMessageDoc[]>(),
   ]);
+  const news = await miaAfterQuestions(wid, cases);
   const imgs = await CsCaseImage.find(
     // Os anexos da nossa resposta mostram-se à parte, não nas fotografias do cliente.
     { workspaceId: wid, caseId: { $in: cases.map((c) => c._id) }, purpose: { $ne: "resposta" } },
@@ -280,7 +282,7 @@ export async function loadCsData(workspaceId: string) {
     byCase.set(k, [...(byCase.get(k) ?? []), { id: String(i._id), name: i.name ?? "" }]);
   }
   return {
-    cases: cases.map((c) => toCaseView(c, byCase.get(String(c._id)) ?? [])),
+    cases: cases.map((c) => ({ ...toCaseView(c, byCase.get(String(c._id)) ?? []), miaNews: news.get(String(c._id)) ?? null })),
     templates: templates.map(toTemplateView),
     mia: mia.map(toMiaView),
   };
