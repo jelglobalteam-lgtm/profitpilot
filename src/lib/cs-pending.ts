@@ -38,8 +38,12 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const now = new Date();
-  const [cases, confirmed, promised, miaAsks, outbox, quotes, cogs, invoices, backup, held, bridge] = await Promise.all([
+  const [cases, waiting, confirmed, promised, miaAsks, outbox, quotes, cogs, invoices, backup, held, bridge] = await Promise.all([
     CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } })
+      .select("orderNumber decisionQuestion updatedAt")
+      .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; decisionQuestion?: string; updatedAt?: Date }[]>(),
+    // As mesmas perguntas que «Prazos e alertas» mostra em «Precisa de si» (computeCsAlerts).
+    CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["a_aguardar_cliente", "a_aguardar_fornecedor"] }, decisionQuestion: /\S/ })
       .select("orderNumber decisionQuestion updatedAt")
       .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; decisionQuestion?: string; updatedAt?: Date }[]>(),
     CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "reembolso"] }, decision: { $in: ["aprovado", "aprovado_com_edicao"] }, "compensation.status": "confirmada" })
@@ -70,6 +74,7 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
   return pendingDecisions({
     staleBackup,
     cases: cases.map((c) => ({ id: String(c._id), ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
+    waitingQuestions: waiting.map((c) => ({ id: String(c._id), ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
     heldCompensations: confirmed.flatMap((c) => {
       const reason = compensationHold(String(c._id), c.compensation);
       return reason ? [{ id: String(c._id), ref: c.orderNumber || "Caso", amount: c.compensation!.amount, reason, at: iso(c.decidedAt) }] : [];
