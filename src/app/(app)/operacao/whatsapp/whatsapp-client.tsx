@@ -116,8 +116,8 @@ export function WhatsAppClient(props: {
         <div role="status" className="rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">
           <p className="font-medium">A app não está a ler o grupo da Mia</p>
           <p className="mt-0.5 text-muted-foreground">
-            {props.status === "desligado" ? "O WhatsApp está desligado." : "Há mais de 2 horas que não entra nenhuma leitura."} O que a Mia escreveu
-            depois disso ainda não está na app.{" "}
+            {props.status === "desligado" ? "O WhatsApp está desligado." : props.status === "a_ligar" ? "O WhatsApp está a ligar-se." : "Há mais de 2 horas que não entra nenhuma leitura."}{" "}
+            O que a Mia escreveu depois da última leitura automática pode ainda não estar na app, a não ser que já tenha importado a conversa.{" "}
             {props.canEdit && (
               <a href="#importar-mia" className="font-medium text-foreground underline underline-offset-2 hover:no-underline">
                 Importar a conversa à mão
