@@ -18,7 +18,7 @@ export default async function RegisterPage() {
         </p>
         <Link
           href="/login"
-          className="mt-4 inline-flex rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground"
+          className="mt-4 inline-flex rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground hover:opacity-90"
         >
           Entrar
         </Link>

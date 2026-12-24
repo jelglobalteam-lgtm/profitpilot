@@ -40,13 +40,18 @@ export function CompensationBox({ c, reply, canEdit }: { c: CsCaseView; reply: s
   const canPay = canEdit && comp.status !== "executada" && (!settle || !!comp.hold);
   const onlyOffer = comp.status === "proposta" && !repliesAsPaid(reply);
 
+  // Depois de recarregar, o motivo já está escrito em cima: só se repete para quem ouve a página.
+  const alreadySaid = Boolean(result?.error && comp.hold?.includes(result.error.replace(/^[^:]*: /, "")));
+
   const pay = () =>
     start(async () => {
       setResult(null);
       setAsking(false);
       setResult(
         // O valor e o tipo que estavam no ecrã: se mudaram entretanto, o servidor recusa.
-        await payCompensationAction({ caseId: c.id, seenAmount: comp.amount.toFixed(2), seenKey: compensationKey(comp), negotiated }),
+        await payCompensationAction({ caseId: c.id, seenAmount: comp.amount.toFixed(2), seenKey: compensationKey(comp), negotiated }).catch(() => ({
+          error: "Sem ligação: não se sabe se ficou feita. Atualize a página para ver o estado.",
+        })),
       );
     });
 
@@ -69,7 +74,7 @@ export function CompensationBox({ c, reply, canEdit }: { c: CsCaseView; reply: s
       <p className={comp.hold ? "font-medium" : "text-muted-foreground"}>{stateText(c, reply)}</p>
       <div aria-live="polite">
         {pending && <p>{settle ? "A ler o Shopify…" : "A fazer no Shopify…"}</p>}
-        {!pending && result?.error && <p className="text-negative">{result.error}</p>}
+        {!pending && result?.error && <p className={alreadySaid ? "sr-only" : "text-negative"}>{result.error}</p>}
         {!pending && result?.message && <p className="font-medium text-positive">{result.message}</p>}
       </div>
       {canPay && !asking && (
@@ -110,7 +115,7 @@ export function CompensationBox({ c, reply, canEdit }: { c: CsCaseView; reply: s
               type="button"
               disabled={pending || (mustNegotiate && !negotiated)}
               onClick={pay}
-              className="min-h-11 rounded-lg bg-negative px-3 py-1.5 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
+              className="min-h-11 rounded-lg bg-negative px-3 py-1.5 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
             >
               Sim, {payLabel(comp).replace(/^./, (x) => x.toLowerCase())}
             </button>
