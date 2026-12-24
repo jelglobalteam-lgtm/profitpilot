@@ -133,6 +133,12 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
           <div className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
             <BellRing aria-hidden className="bell-ring h-4 w-4 shrink-0 text-warning" />
             Para decidir
+            {/* No telemóvel a linha desliza de lado: o total diz quantas coisas há, mesmo as que ficam fora do ecrã. */}
+            {board.items.length > 1 && (
+              <span className="rounded-full bg-muted px-1.5 text-xs font-semibold tabular-nums text-muted-foreground sm:hidden" aria-label={`${board.items.reduce((n, i) => n + i.count, 0)} no total`}>
+                {board.items.reduce((n, i) => n + i.count, 0)}
+              </span>
+            )}
             <button
               type="button"
               onClick={() => toggle("info")}
