@@ -121,7 +121,7 @@ test("threadEmails reconhece notas antigas sem papel que registam emails do clie
   assert.deepEqual(r.map((e) => [e.role, e.summaryOnly]), [["cliente", true], ["cliente", true]]);
 });
 
-// #1403 (20/12/2026): a rotina registou o email novo do cliente só como resumo e não atualizou os campos do caso,
+// #1001 (20/12/2026): a rotina registou o email novo do cliente só como resumo e não atualizou os campos do caso,
 // que ficaram com o email anterior. O email anterior não pode aparecer no lugar do novo.
 const staleTimeline = [
   { n: 1, at: "2026-12-19T11:32:00Z", role: "cliente", summary: "Email 1626 (19/12 11:32): artigo não conforme.", emailOriginal: "", emailPt: "" },

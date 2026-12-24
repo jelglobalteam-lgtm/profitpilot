@@ -18,7 +18,7 @@ function makeCase(k: Partial<Comp> = {}, over: Partial<CompCase> = {}): CompCase
   return {
     id: "6afae9909d89065ede3b45e0",
     store: "rivasylt-it",
-    orderNumber: "#1635",
+    orderNumber: "#1001",
     customerEmail: "Cliente@example.com",
     customerName: "Cliente",
     deletedAt: null,
@@ -38,11 +38,11 @@ function makeCase(k: Partial<Comp> = {}, over: Partial<CompCase> = {}): CompCase
     ...over,
   };
 }
-// Valores da #1635: artigos 82,43, portes 3,45, total 85,88.
+// Valores da #1001: artigos 82,43, portes 3,45, total 85,88.
 function makeOrder(over: Partial<CompOrder> = {}): CompOrder {
   return {
     id: "gid://shopify/Order/1",
-    name: "#1635",
+    name: "#1001",
     email: "cliente@example.com",
     currency: "EUR",
     customerId: "gid://shopify/Customer/1",

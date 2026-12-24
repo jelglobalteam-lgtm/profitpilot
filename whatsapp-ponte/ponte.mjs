@@ -276,7 +276,7 @@ async function main() {
   let ocrInicio = 0;
   const juntar = (msgs, desde = 0) => {
     for (const m of msgs ?? []) {
-      const apagada = respostas && mensagemApagada(m);
+      const apagada = mensagemApagada(m);
       if (apagada) apagadas.set(apagada.msgId, apagada);
       const l = linhaDaMensagem(m, eu());
       if (!l || Date.parse(l.at) < desde) continue;
