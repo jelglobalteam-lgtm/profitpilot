@@ -77,6 +77,23 @@ export async function uploadFiles(
   return errors;
 }
 
+/** Troca o ficheiro de uma imagem já carregada; as marcações ficam. */
+export async function replaceFile(
+  assetId: string,
+  file: PendingFile,
+): Promise<{ version: string; originalName: string; size: number; width: number; height: number }> {
+  const fitted = await fitUnder1MB(file.blob, file.name);
+  const form = new FormData();
+  form.append("file", fitted, fitted.name);
+  const res = await fetch(`/api/collection-builds/assets/${assetId}`, { method: "PUT", body: form });
+  const json = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    file?: { version: string; originalName: string; size: number; width: number; height: number };
+  };
+  if (!res.ok || !json.file) throw new Error(json.error ?? `A substituição falhou (${res.status}).`);
+  return json.file;
+}
+
 /** Uma linha por link; aparece sempre uma linha vazia no fim. */
 export function LinkRows({
   links,

@@ -24,11 +24,13 @@ import {
 } from "@/lib/collection-build/service";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
 import { ensureCollectionBuildIndexes } from "@/lib/collection-build/indexes";
-import { resolveOwnCollection } from "@/lib/collection-build/direct-import";
+import { findOwnStore, resolveOwnCollection } from "@/lib/collection-build/direct-import";
 import { buildImportReport } from "@/lib/collection-build/import-report";
 import { loadPause } from "@/lib/automation-pause";
 import { runImportInBackground } from "@/lib/collection-build/import-runner";
 import { storeProductTemplates, type StoreTemplates } from "@/lib/collection-build/product-templates";
+import { parseSourceLink } from "@/lib/collection-build/source-links";
+import { closeReviewTask, openReviewTask } from "@/lib/collection-build/review-task";
 import { copyImagesToStore } from "@/lib/collection-build/assets";
 import type { StoreLean } from "@/lib/collection-build/service";
 
@@ -49,6 +51,11 @@ function fail(e: unknown): { error: string } {
   const issues = (e as { issues?: Array<{ message?: string }> } | null)?.issues;
   if (Array.isArray(issues)) return { error: issues[0]?.message ?? "Dados inválidos." };
   return { error: e instanceof Error ? e.message : "Erro inesperado." };
+}
+
+function refreshTasks() {
+  revalidatePath("/operacao");
+  revalidatePath("/operacao/tarefas");
 }
 
 function refresh(id?: string) {
@@ -153,6 +160,22 @@ export async function updateBuildAction(input: {
   }
 }
 
+/** As imagens acabaram de carregar: cria a tarefa «Avaliar os criativos», se ainda não houver uma aberta. */
+export async function creativesUploadedAction(id: string): Promise<Result<{ created: boolean }>> {
+  try {
+    const user = await editor();
+    const build = await CollectionBuild.findOne({ _id: id, workspaceId: user.workspaceId, deletedAt: null })
+      .select("workspaceId storeId tag title creativesOkAt publishedAt createdBy")
+      .lean();
+    if (!build || !canAccessStore(user.storeAccess, String(build.storeId))) return { error: "Montagem não encontrada." };
+    const created = await openReviewTask(build);
+    if (created) refreshTasks();
+    return { ok: true, created };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
 /** Marca os criativos escolhidos como OK (prontos a carregar) ou reabre-os. */
 export async function setCreativesOkAction(input: { id: string; ok: boolean }): Promise<Result> {
   try {
@@ -172,6 +195,10 @@ export async function setCreativesOkAction(input: { id: string; ok: boolean }): 
       { _id: input.id, workspaceId: user.workspaceId },
       { $set: { creativesOkAt: input.ok ? new Date() : null } },
     );
+    if (input.ok) {
+      await closeReviewTask(user.workspaceId, input.id);
+      refreshTasks();
+    }
     refresh(input.id);
     return { ok: true };
   } catch (e) {
@@ -189,7 +216,7 @@ export async function setImportSettingsAction(input: {
   ownCollectionUrl?: string;
   /** Product page por loja (ID → sufixo, "" = Default product); null = automático. */
   templates?: Record<string, string | null>;
-}): Promise<Result<{ collectionTitle?: string; collectionTag?: string }>> {
+}): Promise<Result<{ collectionTitle?: string; collectionTag?: string; addedSource?: string }>> {
   try {
     const user = await editor();
     const build = await CollectionBuild.findOne({ _id: input.id, workspaceId: user.workspaceId, deletedAt: null });
@@ -218,6 +245,18 @@ export async function setImportSettingsAction(input: {
         build.importCollectionTitle = "";
         build.importCollectionId = "";
       } else {
+        // Produto de um concorrente: o lugar dele é nos links de origem.
+        const link = parseSourceLink(url);
+        if (link?.kind === "product" && !(await findOwnStore(link.domain, String(user.workspaceId)))) {
+          const known = build.sources.some(
+            (s) => s.kind === "product" && s.domain === link.domain && s.handle === link.handle,
+          );
+          if (!known) build.sources.push(newSourceLink(url));
+          await build.save();
+          await refreshSources(input.id, user.workspaceId);
+          refresh(input.id);
+          return { ok: true, addedSource: link.domain };
+        }
         const c = await resolveOwnCollection(url, String(user.workspaceId));
         build.ownCollectionUrl = url;
         build.importCollectionTag = c.tag;
@@ -317,6 +356,10 @@ export async function setPublishedAction(input: { id: string; published: boolean
       { $set: { publishedAt: input.published ? new Date() : null } },
     );
     if (!r.matchedCount) return { error: "Montagem não encontrada." };
+    if (input.published) {
+      await closeReviewTask(user.workspaceId, input.id);
+      refreshTasks();
+    }
     refresh(input.id);
     return { ok: true };
   } catch (e) {
@@ -407,6 +450,8 @@ export async function deleteBuildAction(id: string): Promise<Result> {
   try {
     const user = await editor();
     await CollectionBuild.updateOne({ _id: id, workspaceId: user.workspaceId }, { $set: { deletedAt: new Date() } });
+    await closeReviewTask(user.workspaceId, id);
+    refreshTasks();
     refresh();
     return { ok: true };
   } catch (e) {
@@ -617,7 +662,7 @@ export async function toggleWinningHunterAction(assetId: string): Promise<Result
 /**
  * Retira as imagens repetidas (mesmo nome e tamanho) de uma pasta. Fica uma de
  * cada, com o que estava marcado em qualquer das cópias: escolhida, best
- * seller e comentário. As cópias saem como no «Retirar».
+ * seller, WinningHunter e comentário. As cópias saem como no «Retirar».
  */
 export async function removeDuplicatesAction(buildId: string): Promise<Result<{ removed: number }>> {
   try {
@@ -644,6 +689,7 @@ export async function removeDuplicatesAction(buildId: string): Promise<Result<{ 
       const states = group.map((a) => a.state);
       keep.state = states.includes("chosen") ? "chosen" : states.every((s) => s === "discarded") ? "discarded" : "candidate";
       keep.bestSeller = group.some((a) => a.bestSeller);
+      keep.winningHunter = group.some((a) => a.winningHunter);
       keep.note = keep.note || group.find((a) => a.note)?.note || "";
       await keep.save();
       for (const a of group) {

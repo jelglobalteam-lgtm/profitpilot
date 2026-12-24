@@ -10,7 +10,7 @@ import { FIXED_RATES, housePrice } from "@/lib/collection-build/pricing";
 import { isSizeOptionName, toUkSize } from "@/lib/collection-build/uk-sizes";
 import { jelCodeFromTags } from "@/lib/collection-build/jel-codes";
 import { buildFinalOrder } from "@/lib/collection-build/ordering";
-import { parseSourceLink } from "@/lib/collection-build/source-links";
+import { collectionInProductLink, collectionTagRule, parseSourceLink } from "@/lib/collection-build/source-links";
 import { fetchSourceProductJson } from "@/lib/collection-build/source-fetch";
 import {
   addTags,
@@ -428,46 +428,75 @@ function bareHost(h: string) {
   return h.toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "");
 }
 
+/** Loja do workspace a que pertence um domínio, ou null (loja de concorrente). */
+export async function findOwnStore(domain: string, workspaceId: string) {
+  await connectToDatabase();
+  const stores = (await Store.find({ workspaceId, platform: "shopify", deletedAt: null }).lean()) as Array<
+    StoreLean & { displayUrl?: string | null }
+  >;
+  const host = bareHost(domain);
+  return stores.find((s) => [s.shopDomain, s.displayUrl].some((d) => d && bareHost(d) === host)) ?? null;
+}
+
+type OwnCollectionNode = {
+  id: string;
+  title: string;
+  handle: string;
+  ruleSet: { appliedDisjunctively: boolean; rules: Array<{ column: string; relation: string; condition: string }> } | null;
+};
+const COLLECTION_FIELDS = "id title handle ruleSet{ appliedDisjunctively rules{ column relation condition } }";
+
 /**
- * Lê o link de uma coleção das lojas do workspace e devolve a etiqueta que a
- * alimenta. Só coleções automáticas por etiqueta (é assim que os produtos entram).
+ * Lê o link de uma coleção das lojas do workspace, ou de um produto delas, e
+ * devolve a etiqueta que alimenta a coleção. Só coleções automáticas por
+ * etiqueta (é assim que os produtos entram). Com o link de um produto, usa a
+ * coleção que vem no link ou, se não vier, a única em que o produto está.
  */
 export async function resolveOwnCollection(
   url: string,
   workspaceId: string,
 ): Promise<{ tag: string; title: string; storeId: string; collectionId: string }> {
   const link = parseSourceLink(url);
-  if (!link || link.kind !== "collection") throw new Error("O link da sua coleção tem de ser do tipo …/collections/nome.");
-  await connectToDatabase();
-  const stores = (await Store.find({ workspaceId, platform: "shopify", deletedAt: null }).lean()) as Array<
-    StoreLean & { displayUrl?: string | null }
-  >;
-  const host = bareHost(link.domain);
-  const store = stores.find((s) => [s.shopDomain, s.displayUrl].some((d) => d && bareHost(d) === host));
+  if (!link) throw new Error("O link tem de ser de uma coleção (…/collections/nome) ou de um produto (…/products/nome).");
+  const store = await findOwnStore(link.domain, workspaceId);
   if (!store) throw new Error("Esse link não é de nenhuma das suas lojas.");
   const gql = adminGqlFor(store);
-  const d = await gql<{
-    collections: {
-      nodes: Array<{
-        id: string;
-        title: string;
-        handle: string;
-        ruleSet: { appliedDisjunctively: boolean; rules: Array<{ column: string; relation: string; condition: string }> } | null;
-      }>;
-    };
-  }>(`query($q:String!){ collections(first:5, query:$q){ nodes{ id title handle ruleSet{ appliedDisjunctively rules{ column relation condition } } } } }`, {
-    q: `handle:${link.handle}`,
-  });
-  const c = d.collections.nodes.find((n) => n.handle === link.handle);
-  if (!c) throw new Error(`Não encontrei a coleção «${link.handle}» em ${store.name}.`);
-  const rules = c.ruleSet?.rules ?? [];
-  const tagRule = rules.find((r) => r.column === "TAG" && r.relation === "EQUALS");
-  if (!c.ruleSet || !tagRule || (rules.length > 1 && !c.ruleSet.appliedDisjunctively)) {
-    throw new Error(
-      `A coleção «${c.title}» não é automática por etiqueta. A importação precisa de uma coleção com a regra «etiqueta é igual a …».`,
+
+  const collectionHandle = link.kind === "collection" ? link.handle : collectionInProductLink(url);
+  if (collectionHandle) {
+    const d = await gql<{ collections: { nodes: OwnCollectionNode[] } }>(
+      `query($q:String!){ collections(first:5, query:$q){ nodes{ ${COLLECTION_FIELDS} } } }`,
+      { q: `handle:${collectionHandle}` },
     );
+    const c = d.collections.nodes.find((n) => n.handle === collectionHandle);
+    if (!c) throw new Error(`Não encontrei a coleção «${collectionHandle}» em ${store.name}.`);
+    const tag = collectionTagRule(c.ruleSet);
+    if (!tag) {
+      throw new Error(
+        `A coleção «${c.title}» não é automática por etiqueta. A importação precisa de uma coleção com a regra «etiqueta é igual a …».`,
+      );
+    }
+    return { tag, title: c.title, storeId: String(store._id), collectionId: c.id };
   }
-  return { tag: tagRule.condition, title: c.title, storeId: String(store._id), collectionId: c.id };
+
+  const d = await gql<{
+    products: { nodes: Array<{ handle: string; title: string; collections: { nodes: OwnCollectionNode[] } }> };
+  }>(
+    `query($q:String!){ products(first:5, query:$q){ nodes{ handle title collections(first:50){ nodes{ ${COLLECTION_FIELDS} } } } } }`,
+    { q: `handle:${link.handle}` },
+  );
+  const product = d.products.nodes.find((n) => n.handle === link.handle);
+  if (!product) throw new Error(`Não encontrei o produto «${link.handle}» em ${store.name}.`);
+  const options = product.collections.nodes.filter((c) => collectionTagRule(c.ruleSet));
+  if (!options.length) {
+    throw new Error(`O produto «${product.title}» não está em nenhuma coleção automática por etiqueta. Cole o link da coleção.`);
+  }
+  if (options.length > 1) {
+    const names = options.slice(0, 6).map((c) => `«${c.title}»`).join(", ");
+    throw new Error(`O produto «${product.title}» está em ${options.length} coleções: ${names}. Cole o link da que quer usar.`);
+  }
+  const [c] = options;
+  return { tag: collectionTagRule(c.ruleSet), title: c.title, storeId: String(store._id), collectionId: c.id };
 }
 
 /* ------------------------------------------------------------------ */
