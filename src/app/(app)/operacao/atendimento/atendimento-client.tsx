@@ -894,11 +894,11 @@ function EmailBubble({ role, at, pt, original }: { role: "cliente" | "nos"; at: 
         {role === "cliente" ? "Email do cliente" : "Email enviado por nós"}
         {when ? ` · ${when}` : ""}
       </p>
-      <div className="mt-1">{role === "nos" ? <ReplyText text={main} /> : <p className="whitespace-pre-wrap">{main}</p>}</div>
+      <div className="mt-1">{role === "nos" ? <ReplyText text={main} /> : <p className="whitespace-pre-wrap break-words">{main}</p>}</div>
       {pt && original && pt !== original ? (
         <details className="mt-2 text-xs opacity-80">
           <summary className="cursor-pointer">Texto original</summary>
-          <div className="mt-1">{role === "nos" ? <ReplyText text={original} /> : <p className="whitespace-pre-wrap">{original}</p>}</div>
+          <div className="mt-1">{role === "nos" ? <ReplyText text={original} /> : <p className="whitespace-pre-wrap break-words">{original}</p>}</div>
         </details>
       ) : null}
     </div>
@@ -1159,7 +1159,7 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
           </>
         ) : hasClient ? (
           <>
-            <p className="whitespace-pre-wrap">{c.lastCustomerEmailPt || c.lastCustomerEmailOriginal}</p>
+            <p className="whitespace-pre-wrap break-words">{c.lastCustomerEmailPt || c.lastCustomerEmailOriginal}</p>
             {!c.lastCustomerEmailPt && c.language.toUpperCase() !== "PT" && (
               <p className="text-xs text-warning">Texto original ({c.language}): a rotina não gravou a tradução deste email.</p>
             )}
@@ -1768,7 +1768,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       <MoreDetails c={c} />
       {skipping && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md space-y-3 rounded-lg border border-border bg-surface p-4">
+          <div className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface p-4">
             <h3 className="text-base font-semibold">Não responder a este cliente?</h3>
             <p className="text-sm">
               Nada é enviado. Na próxima execução, o Claude arruma o email em Respondidos e o caso fica resolvido, com o
@@ -1798,7 +1798,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       )}
       {confirming && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md space-y-3 rounded-lg border border-border bg-surface p-4">
+          <div className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface p-4">
             <h3 className="text-base font-semibold">{needsConfirm ? "Confirmar compensação" : "Esta resposta pode custar dinheiro"}</h3>
             {needsConfirm && comp && (<>
             <CostBox amount={comp.amount} title="Sai da sua conta">
@@ -1851,7 +1851,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       )}
       {dialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md space-y-3 rounded-lg border border-border bg-surface p-4">
+          <div className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface p-4">
             <h3 className="text-base font-semibold">
               {dialog === "rejeitado" ? "Porque rejeita esta resposta?" : "Porque escala este caso?"}
             </h3>

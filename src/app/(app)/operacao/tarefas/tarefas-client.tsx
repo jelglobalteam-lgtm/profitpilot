@@ -298,6 +298,7 @@ export function TarefasClient({
               "relative rounded-full ring-2 transition-transform hover:z-10 hover:-translate-y-0.5",
               people.includes("none") ? "z-10 ring-accent" : "ring-background",
             )}
+            aria-label="Sem responsável"
           >
             <Avatar name={null} id={null} size="md" />
           </button>
@@ -308,6 +309,7 @@ export function TarefasClient({
             onClick={() => setPeopleOpen(true)}
             title="Gerir pessoas (responsáveis sem conta)"
             className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-label="Gerir pessoas (responsáveis sem conta)"
           >
             <UserPlus className="h-4 w-4" />
           </button>
@@ -774,6 +776,7 @@ function TaskDialog({
               }}
               className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-negative"
               title="Apagar tarefa"
+              aria-label="Apagar tarefa"
             >
               <Trash2 className="h-4 w-4" />
             </button>

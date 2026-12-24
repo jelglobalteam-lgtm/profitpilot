@@ -174,7 +174,7 @@ function CopyButton({
       ) : (
         <Copy className="h-3.5 w-3.5" />
       )}
-      {copied ? "Copiado" : "Copiar"}
+      {copied ? "Copiado" : label}
     </button>
   );
 }

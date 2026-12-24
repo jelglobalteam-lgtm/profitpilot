@@ -61,7 +61,7 @@ export function ShipmentsTab({ shipments, canEdit }: { shipments: ShipmentView[]
             onClick={() => input.current?.click()}
             className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
           >
-            {pending ? "A importar..." : "Importar CSV do Parcel Panel"}
+            {pending ? "A importar…" : "Importar CSV do Parcel Panel"}
           </button>
           {msg && <span className="text-sm text-muted-foreground">{msg}</span>}
         </div>

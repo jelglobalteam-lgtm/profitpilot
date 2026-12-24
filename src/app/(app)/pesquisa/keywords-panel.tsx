@@ -242,6 +242,7 @@ export function KeywordsPanel({
                           run(() => setKeywordCountryAction(k.id, v));
                         }}
                         className={ghostBtn}
+                        aria-label={k.country ? "Alterar país" : "Definir país"}
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
