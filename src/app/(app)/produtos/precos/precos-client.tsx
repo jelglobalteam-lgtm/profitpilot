@@ -302,7 +302,7 @@ export function PrecosClient({
             )}
             {!listLoading && filtered.length === 0 && (
               <p className="text-sm text-muted-foreground">
-                Nenhum produto vendido nesta loja.
+                {search.trim() ? `Nenhum produto encontrado para «${search.trim()}».` : "Nenhum produto vendido nesta loja."}
               </p>
             )}
             {filtered.map((v) => (

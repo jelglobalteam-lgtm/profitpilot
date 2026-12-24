@@ -313,7 +313,7 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
       {canEdit && (
         <details className="space-y-2 rounded-lg border border-border bg-surface p-3">
           <summary className="cursor-pointer text-sm font-medium">Registar fatura à mão (só se a ponte do WhatsApp parar)</summary>
-          <select className={input} value={kind} onChange={(e) => { setKind(e.target.value as InvoiceKind); setF({}); }}>
+          <select className={input} aria-label="Tipo de fatura" value={kind} onChange={(e) => { setKind(e.target.value as InvoiceKind); setF({}); }}>
             {(Object.keys(INVOICE_KIND_LABEL) as InvoiceKind[]).map((k) => (
               <option key={k} value={k}>{INVOICE_KIND_LABEL[k]}</option>
             ))}
@@ -355,9 +355,9 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
           {kind !== "mia_imposto" && (
             <>
           <div className="grid gap-2 sm:grid-cols-2">
-            <input className={input} placeholder={kind === "mia_recarga" ? "Referência" : "Número da fatura"} value={f.number ?? ""} onChange={set("number")} />
-            <input className={input} type="date" title="Data" value={f.issueDate ?? ""} onChange={set("issueDate")} />
-            <input className={input} placeholder="Valor" value={f.amount ?? ""} onChange={set("amount")} />
+            <input className={input} aria-label={kind === "mia_recarga" ? "Referência" : "Número da fatura"} placeholder={kind === "mia_recarga" ? "Referência" : "Número da fatura"} value={f.number ?? ""} onChange={set("number")} />
+            <input className={input} type="date" aria-label="Data da fatura" title="Data" value={f.issueDate ?? ""} onChange={set("issueDate")} />
+            <input className={input} aria-label="Valor" placeholder="Valor" value={f.amount ?? ""} onChange={set("amount")} />
             {kind === "agencia_google" && (
               <>
                 <input className={input} type="date" title="Vencimento" value={f.dueDate ?? ""} onChange={set("dueDate")} />

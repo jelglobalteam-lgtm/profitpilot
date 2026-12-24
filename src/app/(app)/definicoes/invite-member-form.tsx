@@ -24,6 +24,7 @@ export function InviteMemberForm({
 }) {
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState<"all" | "selected">("all");
+  const [role, setRole] = useState("viewer");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [state, action, pending] = useActionState<InviteActionState, FormData>(
     inviteMemberAction,
@@ -105,7 +106,8 @@ export function InviteMemberForm({
             <select
               id="invite-role"
               name="role"
-              defaultValue="viewer"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
               className={inputCls}
             >
               <option value="admin">Administrador</option>
@@ -113,7 +115,7 @@ export function InviteMemberForm({
               <option value="viewer">Visualizador</option>
             </select>
             <p className="mt-1 text-xs text-muted-foreground">
-              {roleHelp.viewer}
+              {roleHelp[role] ?? roleHelp.viewer}
             </p>
           </div>
 

@@ -155,6 +155,7 @@ export function GoogleWorkspaceLoginsPanel({
             <input
               name="loginEmail"
               type="email"
+              aria-label="Email da conta Google"
               placeholder="gmail@exemplo.com"
               className={inputCls}
               required
@@ -162,6 +163,7 @@ export function GoogleWorkspaceLoginsPanel({
             <input
               name="refreshToken"
               type="password"
+              aria-label="Refresh token"
               placeholder="Refresh token"
               className={inputCls}
               required

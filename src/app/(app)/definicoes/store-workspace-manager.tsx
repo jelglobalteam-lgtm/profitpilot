@@ -52,6 +52,7 @@ function StoreWorkspaceAssignRow({
       <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
         <select
           name="workspaceId"
+          aria-label="Workspace da loja"
           defaultValue={store.workspaceId}
           data-sensitive
           className="min-w-[10rem] rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent"
