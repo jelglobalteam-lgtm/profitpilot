@@ -1653,6 +1653,8 @@ function CreativesTab({
   /** Com a escolha bloqueada: os que não foram escolhidos (e não descartados) aparecem à parte. */
   const outside = locked ? live.filter((a) => a.state !== "chosen") : [];
   const viewList = [...visible, ...outside];
+  // A imagem aberta saiu da lista (por exemplo, a última foi descartada): fecha mesmo, e larga as retidas.
+  if (viewer && !viewList[viewer.index]) setViewer(null);
   useEffect(() => onChosen(chosenCount), [chosenCount, onChosen]);
   const pickedList = picked ? items.filter((a) => picked.has(a.id)) : [];
   const allPicked = viewList.length > 0 && viewList.every((a) => picked?.has(a.id));
