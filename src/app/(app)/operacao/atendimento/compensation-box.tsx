@@ -21,10 +21,10 @@ function stateText(c: CsCaseView, reply: string): string {
   if (comp.status === "falhada") return `Não foi feita: ${comp.error || "ver a cronologia"}`;
   if (!emailWaits) return "Ainda não foi feita.";
   const claim = moneyClaim(reply);
-  if (claim === "feito") return "Ainda não foi feita. Este email diz ao cliente que já foi, por isso só sai depois de carregar no botão.";
+  if (claim === "feito") return "Ainda não foi feita. Este email parece dizer ao cliente que já foi, ou que vai já a caminho.";
   if (claim === "duvida")
-    return "Ainda não foi feita. Este email fala do dinheiro sem ficar claro que é só uma proposta, por isso só sai depois de carregar no botão. Se o cliente ainda não aceitou, não carregue: corrija o texto.";
-  return "Ainda não foi feita. Este email só a propõe: aprová-lo não devolve nada.";
+    return "Ainda não foi feita. Este email fala do dinheiro: veja se é só uma proposta. Se o cliente ainda não aceitou, não carregue no botão.";
+  return "Ainda não foi feita. Aprovar o email não devolve nada.";
 }
 
 /**

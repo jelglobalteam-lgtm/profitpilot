@@ -62,13 +62,11 @@ test("«Para decidir» mostra a devolução que não avança sem ele, com o moti
   assert.equal(needs(null), null);
 });
 
-test("uma oferta por aceitar não espera por ele; um email que a dá por feita, sim", () => {
-  const offer = { proposedReply: "Le proponiamo un rimborso parziale del 10%." };
-  const paid = { proposedReply: "Abbiamo effettuato il rimborso parziale del 10%." };
-  assert.equal(needs(comp, offer), null);
-  assert.match(needs(comp, paid)!, /Só sai depois de a fazer/);
+test("um email aprovado para sair já não espera por ele; sem essa marca, sim", () => {
+  assert.equal(needs(comp, { onlyOffer: true }), null);
+  assert.match(needs(comp)!, /espera por esta devolução/);
   // Ainda por aprovar, já está em «casos de clientes».
-  assert.equal(needs(comp, { ...paid, decision: null }), null);
+  assert.equal(needs(comp, { decision: null }), null);
 });
 
 test("um caso com a devolução parada conta numa só linha", () => {

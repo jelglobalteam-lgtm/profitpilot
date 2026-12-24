@@ -1,8 +1,7 @@
 import "server-only";
 import { compensationSealOk, type SealedCompensation } from "@/lib/approval-seal";
 import { SETTLE_MS } from "@/lib/compensation-pay-core";
-import { repliesAsPaid } from "@/lib/cost-guard-core";
-import { normalizeCompensationKind } from "@/lib/cs-compensation";
+import { normalizeCompensationKind, waitsForMoney } from "@/lib/cs-compensation";
 
 type Stored = {
   kind?: unknown;
@@ -47,10 +46,10 @@ const at = (d: unknown) => (d instanceof Date ? d.getTime() : NaN);
 
 /**
  * O que falta ao Emanuel fazer nesta compensação, ou null. Uma oferta por aceitar («proposta») não espera por ele: só
- * quando já aprovou um email que dá o dinheiro como devolvido.
+ * quando já aprovou o email e não disse que ele pode sair sem a devolução feita.
  */
 export function compensationNeeds(
-  c: { id: string; status?: unknown; decision?: unknown; proposedReply?: unknown; compensation?: Stored | null },
+  c: { id: string; status?: unknown; decision?: unknown; onlyOffer?: unknown; compensation?: Stored | null },
   now: Date,
 ): string | null {
   const k = c.compensation;
@@ -67,8 +66,8 @@ export function compensationNeeds(
     return now.getTime() - at(k.confirmedAt) > DAY ? "Confirmada há mais de um dia e ainda por fazer." : null;
   }
   const approved = c.decision === "aprovado" || c.decision === "aprovado_com_edicao";
-  if (k.status === "proposta" && approved && (c.status === "para_aprovar" || c.status === "reembolso") && repliesAsPaid(String(c.proposedReply ?? ""))) {
-    return "O email que aprovou dá a devolução como feita, ou não deixa claro que é uma proposta. Só sai depois de a fazer, ou de corrigir o texto.";
+  if (k.status === "proposta" && approved && (c.status === "para_aprovar" || c.status === "reembolso") && waitsForMoney(k.status, c.onlyOffer === true)) {
+    return "O email aprovado espera por esta devolução. Se o email só a propõe, reverta a aprovação e aprove com «Enviar já».";
   }
   return null;
 }

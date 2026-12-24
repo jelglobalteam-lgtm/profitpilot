@@ -137,15 +137,27 @@ describe("caseBlocker", () => {
       assert.match(why({ compensationStatus: s })!, /compensação/);
     }
   });
-  it("deixa sair a oferta com a compensação só em proposta, sem a executar", () => {
-    assert.equal(why({ compensationStatus: "proposta" }), null);
-    const offer = REPLY.replace(/\n/, "\nLe proponiamo, a sua scelta, un rimborso parziale del 10% oppure un credito del 50%.\n");
-    assert.equal(why({ compensationStatus: "proposta", proposedReply: offer }), null);
+  it("com uma devolução por fazer, só sai o email que ele aprovou para sair já, diga o texto o que disser", () => {
+    for (const text of [
+      "Le proponiamo, a sua scelta, un rimborso parziale del 10% oppure un credito del 50%.",
+      "Abbiamo effettuato il rimborso parziale del 10%.",
+      "Riceverà 12,40 € sulla sua carta entro 5 giorni lavorativi.",
+    ]) {
+      const proposedReply = REPLY.replace(/\n/, `\n${text}\n`);
+      for (const compensationStatus of ["proposta", "falhada"]) {
+        for (const promiseAuthorized of [false, true]) assert.match(why({ compensationStatus, proposedReply, promiseAuthorized })!, /só sai depois de executada/);
+        assert.equal(why({ compensationStatus, proposedReply, onlyOffer: true }), null);
+      }
+      // A marca não passa à frente de uma devolução já confirmada ou a meio.
+      for (const compensationStatus of ["confirmada", "em_execucao"]) assert.match(why({ compensationStatus, proposedReply, onlyOffer: true })!, /compensação/);
+      assert.equal(why({ compensationStatus: "executada", proposedReply }), null);
+    }
   });
-  it("o email que dá o dinheiro como devolvido espera pelo botão, mesmo com um máximo autorizado", () => {
+  it("no envio sem aprovação, só sai uma proposta que não fala do dinheiro como dado", () => {
     const paid = REPLY.replace(/\n/, "\nAbbiamo effettuato il rimborso parziale del 10%.\n");
-    for (const promiseAuthorized of [false, true]) assert.match(why({ compensationStatus: "proposta", proposedReply: paid, promiseAuthorized })!, /carregar em «Devolver»/);
-    assert.equal(why({ compensationStatus: "executada", proposedReply: paid }), null);
+    assert.equal(why({ auto: true, compensationStatus: "proposta" }), null);
+    assert.match(why({ auto: true, compensationStatus: "proposta", proposedReply: paid })!, /compensação/);
+    assert.match(why({ auto: true, compensationStatus: "falhada", onlyOffer: true })!, /compensação/);
   });
   it("sem o selo da app, a aprovação não vale; o envio dos templates sem aprovação não o usa", () => {
     for (const replySealOk of [undefined, false]) {

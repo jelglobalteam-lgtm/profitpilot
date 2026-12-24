@@ -217,17 +217,19 @@ const GAP = "(?:(?!richiest|request|anfrage|verzoek|pedido|politic|polic|richtli
 const anyOf = (list: string[]) => new RegExp(`(?<![\\p{L}])(?:${list.join("|")})`, "iu");
 const PAID = anyOf([
   `(?:abbiamo|ho) (?:\\p{L}+ ){0,3}?(?:effettuato|emesso|disposto|elaborato|avviato|caricato|applicato|inviato|processato|autorizzato|riconosciuto|versato|provveduto|proceduto|eseguito|completato)${GAP}${MONEY_WORD}`,
-  "(?:abbiamo|ho) [^.]{0,80}?(?<![\\p{L}])(?:rimborsato|accreditato|restituito)(?![\\p{L}])",
+  "(?:abbiamo|ho) [^.]{0,80}?(?<![\\p{L}])(?:rimborsato|(?:ri)?accreditato|restituito|stornato)(?![\\p{L}])",
   "(?:importo|somma) rimborsat[oa] è",
   `${MONEY_WORD}${GAP}(?:è (?:già )?stat[oa]|risulta) (?:\\p{L}+ ){0,2}?(?:effettuat|emess|dispost|elaborat|avviat|caricat|applicat|inviat|accreditat|riconosciut|versat|process|rimborsat)`,
   `(?:è|sono) (?:già )?stat[oaie] (?:effettuat|emess|elaborat|caricat|applicat|accreditat|riconosciut)\\p{L}*${GAP}${MONEY_WORD}`,
   `${MONEY_WORD}${GAP}è (?:già )?in (?:corso|elaborazione)`,
+  "(?:è|sono) stat[oaie] (?:\\p{L}+ ){0,3}?rimborsat[oaie]",
+  "(?:rimborso|credito|refund|credit)[^.]{0,40}? (?:è (?:già )?(?:in arrivo|partito)|is (?:already )?on its way)",
   "preso nota della sua scelta[^.]{0,40}(?:rimborso|credito)",
   `we(?:'ve| have) (?:\\p{L}+ ){0,3}?(?:issued|processed|made|sent|added|applied|arranged|initiated|given)${GAP}${MONEY_WORD}`,
   "we(?:'ve| have) (?:\\p{L}+ ){0,2}?(?:refunded|credited|reimbursed)",
   `${MONEY_WORD}${GAP}(?:has|have) (?:now |already )?been (?:\\p{L}+ )?(?:issued|processed|made|sent|added|applied|credited|refunded)`,
   `(?:haben|habe) [^.]{0,80}?${MONEY_WORD}${GAP}(?:veranlasst|überwiesen|ausgeführt|vorgenommen|gebucht|ausgestellt|hinterlegt)`,
-  "(?:haben|habe) [^.]{0,80}?(?:erstattet|gutgeschrieben|zurückerstattet|zurücküberwiesen)",
+  "(?:haben|habe) [^.]{0,80}?(?:erstattet|gutgeschrieben|zurückerstattet|zurücküberwiesen|zurückgezahlt)",
   `${MONEY_WORD}${GAP}wurde[^.]{0,40}?(?:veranlasst|überwiesen|ausgeführt|gutgeschrieben|erstattet|gebucht)`,
   "(?:hebben|heb) [^.]{0,80}?(?:terugbetaald|teruggestort|gecrediteerd|bijgeschreven)",
   `(?:hebben|heb) [^.]{0,80}?${MONEY_WORD}${GAP}(?:verwerkt|uitgevoerd|toegevoegd|toegekend|overgemaakt)`,
@@ -261,7 +263,8 @@ const REFUND_WORD = /(?<![\p{L}])(?:rimbors|accredit|credito|refund|reimburs|(?:
 /**
  * O que o email diz ao cliente sobre o dinheiro. "feito": já foi dado, ou vai já a caminho. "duvida": fala dele sem ser
  * claramente uma proposta, uma condição ou uma recusa. null: não o dá como certo.
- * Reconhece frases, não intenções: por isso a dúvida também segura o email, e o cartão di-lo antes de aprovar.
+ * Reconhece frases, não intenções, e nunca as apanha todas: serve para avisar e escolher o botão em destaque. Quem decide
+ * se o email espera pela devolução é ele, ao aprovar (waitsForMoney). Só o envio sem aprovação se guia por isto.
  */
 export function moneyClaim(body: string): "feito" | "duvida" | null {
   // O ponto dos valores («12.40 €») não acaba a frase.
@@ -282,12 +285,12 @@ export function moneyClaim(body: string): "feito" | "duvida" | null {
   return doubt ? "duvida" : null;
 }
 
-/** Só sai depois de pago? Na dúvida, sim. */
+/** Fala do dinheiro como dado, ou deixa dúvida? */
 export const repliesAsPaid = (body: string): boolean => moneyClaim(body) !== null;
 
 /**
  * Frases de um email que prometem algo que nos custa dinheiro. Com uma compensação no caso, o reembolso tem o seu
- * próprio botão e o email que o dá por feito só sai depois de pago (repliesAsPaid): não conta aqui. Sem compensação
+ * próprio botão e o email espera por ele, se ele não disser o contrário (waitsForMoney): não conta aqui. Sem compensação
  * não há botão, por isso um dinheiro dado por feito pede o máximo antes de se aprovar.
  */
 export function scanReplyPromises(body: string, compensationStatus: string | null = null): string[] {

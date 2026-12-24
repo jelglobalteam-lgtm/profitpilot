@@ -124,6 +124,8 @@ const CsCaseSchema = new Schema(
     decidedAt: { type: Date, default: null },
     /** Selo da app sobre o texto, o cliente e a loja aprovados (approval-seal.ts): sem ele, ou se algo mudar, o email não sai. */
     replySeal: { type: String, default: "" },
+    /** Marcado por ele ao aprovar: o email não dá a devolução do caso como feita, e sai sem esperar por ela. Entra no selo. */
+    onlyOffer: { type: Boolean, default: false },
     /** Contador do template somado pela última aprovação (approvedClean ou approvedEdited), para a reversão o descontar. */
     templateCountedAs: { type: String, default: "" },
     /** Envio da resposta pela ligação de email: reserva, enviado ou falhou (ver src/lib/mail/case-send-core.ts). */

@@ -275,7 +275,10 @@ test("o dinheiro dado como certo segura o email, mesmo com um verbo que não se 
     "Non offriamo il pagamento in contrassegno.",
     "Dopo averlo ricevuto, potrà restituire l'articolo entro 30 giorni.",
   ]) assert.equal(moneyClaim(s), null, s);
-  assert.equal(moneyClaim("Your refund is on its way."), "duvida");
+  for (const s of ["Il suo ordine è stato annullato e rimborsato.", "Il rimborso di 12,40 € è in arrivo.", "Le abbiamo riaccreditato 12,40 €.", "Your refund is on its way."]) {
+    assert.equal(moneyClaim(s), "feito", s);
+    assert.equal(scanReplyPromises(s).length, 1, s);
+  }
   // Sem compensação no caso não há botão: pede-se o máximo antes de aprovar.
   assert.equal(scanReplyPromises("Abbiamo effettuato il rimborso di 12,40 €.").length, 1);
   assert.deepEqual(scanReplyPromises("Abbiamo effettuato il rimborso di 12,40 €.", "executada"), []);

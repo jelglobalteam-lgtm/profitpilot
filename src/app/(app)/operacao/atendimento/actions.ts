@@ -9,6 +9,7 @@ import { storedCompensationSealed } from "@/lib/compensation-hold";
 import { payFilter, payStep } from "@/lib/compensation-pay-core";
 import { payCaseCompensation, reconcileCaseCompensation } from "@/lib/compensation-run";
 import { automationsBelongTo, loadPause } from "@/lib/automation-pause";
+import { asksOnlyOffer } from "@/lib/cs-compensation";
 import { storedReplySealed } from "@/lib/reply-hold";
 import { revertFilter } from "@/lib/cs-revert-core";
 import { storeGql } from "@/lib/shop-gql";
@@ -47,6 +48,8 @@ const decideSchema = z.object({
   seenEmail: z.string().max(320).optional(),
   /** Máximo que autoriza gastar com o que a resposta promete (0 = nada). */
   promiseMax: z.string().max(20).optional(),
+  /** Com uma devolução por fazer: true se o email sai já, porque não a promete; false se espera por ela. */
+  onlyOffer: z.boolean().optional(),
 });
 
 /**
@@ -82,6 +85,10 @@ export async function decideCsCaseAction(
   if (approving && (seenReply !== (c.proposedReply ?? "") || seenEmail !== (c.customerEmail ?? ""))) {
     return { error: "O texto ou o email do cliente mudaram entretanto e nada foi aprovado. Atualize a página e leia outra vez." };
   }
+  if (approving && asksOnlyOffer(comp?.status) && p.data.onlyOffer === undefined) {
+    return { error: "Este caso tem uma devolução por fazer. Atualize a página e diga se o email sai já ou espera por ela." };
+  }
+  const onlyOffer = approving && asksOnlyOffer(comp?.status) && p.data.onlyOffer === true;
   // Uma resposta que promete um reenvio, um gasto nosso ou um reembolso só se aprova com o máximo que ele autoriza.
   const now = new Date();
   const reply = decision === "aprovado_com_edicao" && editedReply ? editedReply : (c.proposedReply ?? "");
@@ -100,8 +107,9 @@ export async function decideCsCaseAction(
     decidedAt: now,
     decidedBy: new mongoose.Types.ObjectId(user.id),
     replySeal: approving
-      ? sealReply({ caseId: String(c._id), reply, customerEmail: c.customerEmail ?? "", store: c.store, decidedAt: now })
+      ? sealReply({ caseId: String(c._id), reply, customerEmail: c.customerEmail ?? "", store: c.store, onlyOffer, decidedAt: now })
       : "",
+    onlyOffer,
   };
   if (decision === "aprovado_com_edicao" && editedReply) set.proposedReply = editedReply;
   if (decision === "escalado") set.status = "escalar";
@@ -183,7 +191,7 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
     return { error: "A devolução está a ser feita neste momento. Espere que acabe para reverter o email." };
   }
 
-  const set: Record<string, unknown> = { decision: null, decidedAt: null, decidedBy: null, replySeal: "", costPromise: null, managerNote: "", templateCountedAs: "" };
+  const set: Record<string, unknown> = { decision: null, decidedAt: null, decidedBy: null, replySeal: "", onlyOffer: false, costPromise: null, managerNote: "", templateCountedAs: "" };
   if (c.decision === "nao_responder") {
     set.status = "para_aprovar";
     set.emailFiledAt = null;

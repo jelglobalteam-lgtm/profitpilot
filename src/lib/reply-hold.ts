@@ -9,6 +9,7 @@ type Stored = {
   proposedReply?: unknown;
   customerEmail?: unknown;
   store?: unknown;
+  onlyOffer?: unknown;
   replySeal?: unknown;
 };
 
@@ -17,7 +18,7 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 /** O texto, o cliente e a loja gravados são os que o Emanuel aprovou na app? */
 export function storedReplySealed(d: Stored): boolean {
   return replySealOk(
-    { caseId: String(d._id), reply: str(d.proposedReply), customerEmail: str(d.customerEmail), store: str(d.store), decidedAt: d.decidedAt instanceof Date ? d.decidedAt : null },
+    { caseId: String(d._id), reply: str(d.proposedReply), customerEmail: str(d.customerEmail), store: str(d.store), onlyOffer: d.onlyOffer === true, decidedAt: d.decidedAt instanceof Date ? d.decidedAt : null },
     str(d.replySeal),
   );
 }

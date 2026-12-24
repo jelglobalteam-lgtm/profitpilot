@@ -124,6 +124,7 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
     decisionQuestion: d.decisionQuestion ?? "",
     decision: (d.decision as CsDecision | null) ?? null,
     replyHold: replyHold(d),
+    onlyOffer: d.onlyOffer === true,
     compensation: d.compensation
       ? {
           // Mostra "reembolso" (nome que as rotinas também escrevem) como reembolso_parcial.
@@ -138,7 +139,7 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
           transactionId: d.compensation.transactionId ?? "",
           error: d.compensation.error ?? "",
           startedAt: d.compensation.startedAt ? new Date(d.compensation.startedAt).toISOString() : null,
-          hold: compensationNeeds({ id: String(d._id), status: d.status, decision: d.decision, proposedReply: d.proposedReply, compensation: d.compensation }, new Date(now)),
+          hold: compensationNeeds({ id: String(d._id), status: d.status, decision: d.decision, onlyOffer: d.onlyOffer, compensation: d.compensation }, new Date(now)),
         }
       : null,
     pfDispute: d.pfDispute

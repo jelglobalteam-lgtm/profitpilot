@@ -59,9 +59,10 @@ async function sendGroup(workspaceId: mongoose.Types.ObjectId, text: string): Pr
   const r = await requestOutbox({ workspaceId, destino: "equipa", text, requestedBy: "vigia", reason: "Aviso do vigia das automações", kind: "vigia" });
   // O mesmo texto ainda por sair já diz tudo: não é uma falha.
   if (!r.ok && !r.error.startsWith("Já existe a mesma mensagem")) throw new Error(r.error);
-  if (!r.ok || r.status === "aprovada") return true;
-  await WhatsAppOutbox.updateOne({ _id: r.id, status: "por_aprovar" }, { $set: { status: "cancelada", error: "Seguiu por email." } });
-  return false;
+  if (r.ok && r.status === "aprovada") return true;
+  // Por aprovar nunca sai sozinha, seja a de agora ou uma que ficou de uma tentativa que falhou a meio.
+  const stuck = await WhatsAppOutbox.updateMany({ workspaceId, kind: "vigia", status: "por_aprovar" }, { $set: { status: "cancelada", error: "Seguiu por email." } });
+  return !r.ok && !stuck.modifiedCount;
 }
 
 async function sendOwner(workspaceId: mongoose.Types.ObjectId, subject: string, text: string): Promise<void> {

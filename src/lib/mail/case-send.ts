@@ -87,6 +87,7 @@ function toSendCase(d: Json, resumedAt: Date | null): SendCase {
     lastCustomerEmailAt: date(d.lastCustomerEmailAt),
     compensationStatus: comp?.status ?? null,
     replySealOk: storedReplySealed(d as Json & { _id: unknown }),
+    onlyOffer: d.onlyOffer === true,
     promiseAuthorized: promise
       ? promiseSealOk({ caseId: String(d._id), reply: str(d.proposedReply), maxEur: Number(promise.maxEur), at: date(promise.at) }, str(promise.seal))
       : false,

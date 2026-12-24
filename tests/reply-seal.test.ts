@@ -7,7 +7,7 @@ import { replyHold, storedReplySealed } from "@/lib/reply-hold";
 process.env.ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
 const decidedAt = new Date("2026-01-10T10:00:00Z");
 const row = { _id: "1", store: "rivasylt-it", status: "para_aprovar", decision: "aprovado", decidedAt, proposedReply: "Gentile cliente, ...", customerEmail: "cliente@example.com" };
-const replySeal = sealReply({ caseId: "1", reply: row.proposedReply, customerEmail: row.customerEmail, store: row.store, decidedAt });
+const replySeal = sealReply({ caseId: "1", reply: row.proposedReply, customerEmail: row.customerEmail, store: row.store, onlyOffer: false, decidedAt });
 
 test("aprovado na app: o email segue", () => {
   assert.equal(storedReplySealed({ ...row, replySeal }), true);
@@ -26,6 +26,8 @@ test("mudar o texto, o cliente, a loja, a data ou copiar o selo de outro caso in
     { store: "essenza-vera" },
     { decidedAt: new Date("2026-01-10T10:00:01Z") },
     { _id: "2" },
+    // Marcar na base de dados que o email pode sair sem a devolução também o retém.
+    { onlyOffer: true },
   ]) assert.match(replyHold({ ...row, replySeal, ...change })!, /mudaram depois de aprovar/, JSON.stringify(change));
 });
 
