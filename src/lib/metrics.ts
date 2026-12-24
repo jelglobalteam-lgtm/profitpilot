@@ -149,6 +149,11 @@ import {
   profitWindowNote,
   type ProfitWindowStatus,
 } from "@/lib/profit-window";
+import { orderPaysEuFee } from "@/lib/ber-analysis-core";
+import { euCustomsFeePerOrderEurForDay } from "@/lib/eu-category-fees-types";
+import { resolveEuCustomsFeeOrderScope } from "@/lib/eu-customs-fee-scope";
+import { getBaseCurrency } from "@/lib/manual-cogs";
+import { addOrderToProducts, type ProductTotals } from "@/lib/pnl-core";
 import { buildMonthlyGoalsProgress } from "@/lib/monthly-goals";
 
 export type KpiIcon = "euro" | "percent" | "target" | "trending";
@@ -2059,63 +2064,57 @@ async function buildTopProductsByProfit(
   limit = 5,
   storeTimeZone?: string | null,
 ): Promise<TopProduct[]> {
-  const orders = await Order.find(
-    mergePaidOrderFilter({
-      storeId: storeOid,
-      ...(storeTimeZone
-        ? orderDateMatchInTimezone(slice, storeTimeZone)
-        : orderDateMatch(slice)),
-    }),
-  )
-    .select(
-      "lineItems shipping fees refunded totalPrice subtotal netRevenue amountsBase manualCogs cogs",
+  const [orders, store] = await Promise.all([
+    Order.find(
+      mergePaidOrderFilter({
+        storeId: storeOid,
+        ...(storeTimeZone
+          ? orderDateMatchInTimezone(slice, storeTimeZone)
+          : orderDateMatch(slice)),
+      }),
     )
-    .lean();
+      .select(
+        "orderDate lineItems shipping fees refunded totalPrice subtotal netRevenue amountsBase manualCogs cogs shippingCountryCode fulfillmentStatus financialStatus cancelledAt",
+      )
+      .lean(),
+    Store.findById(storeOid).select("workspaceId cogsMode ianaTimezone analyticsSessionCountry").lean(),
+  ]);
 
-  const map = new Map<string, { units: number; revenue: number; profit: number }>();
+  // Taxa da UE, encomenda a encomenda, com a mesma regra do Dashboard e de «BER por produto».
+  const tz = normalizeStoreTimezone(storeTimeZone ?? store?.ianaTimezone);
+  const euScope =
+    store && appliesEuCategoryFees((store.cogsMode ?? "shopify") as CogsMode)
+      ? resolveEuCustomsFeeOrderScope(store.analyticsSessionCountry)
+      : "none";
+  const currency = store && euScope !== "none" ? await getBaseCurrency(store.workspaceId) : "EUR";
+  const euFees = new Map<string, Promise<number>>();
+  const euFeeOf = (dayKey: string) => {
+    let fee = euFees.get(dayKey);
+    if (!fee) {
+      fee = moneyToBase(euCustomsFeePerOrderEurForDay(dayKey), "EUR", currency, dayKey);
+      euFees.set(dayKey, fee);
+    }
+    return fee;
+  };
 
+  const map = new Map<string, ProductTotals>();
   for (const order of orders) {
-    const lines = order.lineItems ?? [];
-    const storeBasis =
-      orderLineRevenueBasis(order) ||
-      order.netRevenue ||
-      orderNetRevenue(order);
-    const netRevBase =
-      order.amountsBase?.netRevenue ??
-      (order.netRevenue ?? 0) * orderFxRate(order);
-    const feesBase =
-      order.amountsBase?.fees ?? (order.fees ?? 0) * orderFxRate(order);
-    // Portes cobrados ao cliente são margem, não overhead do produto.
-    const overheadBase = feesBase;
-
-    let orderCogsStore = 0;
-    for (const li of lines) {
-      orderCogsStore += (li.unitCost ?? 0) * (li.quantity ?? 0);
-    }
-    const cogsBaseTotal = orderCogsBase(order);
-
-    for (const li of lines) {
-      const lineRevStore = lineStoreRevenue(li);
-      const rev = allocateBaseFromOrder(
-        order,
-        lineRevStore,
-        netRevBase,
-        storeBasis,
-      );
-      const costStore = (li.unitCost ?? 0) * (li.quantity ?? 0);
-      const cost =
-        cogsBaseTotal != null && orderCogsStore > 0
-          ? cogsBaseTotal * (costStore / orderCogsStore)
-          : costStore * orderFxRate(order);
-      const share = storeBasis > 0 ? lineRevStore / storeBasis : 0;
-      const profit = rev - cost - overheadBase * share;
-      const title = li.title || "(sem nome)";
-      const row = map.get(title) ?? { units: 0, revenue: 0, profit: 0 };
-      row.units += li.quantity ?? 0;
-      row.revenue += rev;
-      row.profit += profit;
-      map.set(title, row);
-    }
+    const fx = orderFxRate(order);
+    const dayKey = dateKeyInTimezone(new Date(order.orderDate), tz);
+    addOrderToProducts(map, {
+      lines: (order.lineItems ?? []).map((li) => ({
+        title: li.title || "(sem nome)",
+        units: li.quantity ?? 0,
+        revenue: lineStoreRevenue(li),
+        cost: (li.unitCost ?? 0) * (li.quantity ?? 0),
+      })),
+      revenueBase: order.amountsBase?.netRevenue ?? (order.netRevenue ?? orderNetRevenue(order)) * fx,
+      cogsBase: orderCogsBase(order),
+      fx,
+      // Portes cobrados ao cliente são margem, não custo do produto.
+      feesBase: order.amountsBase?.fees ?? (order.fees ?? 0) * fx,
+      euFeeBase: orderPaysEuFee(order, dayKey, euScope) ? await euFeeOf(dayKey) : 0,
+    });
   }
 
   return [...map.entries()]
@@ -2138,6 +2137,7 @@ async function buildTopProductsByProfit(
 }
 
 export type PnlLine = {
+  storeId: string;
   name: string;
   revenue: number;
   cogs: number;
@@ -2146,6 +2146,7 @@ export type PnlLine = {
   refunds: number;
   adSpend: number;
   operatingExpenses: number;
+  chargebacks: number;
   netProfit: number;
   margin: number;
   orders: number;
@@ -2155,7 +2156,7 @@ export type WorkspacePnl = {
   currency: string;
   days: number;
   periodLabel: string;
-  totals: Omit<PnlLine, "name">;
+  totals: Omit<PnlLine, "name" | "storeId">;
   stores: PnlLine[];
   cogsIncomplete: boolean;
   missingCogsCount: number;
@@ -2211,6 +2212,7 @@ export async function buildWorkspacePnl(
       refunds: 0,
       adSpend: 0,
       operatingExpenses: 0,
+      chargebacks: 0,
       netProfit: 0,
       margin: 0,
       orders: 0,
@@ -2231,7 +2233,7 @@ export async function buildWorkspacePnl(
     deletedAt: null,
     ...NON_ARCHIVED_STORE_FILTER,
   })
-    .select("name importStartDate createdAt ianaTimezone cogsMode workspaceId")
+    .select("name importStartDate createdAt ianaTimezone cogsMode cogsDayFromKey cogsModePriorToDayForce workspaceId")
     .lean();
   if (stores.length === 0) return { ...empty, currency };
 
@@ -2298,6 +2300,7 @@ export async function buildWorkspacePnl(
     const storeCb = cbByStore.get(String(storeOid)) ?? 0;
     const netProfit = calcProfit(a, storeAd, operatingExpenses, storeCb);
     return {
+      storeId: String(storeOid),
       name,
       revenue: a.revenue,
       cogs: a.cogs,
@@ -2306,6 +2309,7 @@ export async function buildWorkspacePnl(
       refunds: a.refunds,
       adSpend: storeAd,
       operatingExpenses,
+      chargebacks: storeCb,
       netProfit,
       margin: a.revenue > 0 ? (netProfit / a.revenue) * 100 : 0,
       orders: a.orders,
@@ -2374,6 +2378,7 @@ export async function buildWorkspacePnl(
       ...t,
       adSpend: totalAdSpend,
       operatingExpenses: totalOperatingExpenses,
+      chargebacks: totalChargebacks,
       netProfit,
       margin: t.revenue > 0 ? (netProfit / t.revenue) * 100 : 0,
     },

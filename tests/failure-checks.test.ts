@@ -106,6 +106,9 @@ describe("controlo de falhas: Mia, fila, encomendas e pontos", () => {
     const o = { id: "e", name: "#3", store: "Loja", orderDate: ago(100), financialStatus: "PAID", fulfillmentStatus: "UNFULFILLED", missingCost: true };
     assert.deepEqual(checks(orderFindings(o, NOW)), ["sem_custo", "por_expedir"]);
     assert.deepEqual(orderFindings({ ...o, orderDate: ago(70) }, NOW), []);
+    // Passados 21 dias, a expedição deixa de avisar mas o custo em falta não desaparece.
+    assert.deepEqual(checks(orderFindings({ ...o, orderDate: ago(24 * 60) }, NOW)), ["sem_custo"]);
+    assert.deepEqual(orderFindings({ ...o, orderDate: ago(24 * 60), missingCost: false }, NOW), []);
     assert.deepEqual(orderFindings({ ...o, financialStatus: "refunded", missingCost: false }, NOW), []);
     assert.deepEqual(checks(reviewFindings({ id: "r", title: "Ponto", createdAt: ago(24 * 8) }, NOW)), ["pontos_por_avaliar"]);
   });

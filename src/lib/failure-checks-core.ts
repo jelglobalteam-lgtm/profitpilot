@@ -199,10 +199,11 @@ export type OrderFact = {
 
 export function orderFindings(o: OrderFact, now: Date): Finding[] {
   const age = now.getTime() - ms(o.orderDate);
-  if (age < 3 * DAY || age > 21 * DAY) return [];
+  if (age < 3 * DAY) return [];
   const out: Finding[] = [];
+  // Sem prazo: enquanto faltar o custo, o lucro dessa encomenda está alto demais.
   if (o.missingCost) out.push(finding("sem_custo", o.id, o.name, o.store, o.orderDate));
-  if (["paid", "partially_refunded"].includes(o.financialStatus.toLowerCase()) && o.fulfillmentStatus.toLowerCase() !== "fulfilled") {
+  if (age <= 21 * DAY && ["paid", "partially_refunded"].includes(o.financialStatus.toLowerCase()) && o.fulfillmentStatus.toLowerCase() !== "fulfilled") {
     out.push(finding("por_expedir", o.id, o.name, o.store, o.orderDate));
   }
   return out;

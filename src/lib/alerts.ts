@@ -26,25 +26,13 @@ import {
   addDays,
   startOfDay,
 } from "@/lib/period";
-import { fetchStoreDayFinancials } from "@/lib/metrics";
+import { buildWorkspacePnl, fetchStoreDayFinancials } from "@/lib/metrics";
 import { mergePaidOrderFilter } from "@/lib/order-financial-status";
 import { scopeQueryFromInput } from "@/lib/scope-query";
 import { formatCurrency } from "@/lib/utils";
 import { outcomeSentence, outcomeTotals } from "@/lib/chargeback-outcome";
-import {
-  netRevenueSumBaseExpr,
-  shippingSumBaseExpr,
-  feesSumBaseExpr,
-  refundsSumBaseExpr,
-  cogsSumExprForMode,
-} from "@/lib/order-money";
-import { calcNetProfit, calcPoas, withoutCustomerShipping } from "@/lib/profit";
-import { sumAdSpendForPeriod } from "@/lib/ad-spend";
-import {
-  normalizeStoreTimezone,
-  orderDateMatchInTimezone,
-} from "@/lib/store-timezone";
-import { orderDateMatch } from "@/lib/period";
+import { calcPoas } from "@/lib/profit";
+import { pnlMarginPct } from "@/lib/pnl-core";
 
 export type AlertSeverity = "critical" | "warning" | "info";
 
@@ -268,65 +256,22 @@ export async function buildWorkspaceAlerts(
     });
   }
 
-  const healthSlice = {
-    start: period30.start,
-    end: period30.end,
-    specificDates: period30.specificDates,
-  };
+  // A mesma conta do Dashboard: taxa da UE, despesas e chargebacks incluídos.
+  const pnl30 = await buildWorkspacePnl(
+    user.workspaceId,
+    { period: "last_30_days" },
+    opts?.storeId,
+    user.storeAccess,
+  );
+  const pnlByStore = new Map(pnl30.stores.map((line) => [line.storeId, line]));
 
   for (const store of stores) {
     const sid = String(store._id);
-    const storeTz = normalizeStoreTimezone(
-      (store as { ianaTimezone?: string | null }).ianaTimezone,
-    );
-    const dateMatch = storeTz
-      ? orderDateMatchInTimezone(healthSlice, storeTz)
-      : orderDateMatch(healthSlice);
+    const row = pnlByStore.get(sid);
+    if (!row || row.revenue <= 0) continue;
 
-    const cogsMode = (store.cogsMode ?? "shopify") as CogsMode;
-
-    const [agg] = await Order.aggregate<{
-      revenue: number;
-      cogs: number;
-      shipping: number;
-      fees: number;
-      refunds: number;
-    }>([
-      {
-        $match: mergePaidOrderFilter({
-          workspaceId: wsId,
-          storeId: store._id,
-          ...dateMatch,
-        }),
-      },
-      {
-        $group: {
-          _id: null,
-          revenue: netRevenueSumBaseExpr,
-          cogs: cogsSumExprForMode(cogsMode),
-          shipping: shippingSumBaseExpr,
-          fees: feesSumBaseExpr,
-          refunds: refundsSumBaseExpr,
-        },
-      },
-    ]);
-
-    const row = agg ?? {
-      revenue: 0,
-      cogs: 0,
-      shipping: 0,
-      fees: 0,
-      refunds: 0,
-    };
-    if (row.revenue <= 0) continue;
-
-    const adSpend = await sumAdSpendForPeriod(
-      [store._id],
-      healthSlice,
-      storeTz,
-    );
-    const profit = calcNetProfit(withoutCustomerShipping(row), adSpend);
-    const margin = (profit / row.revenue) * 100;
+    const { adSpend, netProfit: profit } = row;
+    const margin = pnlMarginPct(row);
     const refundRate = (row.refunds / row.revenue) * 100;
     const poas = adSpend > 0 ? calcPoas(profit, adSpend) : null;
     const qs = scopeQueryFromInput({ store: sid, period: "last_30_days" });

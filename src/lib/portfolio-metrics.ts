@@ -16,7 +16,8 @@ import { getCachedWorkspaceSummary } from "@/lib/metrics-summary-cache";
 import { parsePortfolioParam } from "@/lib/portfolio-scope";
 import { resolvePeriod, formatDateInput, type PeriodInput } from "@/lib/period";
 import { convertToBaseCurrency } from "@/lib/fx";
-import { storeBerRoas, calcNetProfit, withoutCustomerShipping } from "@/lib/profit";
+import { EMPTY_PNL, pnlMarginPct, sumPnl, type PnlMoney } from "@/lib/pnl-core";
+import { storeBerRoas } from "@/lib/profit";
 import {
   formatCurrency,
   formatPercent,
@@ -56,16 +57,6 @@ export type PortfolioSummary = Omit<DashboardSummary, "stores"> & {
   stores: [];
 };
 
-type MoneyAgg = {
-  revenue: number;
-  cogs: number;
-  shipping: number;
-  fees: number;
-  refunds: number;
-  adSpend: number;
-  orders: number;
-};
-
 async function convertMoney(
   amount: number,
   from: string,
@@ -78,29 +69,20 @@ async function convertMoney(
   return fx.amountBase;
 }
 
+/** Converte a conta já feita: o lucro vem dela e não se volta a calcular. */
 async function convertAgg(
-  agg: MoneyAgg,
+  agg: PnlMoney,
   from: string,
   to: string,
   dateKey: string,
-): Promise<MoneyAgg> {
-  const [revenue, cogs, shipping, fees, refunds, adSpend] = await Promise.all([
-    convertMoney(agg.revenue, from, to, dateKey),
-    convertMoney(agg.cogs, from, to, dateKey),
-    convertMoney(agg.shipping, from, to, dateKey),
-    convertMoney(agg.fees, from, to, dateKey),
-    convertMoney(agg.refunds, from, to, dateKey),
-    convertMoney(agg.adSpend, from, to, dateKey),
-  ]);
-  return {
-    revenue,
-    cogs,
-    shipping,
-    fees,
-    refunds,
-    adSpend,
-    orders: agg.orders,
-  };
+): Promise<PnlMoney> {
+  const out = { ...agg };
+  await Promise.all(
+    (Object.keys(EMPTY_PNL) as (keyof PnlMoney)[]).map(async (key) => {
+      if (key !== "orders") out[key] = await convertMoney(agg[key], from, to, dateKey);
+    }),
+  );
+  return out;
 }
 
 async function membershipStoreAccess(
@@ -226,15 +208,6 @@ export async function buildPortfolioSummary(
     formatCurrency(v, displayCurrency);
 
   const rows: SummaryWorkspace[] = [];
-  let totalAgg: MoneyAgg = {
-    revenue: 0,
-    cogs: 0,
-    shipping: 0,
-    fees: 0,
-    refunds: 0,
-    adSpend: 0,
-    orders: 0,
-  };
   let cogsIncomplete = false;
   let missingCogsCount = 0;
   let missingCogsMessage = "";
@@ -261,26 +234,14 @@ export async function buildPortfolioSummary(
       ]);
 
       const converted = await convertAgg(
-        {
-          revenue: pnl.totals.revenue,
-          cogs: pnl.totals.cogs,
-          shipping: pnl.totals.shipping,
-          fees: pnl.totals.fees,
-          refunds: pnl.totals.refunds,
-          adSpend: pnl.totals.adSpend,
-          orders: pnl.totals.orders,
-        },
+        pnl.totals,
         pnl.currency,
         displayCurrency,
         fxDateKey,
       );
 
-      const profit = calcNetProfit(
-        withoutCustomerShipping(converted),
-        converted.adSpend,
-      );
-      const marginPct =
-        converted.revenue > 0 ? (profit / converted.revenue) * 100 : 0;
+      const profit = converted.netProfit;
+      const marginPct = pnlMarginPct(converted);
       const roasNum =
         converted.adSpend > 0 ? converted.revenue / converted.adSpend : null;
 
@@ -318,16 +279,6 @@ export async function buildPortfolioSummary(
     if (!entry) continue;
     rows.push(entry.row);
 
-    totalAgg = {
-      revenue: totalAgg.revenue + entry.converted.revenue,
-      cogs: totalAgg.cogs + entry.converted.cogs,
-      shipping: totalAgg.shipping + entry.converted.shipping,
-      fees: totalAgg.fees + entry.converted.fees,
-      refunds: totalAgg.refunds + entry.converted.refunds,
-      adSpend: totalAgg.adSpend + entry.converted.adSpend,
-      orders: totalAgg.orders + entry.converted.orders,
-    };
-
     if (entry.pnl.cogsIncomplete) cogsIncomplete = true;
     missingCogsCount += entry.pnl.missingCogsCount;
     if (entry.pnl.missingCogsMessage) {
@@ -343,12 +294,11 @@ export async function buildPortfolioSummary(
     row.profitRank = i + 1;
   });
 
-  const netProfit = calcNetProfit(
-    withoutCustomerShipping(totalAgg),
-    totalAgg.adSpend,
+  const totalAgg = sumPnl(
+    workspaceRows.flatMap((entry) => (entry ? [entry.converted] : [])),
   );
-  const margin =
-    totalAgg.revenue > 0 ? (netProfit / totalAgg.revenue) * 100 : 0;
+  const { netProfit } = totalAgg;
+  const margin = pnlMarginPct(totalAgg);
   const roas =
     totalAgg.adSpend > 0 ? totalAgg.revenue / totalAgg.adSpend : null;
   const ber = storeBerRoas(totalAgg);
@@ -370,7 +320,9 @@ export async function buildPortfolioSummary(
       value: money(
         totalAgg.cogs +
           totalAgg.fees +
-          totalAgg.adSpend,
+          totalAgg.adSpend +
+          totalAgg.operatingExpenses +
+          totalAgg.chargebacks,
       ),
     },
     {
@@ -445,9 +397,10 @@ export async function buildPortfolioSummary(
       totalAgg,
       totalAgg.adSpend,
       true,
-      0,
+      totalAgg.operatingExpenses,
       netProfit,
       fmtMoney,
+      totalAgg.chargebacks,
     ),
     refundWindowDays: 30,
     profitWindowStatus: "provisional",

@@ -13,7 +13,7 @@ import {
   expenseAmountForPeriod,
 } from "@/lib/expense-proration";
 import type { ResolvedPeriod } from "@/lib/period";
-import { parseDateInput } from "@/lib/period";
+import { formatDateInput, parseDateInput } from "@/lib/period";
 
 type PeriodSlice = Pick<ResolvedPeriod, "start" | "end" | "specificDates">;
 import { convertToBaseCurrency } from "@/lib/fx";
@@ -42,6 +42,7 @@ export { expenseCategoryLabel, expenseFrequencyLabel };
 
 export async function sumWorkspaceMonthlyFixedBase(
   workspaceId: string,
+  todayKey = formatDateInput(new Date()),
 ): Promise<number> {
   await connectToDatabase();
   const rows = await Expense.find({
@@ -49,6 +50,9 @@ export async function sumWorkspaceMonthlyFixedBase(
     deletedAt: null,
     storeId: null,
     frequency: "monthly",
+    // Só os que estão em vigor hoje: um custo já terminado ou por começar não é um fixo mensal.
+    startDateKey: { $lte: todayKey },
+    $or: [{ endDateKey: null }, { endDateKey: { $gte: todayKey } }],
   })
     .select("amountBase")
     .lean();
