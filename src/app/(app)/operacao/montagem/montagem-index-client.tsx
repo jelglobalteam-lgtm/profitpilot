@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { Check, Copy, ImageIcon, LayoutGrid, List, Package, Plus, Search, X } from "lucide-react";
 import type { BuildListRow } from "@/lib/collection-build/views";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
+import { assetSrc, needsReview } from "@/lib/collection-build/creatives";
 import { STATUS_DOT, STATUS_LABEL, buildStatus, isCreativesOnly, productsDone, type BuildStatus } from "@/lib/collection-build/status";
 import { cn } from "@/lib/utils";
 import { addSourcesAction, createBuildAction } from "./actions";
@@ -25,9 +26,10 @@ const TARGET_SHORT: Record<string, string> = {
   error: "erro",
 };
 
-type Filter = "all" | BuildStatus;
+type Filter = "all" | "review" | BuildStatus;
 const FILTERS: Array<[Filter, string]> = [
   ["all", "Todas"],
+  ["review", "Por avaliar"],
   ["progress", "Em curso"],
   ["done", "Prontas"],
   ["published", "Publicadas"],
@@ -42,6 +44,16 @@ function statusOf(r: BuildListRow): BuildStatus {
     creativesOk: !!r.creativesOkAt,
     published: !!r.publishedAt,
   });
+}
+
+/** Imagens carregadas à espera de avaliação. */
+function toReview(r: BuildListRow): boolean {
+  return needsReview({ candidates: r.candidates, creativesOk: !!r.creativesOkAt, published: !!r.publishedAt });
+}
+
+function inFilter(r: BuildListRow, f: Filter): boolean {
+  if (f === "all") return true;
+  return f === "review" ? toReview(r) : statusOf(r) === f;
 }
 
 function asInput(r: BuildListRow) {
@@ -116,9 +128,9 @@ export function MontagemIndexClient({
   const inStore = store ? rows.filter((r) => r.storeId === store || r.targets.some((t) => t.storeId === store)) : rows;
   const term = q.trim().toLowerCase();
   const shown = inStore.filter(
-    (r) => (filter === "all" || statusOf(r) === filter) && (!term || `${r.tag} ${r.title}`.toLowerCase().includes(term)),
+    (r) => inFilter(r, filter) && (!term || `${r.tag} ${r.title}`.toLowerCase().includes(term)),
   );
-  const count = (f: Filter) => (f === "all" ? inStore.length : inStore.filter((r) => statusOf(r) === f).length);
+  const count = (f: Filter) => inStore.filter((r) => inFilter(r, f)).length;
   const storeName = stores.find((s) => s.id === store)?.name ?? "Todas as lojas";
   const canCreate = canEdit && stores.length > 0;
 
@@ -161,6 +173,7 @@ export function MontagemIndexClient({
                 filter === key
                   ? "border-foreground bg-foreground text-background"
                   : "border-border bg-surface hover:bg-muted",
+                key === "review" && filter !== key && count(key) > 0 && "border-warning/50 text-warning",
               )}
             >
               {label}
@@ -324,6 +337,11 @@ function Meta({ row }: { row: BuildListRow }) {
     <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
       <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", STATUS_DOT[st])} />
       <span>{STATUS_LABEL[st]}</span>
+      {toReview(row) && (
+        <span className="rounded-full bg-warning/15 px-1.5 py-0.5 text-[11px] font-semibold text-warning tabular-nums">
+          {row.candidates} por avaliar
+        </span>
+      )}
       <span aria-hidden>·</span>
       <span>{row.storeName}</span>
       <span aria-hidden>·</span>
@@ -397,10 +415,10 @@ function FolderCard({ row, onDuplicate }: { row: BuildListRow; onDuplicate?: (ro
       </svg>
       <KindBadge row={row} className="absolute left-[5%] top-[20%] z-10 border border-border" />
       <div className="absolute left-[44%] right-[8%] top-[18%] h-[30%]">
-        {row.thumbs.map((id, i) => (
+        {row.thumbs.map((t, i) => (
           <img
-            key={id}
-            src={`/api/collection-builds/assets/${id}?w=200`}
+            key={t.id}
+            src={assetSrc(t, 200)}
             alt=""
             loading="lazy"
             className={cn(
@@ -447,7 +465,7 @@ function ListRow({ row, onDuplicate }: { row: BuildListRow; onDuplicate?: (row: 
       >
         {row.thumbs[0] ? (
           <img
-            src={`/api/collection-builds/assets/${row.thumbs[0]}?w=120`}
+            src={assetSrc(row.thumbs[0], 120)}
             alt=""
             loading="lazy"
             className="h-10 w-14 shrink-0 rounded-md bg-muted object-cover"

@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Check, Loader2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { creativesUploadedAction } from "./actions";
 import { uploadFiles, type PendingFile } from "./shared";
 
 export type UploadJob = {
@@ -56,6 +57,8 @@ export function startUpload(buildId: string, tag: string, files: PendingFile[]) 
   void uploadFiles(buildId, "creative", files, (done) => update(id, { done }))
     .then((errors) => {
       update(id, { errors, finished: true });
+      // Já há imagens para avaliar: fica a tarefa (se falhar, a pasta mostra «Por avaliar» na mesma).
+      if (errors.length < files.length) void creativesUploadedAction(buildId).catch(() => undefined);
       // Sem erros: o aviso sai sozinho ao fim de alguns segundos.
       if (!errors.length) setTimeout(() => dismiss(id), 6000);
     })

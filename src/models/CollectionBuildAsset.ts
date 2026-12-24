@@ -22,6 +22,8 @@ const CollectionBuildAssetSchema = new Schema(
     height: { type: Number, default: 0 },
     fileId: { type: String, required: true },
     url: { type: String, default: "" },
+    /** Ficheiros que esta imagem já teve antes de ser substituída (continuam nos Ficheiros da loja). */
+    previousFiles: { type: [Schema.Types.Mixed], default: [] },
     position: { type: Number, default: 0 },
     deletedAt: { type: Date, default: null },
   },
