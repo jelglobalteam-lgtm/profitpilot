@@ -107,38 +107,42 @@ export async function refreshAsksTracking(workspaceId: string, now = new Date())
   const { loadAsked } = await import("@/lib/mia-asked");
   const cited = new Map<string, CitedOrder>();
   for (const i of (await loadAsked(wid, now)).items) for (const c of i.status === "aprovada" ? [] : citedOrders(i.text)) cited.set(`${c.store}|${c.order}`, c);
-  if (!cited.size) return false;
+  if (!cited.size) {
+    if (prev.failed.length) await CsMiaCoverage.updateOne({ workspaceId: wid }, { $set: { "asksTracking.failed": [] } });
+    return false;
+  }
   // Antes de ler: se a execução for cortada a meio, a seguinte não recomeça logo.
   await CsMiaCoverage.updateOne({ workspaceId: wid }, { $set: { "asksTracking.startedAt": now } }, { upsert: true });
   const { partsOfShopifyOrder } = await import("@/lib/primeflow");
-  // Primeiro as nunca lidas, depois as lidas há mais tempo (as que ficam por ler guardam-se à frente).
+  // Primeiro as que nunca se tentaram, depois as tentadas há mais tempo: cada tentativa, mesmo falhada, vai para o fim da lista.
   const place = (c: CitedOrder) => prev.items.findIndex((t) => t.store === c.store && t.order === c.order);
   const wanted = [...cited.values()].sort((a, b) => place(a) - place(b));
+  const beforeOf = (c: CitedOrder): TrackedOrder => prev.items[place(c)] ?? { store: c.store, order: c.order, parts: [] };
   const started = Date.now();
-  const kept: TrackedOrder[] = [];
-  const items: TrackedOrder[] = [];
+  const tried: TrackedOrder[] = [];
   const failed: string[] = [];
   let error = "";
   for (const [n, c] of wanted.entries()) {
-    const before = prev.items[place(c)];
+    if (error || n >= MAX_ORDERS || Date.now() - started >= BUDGET_MS) break;
+    const before = beforeOf(c);
     let parts: Awaited<ReturnType<typeof readParts>> = null;
-    if (!error && n < MAX_ORDERS && Date.now() - started < BUDGET_MS) {
-      try {
-        parts = await readParts(wid, c, partsOfShopifyOrder);
-      } catch (e) {
-        // A PrimeFlow não respondeu: não se insiste nas outras.
-        error = e instanceof Error ? e.message : "erro";
-      }
+    try {
+      parts = await readParts(wid, c, partsOfShopifyOrder);
+    } catch (e) {
+      // A PrimeFlow não respondeu: não se insiste nas outras.
+      error = e instanceof Error ? e.message : "erro";
     }
-    if (parts) items.push(mergeTracking(before, { store: c.store, order: c.order, parts }, now));
-    else {
-      failed.push(c.order);
-      if (before) kept.push(before);
-    }
+    if (!parts) failed.push(c.order);
+    tried.push(parts ? mergeTracking(before.parts.length ? before : undefined, { store: c.store, order: c.order, parts }, now) : before);
+    const waiting = wanted.slice(n + 1);
+    // Grava-se a cada leitura: uma execução cortada a meio não perde o que já leu.
+    await CsMiaCoverage.updateOne(
+      { workspaceId: wid },
+      { $set: { "asksTracking.failed": [...failed, ...waiting.map((w) => w.order)], "asksTracking.items": [...waiting.filter((w) => place(w) >= 0).map(beforeOf), ...tried], ...(parts ? { "asksTracking.at": now } : {}) } },
+    );
   }
-  await CsMiaCoverage.updateOne({ workspaceId: wid }, { $set: { "asksTracking.failed": failed, "asksTracking.items": [...kept, ...items], ...(items.length ? { "asksTracking.at": now } : {}) } });
-  if (error) throw new Error(`${error} (por ler: ${failed.map((n) => `#${n}`).join(", ")})`);
-  return items.length > 0;
+  if (error) throw new Error(`${error} (por ler: ${wanted.slice(tried.length).map((c) => c.order).concat(failed).map((n) => `#${n}`).join(", ")})`);
+  return tried.length > failed.length;
 }
 
 async function readParts(wid: Wid, c: CitedOrder, read: (id: number) => Promise<{ parts: { number: string; status: string; tracking: string; localTracking: string; lastUpdate: string }[]; complete: boolean }>) {

@@ -89,7 +89,7 @@ export function heldReason(blocking: GroupMessage[]): string {
 }
 
 export type QuestionFacts = { orderNumber: string; question: string; /** Quando a pergunta foi escrita. */ since: Date | null; decision: string };
-export type MiaNews = { at: string; from: string; text: string };
+export type MiaNews = { at: string; /** Quando a app a leu. */ readAt: string; from: string; text: string };
 
 /** As linhas de uma resposta sobre várias encomendas que dizem respeito a esta. */
 export function aboutOrder(text: string, orders: string[]): string {
@@ -109,5 +109,5 @@ export function miaAfterQuestion(c: QuestionFacts, mia: GroupMessage[]): MiaNews
   const orders = c.orderNumber.match(/\d{3,}/g) ?? [];
   if (!c.question.trim() || c.decision || !c.since || !orders.length) return null;
   const last = mia.filter((m) => Math.max(m.at.getTime(), m.seenAt?.getTime() ?? 0) > (c.since as Date).getTime() && sameSubject({ orders, tracking: [], products: [] }, m.text)).at(-1);
-  return last ? { at: last.at.toISOString(), from: last.from, text: aboutOrder(last.text, orders) } : null;
+  return last ? { at: last.at.toISOString(), readAt: (last.seenAt && last.seenAt > last.at ? last.seenAt : last.at).toISOString(), from: last.from, text: aboutOrder(last.text, orders) } : null;
 }

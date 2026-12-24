@@ -204,7 +204,7 @@ async function readAsked(wid: Wid, now: Date): Promise<Finding[]> {
   const news = await miaAfterQuestions(wid, cases);
   return [
     ...(await loadAsked(wid, now)).items.flatMap((i) => askedFindings({ key: i.key, text: i.text, since: i.since }, now)),
-    ...cases.flatMap((c) => staleQuestionFindings({ id: String(c._id), orderNumber: plainText(c.orderNumber), store: c.store, miaAt: news.has(String(c._id)) ? new Date(news.get(String(c._id))!.at) : null }, now)),
+    ...cases.flatMap((c) => staleQuestionFindings({ id: String(c._id), orderNumber: plainText(c.orderNumber), store: c.store, miaAt: news.has(String(c._id)) ? new Date(news.get(String(c._id))!.readAt) : null }, now)),
   ];
 }
 
