@@ -8,7 +8,9 @@ como reserva (não arrancou a 20/12/2026). Para parar a cadeia: desligar o workf
 
 Anexos: documentos (PDF, folhas, txt/csv), zips de conversas exportadas e imagens jpg/png.
 As imagens e os PDFs digitalizados são lidos por OCR (Tesseract, instalado no runner só quando
-é preciso). Só o texto segue para a app; os ficheiros nunca saem do runner.
+é preciso). Só o texto segue para a app; os ficheiros nunca saem do runner. A app guarda uma referência cifrada
+da mensagem, com que pode ir buscar uma imagem ao WhatsApp quando o Claude a pede (`src/lib/whatsapp-image.ts`):
+não guarda cópia, regista cada abertura em `whatsapp_image_views` e apaga a referência aos 30 dias.
 
 ## Como funciona
 1. A execução pede um token OIDC ao GitHub (audiência `profitpilot-whatsapp`).
