@@ -1,0 +1,60 @@
+# Tipos, testes e construção em cada pedido de junção e em cada junção ao main (avaliação de 24/12/2026).
+# Um ramo não constrói pré-visualização na Vercel: sem isto, só se sabia que não compilava depois de publicar.
+# Sem segredos: os testes não usam a base de dados e a construção não a lê.
+name: Testes
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Os três correm ao mesmo tempo. «testes» junta-os num só resultado, que é o que a proteção do main exige.
+  parte:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nome: tipos
+            comando: npx tsc --noEmit
+          - nome: unidade
+            comando: npm test
+          - nome: construcao
+            comando: npm run build
+    name: ${{ matrix.nome }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Instalar
+        run: npm ci --no-audit --no-fund
+      # Os tipos das rotas (PageProps, etc.) são gerados.
+      - if: matrix.nome == 'tipos'
+        run: npx next typegen
+      - name: Correr
+        run: ${{ matrix.comando }}
+
+  testes:
+    needs: parte
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Passou tudo?
+        run: test "${{ needs.parte.result }}" = success
