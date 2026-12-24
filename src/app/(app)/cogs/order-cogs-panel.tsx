@@ -75,6 +75,7 @@ function OrderCogsRowForm({
           <DecimalInput
             name="amount"
             placeholder="COGS"
+            aria-label="COGS da encomenda"
             defaultValue={defaults.amount}
             className={inputCls}
             data-sensitive

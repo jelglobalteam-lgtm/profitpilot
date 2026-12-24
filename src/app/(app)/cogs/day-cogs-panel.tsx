@@ -163,6 +163,7 @@ function DayCogsRowForm({
           <DecimalInput
             name="amount"
             placeholder="COGS"
+            aria-label="COGS do dia"
             defaultValue={defaults.amount}
             className={inputCls}
             data-sensitive
