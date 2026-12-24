@@ -399,7 +399,7 @@ export function PesquisaClient({
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <div>
                       <label className={labelCls}>Tipo</label>
-                      <select
+                      <select aria-label="Tipo"
                         className={inputCls}
                         value={form.kind}
                         onChange={(e) =>
@@ -415,7 +415,7 @@ export function PesquisaClient({
                     </div>
                     <div className="sm:col-span-2 lg:col-span-2">
                       <label className={labelCls}>Nome</label>
-                      <input
+                      <input aria-label="Nome"
                         className={inputCls}
                         value={form.name}
                         onChange={(e) => patchForm({ name: e.target.value })}
@@ -425,7 +425,7 @@ export function PesquisaClient({
                     </div>
                     <div>
                       <label className={labelCls}>Estado</label>
-                      <select
+                      <select aria-label="Estado"
                         className={inputCls}
                         value={form.status}
                         onChange={(e) =>
@@ -444,7 +444,7 @@ export function PesquisaClient({
 
                     <div>
                       <label className={labelCls}>Reach</label>
-                      <input
+                      <input aria-label="Reach"
                         className={cn(inputCls, "tabular-nums")}
                         inputMode="numeric"
                         value={form.reach}
@@ -454,7 +454,7 @@ export function PesquisaClient({
                     </div>
                     <div>
                       <label className={labelCls}>Active Days</label>
-                      <input
+                      <input aria-label="Active Days"
                         className={cn(inputCls, "tabular-nums")}
                         inputMode="numeric"
                         value={form.activeDays}
@@ -466,7 +466,7 @@ export function PesquisaClient({
                     </div>
                     <div>
                       <label className={labelCls}>Market</label>
-                      <input
+                      <input aria-label="Market"
                         className={inputCls}
                         list="research-markets"
                         value={form.market}
@@ -481,7 +481,7 @@ export function PesquisaClient({
                     </div>
                     <div>
                       <label className={labelCls}>Gender</label>
-                      <select
+                      <select aria-label="Gender"
                         className={inputCls}
                         value={form.gender}
                         onChange={(e) =>
@@ -502,7 +502,7 @@ export function PesquisaClient({
 
                     <div className="sm:col-span-2">
                       <label className={labelCls}>Fb Ad Link</label>
-                      <input
+                      <input aria-label="Fb Ad Link"
                         className={inputCls}
                         value={form.fbAdLink}
                         onChange={(e) =>
@@ -513,7 +513,7 @@ export function PesquisaClient({
                     </div>
                     <div className="sm:col-span-2">
                       <label className={labelCls}>Store Link</label>
-                      <input
+                      <input aria-label="Store Link"
                         className={inputCls}
                         value={form.storeLink}
                         onChange={(e) =>
@@ -525,7 +525,7 @@ export function PesquisaClient({
 
                     <div>
                       <label className={labelCls}>Date</label>
-                      <input
+                      <input aria-label="Date"
                         type="date"
                         className={cn(inputCls, "tabular-nums")}
                         value={form.researchedAt}
@@ -536,7 +536,7 @@ export function PesquisaClient({
                     </div>
                     <div className="sm:col-span-2 lg:col-span-3">
                       <label className={labelCls}>Ângulo / hook</label>
-                      <input
+                      <input aria-label="Ângulo / hook"
                         className={inputCls}
                         value={form.angle}
                         onChange={(e) => patchForm({ angle: e.target.value })}
@@ -546,7 +546,7 @@ export function PesquisaClient({
 
                     <div className="sm:col-span-2 lg:col-span-4">
                       <label className={labelCls}>Notes</label>
-                      <textarea
+                      <textarea aria-label="Notes"
                         className={cn(inputCls, "min-h-[72px] resize-y")}
                         value={form.notes}
                         onChange={(e) => patchForm({ notes: e.target.value })}
@@ -591,7 +591,7 @@ export function PesquisaClient({
               </div>
               <div>
                 <label className={labelCls}>Tipo</label>
-                <select
+                <select aria-label="Tipo"
                   className={inputCls}
                   value={kindFilter}
                   onChange={(e) => {
@@ -609,7 +609,7 @@ export function PesquisaClient({
               </div>
               <div>
                 <label className={labelCls}>Estado</label>
-                <select
+                <select aria-label="Estado"
                   className={inputCls}
                   value={statusFilter}
                   onChange={(e) => {

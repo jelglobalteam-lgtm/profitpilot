@@ -94,7 +94,7 @@ export function AddStoreForm({
         {workspaces.length > 0 && (
           <div>
             <label className={labelCls}>Workspace</label>
-            <select
+            <select aria-label="Workspace"
               name="workspaceId"
               defaultValue={defaultWorkspaceId}
               className={inputCls}
@@ -112,12 +112,12 @@ export function AddStoreForm({
 
         <div>
           <label className={labelCls}>Nome da loja</label>
-          <input name="name" type="text" required className={inputCls} placeholder="North Store" data-sensitive />
+          <input aria-label="Nome da loja" name="name" type="text" required className={inputCls} placeholder="North Store" data-sensitive />
         </div>
 
         <div>
           <label className={labelCls}>Domínio Shopify</label>
-          <input
+          <input aria-label="Domínio Shopify"
             name="shopDomain"
             type="text"
             required
@@ -132,7 +132,7 @@ export function AddStoreForm({
 
         <div>
           <label className={labelCls}>URL público da loja</label>
-          <input
+          <input aria-label="URL público da loja"
             name="displayUrl"
             type="text"
             required
@@ -147,7 +147,7 @@ export function AddStoreForm({
 
         <div>
           <label className={labelCls}>ID de cliente (Client ID)</label>
-          <input
+          <input aria-label="ID de cliente (Client ID)"
             name="clientId"
             type="text"
             required
@@ -160,7 +160,7 @@ export function AddStoreForm({
 
         <div>
           <label className={labelCls}>Chave secreta (Client secret)</label>
-          <input
+          <input aria-label="Chave secreta (Client secret)"
             name="clientSecret"
             type="password"
             required
@@ -185,7 +185,7 @@ export function AddStoreForm({
 
           <div className="mt-4">
             <label className={labelCls}>Importar dados desde</label>
-            <input
+            <input aria-label="Importar dados desde"
               name="importStartDate"
               type="date"
               required
@@ -290,7 +290,7 @@ export function AddStoreForm({
               </div>
               <div>
                 <label className={labelCls}>Data do saldo</label>
-                <input
+                <input aria-label="Data do saldo"
                   name="startingBalanceDate"
                   type="date"
                   required
@@ -309,7 +309,7 @@ export function AddStoreForm({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className={labelCls}>Como vais preencher o COGS?</label>
-            <select name="cogsMode" defaultValue="shopify" className={inputCls}>
+            <select aria-label="Como vais preencher o COGS?" name="cogsMode" defaultValue="shopify" className={inputCls}>
               {COGS_MODES.map((m) => (
                 <option key={m} value={m}>
                   {COGS_MODE_LABELS[m]}
@@ -323,7 +323,7 @@ export function AddStoreForm({
           </div>
           <div>
             <label className={labelCls}>Moeda de entrada do COGS</label>
-            <select
+            <select aria-label="Moeda de entrada do COGS"
               name="cogsInputCurrency"
               defaultValue="EUR"
               className={inputCls}

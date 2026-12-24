@@ -26,7 +26,7 @@ export function RegisterForm() {
       )}
       <div>
         <label className="mb-1 block text-sm font-medium">Nome</label>
-        <input name="name" type="text" autoComplete="name" required className={inputCls} />
+        <input aria-label="Nome" name="name" type="text" autoComplete="name" required className={inputCls} />
       </div>
 
       <div>
@@ -62,7 +62,7 @@ export function RegisterForm() {
       {mode === "username" ? (
         <div>
           <label className="mb-1 block text-sm font-medium">Utilizador</label>
-          <input
+          <input aria-label="Utilizador"
             name="username"
             type="text"
             autoComplete="username"
@@ -78,7 +78,7 @@ export function RegisterForm() {
       ) : (
         <div>
           <label className="mb-1 block text-sm font-medium">Email</label>
-          <input
+          <input aria-label="Email"
             name="email"
             type="email"
             autoComplete="email"
@@ -91,7 +91,7 @@ export function RegisterForm() {
 
       <div>
         <label className="mb-1 block text-sm font-medium">Password</label>
-        <input
+        <input aria-label="Password"
           name="password"
           type="password"
           autoComplete="new-password"

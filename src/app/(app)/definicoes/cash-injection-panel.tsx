@@ -81,7 +81,7 @@ export function CashInjectionPanel({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className={labelCls}>Loja</label>
-              <select
+              <select aria-label="Loja"
                 name="storeId"
                 defaultValue={defaultStore.id}
                 className={inputCls}
@@ -96,14 +96,14 @@ export function CashInjectionPanel({
             </div>
             <div>
               <label className={labelCls}>Tipo</label>
-              <select name="type" defaultValue="manual_in" className={inputCls}>
+              <select aria-label="Tipo" name="type" defaultValue="manual_in" className={inputCls}>
                 <option value="manual_in">Injeção — entrei dinheiro</option>
                 <option value="manual_out">Levantamento — saiu da conta</option>
               </select>
             </div>
             <div>
               <label className={labelCls}>Data do movimento</label>
-              <input
+              <input aria-label="Data do movimento"
                 name="dueDateKey"
                 type="date"
                 max={today}
@@ -124,7 +124,7 @@ export function CashInjectionPanel({
             </div>
             <div className="sm:col-span-2">
               <label className={labelCls}>Motivo</label>
-              <input
+              <input aria-label="Motivo"
                 name="description"
                 type="text"
                 placeholder="Ex.: Reforço de caixa via transferência MB"

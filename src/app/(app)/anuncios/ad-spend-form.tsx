@@ -96,7 +96,7 @@ export function AdSpendForm({
 
       <div className="max-w-xs">
         <label className={labelCls}>Data</label>
-        <input
+        <input aria-label="Data"
           name="date"
           type="date"
           value={selectedDate}
@@ -126,7 +126,7 @@ export function AdSpendForm({
 
       <div>
         <label className={labelCls}>Nota (opcional)</label>
-        <input
+        <input aria-label="Nota (opcional)"
           name="note"
           type="text"
           disabled={!canEdit}

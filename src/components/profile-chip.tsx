@@ -85,7 +85,7 @@ export function ProfileChip({
           <label className="mt-3 block text-xs font-medium text-muted-foreground">
             Nome
           </label>
-          <input
+          <input aria-label="Nome"
             autoFocus
             value={value}
             onChange={(e) => setValue(e.target.value)}

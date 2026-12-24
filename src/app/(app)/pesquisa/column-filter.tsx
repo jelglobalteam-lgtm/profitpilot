@@ -356,7 +356,7 @@ export function FilterHeader<T>({
                     <label className="mb-1 block text-xs text-muted-foreground">
                       De
                     </label>
-                    <input
+                    <input aria-label="De"
                       type="date"
                       value={filter?.min ?? ""}
                       onChange={(e) =>
@@ -369,7 +369,7 @@ export function FilterHeader<T>({
                     <label className="mb-1 block text-xs text-muted-foreground">
                       Até
                     </label>
-                    <input
+                    <input aria-label="Até"
                       type="date"
                       value={filter?.max ?? ""}
                       onChange={(e) =>
@@ -389,7 +389,7 @@ export function FilterHeader<T>({
                 <label className="mb-1 block text-xs text-muted-foreground">
                   Mínimo
                 </label>
-                <input
+                <input aria-label="Mínimo"
                   autoFocus
                   type="number"
                   inputMode="numeric"
@@ -402,7 +402,7 @@ export function FilterHeader<T>({
                 <label className="mb-1 block text-xs text-muted-foreground">
                   Máximo
                 </label>
-                <input
+                <input aria-label="Máximo"
                   type="number"
                   inputMode="numeric"
                   value={filter?.max ?? ""}
