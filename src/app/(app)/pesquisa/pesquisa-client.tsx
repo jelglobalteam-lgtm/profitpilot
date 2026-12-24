@@ -879,6 +879,7 @@ export function PesquisaClient({
                                 run(() => deleteResearchItemAction(row.id));
                               }}
                               className="rounded-lg border border-border p-1.5 text-negative hover:bg-negative/10"
+                              aria-label="Apagar"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>

@@ -172,6 +172,7 @@ export function KeywordsPanel({
                     title="Copiar país"
                     onClick={() => copy(`${k.id}-c`, k.country)}
                     className="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent hover:bg-accent/20"
+                    aria-label="Copiar país"
                   >
                     {k.country}
                     {copied === `${k.id}-c` ? (
@@ -196,6 +197,7 @@ export function KeywordsPanel({
                     disabled={!canEdit || pending}
                     onClick={() => run(() => voteKeywordAction(k.id, "like"))}
                     className="inline-flex items-center gap-1 px-2 py-1 text-xs tabular-nums transition-colors hover:bg-positive/10 hover:text-positive disabled:opacity-60"
+                    aria-label={`Gosto: ${k.likes}`}
                   >
                     <ThumbsUp className="h-3.5 w-3.5" />
                     {k.likes}
@@ -208,6 +210,7 @@ export function KeywordsPanel({
                       run(() => voteKeywordAction(k.id, "dislike"))
                     }
                     className="inline-flex items-center gap-1 border-l border-border px-2 py-1 text-xs tabular-nums transition-colors hover:bg-negative/10 hover:text-negative disabled:opacity-60"
+                    aria-label={`Não gosto: ${k.dislikes}`}
                   >
                     <ThumbsDown className="h-3.5 w-3.5" />
                     {k.dislikes}
@@ -220,6 +223,7 @@ export function KeywordsPanel({
                     title="Copiar keyword"
                     onClick={() => copy(k.id, k.text)}
                     className={ghostBtn}
+                    aria-label="Copiar keyword"
                   >
                     {copied === k.id ? (
                       <Check className="h-3.5 w-3.5 text-positive" />
@@ -255,6 +259,7 @@ export function KeywordsPanel({
                           run(() => deleteKeywordAction(k.id));
                         }}
                         className={`${ghostBtn} hover:!bg-negative/10 hover:!text-negative`}
+                        aria-label="Apagar"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
