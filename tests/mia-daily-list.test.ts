@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { alreadyAsked, askedNotToShip, checkBeforeSend, dailyListMessage, listDay, listRef, listedPieces, listedToday, planDailyList } from "@/lib/mia-daily-list";
+import { alreadyAsked, askedNotToShip, checkBeforeSend, dailyListMessage, listDay, listRef, listedPieces, listedToday, nightlyAlert, nightlyStarted, pastCutoff, planDailyList } from "@/lib/mia-daily-list";
 import { miaApprovalBlocker } from "@/lib/cost-guard-core";
 import { isJoinable } from "@/lib/mia-joint-message";
 import { AUTO_SEND_DAILY_CAP, canAutoApprove } from "@/lib/whatsapp-outbox-core";
@@ -79,7 +79,7 @@ describe("texto e dia", () => {
 describe("o que já está no grupo", () => {
   it("reconhece o mesmo pedido, encomenda a encomenda", () => {
     assert.equal(alreadyAsked(`${HEAD}\n\n1001-A-1\n1002-A-1`, "1002", true), true);
-    assert.equal(alreadyAsked(`${HEAD}\n\n210012-A-1`, "1001", true), false);
+    assert.equal(alreadyAsked(`${HEAD}\n\n1001-A-1`, "100", true), false);
     assert.equal(alreadyAsked("1. #1001: any news?\n2. #1002: please ship both parts together", "1001", true), false);
     assert.equal(alreadyAsked("Please hold 1001-A and ship all together once 1001-B is paid", "1001", true), false);
     assert.equal(alreadyAsked("Please hold 1001-A and ship all together once 1001-B is paid", "1001", false), true);
@@ -94,6 +94,7 @@ describe("o que já está no grupo", () => {
 describe("a mesma lista duas vezes no mesmo dia", () => {
   it("só as linhas com uma peça e mais nada contam como lista", () => {
     assert.deepEqual(listedPieces(`${HEAD}\n\n1001-A-1\n#1002-B-2 \n1003-A-1: wrong colour\n#1004, #1005`), ["1001-A-1", "1002-B-2"]);
+    assert.deepEqual(listedPieces("- 1001-A-1\n2. 1001-B-1\n1002-A-1, 1002-A-2\n• 1003-A-1"), ["1001-A-1", "1001-B-1", "1002-A-1", "1002-A-2", "1003-A-1"]);
   });
   it("conta o dia da China, com a mesma hora limite", () => {
     const group = [{ at: new Date("2026-12-24T01:40:00Z"), text: "1001-A-1\n1002-A-1" }];
@@ -155,6 +156,25 @@ describe("conferência com o grupo acabado de ler", () => {
     assert.equal(run(row([], { orderKeys: ["estranha"] }), []).do, "pedir_sim");
     assert.equal(run(row([]), []).do, "pedir_sim");
     assert.equal(run(row(["1001"], { text: "sem peças" }), []).do, "pedir_sim");
+  });
+});
+
+describe("a lista de cada noite", () => {
+  const night = new Date("2026-12-25T03:00:00Z");
+  it("começa a 25/12 e só corre antes da hora limite", () => {
+    assert.equal(nightlyStarted(new Date("2026-12-24T03:00:00Z")), false);
+    assert.equal(nightlyStarted(night), true);
+    assert.equal(pastCutoff(night), false);
+    assert.equal(pastCutoff(new Date("2026-12-25T03:30:00Z")), true);
+    assert.equal(pastCutoff(new Date("2026-12-25T15:59:00Z")), true);
+    assert.equal(pastCutoff(new Date("2026-12-25T16:00:00Z")), false);
+  });
+  it("só avisa a equipa quando falta fazer alguma coisa, com a hora de Lisboa", () => {
+    for (const state of ["pedida", "ja_havia", "vazia", "repetida"] as const) assert.equal(nightlyAlert({ state, message: "" }, night), "");
+    assert.match(nightlyAlert({ state: "leitura", message: "" }, night), /não saiu.*até às 03:30/);
+    assert.match(nightlyAlert({ state: "leitura", message: "" }, new Date("2027-07-01T03:00:00Z")), /até às 04:30/);
+    assert.match(nightlyAlert({ state: "repetida", message: "", missing: ["1001-A-1"] }, night), /Faltam nela.*\n1001-A-1\n/s);
+    assert.match(nightlyAlert({ state: "recusada", message: "Sem grupo" }, night), /Sem grupo/);
   });
 });
 

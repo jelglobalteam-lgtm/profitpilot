@@ -80,6 +80,29 @@ export function listDay(now: Date): string {
   return china.toISOString().slice(0, 10);
 }
 
+/** Hoje já não vai a tempo: uma lista pedida agora seria a do dia seguinte. */
+export const pastCutoff = (now: Date) => listDay(now) !== new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
+
+/** Tentativas de cada noite e a espera entre elas. */
+export const NIGHTLY_TRIES = 3;
+export const NIGHTLY_WAIT_MS = 30_000;
+/** Primeira lista que a app envia sozinha: a de 24/12/2026 já tinha saído à mão. */
+const NIGHTLY_FROM = "2026-12-25";
+export const nightlyStarted = (now: Date) => listDay(now) >= NIGHTLY_FROM;
+
+/** Resultado de um pedido de lista. Só "leitura" vale a pena repetir. */
+export type ListState = "pedida" | "por_aprovar" | "ja_havia" | "repetida" | "vazia" | "leitura" | "recusada";
+
+/** O que dizer ao grupo da equipa depois da lista da noite. "" = correu bem, nada a dizer. */
+export function nightlyAlert(r: { state: ListState; message: string; missing?: string[] }, now: Date): string {
+  const limit = new Date(`${listDay(now)}T03:30:00Z`).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  if (r.state === "repetida" && r.missing?.length)
+    return `A lista de hoje para a Mia já tinha seguido no grupo e a app não a repetiu. Faltam nela estas peças, já pagas:\n${r.missing.join("\n")}\nPara seguirem hoje, têm de lhe ser pedidas até às ${limit}.`;
+  if (r.state === "leitura") return `A lista de hoje para a Mia não saiu: a app não conseguiu ler a PrimeFlow completa, mesmo depois de ${NIGHTLY_TRIES} tentativas. Para seguir hoje, tem de ser enviada à mão até às ${limit}.`;
+  if (r.state === "recusada" || r.state === "por_aprovar") return `A lista de hoje para a Mia não saiu sozinha. ${r.state === "por_aprovar" ? "Está na app à espera do sim, em Operação, WhatsApp" : r.message.slice(0, 300)}. O limite dela é às ${limit}.`;
+  return "";
+}
+
 export const listRef = (day: string, store: string) => `${day} ${store}`;
 export const refDay = (ref: string) => ref.slice(0, 10);
 
@@ -96,9 +119,12 @@ export function dailyListMessage(store: string, storeLabel: string, pieces: stri
   };
 }
 
-/** As peças de uma lista: só contam as linhas que não têm mais nada. */
+/** As peças de uma lista, também à mão, com marcas ou várias na mesma linha: só contam as linhas que não têm mais nada. */
 export function listedPieces(text: string): string[] {
-  return text.split("\n").map((l) => l.trim().replace(/^#/, "").toUpperCase()).filter((l) => PIECE.test(l));
+  return text.split("\n").flatMap((l) => {
+    const words = l.toUpperCase().split(/[\s,;#•*]+|(?<!\S)(?:-|\d+[.)])(?!\S)/).filter(Boolean);
+    return words.every((w) => PIECE.test(w)) ? words : [];
+  });
 }
 
 /** Das peças dadas, as que já seguiram para o grupo em lista neste mesmo dia de envio. */

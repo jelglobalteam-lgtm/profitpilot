@@ -219,8 +219,8 @@ export async function orderParts(store: string, order: string, gql: StoreGql): P
   return fetchParts(await readCall(), { shopify_order_id: id }, wait);
 }
 
-/** Estados em que uma peça ainda pode estar no armazém. */
-const OPEN_STATUS = ["processando", "nao_cotado", "em_espera", "erro_morada", "aguarda_rastreio"];
+/** Estados em que uma peça sem rastreio ainda pode estar por enviar. */
+const OPEN_STATUS = ["processando", "nao_cotado", "em_espera", "erro_morada", "aguarda_rastreio", "reenvio"];
 
 /**
  * As encomendas de uma loja com peças ainda sem rastreio, com todas as peças de cada uma (só leitura). Primeiro veem-se as que

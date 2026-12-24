@@ -481,11 +481,17 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
       (await WhatsAppOutbox.find({ workspaceId: wid, chatJid: target, kind: { $in: ["envio_junto", "lista_diaria"] }, waMsgId: { $ne: "" } }).select("waMsgId").sort({ createdAt: -1 }).limit(100).lean()).map((o) => o.waMsgId),
     );
     const said = asked.group.filter((g) => !g.msgId || !serverIds.has(g.msgId));
+    // Dois pedidos ao mesmo tempo podem criar duas listas do mesmo dia: segue uma, e a outra compara-se com o grupo na leitura seguinte.
+    const lists = new Set(open.filter((o) => o.kind === "lista_diaria" && o.status === "a_enviar").map((o) => o.ref));
     for (const r of rows) {
       const o = byId.get(r.id);
       if (!o || r.status !== "aprovada" || r.chatJid !== target || !isServerWritten(o.kind)) continue;
       // Uma lista compara-se também com as que o servidor enviou: aprovada tarde, a da véspera sai no dia da seguinte.
       if (!(await passesGroupCheck(o, o.kind === "lista_diaria" ? asked.group : said, now))) held.add(`f:${r.id}`);
+      else if (o.kind === "lista_diaria") {
+        if (lists.has(o.ref)) held.add(`f:${r.id}`);
+        lists.add(o.ref);
+      }
     }
   }
   const picked = pickForRun(rows.filter((r) => !replies.has(r.id) && !held.has(`f:${r.id}`)), allowedSendChats(b).filter((j) => j === target), limit);

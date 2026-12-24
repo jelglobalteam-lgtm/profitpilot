@@ -34,6 +34,7 @@ export const AUTO_SEND_DAILY_CAP = 3;
  * RivaSylt; o das outras lojas leva o nome da loja e fica por aprovar até ele o ver.
  */
 const DAILY_LIST_AUTO_STORES = ["rivasylt-it"];
+export const isDailyListAuto = (store: string) => DAILY_LIST_AUTO_STORES.includes(store);
 /** Mensagens enviadas por execução da ponte (volume baixo, para não parecer envio em massa). */
 export const SENDS_PER_RUN = 3;
 /** Uma mensagem levada pela ponte sem confirmação passa a "por confirmar" ao fim deste tempo. */
@@ -75,7 +76,7 @@ export function canAutoApprove(input: {
   /** Loja da lista diária escrita e verificada pelo servidor. O limite é dela: uma por loja e por dia. */
   dailyList?: string;
 }): { ok: boolean; why: string } {
-  if (input.dailyList && !DAILY_LIST_AUTO_STORES.includes(input.dailyList)) return { ok: false, why: "a lista diária desta loja ainda precisa do sim" };
+  if (input.dailyList && !isDailyListAuto(input.dailyList)) return { ok: false, why: "a lista diária desta loja ainda precisa do sim" };
   const written = input.shipTogether || input.dailyList;
   if (!written && input.policy !== "sensiveis_com_sim") return { ok: false, why: "a regra em vigor pede o sim para todas as mensagens" };
   if (input.firstInChat) return { ok: false, why: "é a primeira mensagem neste grupo" };
