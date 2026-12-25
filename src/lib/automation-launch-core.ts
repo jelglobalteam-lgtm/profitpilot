@@ -5,7 +5,7 @@
  * O endereço /fire abre uma conversa nova por cada chamada e não reconhece repetições: cada hora marcada
  * reserva-se antes de chamar, e na dúvida não se repete.
  */
-import { previousRun, type Routine, type Schedule } from "@/lib/automations-core";
+import { previousRun, type LaunchSource, type Routine, type Schedule } from "@/lib/automations-core";
 import type { PauseState } from "@/lib/automation-pause-core";
 
 const MIN = 60_000;
@@ -16,6 +16,13 @@ const FIRE_TOKEN = /^sk-ant-\S{20,}$/;
 
 /** Texto junto a cada arranque: a tarefa recebe-o como informação, não como ordem. */
 export const LAUNCH_TEXT = "Execução à hora marcada, lançada pela app. Seguir o texto desta tarefa.";
+
+/** Nas tarefas lançadas por haver trabalho. Nunca leva o que alguém escreveu, que se lê pela app como dado. */
+export const EVENT_LAUNCH_TEXT: Record<LaunchSource, string> = {
+  mia: "Há mensagens novas da Mia por tratar, lidas agora no grupo. Seguir o texto desta tarefa.",
+};
+/** at: hora a que chegou o trabalho mais recente. again: a execução anterior acabou sem o tratar. */
+export type LaunchEvent = { at: Date; again: boolean };
 
 /** Uma reserva sem resultado ao fim disto ficou a meio: não se sabe se a tarefa arrancou. */
 const STUCK_MS = 5 * MIN;
@@ -57,17 +64,22 @@ export type LaunchStep =
 
 const NOTHING: LaunchStep = { do: "nada" };
 
-export function launchStep(r: Routine, row: LaunchRow, paused: boolean, resumedAt: Date | null, now: Date): LaunchStep {
+/** `event`: nas tarefas sem horário, o trabalho por tratar e se é para repetir o arranque dele (null = não há nada a lançar). */
+export function launchStep(r: Routine, row: LaunchRow, paused: boolean, resumedAt: Date | null, now: Date, event: LaunchEvent | null = null): LaunchStep {
   if (!row.enabled || !row.enabledAt) return NOTHING;
   if (row.state === "a_lancar" && row.lastSlot && (!row.claimedAt || now.getTime() - row.claimedAt.getTime() > STUCK_MS)) {
     return { do: "por_confirmar", slot: row.lastSlot };
   }
-  const slot = previousRun(launchSchedule(r), now);
+  const slot = r.onEvent ? (event?.at ?? null) : previousRun(launchSchedule(r), now);
   if (!slot || slot <= row.enabledAt) return NOTHING;
-  const again = row.state === "repetir" && row.lastSlot?.getTime() === slot.getTime();
+  const again = event?.again || (row.state === "repetir" && row.lastSlot?.getTime() === slot.getTime());
   if (row.lastSlot && slot <= row.lastSlot && !again) return NOTHING;
   // Uma chamada ainda a decorrer acaba primeiro: a hora seguinte fica para a verificação a seguir.
   if (row.state === "a_lancar") return NOTHING;
+  if (r.onEvent) {
+    // O trabalho por fazer não perde a validade: parada espera, e ao retomar ainda se trata.
+    return paused || (row.state === "repetir" && row.nextTryAt && row.nextTryAt > now) ? NOTHING : { do: "lancar", slot };
+  }
   if (paused || (resumedAt && slot <= resumedAt)) return { do: "saltar", slot };
   if (now.getTime() - slot.getTime() > launchWindowMs(r)) return { do: "perdida", slot };
   if (again && row.nextTryAt && row.nextTryAt > now) return NOTHING;

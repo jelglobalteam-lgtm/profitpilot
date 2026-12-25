@@ -16,6 +16,9 @@ export type Schedule =
 /** O que um «Parar» trava e o que continua. withAll: o «Parar tudo» também o trava. */
 export type Stop = { withAll: boolean; stops: string; keeps: string; /** O que acontece ao retomar. */ resume: string };
 
+/** O que pode lançar uma tarefa sem ser a hora. */
+export type LaunchSource = "mia";
+
 export type Routine = {
   key: string;
   group: string;
@@ -36,6 +39,8 @@ export type Routine = {
   graceMin?: number;
   /** Há uma tarefa do Claude por trás: a app pode passar a lançá-la, e então parada não arranca nem gasta uso. */
   claudeTask?: boolean;
+  /** A tarefa não tem horário em lado nenhum: a app lança-a quando esta fonte diz que há trabalho (EVENTS em automation-launch.ts). */
+  onEvent?: { source: LaunchSource; /** Completa «Arranca quando…». */ when: string };
   /** Horário quando é a app a lançar, se for diferente do marcado no Claude. */
   launchSchedule?: Schedule;
   launchEvery?: string;
@@ -45,6 +50,7 @@ export type Routine = {
 
 export const CLAUDE_ROUTINES_URL = "https://claude.ai/code/routines";
 const WAKES = "A tarefa do Claude continua a acordar à hora marcada, vê que está parada e termina: gasta algum uso.";
+const NO_START = "A tarefa do Claude não arranca, por isso não gasta uso.";
 const QUEUED = "O que já estiver aprovado fica guardado na fila.";
 const ASK_AGAIN = "As mensagens que ficaram na fila voltam a pedir o seu sim: nada sai de rajada.";
 const DROPPED = "As mensagens que ficaram na fila são canceladas, porque já passaram.";
@@ -158,6 +164,24 @@ export const ROUTINES: Routine[] = [
     source: "registo",
     graceMin: 90,
     stop: { withAll: true, resume: `${NEXT_TIME} ${ASK_AGAIN}`, stops: "A lista diária: a Mia só trata o que lá está, por isso tem de a enviar à mão.", keeps: `As outras mensagens para a Mia continuam. ${QUEUED}` },
+  },
+  {
+    key: "mia_mensagens",
+    group: G.mia,
+    label: "Tratar as mensagens da Mia",
+    does: "Quando uma leitura do WhatsApp traz mensagens novas da Mia, acorda o Claude para as tratar todas juntas, de dia e de noite. Sem mensagens novas, nada corre.",
+    unit: "arranques",
+    every: "De 15 em 15 minutos, só se a Mia tiver escrito",
+    schedule: { kind: "quando", when: "Quando a Mia escrever" },
+    source: "nenhuma",
+    claudeTask: true,
+    onEvent: { source: "mia", when: "a leitura do WhatsApp traz mensagens novas da Mia" },
+    stop: {
+      withAll: true,
+      resume: "As mensagens que ainda estiverem por tratar são tratadas logo a seguir.",
+      stops: "O tratamento das mensagens da Mia assim que chegam.",
+      keeps: `O grupo continua a ser lido e a tarefa dos emails da RivaSylt continua a ver o que a Mia escreve, de 2 em 2 horas durante o dia. ${NO_START}`,
+    },
   },
   {
     key: "primeflow_grupo",
@@ -359,11 +383,10 @@ export const ROUTINES: Routine[] = [
 
 export const routineOf = (key: string): Routine | undefined => ROUTINES.find((r) => r.key === key);
 
-const NO_START = "A tarefa do Claude não arranca, por isso não gasta uso.";
-
 /** O «Parar» que vale para a rotina, conforme seja ou não a app a lançar a tarefa. */
 export function stopOf(r: Routine, launched: boolean): Stop | null {
-  if (!launched) return r.stop;
+  // Por ligar, uma tarefa sem horário não corre: não há nada para parar.
+  if (!launched) return r.onEvent ? null : r.stop;
   if (r.launchStop) return { ...r.launchStop, keeps: `${r.launchStop.keeps} ${NO_START}` };
   return r.stop && { ...r.stop, withAll: true, keeps: r.stop.keeps.replace(WAKES, NO_START) };
 }

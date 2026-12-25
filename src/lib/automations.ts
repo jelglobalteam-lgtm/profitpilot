@@ -54,7 +54,7 @@ export type RoutineView = Pick<Routine, "key" | "group" | "label" | "does" | "un
   /** Mensagens aprovadas à espera de sair. */
   waiting: number;
   /** Quem lança a tarefa do Claude. null = a rotina não tem tarefa que a app possa lançar. */
-  launch: { by: "app" | "claude"; hasKey: boolean; problem: string; last: string } | null;
+  launch: { by: "app" | "claude"; /** Sem horário: quando arranca. null = à hora marcada. */ onEvent: string | null; hasKey: boolean; problem: string; last: string } | null;
   log: LogLine[];
 };
 
@@ -254,12 +254,12 @@ export async function loadAutomations(workspace: string, now = new Date()): Prom
         log = [...rows.map((x) => ({ at: stamp(x.at), text: runText(x), failed: x.failed > 0 })), ...log].slice(0, LOG_LINES);
       }
     }
-    const off = r.key === "copia" && !backup?.enabledAt;
+    const off = (r.key === "copia" && !backup?.enabledAt) || Boolean(r.onEvent && !byApp);
     if (r.key === "copia" && backup?.lastSuccessAt && (!last || backup.lastSuccessAt > last)) last = backup.lastSuccessAt;
     // A procura de falhas corre mesmo com a leitura do WhatsApp parada: conta a partir da sua última vez.
     const next = nextRun(schedule, now, r.key === "controlo_falhas" ? (last ?? lastBridge) : lastBridge);
     // As mensagens dependem da leitura do WhatsApp: sem mensagens prontas, não estão atrasadas.
-    const bridgeStopped = r.schedule.kind === "ponte" && r.key !== "ponte" && r.key !== "controlo_falhas" && pauses.of("ponte").paused;
+    const bridgeStopped = (r.schedule.kind === "ponte" || r.onEvent?.source === "mia") && r.key !== "ponte" && r.key !== "controlo_falhas" && pauses.of("ponte").paused;
     // Os emails só se atrasam quando ninguém foi ver se havia algum para enviar.
     // Enquanto esteve parada não falhou nenhuma hora: conta a partir de quando se retomou.
     const from = (d: Date | null) => d && [pauses.of(r.key).resumedAt, pauses.all.resumedAt, byApp ? task?.enabledAt : null].reduce<Date>((a, x) => later(x, a) ?? a, d);
@@ -278,15 +278,15 @@ export async function loadAutomations(workspace: string, now = new Date()): Prom
       noStop: stop ? undefined : r.noStop,
       state,
       cloud: inCloud(r) ? (byApp ? "" : CLOUD_CHECKED) : null,
-      records: byApp || r.source !== "nenhuma",
+      records: byApp || r.source !== "nenhuma" || Boolean(r.onEvent),
       paused: p?.paused ? { text: `${p.pausedByName ? `por ${p.pausedByName} ` : ""}${p.pausedAt ? `a ${pauseTime(p.pausedAt)}` : ""}`.trim(), global: !p.routine } : ends ? { text: byApp ? "pelo «Parar tudo»: não arranca e não gasta uso" : "pelo «Parar tudo»: a tarefa ainda acorda, lê o aviso e termina", global: true } : null,
       ok,
       failed,
-      last: last ? sinceLabel(last, now) : r.source === "nenhuma" && !byApp ? "Ainda não grava resultados aqui" : "Ainda nenhuma",
+      last: last ? sinceLabel(last, now) : r.source === "nenhuma" && !byApp && !r.onEvent ? "Ainda não grava resultados aqui" : "Ainda nenhuma",
       next: p?.paused || ends ? "Quando retomar" : off ? "Quando a ligar" : bridgeStopped ? "Quando retomar a leitura do WhatsApp" : r.schedule.kind === "quando" ? r.schedule.when : next ? untilLabel(next, now) : "Sem hora marcada",
       waiting: outbox.waiting.get(r.key) ?? 0,
       launch: r.claudeTask
-        ? { by: byApp ? "app" : "claude", hasKey: Boolean(task), problem: problem ? `${stamp(problem.slot)}: ${problem.text}` : "", last: byApp && task?.lastLaunchAt ? sinceLabel(task.lastLaunchAt, now) : "" }
+        ? { by: byApp ? "app" : "claude", onEvent: r.onEvent?.when ?? null, hasKey: Boolean(task), problem: problem ? `${stamp(problem.slot)}: ${problem.text}` : "", last: byApp && task?.lastLaunchAt ? sinceLabel(task.lastLaunchAt, now) : "" }
         : null,
       log,
     };

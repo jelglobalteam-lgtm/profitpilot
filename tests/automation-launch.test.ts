@@ -86,6 +86,24 @@ describe("arranque das tarefas do Claude pela app", () => {
     assert.equal(p({ lastSlot: slot, state: "ok" }, "2026-12-24T09:30:00Z"), null);
   });
 
+  it("nas mensagens da Mia lança por cada chegada nova, espera quando está parada e ao retomar ainda as trata", () => {
+    const mia = routineOf("mia_mensagens")!;
+    const msg = at("2026-12-24T02:10:00Z");
+    const s = (o: Partial<LaunchRow>, now: string, event: Date | null, paused = false, resumedAt: Date | null = null, again = false) => launchStep(mia, row(o), paused, resumedAt, at(now), event && { at: event, again });
+    assert.equal(s({}, "2026-12-24T02:11:00Z", null).do, "nada");
+    assert.deepEqual(s({}, "2026-12-24T02:11:00Z", msg), { do: "lancar", slot: msg });
+    assert.equal(s({ lastSlot: msg }, "2026-12-24T02:26:00Z", msg).do, "nada");
+    assert.equal(s({ enabledAt: at("2026-12-24T02:10:30Z") }, "2026-12-24T02:11:00Z", msg).do, "nada");
+    assert.equal(s({}, "2026-12-24T02:11:00Z", msg, true).do, "nada");
+    assert.deepEqual(s({}, "2026-12-24T09:00:00Z", msg, false, at("2026-12-24T08:59:00Z")), { do: "lancar", slot: msg });
+    const refused = { lastSlot: msg, state: "repetir" as const, nextTryAt: at("2026-12-24T02:30:00Z") };
+    const later = at("2026-12-24T02:25:00Z");
+    assert.equal(s(refused, "2026-12-24T02:26:00Z", later).do, "nada");
+    assert.deepEqual(s(refused, "2026-12-24T02:31:00Z", msg), { do: "lancar", slot: msg });
+    assert.deepEqual(s({ lastSlot: msg }, "2026-12-24T02:41:00Z", msg, false, null, true), { do: "lancar", slot: msg });
+    assert.equal(s({ lastSlot: msg, state: "falhou" }, "2026-12-24T02:31:00Z", msg).do, "nada");
+  });
+
   it("só aceita o endereço de uma tarefa e uma chave do Claude", () => {
     const url = "https://api.anthropic.com/v1/claude_code/routines/trig_01EXEMPLO/fire";
     const token = `sk-ant-oat01-${"x".repeat(30)}`;
@@ -96,14 +114,15 @@ describe("arranque das tarefas do Claude pela app", () => {
 
   it("toda a tarefa que a app pode lançar tem horário e botão, e o botão já não diz que gasta uso", () => {
     const tasks = ROUTINES.filter((r) => r.claudeTask);
-    assert.equal(tasks.length, 11);
+    assert.equal(tasks.length, 12);
     for (const r of tasks) {
-      assert.ok(["horas", "hora_a_hora"].includes(launchSchedule(r).kind), r.key);
+      assert.ok(r.onEvent || ["horas", "hora_a_hora"].includes(launchSchedule(r).kind), r.key);
       const stop = stopOf(r, true);
       assert.ok(stop?.withAll, r.key);
       assert.match(stop.keeps, /não arranca/);
       assert.doesNotMatch(stop.keeps, /gasta algum uso/);
     }
     assert.equal(stopOf(routineOf("supply_chain")!, false), null);
+    assert.equal(stopOf(routineOf("mia_mensagens")!, false), null);
   });
 });

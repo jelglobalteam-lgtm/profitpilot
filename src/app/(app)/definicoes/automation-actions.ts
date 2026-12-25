@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth";
 import { saveLaunchKey, setLaunchEnabled } from "@/lib/automation-launch";
+import { routineOf } from "@/lib/automations-core";
 import { automationsBelongTo, canStop, loadPause, pauseAutomations, resumeAutomations } from "@/lib/automation-pause";
 
 export type AutomationResult = { error?: string; message?: string };
@@ -58,9 +59,11 @@ export async function saveLaunchKeyAction(routine: string, url: string, token: s
   }
   revalidatePath("/operacao/automacoes");
   return {
-    message: turnedOff
-      ? "Chave guardada. Como é outra tarefa, a app deixou de a lançar: falta tirar-lhe o horário no Claude e carregar em «Passar para a app»."
-      : "Chave guardada.",
+    message: turnedOff && routineOf(String(routine))?.onEvent
+      ? "Chave guardada. Como é outra tarefa, ficou desligada: falta carregar em «Ligar»."
+      : turnedOff
+        ? "Chave guardada. Como é outra tarefa, a app deixou de a lançar: falta tirar-lhe o horário no Claude e carregar em «Passar para a app»."
+        : "Chave guardada.",
   };
 }
 
@@ -75,6 +78,8 @@ export async function setLaunchEnabledAction(routine: string, on: boolean): Prom
     return { error: "Não foi possível mudar. Atualize a página para ver o estado." };
   }
   revalidatePath("/", "layout");
-  if (on && (await loadPause(String(routine)).catch(() => null))?.paused) return { message: "Passou para a app, mas está parada: só arranca depois de a retomar." };
+  if (on && (await loadPause(String(routine)).catch(() => null))?.paused) return { message: "Ficou ligada, mas está parada: só arranca depois de a retomar." };
+  const event = routineOf(String(routine))?.onEvent;
+  if (event) return { message: on ? `Ligada: arranca quando ${event.when}.` : "Desligada: a tarefa deixa de arrancar." };
   return { message: on ? "A app lança-a a partir da próxima hora marcada." : "A app deixou de a lançar. Ponha o horário outra vez na tarefa, no Claude, ou ela não volta a correr." };
 }
