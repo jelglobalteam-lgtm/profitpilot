@@ -21,7 +21,7 @@ const HOUR = 3_600_000;
 /** Um dia e duas horas: cobre as rotinas que só correm uma vez por dia. */
 export const DEFAULT_DUE_MS = 26 * HOUR;
 const MAX_DUE_MS = 14 * 24 * HOUR;
-const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
+export const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
 
 export type NewHandoff = { from: string; to: string; ref: string; text: string; dueAt: Date };
 

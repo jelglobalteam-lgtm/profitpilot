@@ -46,6 +46,12 @@ describe("recados entre agentes: controlo de falhas", () => {
     assert.equal(handoffFindings(fact({ seenAt: at(-5) }), NOW)[0].check, "recado_por_fechar");
     assert.match(handoffFindings(fact(), NOW)[0].ref, /#1001 \(de Supply Chain para Rotina RivaSylt\)/);
   });
+  it("lido fora do prazo não conta como resolvido nem como falha nova", () => {
+    const before = mergeReport(emptyReport(), handoffFindings(fact(), NOW), [], NOW);
+    const after = mergeReport(before, handoffFindings(fact({ seenAt: at(1) }), at(2)), [], at(2));
+    assert.equal(after.resolved.length, 0);
+    assert.deepEqual(after.items.map((i) => [i.check, i.firstSeenAt]), [["recado_por_fechar", NOW]]);
+  });
   it("devolvido ao Chefe com prazo novo, volta a contar como falha nova", () => {
     assert.notEqual(handoffFindings(fact(), NOW)[0].key, handoffFindings(fact({ dueAt: at(-0.5), to: "chefe" }), NOW)[0].key);
   });

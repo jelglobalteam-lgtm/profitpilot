@@ -281,10 +281,11 @@ export function launchFindings(i: { key: string; label: string; slot: Date; text
 
 export type HandoffFact = { id: string; from: string; to: string; ref: string; dueAt: Date; seenAt: D };
 
-/** O prazo entra na chave: um recado devolvido, com prazo novo, volta a avisar. */
+/** A chave é a mesma antes e depois de lido: lê-lo fora do prazo não resolve nada. Com prazo novo (devolvido), volta a avisar. */
 export function handoffFindings(h: HandoffFact, now: Date): Finding[] {
   if (now.getTime() <= ms(h.dueAt)) return [];
-  return [finding(h.seenAt ? "recado_por_fechar" : "recado_por_ler", h.id, `${h.ref} (de ${agentName(h.from)} para ${agentName(h.to)})`, "", h.dueAt)];
+  const f = finding(h.seenAt ? "recado_por_fechar" : "recado_por_ler", h.id, `${h.ref} (de ${agentName(h.from)} para ${agentName(h.to)})`, "", h.dueAt);
+  return [{ ...f, key: `recado|${h.id}|${ms(h.dueAt)}` }];
 }
 
 export type ReviewFact = { id: string; title: string; createdAt: D };

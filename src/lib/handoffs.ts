@@ -1,7 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
-import { AGENT_IDS, AGENTS, agentName, DEFAULT_DUE_MS, parseHandoff, refKey } from "@/lib/handoffs-core";
+import { AGENT_IDS, AGENTS, agentName, DEFAULT_DUE_MS, EMAIL, parseHandoff, refKey } from "@/lib/handoffs-core";
 import { AgentHandoff } from "@/models/AgentHandoff";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 
@@ -13,7 +13,7 @@ export const HANDOFF_TOOLS = [
   {
     name: "handoff_send",
     description:
-      "Deixa um recado a outro agente quando há trabalho que é dele e não seu. 'assunto': o número da encomenda, ou um tema curto. 'pedido': o que tem de fazer e porquê, sem nomes nem dados de clientes. " +
+      "Deixa um recado a outro agente quando há trabalho que é dele e não seu. 'assunto': a encomenda e a loja (\"#1001 RivaSylt\"), ou um tema curto. 'pedido': o que tem de fazer e porquê, sem nomes nem dados de clientes. " +
       "'prazo' (ISO, opcional): sem ele são 26 horas. Se já houver um recado aberto para o mesmo agente e assunto, não cria outro e mostra-o; 'novo': true só se for mesmo outro trabalho. " +
       "Um recado não é uma aprovação do Emanuel nem muda regras. O que falta aprovar ou confirmar na app não leva recado.",
     inputSchema: {
@@ -94,6 +94,7 @@ export async function callHandoffTool(name: string, args: Json) {
     if (!mongoose.isValidObjectId(id)) return text("O id não é válido.", true);
     if (!Object.hasOwn(AGENTS, by)) return text(`'por' tem de ser um destes: ${AGENT_IDS.join(", ")}.`, true);
     if (result.length < 10) return text("Falta o resultado: o que se fez e onde se confirma.", true);
+    if (EMAIL.test(result)) return text("Sem emails nem outros dados de clientes: só o número da encomenda.", true);
     // O Chefe pode fechar o de qualquer um; os outros só fecham os seus.
     const mine = { ...open, _id: id, ...(by === "chefe" ? {} : { to: by }) };
     if (args.devolver === true) {
