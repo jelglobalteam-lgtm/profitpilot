@@ -48,7 +48,7 @@ export function splitSentences(text: string): string[] {
   return text
     .replace(/\s+/g, " ")
     .trim()
-    .split(/(?<=[.!?])\s+(?=[A-ZÀ-ÚÇ0-9#(«"])/)
+    .split(/(?<=[.!?])(?<!(?<![\p{L}/-])(?:[Ff]raz|[Ll]oc|[Ss]ig|[Ss]ra?|[Mm]rs?|[Mm]s|[Dd]r|[Nn])\.)\s+(?=[A-ZÀ-ÚÇ0-9#(«"])/u)
     .map((s) => s.trim())
     .filter(Boolean);
 }
@@ -72,18 +72,17 @@ const COMPANY = /(?<!\p{L})(?:s\.? ?r\.? ?l|s\.? ?p\.? ?a|s\.? ?n\.? ?c|s\.? ?a\
 /** Rua à vista perto do fim da frase, ainda sem código postal nem país depois dela. */
 const STREET =
   /(?<!\p{L})(?:(?:address|morada|indirizzo)(?=:)|via|viale|v\.le|piazz\p{L}*|p\.zza|corso|c\.so|largo|vicolo|strad\p{L}*|contrada|c\.da|localit\p{L}|borgo|street|road|avenue|lane|rua|avenida|travessa|rue|\p{L}*stra(?:ß|ss)e|\p{L}*straat|platz)(?!\p{L})/iu;
-const COMPLETE = /(?:\([A-Z]{2}\)|(?<!\p{L})(?:ital(?:y|ia)|itália|germany|alemanha|deutschland|france|fran[çc]a|spain|espanha|españa|netherlands|nederland|países baixos|belgium|bélgica|austria|áustria|portugal|uk|united kingdom|reino unido))[.)]*$|\b\d{4,5}\b,? [^.\d]*\p{L}{4,}\.$/iu;
+const COMPLETE = /(?:\([A-Z]{2}\)|(?<!\p{L})(?:ital(?:y|ia)|itália|germany|alemanha|deutschland|france|fran[çc]a|spain|espanha|españa|netherlands|nederland|países baixos|belgium|bélgica|austria|áustria|portugal|uk|united kingdom|reino unido))[.)]*$|(?<![#\d])\b\d{4,5}\b,? [^.\d]*\p{L}{4,}\.$/iu;
 
 /**
  * As frases, com a morada sempre inteira. Um ponto pode ser de uma abreviatura («Viale N. Exemplo»): sempre que a frase acaba
  * numa, ou a meio de uma morada, junta-se à seguinte, tal como foi escrita. Juntar a mais só muda a apresentação.
  */
 function wholeSentences(text: string): string[] {
-  const out: string[] = [];
-  for (const s of splitSentences(text)) {
-    const prev = out.at(-1);
-    if (prev && openEnd(prev, s)) out[out.length - 1] = `${prev} ${s}`;
-    else out.push(s);
+  const out = splitSentences(text);
+  // Do fim para o princípio: o que se junta passa a ser morada para a frase anterior. Depois de juntar, volta-se a ver a mesma.
+  for (let i = out.length - 2; i >= 0; i--) {
+    while (i + 1 < out.length && openEnd(out[i], out[i + 1])) out.splice(i, 2, `${out[i]} ${out[i + 1]}`);
   }
   return out;
 }
@@ -100,7 +99,7 @@ function openEnd(s: string, next: string): boolean {
 }
 
 /** Uma frase corrida que fala da morada fica onde foi escrita. */
-const PROSE = /^(?:it|this|that|the|our|we|they|he|she|you|please|if|é|fica|o|a|os|as|esta|este|está|por favor|se)\s/i;
+const PROSE = /^(?:it|this|that|the|our|we|they|he|she|you|please|if|é|fica|o|a|os|as|esta|este|está|por favor|se)\s| (?:to|is|at|was|again|para|é|está|fica|na|no) /i;
 
 /** Pode ir para os dados de entrega? Uma pergunta, ou uma morada que não se vê acabar, fica no texto. */
 function isDelivery(s: string): boolean {
@@ -116,10 +115,9 @@ const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
  * e os dados de entrega, uma linha cada, debaixo de "Dados de entrega:" / "Delivery details:". Na dúvida, o texto fica como foi escrito.
  */
 export function formatMiaItem(text: string, lang: "en" | "pt"): string {
-  // Escrito em várias linhas (uma morada linha a linha, por exemplo): as linhas seguintes ficam como estão, salvo as numeradas, que se confundiam com os pontos da mensagem.
-  const [head, ...below] = text.split("\n").map(stripInternal).filter(Boolean);
-  if (below.length && !below.some((l) => /^\d{1,2}[.)]\s/.test(l))) return [formatMiaItem(head, lang), ...below].join("\n");
-  const sentences = wholeSentences(stripInternal(text));
+  // Escrito em várias linhas (uma morada linha a linha, por exemplo): ficam como estão. Uma linha numerada junta-se à anterior, para não se confundir com os pontos da mensagem.
+  const [head = "", ...below] = text.replace(/\n\s*(?=\d{1,2}[.)]\s)/g, " ").split("\n").map(stripInternal).filter(Boolean);
+  const sentences = wholeSentences(head);
   if (!sentences.length) return "";
   const lines: string[] = [];
   const first = sentences[0].match(/^(?:order|encomenda)\s+(#\d+(?:-[A-Z\d]+)*)\s*(\([^)]*\))?\s*[,:]?\s*(.*)$/i);
@@ -130,9 +128,9 @@ export function formatMiaItem(text: string, lang: "en" | "pt"): string {
     if (info && info !== ".") lines.push(cap(info));
     rest = sentences.slice(1);
   }
-  const delivery = rest.filter(isDelivery);
+  const delivery = below.length ? [] : rest.filter(isDelivery);
   const ask = rest.filter((s) => !delivery.includes(s));
   if (ask.length) lines.push(ask.join(" "));
   if (delivery.length) lines.push(`${lang === "en" ? "Delivery details:" : "Dados de entrega:"}\n${delivery.join("\n")}`);
-  return lines.join("\n");
+  return [...lines, ...below].join("\n");
 }

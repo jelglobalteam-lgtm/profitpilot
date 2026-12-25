@@ -130,6 +130,8 @@ describe("mensagem única à Mia", () => {
       "Viale Zzz. Prova 7, 00000 Town (RE), Italy",
       "Apt. 5, 10 St. Example Road, Town, United Kingdom",
       "Hauptstr. 5, 00000 Town, Germany",
+      "Via Mons. Prova 3, 00000 Town (RE), Italy",
+      "Cond. Prova, Isol. 4, 00000 Town (RE), Italy",
     ];
     it("no meio de uma frase, com rótulo ou sozinha", () => {
       for (const a of ADDRESSES)
@@ -153,6 +155,17 @@ describe("mensagem única à Mia", () => {
     it("se não se vê onde a morada acaba, o pedido não muda de ordem", () => {
       const t = "Address: Via Prova 3. Can the carrier try again? Please confirm.";
       assert.ok(point(`Order #1001 (Loja Teste). ${t}`).text.includes(t));
+    });
+    it("um pedido com a morada dentro não vai para os dados de entrega", () => {
+      assert.doesNotMatch(point("Order #1001 (Loja Teste). Send it again to Via Prova 3, 00000 Town, Italy. Thank you.").text, /Delivery details/);
+      assert.doesNotMatch(point("Order #1001 (Loja Teste). Address: Via Prova 3, 00000 Town, Italy.\nCan you send it again?").text, /Delivery details/);
+    });
+    it("tirar uma nota interna não deixa restos nem leva o pedido", () => {
+      assert.equal(point("Order #1001 (Loja Teste). The routine saw Via Prova n. 12 as wrong. Can you retry?").text, "*#1001* (Loja Teste)\nCan you retry?\n\nThank you.");
+      assert.match(point("Order #1001 (Loja Teste). Please ship 1001-A. Quote not read in this run.").text, /Please ship 1001-A\.\n\nThank you\.$/);
+    });
+    it("uma linha numerada não se confunde com os pontos da mensagem", () => {
+      assert.match(point("Order #1001 (Loja Teste). Address:\nVia Prova 3\n2. Stock\n00000 Town, Italy").text, /\nVia Prova 3 2\. Stock\n00000 Town, Italy/);
     });
     it("escrita linha a linha, fica linha a linha", () => {
       const t = "Example Co\nVia N. Prova 3\n00000 Town (RE), Italy\nPhone: +39 000\nPlease send us the new tracking.";
