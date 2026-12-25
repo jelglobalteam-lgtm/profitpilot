@@ -45,7 +45,7 @@ const asksTable = (point: string) =>
 /** «Replacement» é um reenvio do mesmo artigo e «not an exchange» diz que não é troca. */
 const CHANGE = /(?<!\p{L})(?:(?<!(?:not|n['’]t)(?: been)? )chang\p{L}*|swap\p{L}*|(?<!not an )exchang\p{L}*|replac(?!ements?(?!\p{L}))\p{L}*|switch\p{L}*|(?<!não é (?:uma )?)tro[cq]\p{L}+|mud(?:ar|em|ado|ada|e)|alter\p{L}+|substitu\p{L}+|instead of|em vez d[eoa]s?)(?!\p{L})/iu;
 /** Recebeu «M em vez de L»: é um erro no envio, não um pedido de troca. */
-const MISTAKE = /(?<!\p{L})(?:received|got|you sent|was sent|were sent|wrong|recebeu|receberam|enviaram|veio|errad[oa])(?!\p{L})[^.?!]*(?:instead of|em vez d)/iu;
+const MISTAKE = /(?<!\p{L})(?:received|got|(?:you|they|supplier|warehouse)(?: have| has|['’]ve)? (?:sent|delivered)|(?:was|were|has been) (?:sent|delivered) (?:with|in)|wrong|recebeu|receberam|enviaram|veio|errad[oa])(?!\p{L})[^.?!]*(?:instead of|em vez d)/iu;
 const INSTEAD = /(?<!\p{L})(?:instead of|em vez d[eoa]s?)(?!\p{L})/giu;
 const changes = (s: string) => CHANGE.test(MISTAKE.test(s) ? s.replace(INSTEAD, " ") : s);
 const NOT_ITEM = /(?<!\p{L})(?:address|phone|carrier|courier|morada|endereço|telefone|transportador\p{L}*|exchange rate)(?!\p{L})/iu;
