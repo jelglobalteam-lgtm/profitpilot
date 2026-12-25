@@ -111,7 +111,6 @@ async function proofFor(wid: Wid, item: Pick<AskedRow, "text" | "textPt" | "foll
   if (need.includes("tabela") && v.proofs?.length) {
     const about = tableSubjects(item);
     const ids = [...new Set(v.proofs.map((p) => p.productId))];
-    if (ids.length < about.links.length) return { error: `O pedido fala de ${about.links.length} produtos: falta a prova de ${about.links.length - ids.length}.` };
     if (ids.length > MAX_PROOFS) return { error: `No máximo ${MAX_PROOFS} produtos de cada vez.` };
     const names: string[] = [];
     const { quoteImages } = await import("@/lib/primeflow");
@@ -132,12 +131,23 @@ async function proofFor(wid: Wid, item: Pick<AskedRow, "text" | "textPt" | "foll
       names.push(q.name);
       notes.push(tableProofNote(q, seen.slice(0, 300)));
     }
-    // Cada encomenda citada tem de ter um artigo com prova, comparado pelo nome completo: há produtos com o mesmo nome próprio.
-    for (const c of citedOrders(about.text)) {
-      const items = await itemsOfOrder(wid, c).catch(() => null);
-      if (!items?.length) return { error: `Não foi possível ler a encomenda #${c.order} na PrimeFlow, para confirmar o artigo. Tentar outra vez.` };
-      if (!items.some((i) => names.some((n) => sameProduct(i, n)))) return { error: `Nenhuma das provas é do artigo da encomenda #${c.order}: abrir a cotação de «${items.join("», «")}».` };
+    // Cada artigo de que se pede a tabela tem de ter prova, comparado pelo nome completo: há produtos com o mesmo nome próprio.
+    const cited = [...citedOrders(about.text), ...citedOrders(item.text)];
+    const used = new Set<string>();
+    for (const order of about.orders) {
+      const c = cited.find((x) => x.order === order);
+      if (!c) return { error: `Falta dizer no texto de que loja é a encomenda #${order}: sem isso não se confirma o artigo. Gravar 'corrigido' com a loja.` };
+      // «#1001, parte 1001-A» fala só da parte A.
+      const parts = [...new Set([...about.text.matchAll(new RegExp(`(?<!\\d)${order}-([A-Z])\\b`, "g"))].map((m) => m[1]))];
+      const items = await itemsOfOrder(wid, { ...c, parts }).catch(() => null);
+      if (!items?.length) return { error: `Não foi possível ler a encomenda #${order} na PrimeFlow, para confirmar o artigo. Tentar outra vez.` };
+      const missing = items.filter((i) => !names.some((n) => sameProduct(i, n)));
+      if (missing.length) return { error: `Falta a prova de «${missing.join("», «")}», da encomenda #${order}. Se o pedido é só de um artigo, dizer a letra da parte.` };
+      for (const n of names) if (items.some((i) => sameProduct(i, n))) used.add(n);
     }
+    // As ligações sem encomenda precisam de provas próprias: a do artigo de uma encomenda não serve para outro produto.
+    const spare = names.filter((n) => !used.has(n)).length;
+    if (spare < about.links.length) return { error: `O pedido fala também de ${about.links.length} produtos por ligação: falta a prova de ${about.links.length - spare}.` };
     kinds.push("tabela");
   }
   const free = need.filter((k) => k !== "tabela");
