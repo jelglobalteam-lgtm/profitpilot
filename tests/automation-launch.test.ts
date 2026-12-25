@@ -55,6 +55,16 @@ describe("arranque das tarefas do Claude pela app", () => {
     assert.equal(step({ lastSlot: slot, state: "por_confirmar" }, "2026-12-24T08:40:00Z").do, "nada");
   });
 
+  it("uma verificação a meio, sem nada chamado, acaba por lançar sem verificar outra vez", () => {
+    const box = routineOf("caixa_essenza-vera")!;
+    const due = at("2026-12-24T17:20:00Z");
+    const s = (now: string, paused = false) => step({ lastSlot: due, state: "a_verificar", claimedAt: at("2026-12-24T17:25:00Z") }, now, paused, null, box);
+    assert.equal(s("2026-12-24T17:26:00Z").do, "nada");
+    assert.deepEqual(s("2026-12-24T17:40:00Z"), { do: "lancar", slot: due, unchecked: true });
+    assert.equal(s("2026-12-24T17:40:00Z", true).do, "saltar");
+    assert.equal(s("2026-12-24T19:00:00Z").do, "perdida");
+  });
+
   it("só repete o que o Claude recusou por estar cheio ou com erro, depois do tempo pedido", () => {
     const now = at("2026-12-24T08:25:00Z");
     assert.equal(fireOutcome(200, null, now).state, "ok");

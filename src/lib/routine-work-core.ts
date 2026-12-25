@@ -36,6 +36,9 @@ export type WorkCase = {
 export type WorkChange = { store: string; status: string; updatedAt: D; doneAt: D };
 export type StoreRun = { startedAt?: D; finishedAt?: D; inboxLeft?: number | null };
 
+/** Diferença normal entre a hora marcada e a que a tarefa grava. */
+const CLOCK_SLACK = 5 * MIN;
+
 const CLOSED = new Set(["resolvido", "fechado"]);
 const TO_DECIDE = new Set(["para_aprovar", "escalar", "reembolso"]);
 const open = (c: WorkCase) => !CLOSED.has(c.status);
@@ -58,8 +61,11 @@ export function waitingForLaura(timeline: WorkEntry[]): { askedAt: number | null
 
 const list = (checks: [boolean, string][]): string[] => checks.filter(([yes]) => yes).map(([, why]) => why);
 
-/** Uma loja: `newMail` são os emails que chegaram à entrada desde o início da última execução. */
-export function storeWork(i: { cases: WorkCase[]; changes: WorkChange[]; run: StoreRun | null; newMail: number; handoff: boolean }, now: Date): string[] {
+/**
+ * Uma loja: `newMail` são os emails que chegaram à entrada desde o início da última execução; `certainAt` é a hora certa mais recente,
+ * que corre pelo Claude. Se essa falhou, a app substitui-a: há trabalho que só ela faz.
+ */
+export function storeWork(i: { cases: WorkCase[]; changes: WorkChange[]; run: StoreRun | null; certainAt: D; newMail: number; handoff: boolean }, now: Date): string[] {
   const t = now.getTime();
   const started = ms(i.run?.startedAt);
   const past = (d: D) => ms(d) > 0 && ms(d) <= t;
@@ -73,10 +79,12 @@ export function storeWork(i: { cases: WorkCase[]; changes: WorkChange[]; run: St
     // As mais antigas vê-as a execução certa da manhã.
     [i.changes.some((c) => c.status === "problema" && ms(c.updatedAt) > started), "alteração com problema"],
     [i.changes.some((c) => c.status === "em_curso" && t - ms(c.updatedAt) > HOUR) || some((c) => Boolean(c.exchangeDraft) && !c.exchangeDraft?.invoiceUrl), "alteração a meio"],
+    [started < ms(i.certainAt) - CLOCK_SLACK, "a execução certa de hoje não correu"],
+    [started > t + 2 * MIN, "hora da última execução gravada no futuro"],
     [!started || (ms(i.run?.finishedAt) < started && t - started > HOUR), "execução anterior por acabar"],
     [some((c) => past(c.followUp?.dueAt) && !ms(c.followUp?.doneAt) && !prepared(c)), "seguimento com a hora passada"],
     [
-      some((c) => c.issueType === "alteracao_morada" && Boolean(c.addressAdjusted?.done) && !ms(c.addressAdjusted?.customerNotifiedAt) && ms(c.sentAt) < ms(c.addressAdjusted?.at) && !prepared(c)),
+      some((c) => c.issueType === "alteracao_morada" && Boolean(c.addressAdjusted?.done) && !ms(c.addressAdjusted?.customerNotifiedAt) && (ms(c.addressAdjusted?.at) ? ms(c.sentAt) < ms(c.addressAdjusted?.at) : ms(c.updatedAt) > started) && !prepared(c)),
       "cliente por avisar da morada ajustada",
     ],
     // Estes casos costumam já estar fechados.
@@ -117,8 +125,6 @@ export type ValidationFacts = {
   changes: WorkChange[];
   /** Última revisão de propostas gravada pela validação. */
   reviewedAt: D;
-  /** Última vez que correu: a mais recente entre a revisão gravada e o último arranque. */
-  lastRunAt: D;
   sweptAt: D;
   runs: StoreRun[];
   /** Outras datas gravadas pelas rotinas, para apanhar as que estão no futuro. */
@@ -132,8 +138,9 @@ export type ValidationFacts = {
   /** Última mensagem da Laura no grupo da equipa. */
   lauraSaidAt: D;
   handoff: boolean;
-  /** Última verificação do dia em que se olha para tudo o que está por aprovar. */
-  lookAtAll: boolean;
+  /** Última vez que se olhou para tudo o que está por aprovar, e a hora em que isso era devido. */
+  fullReviewAt: D;
+  fullReviewDueAt: D;
 };
 
 const lisbonDay = (d: D) => (ms(d) ? new Date(ms(d)).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" }) : "");
@@ -141,7 +148,6 @@ const lisbonDay = (d: D) => (ms(d) ? new Date(ms(d)).toLocaleDateString("en-CA",
 export function validationWork(f: ValidationFacts, now: Date): string[] {
   const t = now.getTime();
   const reviewed = ms(f.reviewedAt);
-  const last = ms(f.lastRunAt);
   const future = (d: D) => ms(d) > t + 2 * MIN;
   const toReview = (c: WorkCase) =>
     c.decision === null && ["para_aprovar", "escalar"].includes(c.status) && Boolean(c.reply.trim()) && !noProposal(c) && ms(c.updatedAt) > reviewed && !/^Proposta (revista|conferida) pelo chefe/i.test(entry(c.timeline.at(-1) ?? {}));
@@ -157,21 +163,31 @@ export function validationWork(f: ValidationFacts, now: Date): string[] {
     [f.cases.some((c) => c.decision === null && ["para_aprovar", "escalar"].includes(c.status) && noProposal(c) && t - ms(c.updatedAt) > 2 * HOUR), "casos sem resposta proposta"],
     [f.stalledMail > 0, "emails parados na entrada"],
     [f.runs.some((r) => ms(r.finishedAt) < ms(r.startedAt) && t - ms(r.startedAt) > 1.5 * HOUR), "execução de uma loja por acabar"],
-    [ms(f.miaToApproveAt) > last, "mensagens à Mia por aprovar alteradas"],
+    [ms(f.miaToApproveAt) > reviewed, "mensagens à Mia por aprovar alteradas"],
     [laura.some((l) => l.askedAt === null), "pergunta à Laura por fazer"],
-    [laura.some((l) => l.askedAt !== null && ms(f.lauraSaidAt) > Math.max(l.askedAt, last)), "resposta da Laura por tratar"],
+    [laura.some((l) => l.askedAt !== null && ms(f.lauraSaidAt) > l.askedAt), "resposta da Laura por tratar"],
     [f.cases.some((c) => isApproved(c.decision) && SENDABLE_STATUSES.includes(c.status) && t - ms(c.decidedAt) > 3 * HOUR && ms(c.sentAt) < ms(c.decidedAt) && ms(c.cancelSecondDueAt) <= t), "resposta aprovada por enviar há mais de 3 horas"],
     [lisbonDay(f.sweptAt) !== lisbonDay(now), "verificação diária por fazer"],
-    [f.lookAtAll && (ms(f.miaToApproveAt) > 0 || f.cases.some((c) => c.decision === null && TO_DECIDE.has(c.status))), "respostas e mensagens por aprovar"],
+    [ms(f.fullReviewAt) < ms(f.fullReviewDueAt) - CLOCK_SLACK && (ms(f.miaToApproveAt) > 0 || f.cases.some((c) => c.decision === null && TO_DECIDE.has(c.status))), "respostas e mensagens por aprovar"],
     [f.miaUnhandled.some((d) => t - d.getTime() > HOUR), "mensagens da Mia por tratar há mais de 1 hora"],
     [f.handoff, "recado de outra rotina"],
   ]);
 }
 
-/** Desde quando se contam os emails novos e entre que horas os parados, a partir do início da última execução. */
-export const newMailSince = (run: StoreRun | null, now: Date): Date => new Date((ms(run?.startedAt) || now.getTime() - DAY) - 10 * MIN);
+/**
+ * Desde quando se contam os emails novos: o início da última execução. `expectedAt` é a hora a que ela devia ter começado: uma hora
+ * gravada muito depois disso está errada (já aconteceu gravarem-se horas no futuro) e escondia emails.
+ */
+export function newMailSince(run: StoreRun | null, now: Date, expectedAt?: D): Date {
+  const started = ms(run?.startedAt) || now.getTime() - DAY;
+  const latest = ms(expectedAt) ? ms(expectedAt) + 30 * MIN : now.getTime();
+  return new Date(Math.min(started, latest) - 10 * MIN);
+}
 /** Os mais antigos já os viu a execução certa da manhã: a Marlow deixa lá um aviso de propósito. */
 export const isStalled = (received: Date, run: StoreRun | null, now: Date): boolean => received < newMailSince(run, now) && now.getTime() - received.getTime() < DAY;
+
+/** Uma hora marcada só conta como corrida se a tarefa deixou prova dentro dos 45 minutos seguintes. */
+export const provenAt = (due: Date, proofs: Date[]): Date | null => proofs.find((p) => p.getTime() >= due.getTime() - MIN && p.getTime() - due.getTime() < 45 * MIN) ?? null;
 
 const BALANCE_LOW = -100;
 const BALANCE_DROP = 50;

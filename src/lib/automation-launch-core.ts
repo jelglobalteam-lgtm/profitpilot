@@ -32,10 +32,10 @@ const STUCK_MS = 5 * MIN;
 const OVERDUE_MS = 35 * MIN;
 
 /**
- * ok = a última hora ficou tratada; a_lancar = reservada, ainda sem resposta; repetir = recusada, tenta outra vez;
+ * ok = a última hora ficou tratada; a_verificar = reservada, a ver se há trabalho, ainda nada foi chamado; a_lancar = reservada, ainda sem resposta; repetir = recusada, tenta outra vez;
  * falhou = recusada de vez; por_confirmar = sem resposta, pode ter arrancado; perdida = passou a hora.
  */
-export const LAUNCH_STATES = ["ok", "a_lancar", "repetir", "falhou", "por_confirmar", "perdida"] as const;
+export const LAUNCH_STATES = ["ok", "a_verificar", "a_lancar", "repetir", "falhou", "por_confirmar", "perdida"] as const;
 export type LaunchState = (typeof LAUNCH_STATES)[number];
 
 export type LaunchRow = {
@@ -57,8 +57,8 @@ export const launchWindowMs = (r: Routine): number => (r.schedule.kind === "hora
 
 export type LaunchStep =
   | { do: "nada" }
-  /** Reservar esta hora e lançar. */
-  | { do: "lancar"; slot: Date }
+  /** Reservar esta hora e lançar. unchecked: a verificação ficou a meio, por isso lança-se sem a repetir. */
+  | { do: "lancar"; slot: Date; unchecked?: boolean }
   /** Parada: a hora passa sem arranque e não se recupera ao retomar. */
   | { do: "saltar"; slot: Date }
   | { do: "perdida"; slot: Date }
@@ -71,6 +71,12 @@ export function launchStep(r: Routine, row: LaunchRow, paused: boolean, resumedA
   if (!row.enabled || !row.enabledAt) return NOTHING;
   if (row.state === "a_lancar" && row.lastSlot && (!row.claimedAt || now.getTime() - row.claimedAt.getTime() > STUCK_MS)) {
     return { do: "por_confirmar", slot: row.lastSlot };
+  }
+  if (row.state === "a_verificar" && row.lastSlot) {
+    if (row.claimedAt && now.getTime() - row.claimedAt.getTime() <= STUCK_MS) return NOTHING;
+    // Nada foi chamado ainda: lança-se agora, sem arriscar outra verificação a meio.
+    if (paused || (resumedAt && row.lastSlot <= resumedAt)) return { do: "saltar", slot: row.lastSlot };
+    return now.getTime() - row.lastSlot.getTime() > launchWindowMs(r) ? { do: "perdida", slot: row.lastSlot } : { do: "lancar", slot: row.lastSlot, unchecked: true };
   }
   const slot = r.onEvent ? (event?.at ?? null) : previousRun(launchSchedule(r), now);
   if (!slot || slot <= row.enabledAt) return NOTHING;

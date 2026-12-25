@@ -518,9 +518,12 @@ const approvedCases = async (stores: string[]) =>
 /** O que a tarefa dos envios confirma sozinha antes de enviar: não é razão para esperar. */
 const CONFIRMED_BY_TASK = new Set(["shopify", "anexo"]);
 
+const RETRY_MS = 3 * 3_600_000;
+
 /**
- * Há trabalho para a tarefa dos envios? As respostas aprovadas prontas a sair contam sempre; as propostas sem aprovação e as promessas
- * vencidas contam uma vez, porque as que a tarefa já viu e deixou ficar (`lastRunAt`) esperam por outra coisa. Só lê.
+ * Há trabalho para a tarefa dos envios? O que a tarefa já viu e deixou ficar (`lastRunAt`, última execução com
+ * prova) espera por outra coisa, como um email novo do cliente: as aprovadas voltam a contar de 3 em 3 horas, as propostas sem aprovação e
+ * as promessas vencidas não. Só lê.
  */
 export async function sendWork(lastRunAt: Date, now: Date): Promise<string[]> {
   const stores = Object.keys(SHOP_BY_STORE);
@@ -528,7 +531,9 @@ export async function sendWork(lastRunAt: Date, now: Date): Promise<string[]> {
   const { resumedAt } = await loadPause("emails_envio");
   const [approved, auto, promised] = await Promise.all([approvedCases(stores), autoCases(stores), col.find({ ...promiseQuery(now), store: { $in: stores } }).toArray()]);
   const out: string[] = [];
-  if (approved.some((d) => caseBlocker(toSendCase(d as Json, resumedAt), now, CONFIRMED_BY_TASK) === null)) out.push("respostas aprovadas por enviar");
+  const ready = approved.map((d) => toSendCase(d as Json, resumedAt)).filter((c) => caseBlocker(c, now, CONFIRMED_BY_TASK) === null);
+  const seen = (c: SendCase) => c.decidedAt! <= lastRunAt && now.getTime() - lastRunAt.getTime() < RETRY_MS && caseBlocker(c, lastRunAt, CONFIRMED_BY_TASK) === null;
+  if (ready.some((c) => !seen(c))) out.push("respostas aprovadas por enviar");
   for (const d of auto) {
     const c = toSendCase(d, resumedAt);
     const ctx = await loadAutoContext(c.id);

@@ -36,7 +36,7 @@ export async function miaUnhandled(from: Date): Promise<Date[]> {
 
 /** Quando chegou cada recado de outra rotina por fechar. */
 const handoffsAt = async (workspaceId: mongoose.Types.ObjectId): Promise<Date[]> =>
-  (await mongoose.connection.db!.collection("agent_handoffs").find({ workspaceId, to: "mensagens_mia", doneAt: null }).project<{ createdAt?: Date }>({ createdAt: 1 }).toArray()).flatMap((h) => h.createdAt ?? []);
+  (await mongoose.connection.db!.collection("agent_handoffs").find({ workspaceId, to: "mensagens_mia", doneAt: null }).project<{ _id: mongoose.Types.ObjectId }>({ _id: 1 }).toArray()).map((h) => h._id.getTimestamp());
 
 /** Quando fez 1 h cada mensagem nossa segurada, pela última lista do controlo de falhas, que se refaz a cada leitura. */
 async function heldDue(workspaceId: mongoose.Types.ObjectId, now: Date): Promise<Date[]> {

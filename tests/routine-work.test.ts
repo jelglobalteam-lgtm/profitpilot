@@ -5,6 +5,7 @@ import {
   isStalled,
   lauraWork,
   newMailSince,
+  provenAt,
   storeWork,
   validationWork,
   waitingForLaura,
@@ -23,7 +24,7 @@ const kase = (o: Partial<WorkCase> = {}): WorkCase => ({
 });
 const run: StoreRun = { startedAt: ago(8), finishedAt: ago(7.9), inboxLeft: 0 };
 const store = (o: { cases?: WorkCase[]; changes?: WorkChange[]; run?: StoreRun | null; newMail?: number; handoff?: boolean } = {}) =>
-  storeWork({ cases: [kase()], changes: [], run, newMail: 0, handoff: false, ...o }, NOW);
+  storeWork({ cases: [kase()], changes: [], run, certainAt: ago(8.01), newMail: 0, handoff: false, ...o }, NOW);
 const one = (o: Partial<WorkCase>) => store({ cases: [kase(o)] });
 const entry = (summary: string, h = 1) => ({ at: ago(h), summary });
 
@@ -77,15 +78,27 @@ describe("trabalho de uma loja", () => {
   it("execução a meio, ou loja sem nenhuma, chama; recado também", () => {
     assert.equal(store({ run: { startedAt: ago(2), finishedAt: ago(20) } }).length, 1);
     assert.deepEqual(store({ run: { startedAt: ago(0.5), finishedAt: ago(20) } }), []);
-    assert.equal(store({ run: null }).length, 1);
+    assert.deepEqual(store({ run: { startedAt: ago(20), finishedAt: ago(19.9), inboxLeft: 0 } }), ["a execução certa de hoje não correu"]);
+    assert.equal(store({ run: null }).length, 2);
+    assert.ok(store({ run: { startedAt: ago(-3), finishedAt: ago(-2), inboxLeft: 0 } }).includes("hora da última execução gravada no futuro"));
     assert.equal(store({ handoff: true }).length, 1);
   });
 
   it("emails novos contam desde a última execução; parados são os que ela já lá tinha, até um dia", () => {
     assert.equal(newMailSince(run, NOW).getTime(), ago(8).getTime() - 600_000);
+    // Uma hora gravada muito depois da marcada não esconde o que chegou entretanto.
+    assert.equal(newMailSince({ startedAt: ago(5) }, NOW, ago(8)).getTime(), ago(8).getTime() + 1_200_000);
+    assert.equal(newMailSince({ startedAt: ago(-3) }, NOW).getTime(), NOW.getTime() - 600_000);
     assert.equal(isStalled(ago(9), run, NOW), true);
     assert.equal(isStalled(ago(7), run, NOW), false);
     assert.equal(isStalled(ago(40), run, NOW), false);
+  });
+});
+
+describe("prova de que a tarefa correu", () => {
+  it("só dentro dos 45 minutos seguintes", () => {
+    assert.deepEqual(provenAt(ago(5), [ago(6), ago(4.8)]), ago(4.8));
+    assert.equal(provenAt(ago(5), [ago(6), ago(4)]), null);
   });
 });
 
@@ -118,7 +131,7 @@ describe("casos à espera da Laura", () => {
 
 describe("trabalho da validação", () => {
   const facts = (o: Partial<ValidationFacts> = {}): ValidationFacts => ({
-    cases: [kase()], changes: [], reviewedAt: ago(8), lastRunAt: ago(8), sweptAt: ago(7), runs: [run], dates: [], stalledMail: 0, miaToApproveAt: null, miaUnhandled: [], lauraSaidAt: null, handoff: false, lookAtAll: false, ...o,
+    cases: [kase()], changes: [], reviewedAt: ago(8), sweptAt: ago(7), fullReviewAt: ago(8), fullReviewDueAt: ago(8.01), runs: [run], dates: [], stalledMail: 0, miaToApproveAt: null, miaUnhandled: [], lauraSaidAt: null, handoff: false, ...o,
   });
   const v = (o: Partial<ValidationFacts> = {}) => validationWork(facts(o), NOW);
   const c = (o: Partial<WorkCase>) => v({ cases: [kase(o)] });
@@ -153,7 +166,6 @@ describe("trabalho da validação", () => {
     assert.deepEqual(c({ timeline: asked }), []);
     assert.equal(v({ cases: [kase({ timeline: asked })], lauraSaidAt: ago(3) }).length, 1);
     assert.deepEqual(v({ cases: [kase({ timeline: asked })], lauraSaidAt: ago(6) }), []);
-    assert.deepEqual(v({ cases: [kase({ timeline: asked })], lauraSaidAt: ago(3), lastRunAt: ago(2) }), []);
   });
   it("mensagens à Mia alteradas, respostas presas, mensagens dela por tratar e emails parados", () => {
     assert.equal(v({ miaToApproveAt: ago(1) }).length, 1);
@@ -169,8 +181,8 @@ describe("trabalho da validação", () => {
     assert.deepEqual(v({ sweptAt: ago(24) }), ["verificação diária por fazer"]);
     const old = kase({ decision: null, status: "para_aprovar", updatedAt: ago(30) });
     assert.deepEqual(v({ cases: [old] }), []);
-    assert.equal(v({ cases: [old], lookAtAll: true }).length, 1);
-    assert.deepEqual(v({ lookAtAll: true }), []);
+    assert.equal(v({ cases: [old], fullReviewDueAt: ago(1) }).length, 1);
+    assert.deepEqual(v({ fullReviewDueAt: ago(1) }), []);
   });
 });
 

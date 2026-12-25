@@ -211,7 +211,7 @@ export const ROUTINES: Routine[] = [
       withAll: true,
       resume: "As mensagens que ainda estiverem por tratar são tratadas logo a seguir.",
       stops: "O tratamento das mensagens da Mia assim que chegam.",
-      keeps: `O grupo continua a ser lido e a tarefa dos emails da RivaSylt continua a ver o que a Mia escreve, de 2 em 2 horas durante o dia. ${NO_START}`,
+      keeps: `O grupo continua a ser lido e a tarefa dos emails da RivaSylt continua a ver o que a Mia escreve, sempre que corre. ${NO_START}`,
     },
   },
   {

@@ -114,21 +114,25 @@ async function launchOne(d: AutomationLaunchDoc, now: Date): Promise<void> {
     return;
   }
 
-  if (!(await claim({ lastSlot: step.slot, state: "a_lancar", claimedAt: now, nextTryAt: null, error: "", ...(r.onEvent ? { retries: repeated ? (d.retries ?? 0) + 1 : step.slot.getTime() === d.lastSlot?.getTime() ? (d.retries ?? 0) : 0 } : {}) }))) return;
+  const checks = Boolean(r.ifWork) && !step.unchecked;
+  if (!(await claim({ lastSlot: step.slot, state: checks ? "a_verificar" : "a_lancar", claimedAt: now, nextTryAt: null, error: "", ...(r.onEvent ? { retries: repeated ? (d.retries ?? 0) + 1 : step.slot.getTime() === d.lastSlot?.getTime() ? (d.retries ?? 0) : 0 } : {}) }))) return;
   const mine = { _id: d._id, state: "a_lancar" as const, claimedAt: now };
   const slot = step.slot;
-  if (r.ifWork) {
+  const checking = { ...mine, state: "a_verificar" as const };
+  if (checks) {
     // Só aqui: este módulo carrega-se em todas as páginas, e a verificação traz o email e a PrimeFlow atrás.
     const { routineWork } = await import("@/lib/routine-work");
-    work = await routineWork(d.key, { slot, lastLaunchAt: d.lastLaunchAt ?? null, balance: d.balance ? { value: Number(d.balance.value), at: d.balance.at ?? new Date(0) } : null }, now);
+    work = await routineWork(d.key, { lastLaunchAt: d.lastLaunchAt ?? null, balance: d.balance ? { value: Number(d.balance.value), at: d.balance.at ?? new Date(0) } : null }, now);
   }
   const balance = work?.balance === undefined ? {} : { balance: { value: work.balance, at: now } };
   if (work && !work.reasons.length) {
     // Viu e não havia nada: a hora fica tratada, sem arranque e sem gastar uso.
-    const kept = await AutomationLaunch.updateOne(mine, { $set: { state: "ok", claimedAt: null, quietAt: now, ...balance } });
+    const kept = await AutomationLaunch.updateOne(checking, { $set: { state: "ok", claimedAt: null, quietAt: now, ...balance } });
     if (kept.modifiedCount) await recordRun(d.key, { runId: `sem_trabalho_${slot.toISOString()}`, at: now, ok: 0, failed: 0, note: "Sem trabalho" });
     return;
   }
+  // A partir daqui a tarefa pode ter sido chamada: se isto ficar a meio, já não se repete.
+  if (checks && !(await AutomationLaunch.updateOne(checking, { $set: { state: "a_lancar" } })).modifiedCount) return;
   let token: string | null = null;
   try {
     token = decrypt(d.tokenEncrypted);

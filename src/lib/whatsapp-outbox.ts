@@ -141,7 +141,8 @@ export async function requestOutbox(input: {
   const doubt = !written && outside && scanMiaCost(clean.text, textPt).maybe.length > 0;
   const category = written ? "operacional" : effectiveCategory(clean.text, cost || doubt ? "dinheiro" : input.category);
   const hash = textHash(clean.text);
-  const dup = await WhatsAppOutbox.findOne({
+  // Dois avisos com o mesmo número de mensagens têm o mesmo texto e falam de outras: quem os escreve é que evita repetições.
+  const dup = input.kind !== "por_aprovar" && await WhatsAppOutbox.findOne({
     workspaceId: input.workspaceId,
     chatJid,
     hash,

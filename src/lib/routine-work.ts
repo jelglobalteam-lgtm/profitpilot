@@ -1,6 +1,6 @@
 import "server-only";
 import mongoose from "mongoose";
-import { previousRun, routineOf } from "@/lib/automations-core";
+import { previousRun, routineOf, type Schedule } from "@/lib/automations-core";
 import { resolveMailbox } from "@/lib/mailbox";
 import { sendWork } from "@/lib/mail/case-send";
 import { senderOf, storesOfMailbox } from "@/lib/mail/case-send-core";
@@ -15,14 +15,17 @@ import {
   lauraWork,
   ms,
   newMailSince,
+  provenAt,
   storeWork,
   validationWork,
+  waitingForLaura,
   type D,
   type StoreRun,
   type WorkCase,
   type WorkChange,
 } from "@/lib/routine-work-core";
 import { teamSenders } from "@/lib/team-reminders";
+import { AutomationRun } from "@/models/AutomationRun";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
@@ -33,8 +36,8 @@ import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 type Wid = mongoose.Types.ObjectId;
 type Json = Record<string, unknown>;
 
-/** `lastLaunchAt`: último arranque pela app. `slot`: hora marcada que se está a tratar. `balance`: último saldo lido pela app. */
-export type WorkContext = { slot: Date; lastLaunchAt: Date | null; balance: { value: number; at: Date } | null };
+/** `lastLaunchAt`: último arranque pela app. `balance`: último saldo lido pela app. */
+export type WorkContext = { lastLaunchAt: Date | null; balance: { value: number; at: Date } | null };
 /** `reasons` vazio = não há trabalho. `balance`: o saldo lido agora, a guardar só quando esta hora ficar tratada. */
 export type Work = { reasons: string[]; balance?: number };
 
@@ -98,11 +101,17 @@ const readChanges = (wid: Wid, stores?: string[]) =>
     .project<WorkChange>({ _id: 0, store: 1, status: 1, updatedAt: 1, doneAt: 1 })
     .toArray();
 
-type Coverage = { inboxRun?: Record<string, StoreRun>; pfBalance?: { at?: D; value?: number } | null; bossReviewAt?: D; bossSweepAt?: D; chain?: { at?: D } | null; sendRun?: { at?: D } | null };
+/** Às 8:30 e às 16:30 a validação olha para tudo o que está por aprovar. Se uma falhar, faz-se na seguinte. */
+const FULL_REVIEW: Schedule = { kind: "horas", times: ["08:30", "16:30"], tz: "Europe/Lisbon" };
+
+type Coverage = { inboxRun?: Record<string, StoreRun>; pfBalance?: { at?: D; value?: number } | null; bossReviewAt?: D; bossSweepAt?: D; bossFullReviewAt?: D; chain?: { at?: D } | null; sendRun?: { at?: D } | null };
 const readCoverage = async (wid: Wid): Promise<Coverage> => ((await db().collection("cs_mia_coverage").findOne({ workspaceId: wid })) as Coverage | null) ?? {};
 
 /** Recados por fechar para esta rotina (agent_handoffs). */
 const hasHandoff = async (wid: Wid, to: string) => Boolean(await db().collection("agent_handoffs").findOne({ workspaceId: wid, to, doneAt: null }, { projection: { _id: 1 } }));
+
+/** A última hora certa, marcada no próprio Claude, que já passou. */
+const certainSlot = (key: string, now: Date) => previousRun(routineOf(key)!.ifWork!.inClaude!.schedule, now)!;
 
 const boxOf = (key: string) => senderOf(key === "rivasylt" ? "rivasylt-it" : key)!.mailbox;
 
@@ -136,8 +145,9 @@ async function storeCheck(key: string, ctx: WorkContext, now: Date): Promise<Wor
     key === "rivasylt" ? clientBalance() : null,
   ]);
   const run = cov.inboxRun?.[key] ?? null;
-  const since = newMailSince(run, now);
-  const reasons = storeWork({ cases, changes, run, newMail: received.filter((d) => d > since).length, handoff }, now);
+  const certainAt = certainSlot(`caixa_${key}`, now);
+  const since = newMailSince(run, now, new Date(Math.max(ms(certainAt), ms(ctx.lastLaunchAt))));
+  const reasons = storeWork({ cases, changes, run, certainAt, newMail: received.filter((d) => d > since).length, handoff }, now);
   if (balance === null) return { reasons };
   // A mais recente das duas leituras: a da app ou a que a tarefa gravou.
   const own = ctx.balance;
@@ -148,10 +158,16 @@ async function storeCheck(key: string, ctx: WorkContext, now: Date): Promise<Wor
 
 async function sendCheck(ctx: WorkContext, now: Date): Promise<Work> {
   const { wid } = await workspace();
-  const certain = previousRun(routineOf("emails_envio")!.ifWork!.inClaude!.schedule, now);
-  const lastRun = new Date(Math.max(ms(ctx.lastLaunchAt), ms(certain)));
-  const [reasons, handoff] = await Promise.all([sendWork(lastRun, now), hasHandoff(wid, "envios")]);
-  return { reasons: handoff ? [...reasons, "recado de outra rotina"] : reasons };
+  const certainAt = certainSlot("emails_envio", now);
+  const first = new Date(Math.min(ms(certainAt), ms(ctx.lastLaunchAt) || Infinity));
+  // A tarefa pede a lista do que há para enviar em cada execução: é a prova de que correu.
+  const proofs = (await AutomationRun.find({ key: "emails_envio", at: { $gte: first }, runId: { $not: /^sem_trabalho/ } }).select("at").lean()).map((r) => r.at);
+  const certain = provenAt(certainAt, proofs);
+  const launched = ctx.lastLaunchAt && provenAt(ctx.lastLaunchAt, proofs);
+  const [reasons, handoff] = await Promise.all([sendWork(new Date(Math.max(ms(certain), ms(launched))), now), hasHandoff(wid, "envios")]);
+  // Se a certa falhou, uma que a app tenha lançado depois já a substituiu.
+  const missed = !certain && !(launched && launched > certainAt);
+  return { reasons: [...reasons, ...(missed ? ["a execução certa de hoje não correu"] : []), ...(handoff ? ["recado de outra rotina"] : [])] };
 }
 
 async function lauraCheck(now: Date): Promise<Work> {
@@ -160,7 +176,7 @@ async function lauraCheck(now: Date): Promise<Work> {
   return { reasons: lauraWork(parts) };
 }
 
-async function validationCheck(ctx: WorkContext, now: Date): Promise<Work> {
+async function validationCheck(now: Date): Promise<Work> {
   const { wid, miaChatJid, teamChatJid } = await workspace();
   const [cases, changes, cov, handoff, drafts, queued, unhandled, senders] = await Promise.all([
     readCases(wid),
@@ -178,6 +194,8 @@ async function validationCheck(ctx: WorkContext, now: Date): Promise<Work> {
     WhatsAppMessage.findOne({ workspaceId: wid, chatJid: teamChatJid, senderJid: { $in: laura } }).sort({ at: -1 }).select("at").lean(),
     Promise.all(boxes.map(async (k) => (await inboxDates(boxOf(k), now)).filter((d) => isStalled(d, cov.inboxRun?.[k] ?? null, now)).length)),
   ]);
+  // Sem se saber quem ela é, não se sabe se respondeu.
+  if (!laura.length && cases.some((c) => waitingForLaura(c.timeline)?.askedAt)) throw new Error("a Laura não foi encontrada no grupo");
   const pending = [...drafts, ...queued].map((m) => ms(m.updatedAt));
   return {
     reasons: validationWork(
@@ -185,7 +203,6 @@ async function validationCheck(ctx: WorkContext, now: Date): Promise<Work> {
         cases,
         changes,
         reviewedAt: cov.bossReviewAt,
-        lastRunAt: new Date(Math.max(ms(cov.bossReviewAt), ms(ctx.lastLaunchAt))),
         sweptAt: cov.bossSweepAt,
         runs: Object.values(cov.inboxRun ?? {}),
         dates: [cov.chain?.at, cov.pfBalance?.at, cov.sendRun?.at],
@@ -194,7 +211,8 @@ async function validationCheck(ctx: WorkContext, now: Date): Promise<Work> {
         miaUnhandled: unhandled,
         lauraSaidAt: said?.at,
         handoff,
-        lookAtAll: ctx.slot.toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) === "16:30",
+        fullReviewAt: cov.bossFullReviewAt,
+        fullReviewDueAt: previousRun(FULL_REVIEW, now),
       },
       now,
     ),
@@ -204,7 +222,7 @@ async function validationCheck(ctx: WorkContext, now: Date): Promise<Work> {
 function check(key: string, ctx: WorkContext, now: Date): Promise<Work> {
   if (key.startsWith("caixa_")) return storeCheck(key.slice("caixa_".length), ctx, now);
   if (key === "emails_envio") return sendCheck(ctx, now);
-  if (key === "validacao") return validationCheck(ctx, now);
+  if (key === "validacao") return validationCheck(now);
   if (key.startsWith("cotacoes_laura")) return lauraCheck(now);
   throw new Error(`sem verificação para «${key}»`);
 }
