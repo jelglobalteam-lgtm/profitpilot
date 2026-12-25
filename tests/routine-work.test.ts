@@ -189,16 +189,22 @@ describe("trabalho da validação", () => {
 
 describe("saldo da PrimeFlow", () => {
   // Um dia de custo de produto = 10.
-  const work = (value: number, before: number | null) => balanceWork(value, before, 10);
+  const read = (value: number, low = false) => ({ value, low });
+  const work = (value: number, before: ReturnType<typeof read> | null, perDay = 10) => balanceWork(value, before, perDay)!;
   it("chama quando passa o limite ou desce muito, e não repete enquanto continuar abaixo", () => {
-    assert.equal(work(-4, 4).length, 2);
-    assert.equal(work(-4, -2).length, 1);
-    assert.deepEqual(work(-5, -4), []);
-    assert.equal(work(-10, -4).length, 1);
-    assert.equal(work(-4, null).length, 1);
-    assert.deepEqual(work(2, 6), []);
-    assert.deepEqual(work(50, null), []);
-    assert.deepEqual(balanceWork(-4, 4, 0), []);
+    assert.equal(work(-4, read(4)).reasons.length, 2);
+    assert.deepEqual(work(-4, read(-2)), { low: true, reasons: ["saldo da PrimeFlow abaixo do limite"] });
+    assert.deepEqual(work(-5, read(-4, true)), { low: true, reasons: [] });
+    assert.equal(work(-10, read(-4, true)).reasons.length, 1);
+    assert.equal(work(-4, null).reasons.length, 1);
+    assert.deepEqual(work(2, read(6)).reasons, []);
+    assert.deepEqual(work(50, null), { low: false, reasons: [] });
+  });
+
+  it("se for o limite a subir até ao saldo, também chama; sem custos não há medida", () => {
+    assert.deepEqual(work(-4, null, 20), { low: false, reasons: [] });
+    assert.equal(work(-4, read(-4)).reasons.length, 1);
+    assert.equal(balanceWork(-4, read(4), 0), null);
   });
 
   it("mede o custo por dia só pelas partes pagas que não se cancelaram", () => {

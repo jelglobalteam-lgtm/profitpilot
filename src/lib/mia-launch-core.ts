@@ -10,7 +10,7 @@ const MIN = 60_000;
 export const MIA_RUN_MS = 20 * MIN;
 /** A leitura entrega as mensagens aos poucos e as imagens no fim: espera-se por ela, mas não por uma que ficou ligada a conversar. */
 export const MIA_SETTLE_MS = 5 * MIN;
-/** Pausa da Mia que fecha a conversa: três leituras seguidas sem mensagens novas, com folga para o atraso de cada leitura. */
+/** Pausa da Mia que fecha a conversa: cerca de três leituras, com folga para o atraso de cada uma. */
 export const MIA_QUIET_MS = 40 * MIN;
 /** Se ela não parar de escrever, a primeira mensagem não espera mais do que isto. */
 export const MIA_MAX_WAIT_MS = 90 * MIN;
@@ -49,7 +49,11 @@ export function miaLaunchAt(pending: MiaPending[], s: MiaLaunchState, now: Date)
   if (reading && t - newest < MIA_SETTLE_MS) return null;
   // As que já tiveram arranque não voltam a esperar.
   const fresh = times.filter((x) => s.startedAt === null || slot === undefined || x > slot);
-  if (fresh.length && t - newest < MIA_QUIET_MS && t - Math.min(...fresh) < MIA_MAX_WAIT_MS) return null;
+  if (fresh.length && t - newest < MIA_QUIET_MS && t - Math.min(...fresh) < MIA_MAX_WAIT_MS) {
+    // As que uma execução deixou por gravar repetem já, sem esperar pela pausa das novas.
+    const left = s.startedAt !== null && slot !== undefined && recent.some((x) => x <= slot);
+    return left && s.retries < MIA_MAX_RETRIES ? { at: s.lastSlot!, again: true } : null;
+  }
   const again = s.startedAt !== null && slot !== undefined && newest <= slot;
   // Quem parou a meio do tratamento tem direito a mais um arranque ao retomar.
   if (again && (!recent.length || (s.retries >= MIA_MAX_RETRIES && resumed <= s.startedAt!.getTime()))) return null;

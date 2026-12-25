@@ -20,9 +20,9 @@ describe("lançar a tarefa das mensagens da Mia", () => {
     const seen = [msg("02:10:00"), msg("02:40:00"), msg("03:10:00"), msg("03:40:00")];
     assert.equal(miaLaunchAt(seen.slice(0, 3), state({ lastReadAt: at("03:26:00") }), at("03:26:05")), null);
     assert.deepEqual(miaLaunchAt(seen, state({ lastReadAt: at("03:41:00") }), at("03:41:05")), { at: at("03:40:00"), again: false });
-    // As que já tiveram arranque não contam para a espera das novas.
-    const s = state({ lastReadAt: at("03:41:00"), lastSlot: at("03:10:00"), startedAt: at("03:12:00") });
-    assert.equal(miaLaunchAt(seen, s, at("03:41:05")), null);
+    // As que tiveram arranque há pouco não contam para a espera das novas.
+    const s = state({ lastReadAt: at("03:41:00"), lastSlot: at("03:10:00"), startedAt: at("03:26:00"), retries: 1 });
+    assert.equal(miaLaunchAt(seen, s, at("03:47:00")), null);
   });
 
   it("espera pelo fim da leitura, mas não por uma que ficou ligada a conversar", () => {
@@ -53,8 +53,9 @@ describe("lançar a tarefa das mensagens da Mia", () => {
     assert.equal(miaLaunchAt(left, s, at("03:56:00")), null);
     assert.deepEqual(miaLaunchAt(left, s, at("04:11:05")), { at: at("03:40:00"), again: true });
     assert.equal(miaLaunchAt(left, { ...s, retries: 1 }, at("04:11:05")), null);
-    // Uma mensagem nova volta a lançar, depois da pausa dela, e leva as que ficaram.
+    // Uma mensagem nova volta a lançar, depois da pausa dela, e leva as que ficaram. A repetição que faltar não espera por ela.
     const more = [...left, msg("04:10:00")];
+    assert.deepEqual(miaLaunchAt(more, s, at("04:11:05")), { at: at("03:40:00"), again: true });
     assert.equal(miaLaunchAt(more, { ...s, retries: 1 }, at("04:11:05")), null);
     assert.deepEqual(miaLaunchAt(more, { ...s, lastReadAt: at("04:56:00"), retries: 1 }, at("04:56:05")), { at: at("04:10:00"), again: false });
   });

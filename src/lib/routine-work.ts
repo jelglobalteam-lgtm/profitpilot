@@ -11,6 +11,7 @@ import { clientBalance, partsSince } from "@/lib/primeflow";
 import { SENT_ENTRY } from "@/lib/failure-checks-core";
 import {
   balanceWork,
+  type BalanceRead,
   costPerDay,
   isStalled,
   lauraWork,
@@ -38,9 +39,9 @@ type Wid = mongoose.Types.ObjectId;
 type Json = Record<string, unknown>;
 
 /** `lastLaunchAt`: último arranque pela app. `balance`: último saldo lido pela app. */
-export type WorkContext = { lastLaunchAt: Date | null; balance: { value: number; at: Date } | null };
+export type WorkContext = { lastLaunchAt: Date | null; balance: (BalanceRead & { at: Date }) | null };
 /** `reasons` vazio = não há trabalho. `balance`: o saldo lido agora, a guardar só quando esta hora ficar tratada. */
-export type Work = { reasons: string[]; balance?: number };
+export type Work = { reasons: string[]; balance?: BalanceRead };
 
 /** Uma leitura que demore mais do que isto conta como falhada: a tarefa ainda tem de arrancar neste pedido. */
 const READ_TIMEOUT_MS = 25_000;
@@ -134,6 +135,26 @@ async function inboxDates(mailbox: string, now: Date): Promise<Date[]> {
 
 /** Dias de encomendas com que se mede o custo de produto por dia. */
 const COST_DAYS = 14;
+/** Menos do que READ_TIMEOUT_MS: uma lista lenta não pode fazer perder os outros motivos. */
+const COST_TIMEOUT_MS = 12_000;
+
+/** Custo de produto por dia. null = não se conseguiu ler: o saldo fica para a hora seguinte, sem chamar a tarefa por isso. */
+async function productCost(now: Date): Promise<number | null> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("a lista da PrimeFlow demorou demais")), COST_TIMEOUT_MS);
+    });
+    const { parts, complete } = await Promise.race([partsSince(new Date(now.getTime() - COST_DAYS * 86_400_000).toISOString().slice(0, 10)), late]);
+    if (!complete) throw new Error("a lista da PrimeFlow veio a meio");
+    return costPerDay(parts, COST_DAYS);
+  } catch (e) {
+    console.error("[trabalho das rotinas] custo por dia", e instanceof Error ? e.message : e);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function storeCheck(key: string, ctx: WorkContext, now: Date): Promise<Work> {
   const { wid } = await workspace();
@@ -156,12 +177,16 @@ async function storeCheck(key: string, ctx: WorkContext, now: Date): Promise<Wor
   // A mais recente das duas leituras: a da app ou a que a tarefa gravou.
   const own = ctx.balance;
   const theirs = typeof cov.pfBalance?.value === "number" ? { value: cov.pfBalance.value, at: ms(cov.pfBalance.at) } : null;
-  const before = own && (!theirs || own.at.getTime() > theirs.at) ? own.value : (theirs?.value ?? null);
+  const mine = own && (!theirs || own.at.getTime() > theirs.at);
   // Positivo e sem descer, não há limite que se passe: escusa-se de ler as encomendas.
-  if (balance >= 0 && (before === null || balance >= before)) return { reasons, balance };
-  const { parts, complete } = await partsSince(new Date(now.getTime() - COST_DAYS * 86_400_000).toISOString().slice(0, 10));
-  if (!complete) throw new Error("a lista da PrimeFlow veio a meio");
-  return { reasons: [...reasons, ...balanceWork(balance, before, costPerDay(parts, COST_DAYS))], balance };
+  const last = mine ? own.value : (theirs?.value ?? null);
+  if (balance >= 0 && (last === null || balance >= last)) return { reasons, balance: { value: balance, low: false } };
+  const perDay = await productCost(now);
+  if (perDay === null) return { reasons };
+  // Da leitura da tarefa só se guarda o valor: mede-se com o limite de hoje.
+  const before = mine ? own : theirs && { value: theirs.value, low: balanceWork(theirs.value, null, perDay)?.low ?? false };
+  const found = balanceWork(balance, before, perDay);
+  return found ? { reasons: [...reasons, ...found.reasons], balance: { value: balance, low: found.low } } : { reasons };
 }
 
 async function sendCheck(ctx: WorkContext, now: Date): Promise<Work> {

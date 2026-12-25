@@ -198,12 +198,18 @@ export function costPerDay(parts: { paid: boolean; status: string; quote: number
   return parts.reduce((sum, p) => sum + (p.paid && !/cancel|refund|reembols/i.test(p.status) ? p.quote : 0), 0) / days;
 }
 
-/** O saldo passou o limite, ou desceu muito, desde a última leitura? Sem custos no período não há medida, e não chama. */
-export function balanceWork(value: number, before: number | null, perDay: number): string[] {
-  if (!(perDay > 0)) return [];
-  const low = -LOW_DAYS * perDay;
-  return list([
-    [value < low && (before === null || before >= low), "saldo da PrimeFlow abaixo do limite"],
-    [before !== null && before - value > DROP_DAYS * perDay, "saldo da PrimeFlow desceu muito"],
-  ]);
+/** Uma leitura do saldo. `low`: já estava abaixo do limite desse dia, que muda com o custo. */
+export type BalanceRead = { value: number; low: boolean };
+
+/** O saldo passou o limite, ou desceu muito, desde a última leitura? null = sem custos no período não há medida: não chama nem guarda. */
+export function balanceWork(value: number, before: BalanceRead | null, perDay: number): { reasons: string[]; low: boolean } | null {
+  if (!(perDay > 0)) return null;
+  const low = value < -LOW_DAYS * perDay;
+  return {
+    low,
+    reasons: list([
+      [low && !before?.low, "saldo da PrimeFlow abaixo do limite"],
+      [before !== null && before.value - value > DROP_DAYS * perDay, "saldo da PrimeFlow desceu muito"],
+    ]),
+  };
 }

@@ -164,9 +164,12 @@ export function ruleFindings(r: { late: MiaMessage[]; contradictions: { msgId: s
   return out;
 }
 
-/** A Mia escreveu depois da pergunta: ao fim de uma hora a rotina já a devia ter atualizado. */
+/** A tarefa da Mia espera que ela faça uma pausa, até hora e meia, e só depois trata as mensagens. */
+const STALE_QUESTION_MS = 2.5 * HOUR;
+
+/** A Mia escreveu depois da pergunta: passado esse tempo a rotina já a devia ter atualizado. */
 export function staleQuestionFindings(q: { id: string; orderNumber: string; store: string; miaAt: D }, now: Date): Finding[] {
-  if (!q.miaAt || now.getTime() - ms(q.miaAt) <= ASKED_LATE_MS) return [];
+  if (!q.miaAt || now.getTime() - ms(q.miaAt) <= STALE_QUESTION_MS) return [];
   return [finding("pergunta_desatualizada", q.id, q.orderNumber || "Caso sem número", q.store, q.miaAt)];
 }
 

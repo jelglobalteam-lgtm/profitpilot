@@ -122,9 +122,9 @@ async function launchOne(d: AutomationLaunchDoc, now: Date): Promise<void> {
   if (checks) {
     // Só aqui: este módulo carrega-se em todas as páginas, e a verificação traz o email e a PrimeFlow atrás.
     const { routineWork } = await import("@/lib/routine-work");
-    work = await routineWork(d.key, { lastLaunchAt: d.lastLaunchAt ?? null, balance: d.balance ? { value: Number(d.balance.value), at: d.balance.at ?? new Date(0) } : null }, now);
+    work = await routineWork(d.key, { lastLaunchAt: d.lastLaunchAt ?? null, balance: d.balance ? { value: Number(d.balance.value), low: Boolean(d.balance.low), at: d.balance.at ?? new Date(0) } : null }, now);
   }
-  const balance = work?.balance === undefined ? {} : { balance: { value: work.balance, at: now } };
+  const balance = work?.balance === undefined ? {} : { balance: { ...work.balance, at: now } };
   if (work && !work.reasons.length) {
     // Viu e não havia nada: a hora fica tratada, sem arranque e sem gastar uso.
     const kept = await AutomationLaunch.updateOne(checking, { $set: { state: "ok", claimedAt: null, quietAt: now, ...balance } });
