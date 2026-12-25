@@ -1,0 +1,141 @@
+/**
+ * O que não se pergunta à Mia sem prova (Emanuel, 25/12/2026: a tabela de medidas já estava na cotação e pediu-se na mesma).
+ * Três travões, pelo texto do pedido: tabela de medidas sem se terem aberto as imagens da cotação aceite; troca que pergunta
+ * stock, preço ou se ainda é possível; e dizer-lhe que temos o contacto do transportador. O pedido fica segurado como os que
+ * esperam por revisão (mia-asked.ts). Regra escrita: ficheiro 22, MENSAGENS À MIA: SÓ A ENCOMENDA, ponto 7.
+ */
+import { askedHash, type AskedItem, type GroupMessage } from "@/lib/mia-asked-core";
+
+export const PROOF_KINDS = ["tabela", "troca", "transportador"] as const;
+export type ProofKind = (typeof PROOF_KINDS)[number];
+
+/** O que deixou passar o pedido. Vale só para o texto com esta impressão. */
+export type AskProof = { hash: string; kinds: string[]; note: string; by: string; at: Date };
+
+const POINT = /^\s*\d{1,2}[.)]\s+/;
+/** Os pontos de uma mensagem numerada; sem numeração é um só. As ligações saem: têm «?» e palavras que não são do pedido. */
+function points(raw: string): string[] {
+  const text = raw.replace(/https?:\/\/\S+/g, (u) => (/[?&]variant=/.test(u) ? " [variante] " : " "));
+  const out: string[] = [];
+  let numbered = 0;
+  for (const line of text.split("\n")) {
+    if (POINT.test(line)) numbered++;
+    if (POINT.test(line) || !out.length) out.push(line.replace(POINT, ""));
+    else out[out.length - 1] += `\n${line}`;
+  }
+  return numbered >= 2 ? out : [text];
+}
+
+const sentences = (point: string) => point.split(/(?<=[.!?])\s+|\n/).map((s) => s.trim()).filter(Boolean);
+
+const ASKS = /\?|(?<!\p{L})(?:please|send|share|provide|give|need|tell|confirm|let us know|if|envi\p{L}+|mand\p{L}+|partilh\p{L}+|precis\p{L}+|indi(?:que|quem|car)|dig\p{L}+|avis\p{L}+|pod(?:e|em|iam?)|por favor|se)(?!\p{L})/iu;
+
+const CHART = /\bsiz(?:e|ing)[ -]?(?:chart|table|guide|list)s?\b|\bchart with (?:the )?(?:sizes|measurements)\b|\btabelas? d[eoa]s? (?:medidas|tamanhos)\b|\bguia de tamanhos\b/i;
+const MEASURES = /\b(?:measurements?|measures|dimensions|medidas|dimensões)\b/i;
+const BODY = /(?<!\p{L})(?:chest|bust|shoulders?|sleeves?|waist|hips?|insole|inseam|foot length|peito|ombros?|mangas?|cintura|anca|palmilha)(?!\p{L})/iu;
+const LENGTHS = /(?<!\p{L})(?:cm|inches|width|length|long|wide|largura|comprimento|size|tamanho)(?!\p{L})/iu;
+const PARCEL = /\b(?:parcel|package|box|pacote|caixa|embalagem)\b/i;
+const FITS = /\bsizes? (?:fits?|runs?|corresponds?)\b|\bruns? (?:small|large|big)\b|\btrue to size\b|\b(?:which|what) size (?:should|would|fits|is right|do you recommend)\b|\brecommended (?:weight|height|size)\b|\bpeso recomendado\b|\b(?:que|qual) (?:o )?tamanho (?:deve|recomenda|serve)/i;
+
+const asksTable = (point: string) =>
+  sentences(point).some((s) => ASKS.test(s) && (CHART.test(s) || FITS.test(s) || (BODY.test(s) && LENGTHS.test(s)) || (MEASURES.test(s) && !PARCEL.test(s))));
+
+const CHANGE = /(?<!\p{L})(?:chang\p{L}*|swap\p{L}*|exchang\p{L}*|replac\p{L}*|switch\p{L}*|troc\p{L}+|mud(?:ar|em|ado|ada|e)|alter\p{L}+|substitu\p{L}+)(?!\p{L})/iu;
+const NOT_ITEM = /(?<!\p{L})(?:address|phone|morada|endereço|telefone|exchange rate)(?!\p{L})/iu;
+const ITEM = /\[variante\]|\b\d{4,6}-[A-Z]\b|(?<!\p{L})(?:sizes?|colou?rs?|variants?|tamanhos?|cor|cores|variantes?)(?!\p{L})|\/ ?(?:\d?X{0,3}[SL]|M|\d{2})\b/iu;
+const STOCK_OR_PRICE = /(?<!\p{L})(?:stock|available|availability|dispon[ií]ve(?:l|is)|disponibilidade|prices?|costs? more|cost difference|extra cost|preços?|custa(?:r|rem|m)? mais|custar? mais)(?!\p{L})/iu;
+const STILL = /\bstill (?:be )?(?:possible|changed?|swapped|swap)\b|\bis it possible\b|\bainda (?:é|for|seja) possível|\bainda (?:se )?pode(?:m)?(?: ser)? (?:troc|mud|alter)/i;
+
+const asksSwap = (point: string) => {
+  const all = sentences(point);
+  // Se o ponto também fala da morada, «change it» pode ser a morada: a própria frase tem de dizer o artigo.
+  const other = NOT_ITEM.test(point);
+  return ITEM.test(point) && all.some((s) => CHANGE.test(s) && !NOT_ITEM.test(s) && (!other || ITEM.test(s))) && all.some((s) => ASKS.test(s) && !NOT_ITEM.test(s) && (STOCK_OR_PRICE.test(s) || STILL.test(s)));
+};
+
+const WE_HAVE = /(?<!\p{L})(?:we(?:'ve|’ve)?(?: \p{L}+){0,2}? (?:have|got|gave|given|sent|shared|passed|give|send|share)|we(?:'ve|’ve) got|temos|demos|enviámos|partilhámos|podemos (?:dar|enviar|partilhar))(?!\p{L})/iu;
+const CONTACT = /(?<!\p{L})(?:phones?|telephones?|contacts?|telefones?|contactos?)(?!\p{L})/iu;
+const CARRIER = /(?<!\p{L})(?:carriers?|couriers?|last mile|local depot|gofo|imile|poste|4px|brt|gls|sda|dhl|royal mail|evri|transportador(?:a|es|as)?)(?!\p{L})/iu;
+/** O telefone do cliente pode ir, os contactos que ela nos deu também, e pedir-lhe um contacto não é dizer que o temos. */
+const NOT_OURS = /(?:customer|client)(?:'s|’s)(?: \p{L}+)? (?:phone|telephone|contact)|(?:telefone|contacto) d[oa] cliente|you (?:gave|sent|shared)|que nos deu|(?<!\p{L})(?:no|not|any|without|não|nenhum|sem)(?!\p{L})|n['’]t\b/iu;
+
+const offersContact = (point: string) => sentences(point).some((s) => WE_HAVE.test(s) && CONTACT.test(s) && CARRIER.test(s) && !NOT_OURS.test(s));
+
+const ALL_TESTS: Record<ProofKind, (point: string) => boolean> = { tabela: asksTable, troca: asksSwap, transportador: offersContact };
+
+/** O português de um lembrete com texto próprio pode ainda ser o da pergunta original: aí só conta o inglês. */
+type Ask = Pick<AskedItem, "text" | "textPt" | "followUp">;
+const texts = (i: Ask) => (i.followUp ? [i.text] : [i.text, i.textPt]);
+
+/** O que o pedido tem de provar, ou deixar de dizer, antes de poder ser aprovado. */
+export const proofNeeds = (i: Ask): ProofKind[] => PROOF_KINDS.filter((k) => texts(i).some((t) => points(t).some(ALL_TESTS[k])));
+
+/** Quantas tabelas pede: uma por ponto, ou por produto quando traz as ligações. */
+export function tablesAsked(i: Ask): number {
+  const asked = points(i.text).filter(asksTable).length;
+  const links = new Set([...i.text.matchAll(/\/products\/([a-z0-9-]+)/gi)].map((m) => m[1]));
+  return Math.max(1, asked, asked === 1 && points(i.text).length === 1 && !asksSwap(i.text) ? links.size : 0);
+}
+
+export const missingProof = (i: Ask, proof: Pick<AskProof, "hash" | "kinds"> | null | undefined): ProofKind[] => {
+  const ok = proof && proof.hash === askedHash(i) ? proof.kinds : [];
+  return proofNeeds(i).filter((k) => !ok.includes(k));
+};
+
+/** Para quem aprova. */
+export const PROOF_WHY: Record<ProofKind, string> = {
+  tabela: "Pede uma tabela de medidas e ainda não está provado que a cotação aceite não a tem",
+  troca: "Pede uma troca e pergunta stock, preço ou se ainda é possível, o que se vê na PrimeFlow",
+  transportador: "Diz à Mia que temos o contacto do transportador, que foi ela que nos deu",
+};
+
+/** Para o Claude, em whatsapp_mia_check_pending. */
+export const PROOF_TODO: Record<ProofKind, string> = {
+  tabela:
+    "Abrir TODAS as imagens da cotação aceite (primeflow_products, depois primeflow_conversation com images=true e image_from até ao fim). Se alguma tiver uma tabela, mesmo só por peso, usar essa e gravar 'retirado'. " +
+    "Se nenhuma tiver, gravar 'por_perguntar' com 'provas': o servidor confirma que foram abertas.",
+  troca: "Ver stock e preço na PrimeFlow e gravar 'corrigido', só com o artigo novo e a ligação da variante, sem perguntar stock, preço nem se ainda é possível. Se for falso alarme, 'por_perguntar' com 'libertar'.",
+  transportador: "Gravar 'corrigido' sem dizer que temos ou demos o contacto do transportador. Se for falso alarme, 'por_perguntar' com 'libertar'.",
+};
+
+/** O que segura o pedido, na mesma lista das mensagens do grupo por comparar. */
+export function proofBlocks(i: AskedItem, proof: Pick<AskProof, "hash" | "kinds"> | null | undefined): GroupMessage[] {
+  return missingProof(i, proof).map((k) => ({ id: `prova:${k}`, msgId: "", at: i.readyAt, seenAt: null, from: "App", kind: "prova" as const, text: PROOF_WHY[k] }));
+}
+
+export const blockedProofs = (blocking: GroupMessage[]): ProofKind[] => PROOF_KINDS.filter((k) => blocking.some((b) => b.id === `prova:${k}`));
+
+/** Uma razão com menos do que isto não explica nada a quem aprova. */
+export const MIN_REASON = 15;
+
+/** A mesma imagem em leituras diferentes: a ligação muda de cada vez e o número depende do filtro por fornecedor. */
+export type QuoteImages = {
+  productId: number;
+  name: string;
+  shop: string;
+  /** Fornecedor da cotação aceite; vazio = o produto não tem cotação aceite. */
+  accepted: string;
+  /** Todas as imagens que a conversa tem agora. */
+  images: string[];
+};
+
+export type OpenedImages = { at: Date; shown: string[] };
+
+/** Aberturas mais antigas do que isto já não provam nada. */
+export const OPENED_MAX_AGE_MS = 72 * 3_600_000;
+
+/** Foram abertas todas as imagens que a conversa tem agora? Devolve o que falta, ou null. shops: lojas de que o pedido fala. */
+export function tableProofError(q: QuoteImages, opened: OpenedImages[], shops: string[], now: Date): string | null {
+  const id = `produto ${q.productId}`;
+  if (!q.accepted) return `O ${id} não tem cotação aceite na PrimeFlow: indicar o da loja certa, com cotação aceite. Sem cotação, não se pergunta à Mia.`;
+  if (shops.length && !shops.includes(q.shop)) return `O ${id} é de outra loja (${q.shop}): abrir a cotação da loja de que o pedido fala.`;
+  const recent = opened.filter((o) => now.getTime() - o.at.getTime() < OPENED_MAX_AGE_MS);
+  if (!recent.length) return `As imagens da cotação do ${id} não foram abertas nos últimos 3 dias: primeflow_conversation com images=true.`;
+  const seen = new Set(recent.flatMap((o) => o.shown));
+  const left = q.images.filter((k) => !seen.has(k)).length;
+  return left ? `Faltam abrir ${left} de ${q.images.length} imagens da cotação do ${id}: primeflow_conversation com images=true e image_from. Se não abrirem, não se pede a tabela.` : null;
+}
+
+/** O que quem aprova lê sobre a prova. */
+export const tableProofNote = (q: QuoteImages, seen: string) =>
+  `Cotação aceite de ${q.name || `produto ${q.productId}`} (${q.accepted}): ${q.images.length ? `${q.images.length} ${q.images.length === 1 ? "imagem aberta" : "imagens abertas"}` : "não tem imagens"}, sem tabela. ${seen}`.trim();

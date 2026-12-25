@@ -15,6 +15,11 @@ export const MiaAskedSchema = new Schema(
       type: new Schema({ msgId: { type: String, default: "" }, at: Date, from: { type: String, default: "" }, text: { type: String, default: "" } }, { _id: false }),
       default: null,
     },
+    /** O que deixou passar um pedido com travão (mia-proof-core.ts): prova das imagens abertas ou libertação com motivo. */
+    proof: {
+      type: new Schema({ hash: { type: String, default: "" }, kinds: [{ type: String }], note: { type: String, default: "" }, by: { type: String, default: "" }, at: Date }, { _id: false }),
+      default: null,
+    },
     /** Campos como estavam, para se poder repor. */
     before: { type: Schema.Types.Mixed, default: null },
   },

@@ -6,11 +6,15 @@ import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { connectToDatabase } from "@/lib/db";
 import { askedHash, canRestore, droppedFrom, newOrders, type GroupMessage } from "@/lib/mia-asked-core";
 import { loadAsked, seenUntil, type AskedResult, type AskedRow } from "@/lib/mia-asked";
+import { MIN_REASON, missingProof, PROOF_TODO, proofNeeds, tableProofError, tableProofNote, tablesAsked, type AskProof, type ProofKind } from "@/lib/mia-proof-core";
+import { shopsIn } from "@/lib/mia-review-core";
 import { internalNotes, withoutGreeting } from "@/lib/mia-message-format";
 import { releaseJoined } from "@/lib/whatsapp-outbox";
 import { cleanOutboxText, effectiveCategory, textHash } from "@/lib/whatsapp-outbox-core";
+import { SHOP_BY_STORE } from "@/lib/mail/case-send";
 import { CsCase } from "@/models/CsCase";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
+import { PrimeflowImageView } from "@/models/PrimeflowImageView";
 import { WhatsAppOutbox, type WhatsAppOutboxDoc } from "@/models/WhatsAppOutbox";
 
 /** Grava a revisão feita pelo Claude a um pedido à Mia: o que já se escreveu no grupo e o que mudou entretanto. */
@@ -32,6 +36,10 @@ export type AskedVerdict = {
   /** Só em "em_parte" (o que falta perguntar) e "corrigido" (o pedido como fica). */
   text?: string;
   textPt?: string;
+  /** Pedido de tabela de medidas: os produtos cujas imagens da cotação se abriram, e o que mostram. */
+  proofs?: { productId: number; seen: string }[];
+  /** Falso alarme de uma troca ou do transportador: porquê. Uma tabela só se liberta com prova ou pelo proprietário, na app. */
+  release?: string;
 };
 
 const no = (error: string): Done => ({ ok: false, error });
@@ -57,8 +65,15 @@ export async function saveAsked(wid: Wid, input: { items: AskedVerdict[]; seenUn
 
 async function saveOne(wid: Wid, item: AskedRow, v: AskedVerdict, until: Date, group: GroupMessage[], by: string): Promise<Done> {
   if (askedHash(item) !== v.fingerprint) return no(CHANGED);
-  const base = { until, at: new Date(), by, hash: v.fingerprint };
+  const kept = item.check?.proof?.hash === v.fingerprint ? item.check.proof : null;
+  const base = { until, at: new Date(), by, hash: v.fingerprint, proof: kept };
   if (v.result === "por_perguntar") {
+    // Uma aprovada já passou pelo travão: aqui só se compara com o grupo.
+    const p = item.status === "aprovada" ? { proof: kept } : await proofFor(item, v, by);
+    if ("error" in p) return no(p.error);
+    const left = item.status === "aprovada" ? [] : missingProof(item, p.proof);
+    if (left.length) return no(`Continua segurado. ${left.map((k) => PROOF_TODO[k]).join(" ")}`);
+    base.proof = p.proof;
     const r = item.key.startsWith("f:")
       ? await WhatsAppOutbox.updateOne({ _id: item.id, workspaceId: wid, status: item.status as QueueStatus, text: item.text }, { $set: { asked: await withCheck(wid, item, base) } }, { timestamps: false })
       : await CsMiaMessage.updateOne({ _id: item.id, workspaceId: wid, status: item.status as AskStatus, deletedAt: null }, { $set: { asked: await withCheck(wid, item, base) } }, { timestamps: false });
@@ -85,7 +100,76 @@ async function saveOne(wid: Wid, item: AskedRow, v: AskedVerdict, until: Date, g
   return item.key.startsWith("f:") ? queuePart(wid, item, v, asked, msg, "em_parte") : askPart(wid, item, v, asked, "em_parte");
 }
 
-type Check = { until: Date; at: Date; by: string; hash: string };
+/** O que as provas e o motivo dados deixam passar, conferido pelo servidor: abriu-se mesmo tudo o que a cotação tem agora. */
+async function proofFor(item: Pick<AskedRow, "text" | "textPt" | "followUp" | "check">, v: AskedVerdict, by: string): Promise<{ proof: AskProof | null } | { error: string }> {
+  const hash = askedHash(item);
+  const old = item.check?.proof?.hash === hash ? item.check.proof : null;
+  const need = proofNeeds(item).filter((k) => !old?.kinds.includes(k));
+  const kinds: string[] = [...(old?.kinds ?? [])];
+  const notes: string[] = old?.note ? [old.note] : [];
+  if (need.includes("tabela") && v.proofs?.length) {
+    const wanted = tablesAsked(item);
+    const ids = [...new Set(v.proofs.map((p) => p.productId))];
+    if (ids.length < wanted) return { error: `O pedido fala de ${wanted} tabelas: falta a prova de ${wanted - ids.length}.` };
+    if (ids.length > MAX_PROOFS) return { error: `No máximo ${MAX_PROOFS} produtos de cada vez.` };
+    const { quoteImages } = await import("@/lib/primeflow");
+    const now = new Date();
+    const shops = shopsIn(item.text).map((s) => (SHOP_BY_STORE[s] ?? "").split(".")[0]).filter(Boolean);
+    for (const id of ids) {
+      const seen = v.proofs.find((p) => p.productId === id)!.seen.trim();
+      if (seen.length < MIN_REASON) return { error: `Em 'provas', falta 'o_que_mostram' do produto ${id}: o que se vê nas imagens da cotação.` };
+      let q: Awaited<ReturnType<typeof quoteImages>>;
+      try {
+        q = await quoteImages(id);
+      } catch (e) {
+        return { error: `Não foi possível confirmar a cotação na PrimeFlow (${e instanceof Error ? e.message : "erro"}). Tentar outra vez.` };
+      }
+      const opened = await PrimeflowImageView.find({ productId: id }).sort({ at: -1 }).limit(50).lean();
+      const bad = tableProofError(q, opened.map((o) => ({ at: o.at, shown: o.shown ?? [] })), shops, now);
+      if (bad) return { error: bad };
+      notes.push(tableProofNote(q, seen.slice(0, 300)));
+    }
+    kinds.push("tabela");
+  }
+  const free = need.filter((k) => k !== "tabela");
+  const why = (v.release ?? "").trim();
+  if (free.length && why) {
+    if (why.length < MIN_REASON) return { error: "Em 'libertar', dizer porque é um falso alarme: quem aprova lê-o na app." };
+    kinds.push(...free);
+    notes.push(`Falso alarme: ${why.slice(0, 300)}`);
+  }
+  return { proof: kinds.length ? { hash, kinds, note: notes.join("\n"), by, at: new Date() } : null };
+}
+const MAX_PROOFS = 5;
+
+/** O proprietário deixa passar um pedido segurado pelo travão, com o motivo à vista. O resto continua a ter de ser comparado. */
+export async function releaseProof(wid: Wid, key: string, reason: string, by: string): Promise<{ ok?: boolean; error?: string }> {
+  const why = reason.trim();
+  if (why.length < MIN_REASON) return { error: "Escreva porque pode seguir, em poucas palavras." };
+  await connectToDatabase();
+  const gone = { error: "O pedido mudou entretanto. Atualize a página." };
+  const item = (await loadAsked(wid)).items.find((i) => i.key === key);
+  if (!item) return gone;
+  const kinds = missingProof(item, item.check?.proof);
+  if (item.status === "aprovada" || !kinds.length) return gone;
+  const hash = askedHash(item);
+  const old = item.check?.proof?.hash === hash ? item.check.proof : null;
+  const proof: AskProof = { hash, kinds: [...(old?.kinds ?? []), ...kinds], note: [old?.note, `Libertado por ${by}: ${why.slice(0, 300)}`].filter(Boolean).join("\n"), by: by.slice(0, 60), at: new Date() };
+  const q = { _id: item.id, workspaceId: wid };
+  // O texto entra no filtro: só se liberta o que se viu.
+  if (key.startsWith("f:")) {
+    const d = await WhatsAppOutbox.findOne({ ...q, status: item.status as QueueStatus, text: item.text }).select("asked textPt").lean();
+    if (!d) return gone;
+    const r = await WhatsAppOutbox.updateOne({ ...q, status: item.status as QueueStatus, text: item.text, textPt: d.textPt }, { $set: { asked: { ...d.asked, proof } } }, { timestamps: false });
+    return r.modifiedCount ? { ok: true } : gone;
+  }
+  const d = await CsMiaMessage.findOne({ ...q, status: item.status as AskStatus, deletedAt: null }).select("asked updatedAt").lean<{ asked?: object | null; updatedAt?: Date } | null>();
+  if (!d) return gone;
+  const r = await CsMiaMessage.updateOne({ ...q, status: item.status as AskStatus, updatedAt: d.updatedAt ?? null }, { $set: { asked: { ...d.asked, proof } } }, { timestamps: false });
+  return r.modifiedCount ? { ok: true } : gone;
+}
+
+type Check = { until: Date; at: Date; by: string; hash: string; proof: AskProof | null };
 type InGroup = { msgId: string; at: Date; from: string; text: string };
 type Asked = Check & { reason: string; group: InGroup | null };
 const inGroup = (m: GroupMessage): InGroup => ({ msgId: m.msgId, at: m.at, from: m.from, text: m.text.slice(0, 2000) });
@@ -196,19 +280,25 @@ function remainder(item: AskedRow, v: AskedVerdict): { text: string; textPt: str
   return { text: clean.text, textPt };
 }
 
+const heldNote = (left: ProofKind[]) => (left.length ? ` Mas continua segurado, e não se pode aprovar. ${left.map((k) => PROOF_TODO[k]).join(" ")}` : "");
+
 type Rewrite = Extract<AskedResult, "em_parte" | "corrigido">;
 
 async function askPart(wid: Wid, item: AskedRow, v: AskedVerdict, asked: Asked, result: Rewrite): Promise<Done> {
   const rest = remainder(item, v);
   if ("error" in rest) return no(rest.error);
+  // O texto novo pode ainda precisar de prova: sem ela fica gravado, mas segurado.
+  const p = await proofFor({ ...rest, followUp: item.reminder, check: item.check }, v, asked.by);
+  if ("error" in p) return no(p.error);
+  const still = missingProof({ ...rest, followUp: item.reminder }, p.proof);
   const d = await CsMiaMessage.findOne({ _id: item.id, workspaceId: wid, status: item.status as AskStatus, deletedAt: null }).lean<Snapshot | null>();
   if (!d) return no(CHANGED);
   const r = await CsMiaMessage.updateOne(
     { _id: item.id, workspaceId: wid, status: item.status as AskStatus, updatedAt: d.updatedAt ?? null },
-    { $set: { ...(item.reminder ? { followUp: rest.text } : { textEn: rest.text }), textPt: rest.textPt, asked: { ...asked, hash: askedHash(rest), result, before: snapshot(d) } } },
+    { $set: { ...(item.reminder ? { followUp: rest.text } : { textEn: rest.text }), textPt: rest.textPt, asked: { ...asked, hash: askedHash(rest), proof: p.proof, result, before: snapshot(d) } } },
     { timestamps: false },
   );
-  return r.modifiedCount ? yes(result === "corrigido" ? "Corrigido, com o motivo à vista na app." : "Ficou só o que falta perguntar.") : no(CHANGED);
+  return r.modifiedCount ? yes((result === "corrigido" ? "Corrigido, com o motivo à vista na app." : "Ficou só o que falta perguntar.") + heldNote(still)) : no(CHANGED);
 }
 
 async function queuePart(wid: Wid, item: AskedRow, v: AskedVerdict, asked: Asked, msg: GroupMessage | undefined, result: Rewrite): Promise<Done> {
@@ -219,6 +309,10 @@ async function queuePart(wid: Wid, item: AskedRow, v: AskedVerdict, asked: Asked
   if (d.cost) return no("Esta mensagem tem um custo autorizado: retirá-la com whatsapp_outbox_withdraw e pedir outra só com o que falta.");
   const rest = remainder(item, v);
   if ("error" in rest) return no(rest.error);
+  // O texto novo pode ainda precisar de prova: sem ela fica gravado, mas segurado.
+  const p = await proofFor({ ...rest, followUp: item.reminder, check: item.check }, v, asked.by);
+  if ("error" in p) return no(p.error);
+  const still = missingProof({ ...rest, followUp: item.reminder }, p.proof);
   const r = await WhatsAppOutbox.updateOne(now, {
     $set: {
       text: rest.text,
@@ -228,7 +322,7 @@ async function queuePart(wid: Wid, item: AskedRow, v: AskedVerdict, asked: Asked
       // O texto mudou: o sim que tinha era para outro.
       status: "por_aprovar",
       ...UNAPPROVED, error: "",
-      asked: { ...asked, hash: askedHash(rest), result, before: { status: d.status, textEn: d.text, textPt: d.textPt } },
+      asked: { ...asked, hash: askedHash(rest), proof: p.proof, result, before: { status: d.status, textEn: d.text, textPt: d.textPt } },
     },
   });
   if (!r.modifiedCount) return no(CHANGED);
@@ -236,10 +330,10 @@ async function queuePart(wid: Wid, item: AskedRow, v: AskedVerdict, asked: Asked
   const gone = droppedFrom(rest.text, linked.map((l) => ({ id: String(l._id), text: l.textEn ?? "" })));
   if (result === "corrigido" || !msg) {
     await closeLinked(wid, gone.map(oid), asked, msg);
-    return yes("Corrigida na fila, por aprovar, com o motivo à vista na app.");
+    return yes("Corrigida na fila, por aprovar, com o motivo à vista na app." + heldNote(still));
   }
   await markLinked(wid, gone.map(oid), asked, msg);
-  return yes("Ficou na fila só o que falta perguntar, por aprovar.");
+  return yes("Ficou na fila só o que falta perguntar, por aprovar." + heldNote(still));
 }
 
 /** Repõe um pedido retirado. A mensagem do grupo já foi vista: não o volta a segurar. */

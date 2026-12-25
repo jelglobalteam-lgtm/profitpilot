@@ -3,6 +3,8 @@ import { disputeCostBlocker, specialRequestCostBlocker } from "@/lib/cost-guard-
 import { connectToDatabase } from "@/lib/db";
 import { assertNotPaused } from "@/lib/automation-pause";
 import { decrypt } from "@/lib/crypto";
+import type { QuoteImages } from "@/lib/mia-proof-core";
+import { PrimeflowImageView } from "@/models/PrimeflowImageView";
 import { WorkspaceAccessCredential } from "@/models/WorkspaceAccessCredential";
 import { readEmailPhotos } from "@/lib/mail/case-photos";
 import { MailError, fail, ok, type McpResult } from "@/lib/mail/imap-tools";
@@ -12,6 +14,7 @@ import {
   ADDRESS_FIELDS,
   ORDER_STATUS,
   PRODUCT_STATUS,
+  acceptedQuote,
   addressErrorParts,
   bypassOrderIds,
   addressMismatches,
@@ -232,6 +235,16 @@ export async function partsOfShopifyOrder(id: number): Promise<{ parts: Part[]; 
   return fetchParts(await readCall(), { shopify_order_id: id }, wait);
 }
 
+/** A cotação aceite de um produto e as imagens que a conversa dela tem agora, sem as descarregar (só leitura). */
+export async function quoteImages(productId: number): Promise<QuoteImages> {
+  const call = await readCall();
+  const [history, talk] = [
+    await request(call, "get-quotation-history", { product_ids: [productId], is_required_bid: 1 }, wait),
+    await request(call, "get-quotation-conversations", { product_id: productId, is_image_required: 1 }, wait),
+  ];
+  return { productId, ...acceptedQuote(history, productId), images: conversationImages(talk).map((i) => i.key) };
+}
+
 /** Estados em que uma peça sem rastreio ainda pode estar por enviar. */
 const OPEN_STATUS = ["processando", "nao_cotado", "em_espera", "erro_morada", "aguarda_rastreio", "reenvio"];
 
@@ -406,7 +419,8 @@ export const PRIMEFLOW_TOOLS = [
     description:
       "PrimeFlow: conversa da cotação de um produto (avisos do fornecedor, tabelas de medidas). 'product_id' vem de primeflow_products. Só leitura. " +
       "As tabelas de medidas costumam vir em imagem: images=true devolve também as imagens (até 8 por chamada; image_from para continuar). " +
-      "'supplier' limita as imagens a um fornecedor (ex. o da cotação aceite). requote=true lê a conversa da nova ronda de um bestseller.",
+      "'supplier' limita as imagens a um fornecedor (ex. o da cotação aceite). requote=true lê a conversa da nova ronda de um bestseller. " +
+      "Antes de pedir uma tabela de medidas à Mia é preciso abrir aqui TODAS as imagens, sem 'supplier': fica registado e é a prova que whatsapp_mia_check_save confere.",
     inputSchema: {
       type: "object",
       properties: {
@@ -733,7 +747,14 @@ async function runPrimeFlowTool(name: string, args: Json, gql: StoreGql, onFallb
         const text = ok(conversationReport(d));
         if (args.images !== true) return text;
         const maxPx = Math.min(2400, Math.max(400, Math.floor(Number(args.max_px)) || 1400));
-        const images = await imagesContent(conversationImages(d, str(args.supplier)), Number(args.image_from) || 1, loadImage(maxPx));
+        const all = conversationImages(d, str(args.supplier));
+        const shown: string[] = [];
+        const images = await imagesContent(all, Number(args.image_from) || 1, loadImage(maxPx), shown);
+        // Só a conversa da cotação aceite, sem filtro, prova que não há imagens nenhumas.
+        const none = !all.length && !str(args.supplier);
+        if (args.requote !== true && (shown.length || none)) {
+          await PrimeflowImageView.create({ productId: id, at: new Date(), shown }).catch((e: unknown) => console.error("[imagens da PrimeFlow]", e instanceof Error ? e.message : e));
+        }
         return { content: [...text.content, ...images], isError: false };
       }
       case "primeflow_disputes": {

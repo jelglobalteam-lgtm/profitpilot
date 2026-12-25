@@ -8,7 +8,7 @@ import { approveJoint, decideOutbox } from "@/lib/whatsapp-outbox";
 import type { MiaConfirmation } from "@/lib/cost-guard-core";
 import { loadMiaPanel } from "@/lib/mia-panel-data";
 import { planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
-import { restoreAsked } from "@/lib/mia-asked-save";
+import { releaseProof, restoreAsked } from "@/lib/mia-asked-save";
 import { buildJoint, jointItems } from "@/lib/mia-joint-message";
 
 type Result = { ok?: boolean; error?: string; status?: string };
@@ -56,6 +56,16 @@ export async function restoreAskedAction(key: string): Promise<Result> {
   const { user, error } = await owner();
   if (error) return { error };
   const r = await restoreAsked(new mongoose.Types.ObjectId(user.workspaceId), String(key ?? ""), user.name || "emanuel");
+  revalidatePath("/operacao/whatsapp");
+  revalidatePath("/operacao/atendimento");
+  return r;
+}
+
+/** Deixa passar um pedido segurado pelo travão (tabela, troca ou transportador), com o motivo à vista. */
+export async function releaseProofAction(key: string, reason: string): Promise<Result> {
+  const { user, error } = await owner();
+  if (error) return { error };
+  const r = await releaseProof(new mongoose.Types.ObjectId(user.workspaceId), String(key ?? ""), String(reason ?? ""), user.name || "emanuel");
   revalidatePath("/operacao/whatsapp");
   revalidatePath("/operacao/atendimento");
   return r;

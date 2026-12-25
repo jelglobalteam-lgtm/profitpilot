@@ -6,6 +6,7 @@ import { MIA_ASKS, planMiaBatch, queuedMiaIds, reminderText, MIA_REMINDER_HOURS 
 import { connectToDatabase } from "@/lib/db";
 import { ASKED_WINDOW_MS, canRestore, heldSince, uncompared, type AskedCheck, type AskedItem, type GroupMessage } from "@/lib/mia-asked-core";
 import { miaChatKey, repeatedMessages } from "@/lib/mia-chat-bridge";
+import { proofBlocks } from "@/lib/mia-proof-core";
 import { caseChangesBy, loadTracking, miaSaid } from "@/lib/mia-review";
 import { trackingChanges } from "@/lib/mia-review-core";
 import { isServerWritten } from "@/lib/whatsapp-outbox-limits";
@@ -152,7 +153,8 @@ export async function loadAsked(wid: Wid, now = new Date()): Promise<AskedState>
       // Uma aprovada só volta atrás pelo que se escreveu no grupo: um novo evento do rastreio não desfaz um sim.
       const changes =
         status === "aprovada" ? [] : [...trackingChanges(i.text, tracking.items), ...(casesFor.get(i.key) ?? [i.key.slice(2)]).flatMap((id) => cases.get(caseOf.get(id) ?? "") ?? [])];
-      const blocking = uncompared(i, [...group, ...mia, ...changes]);
+      // O que já tem o sim foi visto com o travão ligado (requestOutbox e heldKeys): não se desfaz.
+      const blocking = [...uncompared(i, [...group, ...mia, ...changes]), ...(status === "aprovada" ? [] : proofBlocks(i, i.check?.proof))];
       return { ...i, id: i.key.slice(2), status, blocking, since: blocking.length ? heldSince(i, blocking) : null };
     }),
   };
