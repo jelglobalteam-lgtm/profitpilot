@@ -1,7 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
 import { loadAsked } from "@/lib/mia-asked";
-import { approvalNotice } from "@/lib/mia-approval-notice-core";
+import { approvalNotice, noticeHours } from "@/lib/mia-approval-notice-core";
 import { appPublicBaseUrl } from "@/lib/shopify-webhook";
 import { DEFAULT_APP_URL } from "@/lib/team-reminders";
 import { requestOutbox } from "@/lib/whatsapp-outbox";
@@ -15,6 +15,13 @@ const LOOK_BACK_MS = 60 * 86_400_000;
 export async function queueApprovalNotice(b: { workspaceId: unknown; teamChatJid?: string | null; miaChatJid?: string | null }, now: Date): Promise<void> {
   if (!b.teamChatJid || !b.miaChatJid) return;
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
+  const cancelWaiting = (error: string) =>
+    WhatsAppOutbox.updateMany({ workspaceId: wid, kind: "por_aprovar", status: { $in: ["por_aprovar", "aprovada"] } }, { $set: { status: "cancelada", error } });
+  if (!noticeHours(now)) {
+    // Um que tenha ficado por sair também não sai de noite: cancelado, as mensagens dele contam outra vez de manhã.
+    await cancelWaiting("De noite não se avisa: segue de manhã.");
+    return;
+  }
   // As que saem sem aprovação não entram nesta lista; as seguradas ainda não se podem aprovar.
   const waiting = (await loadAsked(wid, now)).items.filter((i) => i.blocking.length === 0 && (i.reminder || ["rascunho", "por_aprovar"].includes(i.status)));
   // Os envios em conjunto saem sem aprovação; os que voltaram a precisar dela já contam. A lista diária tem aviso próprio.
@@ -36,7 +43,7 @@ export async function queueApprovalNotice(b: { workspaceId: unknown; teamChatJid
   );
   if (!notice) return;
   // Um aviso anterior que ainda não saiu fica substituído por este, que já o inclui.
-  await WhatsAppOutbox.updateMany({ workspaceId: wid, kind: "por_aprovar", status: { $in: ["por_aprovar", "aprovada"] } }, { $set: { status: "cancelada", error: "Substituído por um aviso mais recente." } });
+  await cancelWaiting("Substituído por um aviso mais recente.");
   const r = await requestOutbox({ workspaceId: wid, destino: "equipa", text: notice.text, requestedBy: "avisos", reason: "Mensagens novas para a Mia por aprovar", kind: "por_aprovar", noticeKeys: notice.keys });
   if (!r.ok) throw new Error(r.error);
 }

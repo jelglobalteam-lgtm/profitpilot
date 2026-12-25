@@ -11,6 +11,7 @@ import { clientBalance, partsSince } from "@/lib/primeflow";
 import { SENT_ENTRY } from "@/lib/failure-checks-core";
 import {
   balanceWork,
+  costPerDay,
   isStalled,
   lauraWork,
   ms,
@@ -131,6 +132,9 @@ async function inboxDates(mailbox: string, now: Date): Promise<Date[]> {
   });
 }
 
+/** Dias de encomendas com que se mede o custo de produto por dia. */
+const COST_DAYS = 14;
+
 async function storeCheck(key: string, ctx: WorkContext, now: Date): Promise<Work> {
   const { wid } = await workspace();
   const mailbox = boxOf(key);
@@ -153,7 +157,11 @@ async function storeCheck(key: string, ctx: WorkContext, now: Date): Promise<Wor
   const own = ctx.balance;
   const theirs = typeof cov.pfBalance?.value === "number" ? { value: cov.pfBalance.value, at: ms(cov.pfBalance.at) } : null;
   const before = own && (!theirs || own.at.getTime() > theirs.at) ? own.value : (theirs?.value ?? null);
-  return { reasons: [...reasons, ...balanceWork(balance, before)], balance };
+  // Positivo e sem descer, não há limite que se passe: escusa-se de ler as encomendas.
+  if (balance >= 0 && (before === null || balance >= before)) return { reasons, balance };
+  const { parts, complete } = await partsSince(new Date(now.getTime() - COST_DAYS * 86_400_000).toISOString().slice(0, 10));
+  if (!complete) throw new Error("a lista da PrimeFlow veio a meio");
+  return { reasons: [...reasons, ...balanceWork(balance, before, costPerDay(parts, COST_DAYS))], balance };
 }
 
 async function sendCheck(ctx: WorkContext, now: Date): Promise<Work> {

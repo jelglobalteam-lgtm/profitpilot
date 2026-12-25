@@ -189,12 +189,21 @@ export const isStalled = (received: Date, run: StoreRun | null, now: Date): bool
 /** Uma hora marcada só conta como corrida se a tarefa deixou prova dentro dos 45 minutos seguintes. */
 export const provenAt = (due: Date, proofs: Date[]): Date | null => proofs.find((p) => p.getTime() >= due.getTime() - MIN && p.getTime() - due.getTime() < 45 * MIN) ?? null;
 
-const BALANCE_LOW = -100;
-const BALANCE_DROP = 50;
-/** O saldo passou o limite, ou desceu muito, desde a última leitura? */
-export function balanceWork(value: number, before: number | null): string[] {
+/** Limites do saldo, em dias de custo de produto: abaixo de zero por mais do que isto, ou uma descida destas entre duas leituras. */
+const LOW_DAYS = 0.3;
+const DROP_DAYS = 0.5;
+
+/** Custo médio de produto por dia: o que a PrimeFlow cobrou pelas partes das encomendas desse período. */
+export function costPerDay(parts: { paid: boolean; status: string; quote: number }[], days: number): number {
+  return parts.reduce((sum, p) => sum + (p.paid && !/cancel|refund|reembols/i.test(p.status) ? p.quote : 0), 0) / days;
+}
+
+/** O saldo passou o limite, ou desceu muito, desde a última leitura? Sem custos no período não há medida, e não chama. */
+export function balanceWork(value: number, before: number | null, perDay: number): string[] {
+  if (!(perDay > 0)) return [];
+  const low = -LOW_DAYS * perDay;
   return list([
-    [value < BALANCE_LOW && (before === null || before >= BALANCE_LOW), "saldo da PrimeFlow abaixo do limite"],
-    [before !== null && before - value > BALANCE_DROP, "saldo da PrimeFlow desceu muito"],
+    [value < low && (before === null || before >= low), "saldo da PrimeFlow abaixo do limite"],
+    [before !== null && before - value > DROP_DAYS * perDay, "saldo da PrimeFlow desceu muito"],
   ]);
 }

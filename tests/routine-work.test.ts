@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   balanceWork,
+  costPerDay,
   isStalled,
   lauraWork,
   newMailSince,
@@ -187,13 +188,21 @@ describe("trabalho da validação", () => {
 });
 
 describe("saldo da PrimeFlow", () => {
+  // Um dia de custo de produto = 10.
+  const work = (value: number, before: number | null) => balanceWork(value, before, 10);
   it("chama quando passa o limite ou desce muito, e não repete enquanto continuar abaixo", () => {
-    assert.equal(balanceWork(-101, 0).length, 2);
-    assert.equal(balanceWork(-101, -95).length, 1);
-    assert.deepEqual(balanceWork(-110, -101), []);
-    assert.equal(balanceWork(-160, -101).length, 1);
-    assert.equal(balanceWork(-101, null).length, 1);
-    assert.deepEqual(balanceWork(20, 60), []);
-    assert.deepEqual(balanceWork(500, null), []);
+    assert.equal(work(-4, 4).length, 2);
+    assert.equal(work(-4, -2).length, 1);
+    assert.deepEqual(work(-5, -4), []);
+    assert.equal(work(-10, -4).length, 1);
+    assert.equal(work(-4, null).length, 1);
+    assert.deepEqual(work(2, 6), []);
+    assert.deepEqual(work(50, null), []);
+    assert.deepEqual(balanceWork(-4, 4, 0), []);
+  });
+
+  it("mede o custo por dia só pelas partes pagas que não se cancelaram", () => {
+    const part = (paid: boolean, status: string) => ({ paid, status, quote: 7 });
+    assert.equal(costPerDay([part(true, "In transit"), part(true, "Processing"), part(true, "Cancelled"), part(false, "Processing")], 14), 1);
   });
 });

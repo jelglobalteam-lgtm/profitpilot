@@ -12,6 +12,13 @@ export type ToApprove = {
   carries: string[];
 };
 
+const lisbonHour = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", hour: "2-digit", hourCycle: "h23" });
+/** Das 23:00 às 8:00 de Lisboa não sai: o que chegar junta-se no aviso da primeira leitura da manhã. */
+export function noticeHours(now: Date): boolean {
+  const h = Number(lisbonHour.format(now));
+  return h >= 8 && h < 23;
+}
+
 const noticeKey = (i: ToApprove) => (i.reminder ? `${i.key}|${i.sentAt?.toISOString() ?? ""}` : i.key);
 
 /** O aviso a enviar e as chaves que ficam avisadas, ou null se não há nada de novo. */
