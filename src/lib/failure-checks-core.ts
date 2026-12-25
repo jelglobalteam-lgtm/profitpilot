@@ -6,6 +6,7 @@
 
 import { ASKED_LATE_MS, subjects } from "@/lib/mia-asked-core";
 import { eur } from "@/lib/cost-guard-core";
+import { miaReadyAt } from "@/lib/mia-launch-core";
 import { RULES_WAIT, type MiaMessage } from "@/lib/mia-rules-core";
 import { waitingForLaura } from "@/lib/routine-work-core";
 import { extraInvoiceLines, type Reship } from "@/lib/reship-watch";
@@ -164,12 +165,12 @@ export function ruleFindings(r: { late: MiaMessage[]; contradictions: { msgId: s
   return out;
 }
 
-/** A tarefa da Mia espera que ela faça uma pausa, até hora e meia, e só depois trata as mensagens. */
+/** A tarefa da Mia espera que ela faça uma pausa, até hora e meia, e só depois trata as mensagens. As da noite, a partir das 7:00. */
 const STALE_QUESTION_MS = 2.5 * HOUR;
 
 /** A Mia escreveu depois da pergunta: passado esse tempo a rotina já a devia ter atualizado. */
 export function staleQuestionFindings(q: { id: string; orderNumber: string; store: string; miaAt: D }, now: Date): Finding[] {
-  if (!q.miaAt || now.getTime() - ms(q.miaAt) <= STALE_QUESTION_MS) return [];
+  if (!q.miaAt || now.getTime() - miaReadyAt(new Date(q.miaAt), now).getTime() <= STALE_QUESTION_MS) return [];
   return [finding("pergunta_desatualizada", q.id, q.orderNumber || "Caso sem número", q.store, q.miaAt)];
 }
 
