@@ -142,7 +142,7 @@ async function proofFor(wid: Wid, item: Pick<AskedRow, "text" | "textPt" | "foll
       const items = await itemsOfOrder(wid, { ...c, parts }).catch(() => null);
       if (!items?.length) return { error: `Não foi possível ler a encomenda #${order} na PrimeFlow, para confirmar o artigo. Tentar outra vez.` };
       const missing = items.filter((i) => !names.some((n) => sameProduct(i, n)));
-      if (missing.length) return { error: `Falta a prova de «${missing.join("», «")}», da encomenda #${order}. Se o pedido é só de um artigo, dizer a letra da parte.` };
+      if (missing.length) return { error: `Falta a prova de «${missing.join("», «")}», da encomenda #${order}. Se o pedido é só de um artigo, dizer a letra da parte (${order}-A).` };
       for (const n of names) if (items.some((i) => sameProduct(i, n))) used.add(n);
     }
     // As ligações sem encomenda precisam de provas próprias: a do artigo de uma encomenda não serve para outro produto.

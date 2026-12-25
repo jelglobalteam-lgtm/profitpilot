@@ -37,6 +37,11 @@ describe("tabela de medidas", () => {
       assert.deepEqual(needs(t), ["tabela"], t);
   });
 
+  it("falar de uma tabela que já existe não é pedi-la", () => {
+    for (const t of ["Thank you for sending the size chart.", "The jacket does not match the supplier size chart.", "Segundo a vossa tabela de medidas, o L serve.", "O casaco não corresponde ao guia de tamanhos."])
+      assert.deepEqual(needs(t), [], t);
+  });
+
   it("sabe de que encomendas ou produtos se pede a tabela", () => {
     const one = "Could you send us the size chart?";
     assert.deepEqual(tableSubjects({ text: `1. #1001: ${one}\n2. #1002: any news?\n3. #1003: ${one}`, textPt: "" }).orders, ["1001", "1003"]);
@@ -69,11 +74,11 @@ describe("trocas", () => {
 
 describe("trocas, outras formas de perguntar", () => {
   it("também seguram", () => {
-    for (const t of ["#1001: please change the size to XL if you have it", "Change 1001-A to XL. Let us know if there is any difference in cost.", "Can we change 1001-A to XL?", "Is it too late to change the colour?", "1001-A: we need XL instead of L. Is it available?", "1001-A: can the customer swap to XL? How much extra is it?", "Ainda dá para trocar o tamanho para XL?", "1001-A: troquem para XL, se houver", "Podem trocar a cor para azul? Têm?", "Confirmem se há XL antes de trocar o tamanho", "The customer wants to change from M to L. Is that possible?", "Change size to XL, possible?", "Mudar a cor para preto, é possível?", "Troquem para o tamanho L se ainda houver", "Queria trocar para L, ainda vai a tempo?", "Trocar o M pelo L. Têm?", "Change to XL, do you have it?"])
+    for (const t of ["#1001: please change the size to XL if you have it", "Change 1001-A to XL. Let us know if there is any difference in cost.", "Can we change 1001-A to XL?", "Is it too late to change the colour?", "1001-A: we need XL instead of L. Is it available?", "1001-A: can the customer swap to XL? How much extra is it?", "Ainda dá para trocar o tamanho para XL?", "1001-A: troquem para XL, se houver", "Podem trocar a cor para azul? Têm?", "Confirmem se há XL antes de trocar o tamanho", "The customer wants to change from M to L. Is that possible?", "Change size to XL, possible?", "Mudar a cor para preto, é possível?", "Troquem para o tamanho L se ainda houver", "Queria trocar para L, ainda vai a tempo?", "Trocar o M pelo L. Têm?", "Change to XL, do you have it?", "Trocar M por L, há stock?", "Trocar o M por um L, é possível?", "Before it is sent, please change to XL instead of L if you have it.", "Order not yet delivered, the customer wants XL instead of L, do you have it?"])
       assert.deepEqual(needs(t), ["troca"], t);
   });
   it("um pedido direto passa", () => {
-    for (const t of ["#1001: could you please change 1001-A to Blu / XL?", "Podem trocar a parte 1001-A para Verde / XL?", "Please change 1001-A to M. If there is a fee, tell us before you accept it.", "#1001-A: you sent the wrong colour. Please replace it at no extra cost.", "1001-A: can you change the carrier? Is it possible?", "1001-A: send the product again. This is not an exchange. Tell us if there is any cost.", "1001-A: enviar de novo. Não é uma troca. Diga-nos se há algum custo.", "#1001: the customer received size M instead of L. Is it possible to send the right one?", "#1001: tracking has not changed, size M. Is it still possible to deliver before Friday?", "1001-A: please send a replacement. Tell us if there is any cost."])
+    for (const t of ["#1001: could you please change 1001-A to Blu / XL?", "Podem trocar a parte 1001-A para Verde / XL?", "Please change 1001-A to M. If there is a fee, tell us before you accept it.", "#1001-A: you sent the wrong colour. Please replace it at no extra cost.", "1001-A: can you change the carrier? Is it possible?", "1001-A: send the product again. This is not an exchange. Tell us if there is any cost.", "1001-A: enviar de novo. Não é uma troca. Diga-nos se há algum custo.", "#1001: the customer received size M instead of L. Is it possible to send the right one?", "#1001: tracking hasn't changed, size M. Is it still possible to deliver?", "#1001: tracking has not changed, size M. Is it still possible to deliver before Friday?", "1001-A: please send a replacement. Tell us if there is any cost."])
       assert.deepEqual(needs(t), [], t);
   });
 });
@@ -97,6 +102,8 @@ describe("contacto do transportador", () => {
       "We have a tracking number from the carrier.",
       "We have sent the customer the tracking and the carrier will contact them.",
       "We gave the carrier the new phone number.",
+      "We have no update from the courier, please send us their phone number.",
+      "We have no news from the courier, can you give us a contact?",
       "Não temos o contacto do transportador. Podem enviar?",
     ]) assert.deepEqual(needs(t), [], t);
   });
