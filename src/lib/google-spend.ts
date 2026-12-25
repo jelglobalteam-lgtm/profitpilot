@@ -19,7 +19,7 @@ export const GOOGLE_SPEND_TOOL = {
   description:
     "Google Ads: gasto de hoje até agora, por conta, lido na hora no Google (a app só o lê à 1:00). " +
     "Traz a moeda da conta, o dia e o fuso da conta e a hora da leitura (UTC). O Google pode demorar algumas horas a contar os cliques mais recentes. " +
-    "Se a leitura falhar, 'gasto_hoje' vem vazio, com o erro: não é zero. Só leitura: não grava nada nem muda os números da app.",
+    "Se a leitura falhar, 'gasto_hoje' vem vazio, com o erro: não é zero. Com gasto 0 a moeda vem vazia. Só leitura: não grava nada nem muda os números da app.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
 
@@ -33,7 +33,7 @@ export async function googleSpendToday(stores: { _id: Types.ObjectId; name: stri
       const creds = decryptAdCredentials<AdAccountCredentials>(acc.credentials);
       accounts.push({
         store: s.name,
-        storeTimezone: normalizeStoreTimezone(s.ianaTimezone),
+        savedTimezone: normalizeStoreTimezone(acc.ianaTimezone ?? s.ianaTimezone),
         customerId: acc.externalAccountId,
         refreshToken: "refreshToken" in creds ? creds.refreshToken : "",
         loginCustomerId: googleLoginCustomerIdFromCreds(creds),
