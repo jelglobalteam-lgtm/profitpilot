@@ -6,8 +6,9 @@ import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { connectToDatabase } from "@/lib/db";
 import { askedHash, canRestore, droppedFrom, newOrders, type GroupMessage } from "@/lib/mia-asked-core";
 import { loadAsked, seenUntil, type AskedResult, type AskedRow } from "@/lib/mia-asked";
-import { MIN_REASON, missingProof, PROOF_TODO, proofNeeds, tableProofError, tableProofNote, tablesAsked, type AskProof, type ProofKind } from "@/lib/mia-proof-core";
-import { shopsIn } from "@/lib/mia-review-core";
+import { MIN_REASON, missingProof, PROOF_TODO, proofNeeds, tableProofError, tableProofNote, sameProduct, tableSubjects, type AskProof, type ProofKind } from "@/lib/mia-proof-core";
+import { itemsOfOrder } from "@/lib/mia-review";
+import { citedOrders, shopsIn } from "@/lib/mia-review-core";
 import { internalNotes, withoutGreeting } from "@/lib/mia-message-format";
 import { releaseJoined } from "@/lib/whatsapp-outbox";
 import { cleanOutboxText, effectiveCategory, textHash } from "@/lib/whatsapp-outbox-core";
@@ -69,7 +70,7 @@ async function saveOne(wid: Wid, item: AskedRow, v: AskedVerdict, until: Date, g
   const base = { until, at: new Date(), by, hash: v.fingerprint, proof: kept };
   if (v.result === "por_perguntar") {
     // Uma aprovada já passou pelo travão: aqui só se compara com o grupo.
-    const p = item.status === "aprovada" ? { proof: kept } : await proofFor(item, v, by);
+    const p = item.status === "aprovada" ? { proof: kept } : await proofFor(wid, item, v, by);
     if ("error" in p) return no(p.error);
     const left = item.status === "aprovada" ? [] : missingProof(item, p.proof);
     if (left.length) return no(`Continua segurado. ${left.map((k) => PROOF_TODO[k]).join(" ")}`);
@@ -101,17 +102,18 @@ async function saveOne(wid: Wid, item: AskedRow, v: AskedVerdict, until: Date, g
 }
 
 /** O que as provas e o motivo dados deixam passar, conferido pelo servidor: abriu-se mesmo tudo o que a cotação tem agora. */
-async function proofFor(item: Pick<AskedRow, "text" | "textPt" | "followUp" | "check">, v: AskedVerdict, by: string): Promise<{ proof: AskProof | null } | { error: string }> {
+async function proofFor(wid: Wid, item: Pick<AskedRow, "text" | "textPt" | "followUp" | "check">, v: AskedVerdict, by: string): Promise<{ proof: AskProof | null } | { error: string }> {
   const hash = askedHash(item);
   const old = item.check?.proof?.hash === hash ? item.check.proof : null;
   const need = proofNeeds(item).filter((k) => !old?.kinds.includes(k));
   const kinds: string[] = [...(old?.kinds ?? [])];
   const notes: string[] = old?.note ? [old.note] : [];
   if (need.includes("tabela") && v.proofs?.length) {
-    const wanted = tablesAsked(item);
+    const about = tableSubjects(item);
     const ids = [...new Set(v.proofs.map((p) => p.productId))];
-    if (ids.length < wanted) return { error: `O pedido fala de ${wanted} tabelas: falta a prova de ${wanted - ids.length}.` };
+    if (ids.length < about.links.length) return { error: `O pedido fala de ${about.links.length} produtos: falta a prova de ${about.links.length - ids.length}.` };
     if (ids.length > MAX_PROOFS) return { error: `No máximo ${MAX_PROOFS} produtos de cada vez.` };
+    const names: string[] = [];
     const { quoteImages } = await import("@/lib/primeflow");
     const now = new Date();
     const shops = shopsIn(item.text).map((s) => (SHOP_BY_STORE[s] ?? "").split(".")[0]).filter(Boolean);
@@ -127,7 +129,14 @@ async function proofFor(item: Pick<AskedRow, "text" | "textPt" | "followUp" | "c
       const opened = await PrimeflowImageView.find({ productId: id }).sort({ at: -1 }).limit(50).lean();
       const bad = tableProofError(q, opened.map((o) => ({ at: o.at, shown: o.shown ?? [] })), shops, now);
       if (bad) return { error: bad };
+      names.push(q.name);
       notes.push(tableProofNote(q, seen.slice(0, 300)));
+    }
+    // Cada encomenda citada tem de ter um artigo com prova, comparado pelo nome completo: há produtos com o mesmo nome próprio.
+    for (const c of citedOrders(about.text)) {
+      const items = await itemsOfOrder(wid, c).catch(() => null);
+      if (!items?.length) return { error: `Não foi possível ler a encomenda #${c.order} na PrimeFlow, para confirmar o artigo. Tentar outra vez.` };
+      if (!items.some((i) => names.some((n) => sameProduct(i, n)))) return { error: `Nenhuma das provas é do artigo da encomenda #${c.order}: abrir a cotação de «${items.join("», «")}».` };
     }
     kinds.push("tabela");
   }
@@ -288,7 +297,7 @@ async function askPart(wid: Wid, item: AskedRow, v: AskedVerdict, asked: Asked, 
   const rest = remainder(item, v);
   if ("error" in rest) return no(rest.error);
   // O texto novo pode ainda precisar de prova: sem ela fica gravado, mas segurado.
-  const p = await proofFor({ ...rest, followUp: item.reminder, check: item.check }, v, asked.by);
+  const p = await proofFor(wid, { ...rest, followUp: item.reminder, check: item.check }, v, asked.by);
   if ("error" in p) return no(p.error);
   const still = missingProof({ ...rest, followUp: item.reminder }, p.proof);
   const d = await CsMiaMessage.findOne({ _id: item.id, workspaceId: wid, status: item.status as AskStatus, deletedAt: null }).lean<Snapshot | null>();
@@ -310,7 +319,7 @@ async function queuePart(wid: Wid, item: AskedRow, v: AskedVerdict, asked: Asked
   const rest = remainder(item, v);
   if ("error" in rest) return no(rest.error);
   // O texto novo pode ainda precisar de prova: sem ela fica gravado, mas segurado.
-  const p = await proofFor({ ...rest, followUp: item.reminder, check: item.check }, v, asked.by);
+  const p = await proofFor(wid, { ...rest, followUp: item.reminder, check: item.check }, v, asked.by);
   if ("error" in p) return no(p.error);
   const still = missingProof({ ...rest, followUp: item.reminder }, p.proof);
   const r = await WhatsAppOutbox.updateOne(now, {

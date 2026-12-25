@@ -43,11 +43,14 @@ export function mergeTracking(prev: TrackedOrder | undefined, read: { store: str
   };
 }
 
+/** Esta parte (#1001-A-1) é das que o texto cita? */
+export const partCited = (number: string, c: CitedOrder) => !c.parts.length || c.parts.some((l) => number.replace(/^#/, "").startsWith(`${c.order}-${l}`));
+
 /** Mudanças no rastreio ou no estado das partes de que o pedido fala. */
 export function trackingChanges(text: string, tracked: TrackedOrder[]): GroupMessage[] {
   return citedOrders(text).flatMap((c) =>
     (tracked.find((t) => t.store === c.store && t.order === c.order)?.parts ?? [])
-      .filter((p) => p.changedAt && (!c.parts.length || c.parts.some((l) => p.number.replace(/^#/, "").startsWith(`${c.order}-${l}`))))
+      .filter((p) => p.changedAt && partCited(p.number, c))
       .map((p) => ({
         id: `rastreio:${p.number}`,
         msgId: "",

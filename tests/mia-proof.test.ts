@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { askedHash, type AskedItem } from "@/lib/mia-asked-core";
-import { blockedProofs, missingProof, OPENED_MAX_AGE_MS, proofBlocks, proofNeeds, tableProofError, tableProofNote, tablesAsked, type QuoteImages } from "@/lib/mia-proof-core";
+import { blockedProofs, missingProof, OPENED_MAX_AGE_MS, proofBlocks, proofNeeds, tableProofError, tableProofNote, sameProduct, tableSubjects, type QuoteImages } from "@/lib/mia-proof-core";
 import { heldReason, shopsIn } from "@/lib/mia-review-core";
 import { conversationImages, imagesContent } from "@/lib/primeflow/conversation-images";
 import { acceptedQuote } from "@/lib/primeflow/core";
@@ -32,11 +32,17 @@ describe("tabela de medidas", () => {
     ]) assert.deepEqual(needs(t), [], t);
   });
 
-  it("conta as tabelas pedidas, para cada uma ter a sua prova", () => {
+  it("apanha pedidos sem as palavras habituais", () => {
+    for (const t of ["Can we get the size chart", "Kindly forward the size chart.", "Customer is asking for the size guide.", "Could you send the sizing information", "Can we have the sizes in cm?", "Falta-nos a tabela de medidas.", "Quais são as medidas do tamanho L?"])
+      assert.deepEqual(needs(t), ["tabela"], t);
+  });
+
+  it("sabe de que encomendas ou produtos se pede a tabela", () => {
     const one = "Could you send us the size chart?";
-    assert.equal(tablesAsked({ text: one, textPt: "" }), 1);
-    assert.equal(tablesAsked({ text: `1. #1001: ${one}\n2. #1002: any news?\n3. #1003: ${one}`, textPt: "" }), 2);
-    assert.equal(tablesAsked({ text: `${one} https://a.example.com/products/um and https://a.example.com/products/dois`, textPt: "" }), 2);
+    assert.deepEqual(tableSubjects({ text: `1. #1001: ${one}\n2. #1002: any news?\n3. #1003: ${one}`, textPt: "" }).orders, ["1001", "1003"]);
+    assert.deepEqual(tableSubjects({ text: `${one} https://a.example.com/products/um and https://a.example.com/products/dois`, textPt: "" }).links, ["um", "dois"]);
+    assert.ok(sameProduct("Ana | Casaco Demo / Blu / XL", "Ana | Casaco  demo"));
+    assert.ok(!sameProduct("Ana | Casaco Demo Longo / Blu", "Ana | Casaco Demo"));
   });
 });
 
@@ -59,11 +65,26 @@ describe("trocas", () => {
   });
 });
 
+describe("trocas, outras formas de perguntar", () => {
+  it("também seguram", () => {
+    for (const t of ["#1001: please change the size to XL if you have it", "Change 1001-A to XL. Let us know if there is any difference in cost.", "Can we change 1001-A to XL?", "Is it too late to change the colour?", "1001-A: we need XL instead of L. Is it available?", "1001-A: can the customer swap to XL? How much extra is it?", "Ainda dá para trocar o tamanho para XL?", "1001-A: troquem para XL, se houver", "Podem trocar a cor para azul? Têm?", "Confirmem se há XL antes de trocar o tamanho"])
+      assert.deepEqual(needs(t), ["troca"], t);
+  });
+  it("um pedido direto passa", () => {
+    for (const t of ["#1001: could you please change 1001-A to Blu / XL?", "Podem trocar a parte 1001-A para Verde / XL?", "Please change 1001-A to M. If there is a fee, tell us before you accept it.", "#1001-A: you sent the wrong colour. Please replace it at no extra cost.", "1001-A: can you change the carrier? Is it possible?", "1001-A: send the product again. This is not an exchange. Tell us if there is any cost.", "1001-A: enviar de novo. Não é uma troca. Diga-nos se há algum custo.", "1001-A: please send a replacement. Tell us if there is any cost."])
+      assert.deepEqual(needs(t), [], t);
+  });
+});
+
 describe("contacto do transportador", () => {
   it("segura quando lhe dizemos que o temos", () => {
     assert.deepEqual(needs("Order #1001: delivery failed. We have given the customer the carrier's contact."), ["transportador"]);
     assert.deepEqual(needs("Order #1001: we have a phone number for the carrier if you need it."), ["transportador"]);
     assert.deepEqual(needs("Order #1001: any news?", "Temos um telefone do transportador."), ["transportador"]);
+  });
+  it("com outras palavras ou com uma negação ao lado", () => {
+    for (const t of ["Not delivered, we have the carrier phone.", "We have a GOFO phone, we have not called yet.", "We already provided the courier contact to the customer.", "I have the courier contact.", "Here is the GOFO phone number.", "The GOFO contact is info@example.com", "We have the number of the carrier.", "The customer has our GOFO phone number."])
+      assert.deepEqual(needs(t), ["transportador"], t);
   });
   it("deixa pedir um contacto, usar os que ela deu e mandar o telefone do cliente", () => {
     for (const t of [
@@ -72,6 +93,9 @@ describe("contacto do transportador", () => {
       "We have sent you the customer's phone number for the carrier.",
       "We have no contact for the carrier. Can you send us one?",
       "We have a tracking number from the carrier.",
+      "We have sent the customer the tracking and the carrier will contact them.",
+      "We gave the carrier the new phone number.",
+      "Não temos o contacto do transportador. Podem enviar?",
     ]) assert.deepEqual(needs(t), [], t);
   });
 });

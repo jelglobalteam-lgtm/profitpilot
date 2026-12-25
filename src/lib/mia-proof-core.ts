@@ -4,7 +4,7 @@
  * stock, preço ou se ainda é possível; e dizer-lhe que temos o contacto do transportador. O pedido fica segurado como os que
  * esperam por revisão (mia-asked.ts). Regra escrita: ficheiro 22, MENSAGENS À MIA: SÓ A ENCOMENDA, ponto 7.
  */
-import { askedHash, type AskedItem, type GroupMessage } from "@/lib/mia-asked-core";
+import { askedHash, subjects, type AskedItem, type GroupMessage } from "@/lib/mia-asked-core";
 
 export const PROOF_KINDS = ["tabela", "troca", "transportador"] as const;
 export type ProofKind = (typeof PROOF_KINDS)[number];
@@ -13,9 +13,9 @@ export type ProofKind = (typeof PROOF_KINDS)[number];
 export type AskProof = { hash: string; kinds: string[]; note: string; by: string; at: Date };
 
 const POINT = /^\s*\d{1,2}[.)]\s+/;
-/** Os pontos de uma mensagem numerada; sem numeração é um só. As ligações saem: têm «?» e palavras que não são do pedido. */
-function points(raw: string): string[] {
-  const text = raw.replace(/https?:\/\/\S+/g, (u) => (/[?&]variant=/.test(u) ? " [variante] " : " "));
+/** Os pontos de uma mensagem numerada; sem numeração é um só. Para os testes, as ligações saem: têm «?» e palavras que não são do pedido. */
+const points = (raw: string) => rawPoints(raw).map((p) => p.replace(/https?:\/\/\S+/g, (u) => (/[?&]variant=/.test(u) ? " [variante] " : " ")));
+function rawPoints(text: string): string[] {
   const out: string[] = [];
   let numbered = 0;
   for (const line of text.split("\n")) {
@@ -30,7 +30,9 @@ const sentences = (point: string) => point.split(/(?<=[.!?])\s+|\n/).map((s) => 
 
 const ASKS = /\?|(?<!\p{L})(?:please|send|share|provide|give|need|tell|confirm|let us know|if|envi\p{L}+|mand\p{L}+|partilh\p{L}+|precis\p{L}+|indi(?:que|quem|car)|dig\p{L}+|avis\p{L}+|pod(?:e|em|iam?)|por favor|se)(?!\p{L})/iu;
 
-const CHART = /\bsiz(?:e|ing)[ -]?(?:chart|table|guide|list)s?\b|\bchart with (?:the )?(?:sizes|measurements)\b|\btabelas? d[eoa]s? (?:medidas|tamanhos)\b|\bguia de tamanhos\b/i;
+/** Uma tabela nomeada é um pedido, salvo quando se fala de uma que já existe. */
+const CHART = /\bsiz(?:e|ing)[ -]?(?:chart|table|guide|list)s?\b|\bchart with (?:the )?(?:sizes|measurements)\b|\btabelas? d[eoa]s? (?:medidas|tamanhos)\b|\bguia de tamanhos\b|\bsiz(?:e|ing)s? (?:info(?:rmation)?|details|in (?:cm|centimet|inches))|\btamanhos? em (?:cm|centímetros)/i;
+const HAVE_CHART = /\byou (?:already )?(?:sent|gave|shared)|\b(?:match|correspond|according to|based on|differs?|different from|thank you for)\b|(?<!\p{L})(?:que (?:nos )?(?:enviou|enviaram|mandou)|segundo|não corresponde\p{L}*|obrigad[oa] pela)(?!\p{L})/iu;
 const MEASURES = /\b(?:measurements?|measures|dimensions|medidas|dimensões)\b/i;
 const BODY = /(?<!\p{L})(?:chest|bust|shoulders?|sleeves?|waist|hips?|insole|inseam|foot length|peito|ombros?|mangas?|cintura|anca|palmilha)(?!\p{L})/iu;
 const LENGTHS = /(?<!\p{L})(?:cm|inches|width|length|long|wide|largura|comprimento|size|tamanho)(?!\p{L})/iu;
@@ -38,28 +40,38 @@ const PARCEL = /\b(?:parcel|package|box|pacote|caixa|embalagem)\b/i;
 const FITS = /\bsizes? (?:fits?|runs?|corresponds?)\b|\bruns? (?:small|large|big)\b|\btrue to size\b|\b(?:which|what) size (?:should|would|fits|is right|do you recommend)\b|\brecommended (?:weight|height|size)\b|\bpeso recomendado\b|\b(?:que|qual) (?:o )?tamanho (?:deve|recomenda|serve)/i;
 
 const asksTable = (point: string) =>
-  sentences(point).some((s) => ASKS.test(s) && (CHART.test(s) || FITS.test(s) || (BODY.test(s) && LENGTHS.test(s)) || (MEASURES.test(s) && !PARCEL.test(s))));
+  sentences(point).some((s) => (CHART.test(s) && !HAVE_CHART.test(s)) || (ASKS.test(s) && (FITS.test(s) || (BODY.test(s) && LENGTHS.test(s)) || (MEASURES.test(s) && !PARCEL.test(s)))));
 
-const CHANGE = /(?<!\p{L})(?:chang\p{L}*|swap\p{L}*|exchang\p{L}*|replac\p{L}*|switch\p{L}*|troc\p{L}+|mud(?:ar|em|ado|ada|e)|alter\p{L}+|substitu\p{L}+)(?!\p{L})/iu;
-const NOT_ITEM = /(?<!\p{L})(?:address|phone|morada|endereço|telefone|exchange rate)(?!\p{L})/iu;
+/** «Replacement» é um reenvio do mesmo artigo e «not an exchange» diz que não é troca. */
+const CHANGE = /(?<!\p{L})(?:chang\p{L}*|swap\p{L}*|(?<!not an )exchang\p{L}*|replac(?!ements?(?!\p{L}))\p{L}*|switch\p{L}*|(?<!não é (?:uma )?)tro[cq]\p{L}+|mud(?:ar|em|ado|ada|e)|alter\p{L}+|substitu\p{L}+|instead of|em vez d[eoa]s?)(?!\p{L})/iu;
+const NOT_ITEM = /(?<!\p{L})(?:address|phone|carrier|courier|morada|endereço|telefone|transportador\p{L}*|exchange rate)(?!\p{L})/iu;
 const ITEM = /\[variante\]|\b\d{4,6}-[A-Z]\b|(?<!\p{L})(?:sizes?|colou?rs?|variants?|tamanhos?|cor|cores|variantes?)(?!\p{L})|\/ ?(?:\d?X{0,3}[SL]|M|\d{2})\b/iu;
-const STOCK_OR_PRICE = /(?<!\p{L})(?:stock|available|availability|dispon[ií]ve(?:l|is)|disponibilidade|prices?|costs? more|cost difference|extra cost|preços?|custa(?:r|rem|m)? mais|custar? mais)(?!\p{L})/iu;
-const STILL = /\bstill (?:be )?(?:possible|changed?|swapped|swap)\b|\bis it possible\b|\bainda (?:é|for|seja) possível|\bainda (?:se )?pode(?:m)?(?: ser)? (?:troc|mud|alter)/i;
+const STOCK_OR_PRICE = /(?<!\p{L})(?:stock|available|availability|dispon[ií]ve(?:l|is)|disponibilidade|prices?|costs? more|cost difference|difference in (?:the )?cost|how much|preços?|quanto|custa(?:r|rem|m)? mais|custar? mais)(?!\p{L})/iu;
+const STILL = /\bstill (?:be )?(?:possible|changed?|swapped|swap)\b|\bis it possible\b|\bainda (?:é|for|seja) possível|\bainda (?:se )?pode(?:m)?(?: ser)? (?:tro[cq]|mud|alter)|\bainda dá(?!\p{L})|\btoo late\b|\bcan (?:we|it|they|this|that|the customer|the item)\b[^.?!]*\b(?:chang|swap|exchang|switch|replac)/iu;
+/** Perguntar se há, sem dizer «stock». */
+const IN_HAND = /\bif (?:you|there|they)(?:'ve| still)? (?:have|is|are|got)\b|\bif (?:it|this|that) exists\b|\bdo you (?:still )?have\b|(?<!\p{L})(?:se (?:houver|tiver(?:em)?|existir)|se há|há (?:\d?X{0,3}[SL]|M)|têm|existe)(?!\p{L})/iu;
 
 const asksSwap = (point: string) => {
   const all = sentences(point);
   // Se o ponto também fala da morada, «change it» pode ser a morada: a própria frase tem de dizer o artigo.
   const other = NOT_ITEM.test(point);
-  return ITEM.test(point) && all.some((s) => CHANGE.test(s) && !NOT_ITEM.test(s) && (!other || ITEM.test(s))) && all.some((s) => ASKS.test(s) && !NOT_ITEM.test(s) && (STOCK_OR_PRICE.test(s) || STILL.test(s)));
+  return ITEM.test(point) && all.some((s) => CHANGE.test(s) && !NOT_ITEM.test(s) && (!other || ITEM.test(s))) && all.some((s) => ASKS.test(s) && !NOT_ITEM.test(s) && (STOCK_OR_PRICE.test(s) || STILL.test(s) || (IN_HAND.test(s) && !/\b(?:fee|questions?|problems?|taxa)\b/i.test(s))));
 };
 
-const WE_HAVE = /(?<!\p{L})(?:we(?:'ve|’ve)?(?: \p{L}+){0,2}? (?:have|got|gave|given|sent|shared|passed|give|send|share)|we(?:'ve|’ve) got|temos|demos|enviámos|partilhámos|podemos (?:dar|enviar|partilhar))(?!\p{L})/iu;
-const CONTACT = /(?<!\p{L})(?:phones?|telephones?|contacts?|telefones?|contactos?)(?!\p{L})/iu;
-const CARRIER = /(?<!\p{L})(?:carriers?|couriers?|last mile|local depot|gofo|imile|poste|4px|brt|gls|sda|dhl|royal mail|evri|transportador(?:a|es|as)?)(?!\p{L})/iu;
-/** O telefone do cliente pode ir, os contactos que ela nos deu também, e pedir-lhe um contacto não é dizer que o temos. */
-const NOT_OURS = /(?:customer|client)(?:'s|’s)(?: \p{L}+)? (?:phone|telephone|contact)|(?:telefone|contacto) d[oa] cliente|you (?:gave|sent|shared)|que nos deu|(?<!\p{L})(?:no|not|any|without|não|nenhum|sem)(?!\p{L})|n['’]t\b/iu;
+const WE_HAVE = /(?<!\p{L})(?:(?:we|I)(?:'ve|’ve)?(?: (?:already|now|also|just|still|can|could|will|have))* (?:have|got|gave|given|sent|shared|passed|provided|forwarded|give|send|share|provide|forward)|(?:we|I)(?:'ve|’ve) got|(?:the )?customer (?:already |now )?has|here (?:is|are)|temos|tenho|demos|dei|enviámos|partilhámos|podemos (?:dar|enviar|partilhar)|(?:aqui|segue) (?:está|vai|o)|o cliente (?:já )?tem)(?!\p{L})/iu;
+const CONTACT = /(?<!\p{L})(?:phones?|telephones?|contacts?|number (?:of|for) the (?:carrier|courier)|telefones?|contactos?)(?!\p{L})/iu;
+const CARRIER_NAMES = "carriers?|couriers?|last mile|local depot|gofo|imile|poste|4px|brt|gls|sda|dhl|royal mail|evri|transportador(?:a|es|as)?";
+const CARRIER = new RegExp(`(?<!\\p{L})(?:${CARRIER_NAMES})(?!\\p{L})`, "iu");
+/** «The GOFO contact is …» também lho diz. */
+const CONTACT_IS = new RegExp(`(?<!\\p{L})(?:${CARRIER_NAMES})(?:'s|’s)? (?:phone|telephone|contact)(?: number)? is(?!\\p{L})(?! (?:wrong|not|the one you))`, "iu");
+/** O telefone do cliente pode ir, os contactos que ela nos deu também, e dizer que não o temos é pedi-lo. */
+const NOT_OURS =
+  /(?:customer|client)(?:'s|’s)(?: \p{L}+)? (?:phone|telephone|contact)|(?:telefone|contacto) d[oa] cliente|you (?:already )?(?:gave|sent|shared)|que nos deu|(?:have|has|got) (?:no|not (?:a|any|the))(?!\p{L})|(?:don['’]t|do not|doesn['’]t) have|(?<!\p{L})não (?:temos|tenho|tem)(?!\p{L})|(?:gave|given|sent|provided|passed) (?:the )?(?:carrier|courier|gofo|imile)(?:'s|’s)?(?! (?:phone|telephone|contact))/iu;
+/** «Contact» como verbo não é um contacto. */
+const VERB = /\b(?:will|to|can|could|please|should|must|may|and|or) contact\b/gi;
 
-const offersContact = (point: string) => sentences(point).some((s) => WE_HAVE.test(s) && CONTACT.test(s) && CARRIER.test(s) && !NOT_OURS.test(s));
+const offersContact = (point: string) =>
+  sentences(point.replace(VERB, " ")).some((s) => !NOT_OURS.test(s) && (CONTACT_IS.test(s) || (WE_HAVE.test(s) && CONTACT.test(s) && CARRIER.test(s))));
 
 const ALL_TESTS: Record<ProofKind, (point: string) => boolean> = { tabela: asksTable, troca: asksSwap, transportador: offersContact };
 
@@ -70,12 +82,18 @@ const texts = (i: Ask) => (i.followUp ? [i.text] : [i.text, i.textPt]);
 /** O que o pedido tem de provar, ou deixar de dizer, antes de poder ser aprovado. */
 export const proofNeeds = (i: Ask): ProofKind[] => PROOF_KINDS.filter((k) => texts(i).some((t) => points(t).some(ALL_TESTS[k])));
 
-/** Quantas tabelas pede: uma por ponto, ou por produto quando traz as ligações. */
-export function tablesAsked(i: Ask): number {
-  const asked = points(i.text).filter(asksTable).length;
-  const links = new Set([...i.text.matchAll(/\/products\/([a-z0-9-]+)/gi)].map((m) => m[1]));
-  return Math.max(1, asked, asked === 1 && points(i.text).length === 1 && !asksSwap(i.text) ? links.size : 0);
+/** De que se pede a tabela: as encomendas dos pontos que a pedem e, sem encomenda, os produtos das ligações. */
+export function tableSubjects(i: Ask): { orders: string[]; links: string[]; text: string } {
+  const text = rawPoints(i.text).filter((_, n) => asksTable(points(i.text)[n])).join("\n") || i.text;
+  const { orders } = subjects(text);
+  return { orders, links: orders.length ? [] : [...new Set([...text.matchAll(/\/products\/([a-z0-9-]+)/gi)].map((m) => m[1].toLowerCase()))], text };
 }
+
+/** O artigo da encomenda é o produto da cotação? A parte traz «nome / variante». */
+export const sameProduct = (item: string, name: string): boolean => {
+  const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
+  return Boolean(name.trim()) && (norm(item) === norm(name) || norm(item).startsWith(`${norm(name)} /`));
+};
 
 export const missingProof = (i: Ask, proof: Pick<AskProof, "hash" | "kinds"> | null | undefined): ProofKind[] => {
   const ok = proof && proof.hash === askedHash(i) ? proof.kinds : [];

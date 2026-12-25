@@ -9,6 +9,7 @@ import type { MiaCoverageData } from "@/lib/mia-coverage";
 import { loadAsked, removedAsks } from "@/lib/mia-asked";
 import { heldReason } from "@/lib/mia-review-core";
 import { blockedProofs, missingProof } from "@/lib/mia-proof-core";
+import { subjects } from "@/lib/mia-asked-core";
 import { openPoints } from "@/lib/mia-joint-message";
 import { CsMiaChat } from "@/models/CsMiaChat";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
@@ -79,7 +80,7 @@ export async function loadMiaPanel(user: { workspaceId: string; role: string }) 
       trackingFailed: asked.tracking.failed,
       held: asked.items.filter((i) => i.blocking.length).map((i) => ({ key: i.key, text: i.textPt || i.text, approved: i.status === "aprovada", why: heldReason(i.blocking), brake: blockedProofs(i.blocking).length > 0 })),
       // Passaram o travão: quem aprova vê porquê.
-      proofs: asked.items.flatMap((i) => (i.check?.proof?.note && i.status !== "aprovada" && !i.blocking.length && !missingProof(i, i.check.proof).length ? [{ key: i.key, note: i.check.proof.note }] : [])),
+      proofs: asked.items.flatMap((i) => (i.check?.proof?.note && i.status !== "aprovada" && !i.blocking.length && !missingProof(i, i.check.proof).length ? [{ key: i.key, orders: subjects(i.text).orders, note: i.check.proof.note }] : [])),
       removed,
     },
   };

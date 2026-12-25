@@ -41,7 +41,7 @@ export function MiaAskedHeld({ asked, canRelease }: { asked: AskedPanel; canRele
       <summary className="cursor-pointer font-medium">A rever antes de aprovar ({asked.held.length})</summary>
       <div className="mt-2 space-y-2">
         <p className="text-muted-foreground">
-          Mudou alguma coisa depois de estes pedidos serem escritos, ou falta-lhes uma prova. O Claude revê-os de hora a hora, e não precisa de fazer nada.
+          Mudou alguma coisa depois de estes pedidos serem escritos, ou falta-lhes uma prova. O Claude revê-os de hora a hora. Só um que ele não consiga provar, por exemplo porque uma imagem da cotação não abre, fica à espera de si.
           <HelpTip label="A rever antes de aprovar">
             Um pedido vem para aqui quando alguém escreve no grupo sobre a mesma encomenda, quando muda o rastreio ou quando muda o caso do cliente.
             Vem também quando pede uma tabela de medidas sem se terem aberto as imagens da cotação aceite, quando pergunta stock ou preço numa troca, ou quando diz à Mia que temos o contacto do transportador.

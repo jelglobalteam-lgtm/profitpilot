@@ -5,7 +5,7 @@ import { connectToDatabase } from "@/lib/db";
 import { SHOP_BY_STORE } from "@/lib/mail/case-send";
 import type { GroupMessage } from "@/lib/mia-asked-core";
 import { miaChatKey, repeatedMessages } from "@/lib/mia-chat-bridge";
-import { caseChanges, citedOrders, isMiaInvoice, mergeTracking, miaAfterQuestion, type CitedOrder, type MiaNews, type TrackedOrder } from "@/lib/mia-review-core";
+import { caseChanges, citedOrders, isMiaInvoice, mergeTracking, miaAfterQuestion, partCited, type CitedOrder, type MiaNews, type TrackedOrder } from "@/lib/mia-review-core";
 import { CsCase } from "@/models/CsCase";
 import { CsMiaChat } from "@/models/CsMiaChat";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
@@ -145,10 +145,24 @@ export async function refreshAsksTracking(workspaceId: string, now = new Date())
   return tried.length > failed.length;
 }
 
-async function readParts(wid: Wid, c: CitedOrder, read: (id: number) => Promise<{ parts: { number: string; status: string; tracking: string; localTracking: string; lastUpdate: string }[]; complete: boolean }>) {
+async function shopifyIdOf(wid: Wid, c: CitedOrder): Promise<number | null> {
   const store = await Store.findOne({ workspaceId: wid, shopDomain: SHOP_BY_STORE[c.store] ?? "-" }).select("_id").lean();
   const order = store && (await Order.findOne({ workspaceId: wid, storeId: store._id, name: { $in: [`#${c.order}`, c.order] } }).select("shopifyId").lean());
-  const id = Number(/\d+$/.exec(order?.shopifyId ?? "")?.[0]);
+  return Number(/\d+$/.exec(order?.shopifyId ?? "")?.[0]) || null;
+}
+
+/** Os artigos das partes de que se fala, pelos nomes que a PrimeFlow lhes dá. null = a encomenda não se conseguiu ler. */
+export async function itemsOfOrder(wid: Wid, c: CitedOrder): Promise<string[] | null> {
+  const id = await shopifyIdOf(wid, c);
+  if (!id) return null;
+  const { partsOfShopifyOrder } = await import("@/lib/primeflow");
+  const { parts } = await partsOfShopifyOrder(id);
+  const mine = parts.filter((p) => partCited(p.number, c));
+  return [...new Set(mine.map((p) => p.item))];
+}
+
+async function readParts(wid: Wid, c: CitedOrder, read: (id: number) => Promise<{ parts: { number: string; status: string; tracking: string; localTracking: string; lastUpdate: string }[]; complete: boolean }>) {
+  const id = await shopifyIdOf(wid, c);
   if (!id) return null;
   const r = await read(id);
   // Uma resposta vazia ou a meio não é uma mudança.

@@ -127,7 +127,7 @@ function ChangesNote({ changes }: { changes: MiaChange[] }) {
 }
 
 /** O pedido passou o travão das perguntas repetidas: o que se viu na cotação, ou porque foi libertado. */
-export type MiaProof = { key: string; note: string };
+export type MiaProof = { key: string; orders: string[]; note: string };
 
 function ProofsNote({ proofs }: { proofs: MiaProof[] }) {
   if (proofs.length === 0) return null;
@@ -135,7 +135,10 @@ function ProofsNote({ proofs }: { proofs: MiaProof[] }) {
     <div className="rounded-md bg-accent/10 px-2 py-1 text-xs">
       <p className="font-medium">Já conferido antes de perguntar</p>
       {proofs.map((p) => (
-        <p key={p.key} className="whitespace-pre-line">{p.note}</p>
+        <p key={p.key} className="whitespace-pre-line break-words">
+          {p.orders.length > 0 && <span className="font-medium">{p.orders.map((n) => `#${n}`).join(", ")}: </span>}
+          {p.note}
+        </p>
       ))}
     </div>
   );
