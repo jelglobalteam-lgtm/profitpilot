@@ -169,7 +169,7 @@ export function validationWork(f: ValidationFacts, now: Date): string[] {
     [f.cases.some((c) => isApproved(c.decision) && SENDABLE_STATUSES.includes(c.status) && t - ms(c.decidedAt) > 3 * HOUR && ms(c.sentAt) < ms(c.decidedAt) && ms(c.cancelSecondDueAt) <= t), "resposta aprovada por enviar há mais de 3 horas"],
     [lisbonDay(f.sweptAt) !== lisbonDay(now), "verificação diária por fazer"],
     [ms(f.fullReviewAt) < ms(f.fullReviewDueAt) - CLOCK_SLACK && (ms(f.miaToApproveAt) > 0 || f.cases.some((c) => c.decision === null && TO_DECIDE.has(c.status))), "respostas e mensagens por aprovar"],
-    [f.miaUnhandled.some((d) => t - d.getTime() > HOUR), "mensagens da Mia por tratar há mais de 1 hora"],
+    [f.miaUnhandled.some((d) => t - d.getTime() > 2.5 * HOUR), "mensagens da Mia por tratar há mais de duas horas e meia"],
     [f.handoff, "recado de outra rotina"],
   ]);
 }

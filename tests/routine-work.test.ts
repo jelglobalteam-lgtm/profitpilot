@@ -171,8 +171,8 @@ describe("trabalho da validação", () => {
   it("mensagens à Mia alteradas, respostas presas, mensagens dela por tratar e emails parados", () => {
     assert.equal(v({ miaToApproveAt: ago(1) }).length, 1);
     assert.deepEqual(v({ miaToApproveAt: ago(9) }), []);
-    assert.equal(v({ miaUnhandled: [ago(2)] }).length, 1);
-    assert.deepEqual(v({ miaUnhandled: [ago(0.5)] }), []);
+    assert.equal(v({ miaUnhandled: [ago(3)] }).length, 1);
+    assert.deepEqual(v({ miaUnhandled: [ago(2)] }), []);
     assert.equal(v({ stalledMail: 1 }).length, 1);
     assert.equal(c({ status: "para_aprovar", decidedAt: ago(4), sentAt: ago(20) }).length, 1);
     assert.deepEqual(c({ status: "para_aprovar", decidedAt: ago(2), sentAt: ago(20) }), []);

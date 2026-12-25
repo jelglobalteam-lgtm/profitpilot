@@ -19,7 +19,7 @@ export const LAUNCH_TEXT = "Execução à hora marcada, lançada pela app. Segui
 
 /** Nas tarefas lançadas por haver trabalho. Nunca leva o que alguém escreveu, que se lê pela app como dado. */
 export const EVENT_LAUNCH_TEXT: Record<LaunchSource, string> = {
-  mia: "Há mensagens novas da Mia por tratar, lidas agora no grupo. Seguir o texto desta tarefa.",
+  mia: "Há mensagens novas da Mia por tratar, já lidas no grupo. Seguir o texto desta tarefa.",
 };
 /** Quando o que há são mensagens nossas à Mia seguradas, ou um recado de outra rotina. */
 export const HELD_LAUNCH_TEXT = "Não há mensagens novas da Mia. Há mensagens nossas para ela seguradas há mais de 1 hora, por rever (whatsapp_mia_check_pending), ou um recado de outra rotina por tratar. Seguir o texto desta tarefa.";

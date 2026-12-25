@@ -1,6 +1,6 @@
 /**
- * Quando lançar a tarefa do Claude que trata as mensagens da Mia (pedido do Emanuel, 25/12/2026): ao ritmo da leitura do grupo,
- * uma vez por leitura e só se ela escreveu. Uma mensagem está tratada quando a tarefa grava a comparação dela com as regras
+ * Quando lançar a tarefa do Claude que trata as mensagens da Mia (pedido do Emanuel, 25/12/2026): a cada leitura do grupo vê-se se
+ * ela escreveu, e lança-se uma vez por conversa, quando ela faz uma pausa, para não pagar um arranque por cada mensagem. Uma mensagem está tratada quando a tarefa grava a comparação dela com as regras
  * (whatsapp_mia_rules_save), a última coisa que faz por ela. Sem base de dados, para se poder testar.
  */
 import type { LaunchEvent } from "@/lib/automation-launch-core";
@@ -10,10 +10,14 @@ const MIN = 60_000;
 export const MIA_RUN_MS = 20 * MIN;
 /** A leitura entrega as mensagens aos poucos e as imagens no fim: espera-se por ela, mas não por uma que ficou ligada a conversar. */
 export const MIA_SETTLE_MS = 5 * MIN;
+/** Pausa da Mia que fecha a conversa: três leituras seguidas sem mensagens novas, com folga para o atraso de cada leitura. */
+export const MIA_QUIET_MS = 40 * MIN;
+/** Se ela não parar de escrever, a primeira mensagem não espera mais do que isto. */
+export const MIA_MAX_WAIT_MS = 90 * MIN;
 /** Arranques repetidos pelas mesmas mensagens, se a execução acabar sem as gravar. Depois disso ficam para a tarefa dos emails da RivaSylt. */
 export const MIA_MAX_RETRIES = 1;
-/** Uma mensagem por gravar há mais do que isto já não repete arranques nem segura os das novas. Uma paragem pelo meio não conta. */
-export const MIA_RETRY_WINDOW_MS = 60 * MIN;
+/** Uma mensagem por gravar há mais do que isto (a espera pela pausa e mais uma hora) já não repete arranques nem segura os das novas. Uma paragem pelo meio não conta. */
+export const MIA_RETRY_WINDOW_MS = MIA_MAX_WAIT_MS + 60 * MIN;
 
 export type MiaPending = { seenAt: Date; kind: string; text: string };
 export type MiaLaunchState = {
@@ -43,6 +47,9 @@ export function miaLaunchAt(pending: MiaPending[], s: MiaLaunchState, now: Date)
   if (isRunning(s, now) && recent.some((x) => slot !== undefined && x <= slot)) return null;
   const reading = !s.lastReadAt || newest > s.lastReadAt.getTime();
   if (reading && t - newest < MIA_SETTLE_MS) return null;
+  // As que já tiveram arranque não voltam a esperar.
+  const fresh = times.filter((x) => s.startedAt === null || slot === undefined || x > slot);
+  if (fresh.length && t - newest < MIA_QUIET_MS && t - Math.min(...fresh) < MIA_MAX_WAIT_MS) return null;
   const again = s.startedAt !== null && slot !== undefined && newest <= slot;
   // Quem parou a meio do tratamento tem direito a mais um arranque ao retomar.
   if (again && (!recent.length || (s.retries >= MIA_MAX_RETRIES && resumed <= s.startedAt!.getTime()))) return null;
