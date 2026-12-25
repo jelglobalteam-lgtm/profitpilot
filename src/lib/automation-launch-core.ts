@@ -72,13 +72,13 @@ export function launchStep(r: Routine, row: LaunchRow, paused: boolean, resumedA
   }
   const slot = r.onEvent ? (event?.at ?? null) : previousRun(launchSchedule(r), now);
   if (!slot || slot <= row.enabledAt) return NOTHING;
-  const again = event?.again || (row.state === "repetir" && row.lastSlot?.getTime() === slot.getTime());
+  const again = event?.again || (row.state === "repetir" && row.lastSlot !== null && (r.onEvent ? slot <= row.lastSlot : row.lastSlot.getTime() === slot.getTime()));
   if (row.lastSlot && slot <= row.lastSlot && !again) return NOTHING;
   // Uma chamada ainda a decorrer acaba primeiro: a hora seguinte fica para a verificação a seguir.
   if (row.state === "a_lancar") return NOTHING;
   if (r.onEvent) {
     // O trabalho por fazer não perde a validade: parada espera, e ao retomar ainda se trata.
-    return paused || (row.state === "repetir" && row.nextTryAt && row.nextTryAt > now) ? NOTHING : { do: "lancar", slot };
+    return paused || (row.state === "repetir" && row.nextTryAt && row.nextTryAt > now) ? NOTHING : { do: "lancar", slot: row.lastSlot && row.lastSlot > slot ? row.lastSlot : slot };
   }
   if (paused || (resumedAt && slot <= resumedAt)) return { do: "saltar", slot };
   if (now.getTime() - slot.getTime() > launchWindowMs(r)) return { do: "perdida", slot };

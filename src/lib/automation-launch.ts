@@ -51,11 +51,13 @@ async function fire(url: string, token: string, text: string): Promise<{ status:
 
 export type EventRow = {
   enabledAt: Date | null;
-  /** Último trabalho que já teve arranque, e quando foi esse arranque. */
+  /** Último trabalho que já teve arranque. */
   lastSlot: Date | null;
-  lastLaunchAt: Date | null;
-  /** Quantas vezes já se repetiu esse arranque. */
+  /** Quando foi esse arranque. null se foi recusado: aí não há nada a correr, e quem repete é o estado «repetir». */
+  startedAt: Date | null;
+  /** Quantas vezes já se repetiu por a execução acabar sem o tratar. */
   retries: number;
+  resumedAt: Date | null;
   /** O último arranque foi recusado ou ficou sem resposta: ver se o trabalho ainda está por fazer. */
   unsure: boolean;
 };
@@ -70,7 +72,18 @@ async function launchOne(d: AutomationLaunchDoc, now: Date): Promise<void> {
   const pauses = await loadPauses();
   const p = launchPause(pauses.all, pauses.of(d.key));
   const row = launchRow(d);
-  const event = r.onEvent && !p.paused ? await EVENTS[r.onEvent.source]({ enabledAt: row.enabledAt, lastSlot: row.lastSlot, lastLaunchAt: d.lastLaunchAt ?? null, retries: d.retries ?? 0, unsure: row.state === "repetir" || row.state === "por_confirmar" }, now) : null;
+  const event =
+    r.onEvent && !p.paused
+      ? await EVENTS[r.onEvent.source]({
+          enabledAt: row.enabledAt,
+          lastSlot: row.lastSlot,
+          // Sem resposta, pode ter arrancado: conta como a correr.
+          startedAt: ["ok", "por_confirmar"].includes(row.state) ? row.claimedAt : null,
+          retries: d.retries ?? 0,
+          resumedAt: p.resumedAt,
+          unsure: ["repetir", "por_confirmar"].includes(row.state),
+        }, now)
+      : null;
   const step = launchStep(r, row, p.paused, p.resumedAt, now, event === "tratado" ? null : event);
   const repeated = event !== null && event !== "tratado" && event.again;
 
@@ -94,11 +107,11 @@ async function launchOne(d: AutomationLaunchDoc, now: Date): Promise<void> {
   }
   if (step.do === "perdida" || step.do === "por_confirmar") {
     const error = step.do === "perdida" ? "Passou a hora sem conseguir arrancar." : "O arranque ficou a meio: pode ter corrido ou não.";
-    if (await claim({ lastSlot: step.slot, state: step.do, claimedAt: null, nextTryAt: null, error })) await log(now, false, error);
+    if (await claim({ lastSlot: step.slot, state: step.do, claimedAt: r.onEvent ? row.claimedAt : null, nextTryAt: null, error })) await log(now, false, error);
     return;
   }
 
-  if (!(await claim({ lastSlot: step.slot, state: "a_lancar", claimedAt: now, nextTryAt: null, error: "", ...(r.onEvent ? { retries: repeated ? (d.retries ?? 0) + 1 : 0 } : {}) }))) return;
+  if (!(await claim({ lastSlot: step.slot, state: "a_lancar", claimedAt: now, nextTryAt: null, error: "", ...(r.onEvent ? { retries: repeated ? (d.retries ?? 0) + 1 : step.slot.getTime() === d.lastSlot?.getTime() ? (d.retries ?? 0) : 0 } : {}) }))) return;
   let token: string | null = null;
   try {
     token = decrypt(d.tokenEncrypted);
@@ -108,7 +121,7 @@ async function launchOne(d: AutomationLaunchDoc, now: Date): Promise<void> {
   // Alguém pode ter carregado em «Parar» entretanto.
   const again = await loadPauses();
   if (launchPause(again.all, again.of(d.key)).paused) {
-    await AutomationLaunch.updateOne({ _id: d._id, state: "a_lancar", claimedAt: now }, { $set: { state: "ok", claimedAt: null, ...(r.onEvent ? { lastSlot: d.lastSlot ?? null } : {}) } });
+    await AutomationLaunch.updateOne({ _id: d._id, state: "a_lancar", claimedAt: now }, { $set: { state: "ok", claimedAt: null, ...(r.onEvent ? { lastSlot: d.lastSlot ?? null, state: d.state, claimedAt: d.claimedAt ?? null, retries: d.retries ?? 0 } : {}) } });
     return;
   }
   const answer = token ? await fire(d.url, token, r.onEvent ? EVENT_LAUNCH_TEXT[r.onEvent.source] : LAUNCH_TEXT) : { status: 401, retryAfterS: null };

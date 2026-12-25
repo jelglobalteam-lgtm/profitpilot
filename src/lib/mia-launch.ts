@@ -1,29 +1,33 @@
 import "server-only";
 import type { EventRow } from "@/lib/automation-launch";
 import type { LaunchEvent } from "@/lib/automation-launch-core";
-import { MIA_MAX_RETRIES, MIA_RUN_MS, miaLaunchAt, miaToHandle } from "@/lib/mia-launch-core";
-import { loadRules } from "@/lib/mia-rules";
+import { miaTeamJids } from "@/lib/mia-asked";
+import { miaLaunchAt, miaToHandle } from "@/lib/mia-launch-core";
+import { MiaRuleCheck } from "@/models/MiaRuleCheck";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 
-/** Depois disto não se repete: a tarefa dos emails da RivaSylt trata o que tiver ficado. */
-const RETRY_WINDOW_MS = 2 * 3_600_000;
+/** Mais antigas do que isto não lançam nada, mesmo depois de uma paragem longa. */
+const LOOK_BACK_MS = 7 * 86_400_000;
 
 /**
  * O arranque que as mensagens da Mia pedem agora, ou "tratado" se outra tarefa já tratou o de um arranque falhado.
- * Corre a cada pedido da ponte e a cada aviso do Shopify: antes de ler tudo, vê se chegou alguma coisa.
+ * Corre a cada pedido da ponte e a cada aviso do Shopify: lê só as mensagens dos últimos dias.
  */
 export async function miaLaunchEvent(row: EventRow, now: Date): Promise<LaunchEvent | "tratado" | null> {
-  const from = row.lastSlot && row.enabledAt && row.lastSlot > row.enabledAt ? row.lastSlot : row.enabledAt;
-  if (!from) return null;
+  if (!row.enabledAt) return null;
   const b = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId miaChatJid teamChatJid lastReadAt").lean();
   // Sem o grupo da equipa não se sabe quem é do nosso lado.
   if (!b?.miaChatJid || !b.teamChatJid) return null;
-  // A última já devia ter acabado e ainda se pode repetir: é preciso ver se gravou as mensagens.
-  const since = row.lastLaunchAt ? now.getTime() - row.lastLaunchAt.getTime() : Infinity;
-  const mayRetry = row.retries < MIA_MAX_RETRIES && since >= MIA_RUN_MS && since < RETRY_WINDOW_MS;
-  if (!row.unsure && !mayRetry && !(await WhatsAppMessage.exists({ workspaceId: b.workspaceId, chatJid: b.miaChatJid, fromMe: { $ne: true }, receivedAt: { $gt: from } }))) return null;
-  const { pending } = await loadRules(b.workspaceId, now);
-  if (row.unsure && !miaToHandle(pending).length) return "tratado";
-  return miaLaunchAt(pending, { lastReadAt: b.lastReadAt ?? null, lastSlot: row.lastSlot, lastLaunchAt: row.lastLaunchAt, retries: row.retries }, now);
+  const from = new Date(Math.max(row.enabledAt.getTime(), now.getTime() - LOOK_BACK_MS));
+  const [team, read] = await Promise.all([
+    miaTeamJids(b.workspaceId, b.teamChatJid),
+    WhatsAppMessage.find({ workspaceId: b.workspaceId, chatJid: b.miaChatJid, fromMe: { $ne: true }, receivedAt: { $gt: from } }).select("msgId receivedAt senderJid kind text").lean(),
+  ]);
+  const hers = miaToHandle(read.filter((m) => !team.includes(m.senderJid ?? "")).map((m) => ({ id: m.msgId, seenAt: m.receivedAt ?? from, kind: m.kind ?? "texto", text: String(m.text ?? "") })));
+  // Está tratada quando ficou gravada a comparação com as nossas regras.
+  const done = new Set(hers.length ? await MiaRuleCheck.distinct("msgId", { workspaceId: b.workspaceId, msgId: { $in: hers.map((m) => m.id) } }) : []);
+  const pending = hers.filter((m) => !done.has(m.id));
+  if (!pending.length) return row.unsure ? "tratado" : null;
+  return miaLaunchAt(pending, { ...row, lastReadAt: b.lastReadAt ?? null }, now);
 }
