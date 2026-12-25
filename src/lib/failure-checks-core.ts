@@ -6,6 +6,7 @@
 
 import { ASKED_LATE_MS, subjects } from "@/lib/mia-asked-core";
 import { eur } from "@/lib/cost-guard-core";
+import { agentName } from "@/lib/handoffs-core";
 import { RULES_WAIT, type MiaMessage } from "@/lib/mia-rules-core";
 import { extraInvoiceLines, type Reship } from "@/lib/reship-watch";
 
@@ -44,6 +45,8 @@ export const CHECKS = {
   rotina_sem_regras: { source: "rotinas", label: "Rotina sem prova de que leu as regras", action: "Falha grave: rever o que essa execução gravou e lançá-la de novo dentro do projeto." },
   rotina_parada: { source: "rotinas", label: "Rotina que não correu ou não acabou", action: "Ver a última execução e lançar de novo o que faltou." },
   tarefa_sem_arranque: { source: "arranques", label: "Tarefa do Claude que a app não conseguiu lançar", action: "Ver o motivo em Operação, Automações. Se diz que pode ter arrancado, confirmar primeiro se correu; só depois lançar à mão." },
+  recado_por_ler: { source: "recados", label: "Recado entre agentes que ninguém leu dentro do prazo", action: "Ver se a rotina a que se destina correu e leu os recados. Se é urgente, tratar já." },
+  recado_por_fechar: { source: "recados", label: "Recado entre agentes lido e por fechar depois do prazo", action: "Ver se o trabalho foi feito. Se foi, fechar com handoff_close; se não, decidir quem o faz hoje." },
   pontos_por_avaliar: { source: "pontos", label: "Pontos de melhoria há mais de 7 dias sem decisão", action: "O Chefe avalia; ao Emanuel só chega o que é decisão dele." },
 } as const;
 
@@ -274,6 +277,15 @@ export function routineFindings(r: RoutineFact, now: Date): Finding[] {
 
 export function launchFindings(i: { key: string; label: string; slot: Date; text: string }): Finding[] {
   return [finding("tarefa_sem_arranque", i.key, `${i.label}: ${i.text}`, "", i.slot)];
+}
+
+export type HandoffFact = { id: string; from: string; to: string; ref: string; dueAt: Date; seenAt: D };
+
+/** A chave é a mesma antes e depois de lido: lê-lo fora do prazo não resolve nada. Com prazo novo (devolvido), volta a avisar. */
+export function handoffFindings(h: HandoffFact, now: Date): Finding[] {
+  if (now.getTime() <= ms(h.dueAt)) return [];
+  const f = finding(h.seenAt ? "recado_por_fechar" : "recado_por_ler", h.id, `${h.ref} (de ${agentName(h.from)} para ${agentName(h.to)})`, "", h.dueAt);
+  return [{ ...f, key: `recado|${h.id}|${ms(h.dueAt)}` }];
 }
 
 export type ReviewFact = { id: string; title: string; createdAt: D };
