@@ -39,6 +39,7 @@ import { PRIMEFLOW_TOOLS, callPrimeFlowTool } from "@/lib/primeflow";
 import { WHATSAPP_TOOLS, callWhatsAppTool } from "@/lib/whatsapp-mcp";
 import { FAILURE_TOOLS, callFailureTool } from "@/lib/failure-checks";
 import { HANDOFF_TOOLS, callHandoffTool } from "@/lib/handoffs";
+import { GOOGLE_SPEND_TOOL, googleSpendToday } from "@/lib/google-spend";
 import { IMPORT_TOOLS, callImportTool, kickImport } from "@/lib/collection-build/import-mcp";
 
 export const dynamic = "force-dynamic";
@@ -246,6 +247,7 @@ const TOOLS = [
   ...WHATSAPP_TOOLS,
   ...FAILURE_TOOLS,
   ...HANDOFF_TOOLS,
+  GOOGLE_SPEND_TOOL,
   ...IMPORT_TOOLS,
 ];
 
@@ -377,6 +379,7 @@ async function runTool(name: string, args: Json) {
     });
   }
   const stores = await loadStores();
+  if (name === GOOGLE_SPEND_TOOL.name) return text(JSON.stringify(await googleSpendToday(stores), null, 2));
   if (name.startsWith("case_") || name.startsWith("primeflow_")) {
     const gql = async (shopDomain: string, query: string, variables: Json) => {
       const store = stores.find((s) => normalizeShopDomain(s.shopDomain ?? "") === shopDomain);
