@@ -5,6 +5,7 @@ import { listWorkspaceMembers } from "@/lib/members";
 import { nextTaskNumber } from "@/lib/operation-tasks";
 import { appPublicBaseUrl } from "@/lib/shopify-webhook";
 import {
+  COLLECTION_COUNTDOWN_ENABLED,
   collectionCountdown,
   pendingCasesDigest,
   isReminderTime,
@@ -76,13 +77,15 @@ async function mentionJids(wid: Wid, b: Bridge, people: { key: string; name: str
   return out;
 }
 
-/** Lembretes de tarefas e contagem de coleções de hoje. Uma falha aqui nunca trava a ponte. */
+/** Lembretes de tarefas, contagem de coleções (se estiver ligada) e casos por decidir de hoje. Uma falha aqui nunca trava a ponte. */
 export async function queueTeamReminders(b: Bridge, now: Date): Promise<void> {
   if (!b.teamChatJid || !isReminderTime(now)) return;
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
   const today = lisbonDay(now);
   await queueTaskReminders(wid, b, now, today).catch((e) => console.error("[lembretes] tarefas:", e?.message ?? e));
-  await queueCollectionCountdown(wid, now, today).catch((e) => console.error("[lembretes] coleções:", e?.message ?? e));
+  if (COLLECTION_COUNTDOWN_ENABLED) {
+    await queueCollectionCountdown(wid, now, today).catch((e) => console.error("[lembretes] coleções:", e?.message ?? e));
+  }
   await queuePendingCases(wid, now, today).catch((e) => console.error("[lembretes] casos:", e?.message ?? e));
 }
 
