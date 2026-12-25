@@ -45,6 +45,7 @@ const READ_ONLY_TOOLS = new Set([
   "whatsapp_mia_rules_pending",
   "whatsapp_mia_answers",
   "whatsapp_team_pending",
+  "google_ads_spend_today",
 ]);
 
 export function toolRunsWhilePaused(name: string, args: Record<string, unknown>): boolean {
