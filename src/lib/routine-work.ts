@@ -183,8 +183,8 @@ async function storeCheck(key: string, ctx: WorkContext, now: Date): Promise<Wor
   if (balance >= 0 && (last === null || balance >= last)) return { reasons, balance: { value: balance, low: false } };
   const perDay = await productCost(now);
   if (perDay === null) return { reasons };
-  // Da leitura da tarefa só se guarda o valor: mede-se com o limite de hoje.
-  const before = mine ? own : theirs && { value: theirs.value, low: balanceWork(theirs.value, null, perDay)?.low ?? false };
+  // Da leitura da tarefa só se guarda o valor: mede-se com o limite de hoje, sem esquecer o aviso que a app já deu.
+  const before = mine ? own : theirs && { value: theirs.value, low: balanceWork(theirs.value, own, perDay)?.low ?? false };
   const found = balanceWork(balance, before, perDay);
   return found ? { reasons: [...reasons, ...found.reasons], balance: { value: balance, low: found.low } } : { reasons };
 }

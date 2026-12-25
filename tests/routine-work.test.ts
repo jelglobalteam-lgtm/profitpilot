@@ -146,11 +146,11 @@ describe("trabalho da validação", () => {
     assert.equal(c({ ...p, timeline: [entry("Proposta conferida pelo chefe", 2), entry("Proposta escrita")] }).length, 1);
   });
   it("compensações, até estarem conferidas com o mesmo valor", () => {
-    const comp = { status: "proposta", amount: 1089.97 };
+    const comp = { status: "proposta", amount: 1234.56 };
     assert.equal(c({ compensation: comp }).length, 1);
-    assert.deepEqual(c({ compensation: comp, timeline: [entry("Compensação conferida pelo chefe: 1.089,97 (conta)")] }), []);
-    assert.deepEqual(c({ compensation: comp, timeline: [entry("Compensação conferida pelo chefe: 1089.97.")] }), []);
-    assert.deepEqual(c({ compensation: comp, timeline: [entry("Valor da compensação corrigido pelo chefe: 90,00 para 1.089,97 (conta)")] }), []);
+    assert.deepEqual(c({ compensation: comp, timeline: [entry("Compensação conferida pelo chefe: 1.234,56 (conta)")] }), []);
+    assert.deepEqual(c({ compensation: comp, timeline: [entry("Compensação conferida pelo chefe: 1234.56.")] }), []);
+    assert.deepEqual(c({ compensation: comp, timeline: [entry("Valor da compensação corrigido pelo chefe: 90,00 para 1.234,56 (conta)")] }), []);
     assert.equal(c({ compensation: comp, timeline: [entry("Compensação conferida pelo chefe: 90,00")] }).length, 1);
     assert.deepEqual(c({ compensation: { status: "executada", amount: 5 } }), []);
   });

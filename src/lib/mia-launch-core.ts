@@ -9,7 +9,7 @@ import { previousRun, type Schedule } from "@/lib/automations-core";
 
 const MIN = 60_000;
 /** Enquanto a tarefa anterior ainda tem mensagens por gravar, não se lança outra por cima. Ao fim disto conta como falhada. */
-export const MIA_RUN_MS = 20 * MIN;
+export const MIA_RUN_MS = 30 * MIN;
 /** A leitura entrega as mensagens aos poucos e as imagens no fim: espera-se por ela, mas não por uma que ficou ligada a conversar. */
 export const MIA_SETTLE_MS = 5 * MIN;
 /** Pausa da Mia que fecha a conversa: cerca de três leituras, com folga para o atraso de cada uma. */

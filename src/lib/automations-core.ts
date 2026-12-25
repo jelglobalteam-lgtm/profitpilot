@@ -210,7 +210,7 @@ export const ROUTINES: Routine[] = [
     onEvent: { source: "mia", when: "a Mia escreve e faz uma pausa" },
     stop: {
       withAll: true,
-      resume: "As mensagens que ainda estiverem por tratar são tratadas a seguir, quando a Mia fizer uma pausa, ou às 7:00 se for de noite.",
+      resume: "As mensagens que ainda estiverem por tratar são tratadas a seguir, quando a Mia fizer uma pausa, ou às 7:00 se tiverem chegado de noite.",
       stops: "O tratamento das mensagens da Mia pouco depois de chegarem.",
       keeps: `O grupo continua a ser lido e a tarefa dos emails da RivaSylt continua a ver o que a Mia escreve, sempre que corre. ${NO_START}`,
     },

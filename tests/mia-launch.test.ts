@@ -39,8 +39,8 @@ describe("lançar a tarefa das mensagens da Mia", () => {
     assert.ok(miaLaunchAt([msg("10:10:00", { kind: "imagem", text: "" })], state(), at("10:56:05")));
   });
 
-  it("não lança por cima de uma execução ainda a meio, e deixa de esperar por ela ao fim de 20 minutos", () => {
-    const s = state({ lastReadAt: at("12:26:00"), lastSlot: at("12:00:00"), startedAt: at("12:12:00") });
+  it("não lança por cima de uma execução ainda a meio, e deixa de esperar por ela ao fim de 30 minutos", () => {
+    const s = state({ lastReadAt: at("12:26:00"), lastSlot: at("12:00:00"), startedAt: at("12:11:00") });
     const both = [msg("12:00:00"), msg("12:01:00")];
     assert.equal(miaLaunchAt([msg("10:50:00"), ...both], s, at("12:31:00")), null);
     assert.equal(miaLaunchAt(both, s, at("12:31:00")), null);
@@ -63,7 +63,7 @@ describe("lançar a tarefa das mensagens da Mia", () => {
   it("a repetição também trata as novas: não se lança outra por cima dela", () => {
     const s = state({ lastReadAt: at("12:26:00"), lastSlot: at("11:00:00"), startedAt: at("12:11:05"), retries: 1 });
     assert.equal(miaLaunchAt([msg("11:41:20")], s, at("12:26:05")), null);
-    assert.deepEqual(miaLaunchAt([msg("11:41:20")], s, at("12:31:06")), { at: at("11:41:20"), again: false });
+    assert.deepEqual(miaLaunchAt([msg("11:41:20")], s, at("12:41:06")), { at: at("11:41:20"), again: false });
   });
 
   it("um arranque recusado não gasta a repetição nem conta como a correr", () => {
