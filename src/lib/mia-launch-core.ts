@@ -44,7 +44,8 @@ export function miaLaunchAt(pending: MiaPending[], s: MiaLaunchState, now: Date)
   const slot = s.lastSlot?.getTime();
   const resumed = s.resumedAt?.getTime() ?? 0;
   const recent = times.filter((x) => t - Math.max(x, resumed) < MIA_RETRY_WINDOW_MS);
-  if (isRunning(s, now) && recent.some((x) => slot !== undefined && x <= slot)) return null;
+  // Uma repetição leva também as novas, que chegaram antes dela.
+  if (isRunning(s, now) && recent.some((x) => slot !== undefined && (x <= slot || (s.retries > 0 && x <= s.startedAt!.getTime())))) return null;
   const reading = !s.lastReadAt || newest > s.lastReadAt.getTime();
   if (reading && t - newest < MIA_SETTLE_MS) return null;
   // As que já tiveram arranque não voltam a esperar.

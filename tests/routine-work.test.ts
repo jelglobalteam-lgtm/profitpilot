@@ -205,6 +205,9 @@ describe("saldo da PrimeFlow", () => {
     assert.deepEqual(work(-4, null, 20), { low: false, reasons: [] });
     assert.equal(work(-4, read(-4)).reasons.length, 1);
     assert.equal(balanceWork(-4, read(4), 0), null);
+    // Já avisado: o limite afastar-se e voltar não repete o aviso.
+    assert.deepEqual(work(-4, read(-4, true), 20), { low: true, reasons: [] });
+    assert.equal(work(0, read(-4, true)).low, false);
   });
 
   it("mede o custo por dia só pelas partes pagas que não se cancelaram", () => {

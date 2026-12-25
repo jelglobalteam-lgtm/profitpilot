@@ -60,6 +60,12 @@ describe("lançar a tarefa das mensagens da Mia", () => {
     assert.deepEqual(miaLaunchAt(more, { ...s, lastReadAt: at("04:56:00"), retries: 1 }, at("04:56:05")), { at: at("04:10:00"), again: false });
   });
 
+  it("a repetição também trata as novas: não se lança outra por cima dela", () => {
+    const s = state({ lastReadAt: at("04:26:00"), lastSlot: at("03:00:00"), startedAt: at("04:11:05"), retries: 1 });
+    assert.equal(miaLaunchAt([msg("03:41:20")], s, at("04:26:05")), null);
+    assert.deepEqual(miaLaunchAt([msg("03:41:20")], s, at("04:31:06")), { at: at("03:41:20"), again: false });
+  });
+
   it("um arranque recusado não gasta a repetição nem conta como a correr", () => {
     const s = state({ lastSlot: at("02:10:00"), startedAt: null, retries: 1 });
     assert.deepEqual(miaLaunchAt([msg("02:10:00")], s, at("02:58:30")), { at: at("02:10:00"), again: false });

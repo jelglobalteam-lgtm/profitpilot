@@ -198,13 +198,13 @@ export function costPerDay(parts: { paid: boolean; status: string; quote: number
   return parts.reduce((sum, p) => sum + (p.paid && !/cancel|refund|reembols/i.test(p.status) ? p.quote : 0), 0) / days;
 }
 
-/** Uma leitura do saldo. `low`: já estava abaixo do limite desse dia, que muda com o custo. */
+/** Uma leitura do saldo. `low`: já passou o limite e ainda não voltou a zero. O limite muda com o custo, e só isso não repete o aviso. */
 export type BalanceRead = { value: number; low: boolean };
 
 /** O saldo passou o limite, ou desceu muito, desde a última leitura? null = sem custos no período não há medida: não chama nem guarda. */
 export function balanceWork(value: number, before: BalanceRead | null, perDay: number): { reasons: string[]; low: boolean } | null {
   if (!(perDay > 0)) return null;
-  const low = value < -LOW_DAYS * perDay;
+  const low = value < -LOW_DAYS * perDay || (value < 0 && Boolean(before?.low));
   return {
     low,
     reasons: list([
