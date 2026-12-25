@@ -15,6 +15,7 @@ import {
   CHECKS,
   disputeFindings,
   emptyReport,
+  handoffFindings,
   invoiceFindings,
   mergeReport,
   miaFindings,
@@ -35,6 +36,7 @@ import {
   type OrderFact,
   launchFindings,
 } from "@/lib/failure-checks-core";
+import { AgentHandoff } from "@/models/AgentHandoff";
 import { CsCase } from "@/models/CsCase";
 import { CsInvoice } from "@/models/CsInvoice";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
@@ -180,6 +182,11 @@ async function readReviewItems(wid: Wid, now: Date): Promise<Finding[]> {
   return rows.flatMap((r) => reviewFindings({ id: String(r._id), title: r.title, createdAt: r.createdAt }, now));
 }
 
+async function readHandoffs(wid: Wid, now: Date): Promise<Finding[]> {
+  const rows = await AgentHandoff.find({ workspaceId: wid, doneAt: null, dueAt: { $lt: now } }).select("from to ref dueAt seenAt").lean();
+  return rows.flatMap((r) => handoffFindings({ id: String(r._id), from: r.from, to: r.to, ref: r.ref, dueAt: r.dueAt, seenAt: r.seenAt }, now));
+}
+
 /** Uma leitura da PrimeFlow parada há mais do que isto não prova nada: diz-se que não se leu. */
 const PRIMEFLOW_STALE_MS = 24 * 3_600_000;
 
@@ -226,6 +233,7 @@ const READERS: Record<CheckSource, (wid: Wid, now: Date) => Promise<Finding[]>> 
   faturas: readInvoices,
   rotinas: readRoutines,
   arranques: async (_wid, now) => (await launchIssues(now)).flatMap(launchFindings),
+  recados: readHandoffs,
   pontos: readReviewItems,
 };
 
@@ -297,7 +305,7 @@ export const FAILURE_TOOLS = [
     name: "failure_checks",
     description:
       "Controlo de falhas silenciosas: promessas a clientes sem notícias, perguntas escondidas, respostas aprovadas que não saíram, mensagens à Mia por enviar, sem fecho ou seguradas por conferir, mensagens da Mia por comparar com as nossas regras ou que as contradizem, " +
-      "compensações presas, reenvios que apareceram na PrimeFlow (com o preço, se nos cobraram), disputas à espera de resposta nossa, taxas fora do normal nas faturas da Mia, vendas com custo zero, encomendas por expedir, rotinas paradas ou sem prova de terem lido as regras e pontos por avaliar. A app corre-o a cada leitura da ponte (15 em 15 minutos), sem Claude. " +
+      "compensações presas, reenvios que apareceram na PrimeFlow (com o preço, se nos cobraram), disputas à espera de resposta nossa, taxas fora do normal nas faturas da Mia, vendas com custo zero, encomendas por expedir, rotinas paradas ou sem prova de terem lido as regras, recados entre agentes fora do prazo e pontos por avaliar. A app corre-o a cada leitura da ponte (15 em 15 minutos), sem Claude. " +
       "Devolve a frase para o resumo das 18:00, os avisos (incluindo quando o próprio controlo não correu ou não leu uma parte) e a lista com o que fazer. " +
       "Se estiver parado, corre-o agora e avisa na mesma. Só leitura dos dados. É para o Chefe: não é o quadro «Para decidir» do Emanuel.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
