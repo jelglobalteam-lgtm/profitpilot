@@ -23,7 +23,7 @@ export const GOOGLE_SPEND_TOOL = {
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
 
-export async function googleSpendToday(stores: { _id: Types.ObjectId; name: string; ianaTimezone: string | null | undefined }[]) {
+export async function googleSpendToday(stores: { _id: Types.ObjectId; name: string; ianaTimezone?: string | null }[]) {
   const failed: string[] = [];
   const accounts: SpendAccount[] = [];
   for (const s of stores) {
