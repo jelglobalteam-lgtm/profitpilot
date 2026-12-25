@@ -200,6 +200,11 @@ export function applyMentions(
 
 /** Uma coleção nova por loja de 7 em 7 dias (Emanuel, 20/12/2026 23:24). */
 export const COLLECTION_CYCLE_DAYS = 7;
+/**
+ * Contagem no grupo da equipa suspensa "para já" (Emanuel, 25/12/2026 10:56). Para a retomar, mudar para true
+ * e repor "a próxima coleção" no texto da rotina equipa_lembretes (automations-core.ts).
+ */
+export const COLLECTION_COUNTDOWN_ENABLED: boolean = false;
 /** A contagem no grupo começa 4 dias antes. */
 export const COLLECTION_COUNTDOWN_FROM = 4;
 

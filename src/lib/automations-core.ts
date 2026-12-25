@@ -264,7 +264,7 @@ export const ROUTINES: Routine[] = [
     key: "equipa_lembretes",
     group: G.equipa,
     label: "Lembretes diários",
-    does: "Lembra as tarefas de cada pessoa, a próxima coleção e os casos por decidir.",
+    does: "Lembra as tarefas de cada pessoa e os casos por decidir. O aviso da próxima coleção está suspenso.",
     unit: "lembretes enviados",
     every: "Todos os dias, a partir das 9:00",
     schedule: lisbon("09:00"),
