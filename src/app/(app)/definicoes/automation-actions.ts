@@ -82,6 +82,6 @@ export async function setLaunchEnabledAction(routine: string, on: boolean): Prom
   const { onEvent: event, ifWork } = routineOf(String(routine)) ?? {};
   const certain = ifWork?.inClaude?.text;
   if (event) return { message: on ? `Ligada: arranca quando ${event.when}.` : "Desligada: a tarefa deixa de arrancar." };
-  if (certain) return { message: on ? `A app passa a lançá-la quando houver trabalho. A das ${certain} corre pelo Claude.` : `A app deixou de a lançar: só corre às ${certain}. Ponha as outras horas outra vez na tarefa, no Claude.` };
+  if (certain) return { message: on ? `A app passa a lançá-la quando houver trabalho. Às ${certain} corre pelo Claude.` : `A app deixou de a lançar: só corre às ${certain}. Ponha as outras horas outra vez na tarefa, no Claude.` };
   return { message: on ? "A app lança-a a partir da próxima hora marcada." : "A app deixou de a lançar. Ponha o horário outra vez na tarefa, no Claude, ou ela não volta a correr." };
 }

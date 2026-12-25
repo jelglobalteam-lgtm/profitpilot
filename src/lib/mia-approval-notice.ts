@@ -17,8 +17,8 @@ export async function queueApprovalNotice(b: { workspaceId: unknown; teamChatJid
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
   // As que saem sem aprovação não entram nesta lista; as seguradas ainda não se podem aprovar.
   const waiting = (await loadAsked(wid, now)).items.filter((i) => i.blocking.length === 0 && (i.reminder || ["rascunho", "por_aprovar"].includes(i.status)));
-  // As do servidor saem sem aprovação; as que ficaram por aprovar, depois de uma paragem ou do limite do dia, já contam.
-  const own = await WhatsAppOutbox.find({ workspaceId: wid, chatJid: b.miaChatJid, status: "por_aprovar", kind: { $in: ["envio_junto", "lista_diaria"] } }).select("_id").lean();
+  // Os envios em conjunto saem sem aprovação; os que voltaram a precisar dela já contam. A lista diária tem aviso próprio.
+  const own = await WhatsAppOutbox.find({ workspaceId: wid, chatJid: b.miaChatJid, status: "por_aprovar", kind: "envio_junto" }).select("_id").lean();
   if (!waiting.length && !own.length) return;
   const queued = waiting.filter((i) => i.key.startsWith("f:")).map((i) => new mongoose.Types.ObjectId(i.id));
   const [carriers, told] = await Promise.all([

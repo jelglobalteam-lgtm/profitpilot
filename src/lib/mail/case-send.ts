@@ -518,7 +518,8 @@ const approvedCases = async (stores: string[]) =>
 /** O que a tarefa dos envios confirma sozinha antes de enviar: não é razão para esperar. */
 const CONFIRMED_BY_TASK = new Set(["shopify", "anexo"]);
 
-const RETRY_MS = 3 * 3_600_000;
+/** Um pouco menos de 3 horas: a tarefa grava a prova uns minutos depois da hora marcada. */
+const RETRY_MS = 2.75 * 3_600_000;
 
 /**
  * Há trabalho para a tarefa dos envios? O que a tarefa já viu e deixou ficar (`lastRunAt`, última execução com
@@ -606,7 +607,8 @@ async function pending(args: Json, gql: StoreGql): Promise<McpResult> {
   const docs = await approvedCases(stores);
   const now = new Date();
   const { resumedAt } = await loadPause("emails_envio");
-  await recordMailCheck(now);
+  // As tarefas das lojas pedem só a caixa delas: isso não prova que os envios correram.
+  if (!mailbox) await recordMailCheck(now);
   const auto = (await autoPending(stores)) + (await promisesPending(stores, gql, now));
   if (!docs.length) return ok(`Nenhuma resposta aprovada por enviar.${auto}`);
   const lines = docs.map((d) => {

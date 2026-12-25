@@ -99,7 +99,8 @@ const mailbox = (store: string, label: string, times: string[], every: string): 
   },
 });
 
-const SEND_CERTAIN = "09:35";
+/** Duas, para uma resposta aprovada à tarde não esperar pelo dia seguinte se a app falhar. */
+const SEND_CERTAIN = ["09:35", "17:35"];
 const SEND_HOURS = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:35`);
 const VALIDATION = ["08:30", "10:30", "16:30", "18:30"];
 const LAURA = ["11:00", "15:30"];
@@ -140,9 +141,9 @@ export const ROUTINES: Routine[] = [
     unit: "emails enviados",
     every: "De hora a hora, aos 35 minutos",
     schedule: { kind: "hora_a_hora", minute: 35 },
-    launchSchedule: lisbon(...SEND_HOURS.filter((t) => t !== SEND_CERTAIN)),
-    launchEvery: `Todos os dias às ${spoken(SEND_CERTAIN)}. Nas outras horas, aos 35 minutos, se houver emails para enviar`,
-    ifWork: { inClaude: { schedule: lisbon(SEND_CERTAIN), text: spoken(SEND_CERTAIN) } },
+    launchSchedule: lisbon(...SEND_HOURS.filter((t) => !SEND_CERTAIN.includes(t))),
+    launchEvery: `Todos os dias às ${listed(SEND_CERTAIN)}. Nas outras horas, aos 35 minutos, se houver emails para enviar`,
+    ifWork: { inClaude: { schedule: lisbon(...SEND_CERTAIN), text: listed(SEND_CERTAIN) } },
     source: "dados",
     graceMin: 45,
     claudeTask: true,
@@ -424,10 +425,10 @@ export function stopOf(r: Routine, launched: boolean): Stop | null {
   // Por ligar, uma tarefa sem horário não corre: não há nada para parar.
   if (!launched) return r.onEvent ? null : r.stop;
   const certain = r.ifWork?.inClaude;
-  const start = certain ? `Nas horas em que é a app a lançá-la, a tarefa não arranca nem gasta uso. A das ${certain.text}, marcada no Claude, ainda acorda, lê o aviso e termina.` : NO_START;
+  const start = certain ? `Nas horas em que é a app a lançá-la, a tarefa não arranca nem gasta uso. Às ${certain.text}, pelo horário do Claude, ainda acorda, lê o aviso e termina.` : NO_START;
   if (r.launchStop) {
     // Estas tarefas só veem o «Parar tudo»: a hora que fica no Claude corre mesmo com o botão delas em pausa.
-    const own = certain ? `Nas horas em que é a app a lançá-la, a tarefa não arranca nem gasta uso. A das ${certain.text}, marcada no Claude, continua a correr: só para lá, ou com «Parar tudo».` : NO_START;
+    const own = certain ? `Nas horas em que é a app a lançá-la, a tarefa não arranca nem gasta uso. Às ${certain.text}, pelo horário do Claude, continua a correr: só para lá, ou com «Parar tudo».` : NO_START;
     return { ...r.launchStop, keeps: `${r.launchStop.keeps} ${own}` };
   }
   return r.stop && { ...r.stop, withAll: true, keeps: r.stop.keeps.replace(WAKES, start) };

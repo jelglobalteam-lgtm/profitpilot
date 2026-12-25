@@ -37,9 +37,9 @@ export async function logCron<T>(key: string, run: () => Promise<T>, count: (r: 
   }
 }
 
-/** Uma tarefa do Claude pediu a lista de respostas por enviar: conta como verificação dessa hora, mesmo sem nada a enviar. */
+/** Uma tarefa do Claude pediu a lista das respostas por enviar de todas as lojas: é a prova, com a hora certa, de que os envios correram. */
 export async function recordMailCheck(now: Date): Promise<void> {
-  await recordRun("emails_envio", { runId: now.toISOString().slice(0, 13), at: now, ok: 0, failed: 0 });
+  await recordRun("emails_envio", { runId: now.toISOString(), at: now, ok: 0, failed: 0 });
 }
 
 type Evidence = {

@@ -27,7 +27,7 @@ export function LaunchPanel({ routine, label, launch }: { routine: string; label
     ? `No Claude, esta tarefa ficou marcada só para as ${certain}. Com as outras horas lá, corria a dobrar.`
     : "Esta tarefa já não tem horário no Claude. Com os dois ligados, corria a dobrar.";
   const byAppText = certain
-    ? `A das ${certain} continua marcada no Claude e corre sempre, mesmo que a app falhe. Nas outras horas, a app só a lança se houver trabalho.`
+    ? `Às ${certain} continua marcada no Claude e corre sempre, mesmo que a app falhe. Nas outras horas, a app só a lança se houver trabalho.`
     : `${ifWork ? "Só arranca se houver trabalho. " : ""}Parada, não arranca e não gasta uso. Arranca normalmente até 15 minutos depois da hora marcada.`;
   useUnsavedText(Boolean(url || token));
 
