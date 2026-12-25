@@ -7,6 +7,7 @@
 import { ASKED_LATE_MS, subjects } from "@/lib/mia-asked-core";
 import { eur } from "@/lib/cost-guard-core";
 import { RULES_WAIT, type MiaMessage } from "@/lib/mia-rules-core";
+import { waitingForLaura } from "@/lib/routine-work-core";
 import { extraInvoiceLines, type Reship } from "@/lib/reship-watch";
 
 const MIN = 60_000;
@@ -33,7 +34,7 @@ export const CHECKS = {
   mia_por_enviar: { source: "mia", label: "Mensagem à Mia escrita e não enviada", action: "Pôr à aprovação do Emanuel." },
   mia_sem_fecho: { source: "mia", label: "Pergunta à Mia sem fecho há mais de 3 dias", action: "Ler a conversa: pode ter saltado este ponto. Perguntar de novo só isto." },
   fila_whatsapp: { source: "fila", label: "Mensagem presa na fila do WhatsApp", action: "Ver o erro da mensagem em Operação, WhatsApp." },
-  mia_por_conferir: { source: "conferir", label: "Mensagem à Mia segurada há mais de 1 h, à espera de ser revista", action: "Correr whatsapp_mia_check_pending, ver em 'mudou' o que a segurou e gravar com whatsapp_mia_check_save." },
+  mia_por_conferir: { source: "conferir", label: "Mensagem à Mia segurada há mais de 1 h, à espera de ser revista", action: "A app chama a tarefa das mensagens da Mia para isto, se estiver ligada. Se continuar aqui, correr whatsapp_mia_check_pending, ver em 'mudou' o que a segurou e gravar com whatsapp_mia_check_save." },
   pergunta_desatualizada: { source: "conferir", label: "Pergunta para o Emanuel escrita antes da última resposta da Mia", action: "Ler o que ela respondeu e atualizar a pergunta e a proposta antes de ele decidir." },
   dinheiro_sem_resposta: { source: "fila", label: "Mensagem sobre dinheiro à Mia há mais de 24 h", action: "Confirmar na conversa se respondeu a este ponto." },
   sem_custo: { source: "encomendas", label: "Venda com custo zero há mais de 3 dias", action: "Pedir ou registar a cotação: o lucro está inflacionado." },
@@ -78,6 +79,8 @@ export type CaseFact = {
   customerAt: D;
   /** Últimas 4 entradas da cronologia, da mais antiga para a mais recente. */
   tail: string[];
+  /** Entradas da cronologia sobre decisões da Laura, por ordem. Um caso à espera dela não é um cliente esquecido. */
+  laura?: string[];
   question: string;
   followReason: string;
   followDoneAt: D;
@@ -116,7 +119,7 @@ export function caseFindings(c: CaseFact, now: Date): Finding[] {
     }
 
     const customer = ms(c.customerAt);
-    if (customer > sent && t - customer > 2 * HOUR && !NO_REPLY_NEEDED.test(c.tail.slice(-2).join(" "))) {
+    if (customer > sent && t - customer > 2 * HOUR && !NO_REPLY_NEEDED.test(c.tail.slice(-2).join(" ")) && !waitingForLaura((c.laura ?? []).map((summary) => ({ summary })))) {
       add("cliente_sem_resposta", c.customerAt);
     }
   }
@@ -254,9 +257,12 @@ export type RoutineFact = {
   /** Hora em que a execução abriu os ficheiros de regras; a rotina grava-a no fim, em inboxRun. */
   rulesReadAt: D;
   note: string;
+  /** Quando é a app a lançá-la: última hora em que viu que não havia trabalho, e último arranque. */
+  quietAt?: D;
+  launchedAt?: D;
 };
 
-/** Maior intervalo normal entre execuções, com folga: a RivaSylt para das 22:05 às 8:05; as outras correm às 9 e às 17. */
+/** Maior intervalo normal sem execução nem verificação da app, com folga: a RivaSylt para das 22:05 às 8:05; as outras são às 9 e às 17. */
 const ROUTINE_MAX_GAP_H: Record<string, number> = { rivasylt: 11 };
 const RULES_UNREADABLE = /(ficheiro|pasta)[^.]*(n[ãa]o (acess|exist|abri|consegui)|inacess)/i;
 
@@ -264,9 +270,13 @@ export function routineFindings(r: RoutineFact, now: Date): Finding[] {
   const t = now.getTime();
   const started = ms(r.startedAt);
   const out: Finding[] = [];
-  const add = (check: CheckId) => out.push(finding(check, r.store, r.store, "", r.startedAt));
+  const add = (check: CheckId, since: D = r.startedAt) => out.push(finding(check, r.store, r.store, "", since));
+  const seen = Math.max(started, ms(r.quietAt));
+  const launched = ms(r.launchedAt);
   const unfinished = ms(r.finishedAt) < started;
-  if (!started || t - started > (ROUTINE_MAX_GAP_H[r.store] ?? 17) * HOUR || (unfinished && t - started > 1.5 * HOUR)) add("rotina_parada");
+  if (!started || t - seen > (ROUTINE_MAX_GAP_H[r.store] ?? 17) * HOUR || (unfinished && t - started > 1.5 * HOUR)) add("rotina_parada");
+  // Havia trabalho, a app lançou-a e ela não começou.
+  else if (launched > started + 5 * MIN && t - launched > 1.5 * HOUR) add("rotina_parada", r.launchedAt);
   // A meio de uma execução ainda não há registo; só se confere quando acaba. Folga de 5 minutos entre as duas horas.
   if (started && !unfinished && (RULES_UNREADABLE.test(r.note) || ms(r.rulesReadAt) < started - 5 * MIN)) add("rotina_sem_regras");
   return out;

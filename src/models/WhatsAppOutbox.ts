@@ -17,11 +17,11 @@ const WhatsAppOutboxSchema = new Schema(
     /** Impressão digital do texto (textHash), para reconhecer a mensagem quando a ponte a lê de volta. */
     hash: { type: String, required: true },
     category: { type: String, enum: ["dinheiro", "reembolso", "reclamacao", "operacional"], required: true },
-    /** "" = mensagem normal; "lembrete" = lembrete de tarefas; "tarefa" = confirmação de tarefa criada; "colecao" = contagem para a próxima coleção; "ber" = produtos com BER acima de 2; "envio_junto" = pedido à Mia para juntar partes, escrito e verificado pelo servidor; "lista_diaria" = encomendas do dia para a Mia, idem (ref = dia e loja); "resposta" = resposta a um pedido do grupo da equipa (whatsapp_asks). */
-    kind: { type: String, enum: ["", "lembrete", "tarefa", "colecao", "casos", "envio_junto", "lista_diaria", "resposta", "ber"], default: "" },
+    /** "" = mensagem normal; "lembrete" = lembrete de tarefas; "tarefa" = confirmação de tarefa criada; "colecao" = contagem para a próxima coleção; "ber" = produtos com BER acima de 2; "por_aprovar" = aviso de mensagens à Mia por aprovar; "envio_junto" = pedido à Mia para juntar partes, escrito e verificado pelo servidor; "lista_diaria" = encomendas do dia para a Mia, idem (ref = dia e loja); "resposta" = resposta a um pedido do grupo da equipa (whatsapp_asks). */
+    kind: { type: String, enum: ["", "lembrete", "tarefa", "colecao", "casos", "envio_junto", "lista_diaria", "resposta", "ber", "por_aprovar"], default: "" },
     /** Referência do lembrete (responsável da tarefa), para substituir o de ontem ainda por aprovar; nas respostas, o id do pedido. */
     ref: { type: String, default: "" },
-    /** Encomendas e situação das partes de um "envio_junto" ou "lista_diaria", para não repetir o mesmo pedido. */
+    /** Encomendas e situação das partes de um "envio_junto" ou "lista_diaria", para não repetir o mesmo pedido. Num aviso "por_aprovar", as mensagens de que já se avisou. */
     orderKeys: [{ type: String }],
     /** Participantes mencionados (@) na mensagem. */
     mentions: [{ type: String }],

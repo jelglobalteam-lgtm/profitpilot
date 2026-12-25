@@ -2,6 +2,7 @@ import "server-only";
 import { recordRun } from "@/lib/automation-log";
 import {
   EVENT_LAUNCH_TEXT,
+  HELD_LAUNCH_TEXT,
   LAUNCH_TEXT,
   fireOutcome,
   launchPause,
@@ -17,6 +18,7 @@ import { routineOf, type LaunchSource } from "@/lib/automations-core";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { connectToDatabase } from "@/lib/db";
 import { miaLaunchEvent } from "@/lib/mia-launch";
+import type { Work } from "@/lib/routine-work";
 import { AutomationLaunch, type AutomationLaunchDoc } from "@/models/AutomationLaunch";
 import { AutomationPause } from "@/models/AutomationPause";
 import { WorkspaceAccessCredential } from "@/models/WorkspaceAccessCredential";
@@ -93,8 +95,9 @@ async function launchOne(d: AutomationLaunchDoc, now: Date): Promise<void> {
       { _id: d._id, enabled: true, enabledAt: d.enabledAt, url: d.url, lastSlot: d.lastSlot ?? null, state: d.state, claimedAt: d.claimedAt ?? null },
       { $set: set },
     )).modifiedCount === 1;
+  let work: Work | null = null;
   const log = (at: Date, ok: boolean, error = "") =>
-    step.do !== "nada" && recordRun(launchRunKey(d.key), { runId: (repeated ? now : step.slot).toISOString(), at, ok: ok ? 1 : 0, failed: ok ? 0 : 1, note: ok ? "Arrancou" : "", error });
+    step.do !== "nada" && recordRun(launchRunKey(d.key), { runId: (repeated ? now : step.slot).toISOString(), at, ok: ok ? 1 : 0, failed: ok ? 0 : 1, note: ok ? ["Arrancou", work?.reasons.join(", ")].filter(Boolean).join(": ") : "", error });
 
   if (step.do === "nada") {
     // O trabalho de um arranque recusado ou sem resposta já foi feito por outra tarefa: o aviso deixa de fazer sentido.
@@ -112,6 +115,20 @@ async function launchOne(d: AutomationLaunchDoc, now: Date): Promise<void> {
   }
 
   if (!(await claim({ lastSlot: step.slot, state: "a_lancar", claimedAt: now, nextTryAt: null, error: "", ...(r.onEvent ? { retries: repeated ? (d.retries ?? 0) + 1 : step.slot.getTime() === d.lastSlot?.getTime() ? (d.retries ?? 0) : 0 } : {}) }))) return;
+  const mine = { _id: d._id, state: "a_lancar" as const, claimedAt: now };
+  const slot = step.slot;
+  if (r.ifWork) {
+    // Só aqui: este módulo carrega-se em todas as páginas, e a verificação traz o email e a PrimeFlow atrás.
+    const { routineWork } = await import("@/lib/routine-work");
+    work = await routineWork(d.key, { slot, lastLaunchAt: d.lastLaunchAt ?? null, balance: d.balance ? { value: Number(d.balance.value), at: d.balance.at ?? new Date(0) } : null }, now);
+  }
+  const balance = work?.balance === undefined ? {} : { balance: { value: work.balance, at: now } };
+  if (work && !work.reasons.length) {
+    // Viu e não havia nada: a hora fica tratada, sem arranque e sem gastar uso.
+    const kept = await AutomationLaunch.updateOne(mine, { $set: { state: "ok", claimedAt: null, quietAt: now, ...balance } });
+    if (kept.modifiedCount) await recordRun(d.key, { runId: `sem_trabalho_${slot.toISOString()}`, at: now, ok: 0, failed: 0, note: "Sem trabalho" });
+    return;
+  }
   let token: string | null = null;
   try {
     token = decrypt(d.tokenEncrypted);
@@ -121,15 +138,16 @@ async function launchOne(d: AutomationLaunchDoc, now: Date): Promise<void> {
   // Alguém pode ter carregado em «Parar» entretanto.
   const again = await loadPauses();
   if (launchPause(again.all, again.of(d.key)).paused) {
-    await AutomationLaunch.updateOne({ _id: d._id, state: "a_lancar", claimedAt: now }, { $set: { state: "ok", claimedAt: null, ...(r.onEvent ? { lastSlot: d.lastSlot ?? null, state: d.state, claimedAt: d.claimedAt ?? null, retries: d.retries ?? 0 } : {}) } });
+    await AutomationLaunch.updateOne(mine, { $set: { state: "ok", claimedAt: null, ...(r.onEvent ? { lastSlot: d.lastSlot ?? null, state: d.state, claimedAt: d.claimedAt ?? null, retries: d.retries ?? 0 } : {}) } });
     return;
   }
-  const answer = token ? await fire(d.url, token, r.onEvent ? EVENT_LAUNCH_TEXT[r.onEvent.source] : LAUNCH_TEXT) : { status: 401, retryAfterS: null };
+  const held = event !== null && event !== "tratado" && event.held;
+  const answer = token ? await fire(d.url, token, held ? HELD_LAUNCH_TEXT : r.onEvent ? EVENT_LAUNCH_TEXT[r.onEvent.source] : LAUNCH_TEXT) : { status: 401, retryAfterS: null };
   const out = fireOutcome(answer.status, answer.retryAfterS, new Date());
-  await AutomationLaunch.updateOne(
-    { _id: d._id, state: "a_lancar", claimedAt: now },
-    { $set: { state: out.state, error: out.error, nextTryAt: out.nextTryAt, ...(out.state === "ok" ? { lastLaunchAt: now } : {}) } },
-  );
+  await AutomationLaunch.updateOne(mine, {
+    // O saldo só fica visto quando a tarefa arrancou: recusada, a hora seguinte volta a dar por ele.
+    $set: { state: out.state, error: out.error, nextTryAt: out.nextTryAt, ...(out.state === "ok" ? { lastLaunchAt: now, ...balance } : {}) },
+  });
   await log(now, out.state === "ok", out.error);
 }
 
@@ -144,6 +162,13 @@ export async function launchDue(now = new Date()): Promise<void> {
   } catch (e) {
     console.error("[arranque de tarefas]", e instanceof Error ? e.message : e);
   }
+}
+
+/** O que a app viu e lançou de cada rotina que tem a seu cargo, para o controlo de falhas. Só as ligadas. */
+export async function launchSeen(): Promise<Map<string, { quietAt: Date | null; launchedAt: Date | null }>> {
+  await connectToDatabase();
+  const rows = await AutomationLaunch.find({ enabled: true }).select("key quietAt lastLaunchAt").lean();
+  return new Map(rows.map((d) => [d.key, { quietAt: d.quietAt ?? null, launchedAt: d.lastLaunchAt ?? null }]));
 }
 
 export type LaunchIssue = { key: string; label: string; slot: Date; text: string };
@@ -198,7 +223,7 @@ export async function setLaunchEnabled(key: string, on: boolean, byName: string)
   const now = new Date();
   const r = await AutomationLaunch.updateOne(
     { key, enabled: !on },
-    { $set: { enabled: on, updatedByName: byName, ...(on ? { enabledAt: now, lastLaunchAt: null, lastSlot: null, state: "ok", claimedAt: null, nextTryAt: null, error: "" } : {}) } },
+    { $set: { enabled: on, updatedByName: byName, ...(on ? { enabledAt: now, lastLaunchAt: null, quietAt: null, balance: null, lastSlot: null, state: "ok", claimedAt: null, nextTryAt: null, error: "" } : {}) } },
   );
   // Sem botão próprio, devolvida ao Claude volta a correr: a paragem deixa de valer, e não fica esquecida.
   if (!on && !routineOf(key)?.stop) await AutomationPause.updateOne({ key, paused: true }, { $set: { paused: false, resumedAt: now, resumedByName: byName } });

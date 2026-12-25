@@ -45,7 +45,7 @@ describe("arranque das tarefas do Claude pela app", () => {
     assert.equal(step({}, "2026-12-24T09:48:00Z").do, "perdida");
     const emails = routineOf("emails_envio")!;
     assert.equal(step({}, "2026-12-24T09:34:00Z", false, null, emails).do, "perdida");
-    assert.deepEqual(step({}, "2026-12-24T09:40:00Z", false, null, emails), { do: "lancar", slot: at("2026-12-24T09:35:00Z") });
+    assert.deepEqual(step({}, "2026-12-24T10:40:00Z", false, null, emails), { do: "lancar", slot: at("2026-12-24T10:35:00Z") });
   });
 
   it("uma chamada a meio não se repete: fica por confirmar", () => {
@@ -104,6 +104,22 @@ describe("arranque das tarefas do Claude pela app", () => {
     assert.equal(s({ lastSlot: msg, state: "falhou" }, "2026-12-24T02:31:00Z", msg).do, "nada");
   });
 
+  it("a hora certa do dia fica no Claude e as outras na app, sem se repetirem nem faltar nenhuma", () => {
+    const day = (s: Parameters<typeof nextRun>[0]) => {
+      const out: string[] = [];
+      for (let d = nextRun(s, at("2026-12-24T00:00:00Z"), null); d && d < at("2026-12-25T00:00:00Z"); d = nextRun(s, d, null)) out.push(d.toISOString().slice(11, 16));
+      return out;
+    };
+    const conditional = ROUTINES.filter((r) => r.ifWork);
+    assert.equal(conditional.length, 8);
+    for (const r of conditional) {
+      const [app, claude] = [day(launchSchedule(r)), r.ifWork!.inClaude ? day(r.ifWork!.inClaude.schedule) : []];
+      assert.deepEqual([...app, ...claude].sort(), day(r.schedule), r.key);
+    }
+    assert.deepEqual(day(launchSchedule(routineOf("validacao")!)), ["10:30", "16:30", "18:30"]);
+    assert.deepEqual(day(routineOf("caixa_rivasylt")!.ifWork!.inClaude!.schedule), ["08:05"]);
+  });
+
   it("só aceita o endereço de uma tarefa e uma chave do Claude", () => {
     const url = "https://api.anthropic.com/v1/claude_code/routines/trig_01EXEMPLO/fire";
     const token = `sk-ant-oat01-${"x".repeat(30)}`;
@@ -114,7 +130,7 @@ describe("arranque das tarefas do Claude pela app", () => {
 
   it("toda a tarefa que a app pode lançar tem horário e botão, e o botão já não diz que gasta uso", () => {
     const tasks = ROUTINES.filter((r) => r.claudeTask);
-    assert.equal(tasks.length, 12);
+    assert.equal(tasks.length, 13);
     for (const r of tasks) {
       assert.ok(r.onEvent || ["horas", "hora_a_hora"].includes(launchSchedule(r).kind), r.key);
       const stop = stopOf(r, true);

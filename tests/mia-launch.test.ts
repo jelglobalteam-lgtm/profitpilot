@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { miaLaunchAt, type MiaLaunchState, type MiaPending } from "@/lib/mia-launch-core";
+import { heldLaunchAt, miaLaunchAt, type MiaLaunchState, type MiaPending } from "@/lib/mia-launch-core";
 
 const at = (s: string) => new Date(`2026-12-24T${s}Z`);
 const msg = (seen: string, o: Partial<MiaPending> = {}): MiaPending => ({ seenAt: at(seen), kind: "texto", text: "#1001-A shipped", ...o });
@@ -51,9 +51,31 @@ describe("lançar a tarefa das mensagens da Mia", () => {
     assert.deepEqual(miaLaunchAt([msg("02:10:00")], s, at("02:12:30")), { at: at("02:10:00"), again: false });
   });
 
-  it("uma paragem longa a meio não tira o direito a repetir; sem ela, ao fim de duas horas já não se repete", () => {
+  it("uma paragem longa a meio não tira o direito a repetir; sem ela, ao fim de uma hora já não se repete", () => {
     const s = state({ lastSlot: at("02:10:00"), startedAt: at("02:11:00") });
     assert.equal(miaLaunchAt([msg("02:10:00")], s, at("08:01:00")), null);
     assert.deepEqual(miaLaunchAt([msg("02:10:00")], { ...s, resumedAt: at("08:00:00") }, at("08:01:00")), { at: at("02:10:00"), again: true });
+  });
+
+  it("parada a meio da repetição, ao retomar ainda se trata, uma vez", () => {
+    const s = state({ lastSlot: at("02:10:00"), startedAt: at("02:41:00"), retries: 1, resumedAt: at("08:00:00") });
+    assert.deepEqual(miaLaunchAt([msg("02:10:00")], s, at("08:01:00")), { at: at("02:10:00"), again: true });
+    assert.equal(miaLaunchAt([msg("02:10:00")], { ...s, startedAt: at("08:01:00"), retries: 2 }, at("08:30:00")), null);
+  });
+
+  it("uma mensagem que nunca fica gravada não repete os arranques das outras nem as segura", () => {
+    const stuck = msg("00:10:00");
+    const s = state({ lastReadAt: at("02:26:00"), lastSlot: at("02:10:00"), startedAt: at("02:11:00") });
+    assert.equal(miaLaunchAt([stuck], s, at("02:41:00")), null);
+    assert.deepEqual(miaLaunchAt([stuck, msg("02:25:30")], s, at("02:26:05")), { at: at("02:25:30"), again: false });
+  });
+
+  it("mensagens nossas seguradas: só depois de 1 h, sem outra execução a correr e sem mensagens dela por tratar", () => {
+    const due = [at("02:00:00"), at("01:30:00"), at("05:00:00")];
+    assert.deepEqual(heldLaunchAt(due, [], state(), at("02:11:00")), { at: at("02:00:00"), again: false, held: true });
+    assert.equal(heldLaunchAt([at("05:00:00")], [], state(), at("02:11:00")), null);
+    assert.equal(heldLaunchAt(due, [msg("02:10:00")], state(), at("02:11:00")), null);
+    assert.ok(heldLaunchAt(due, [msg("00:10:00")], state(), at("02:11:00")));
+    assert.equal(heldLaunchAt(due, [], state({ startedAt: at("02:05:00"), lastSlot: at("01:00:00") }), at("02:11:00")), null);
   });
 });

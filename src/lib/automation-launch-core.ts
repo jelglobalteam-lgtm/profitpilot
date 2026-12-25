@@ -21,8 +21,10 @@ export const LAUNCH_TEXT = "Execução à hora marcada, lançada pela app. Segui
 export const EVENT_LAUNCH_TEXT: Record<LaunchSource, string> = {
   mia: "Há mensagens novas da Mia por tratar, lidas agora no grupo. Seguir o texto desta tarefa.",
 };
-/** at: hora a que chegou o trabalho mais recente. again: a execução anterior acabou sem o tratar. */
-export type LaunchEvent = { at: Date; again: boolean };
+/** Quando o que há são mensagens nossas à Mia seguradas, ou um recado de outra rotina. */
+export const HELD_LAUNCH_TEXT = "Não há mensagens novas da Mia. Há mensagens nossas para ela seguradas há mais de 1 hora, por rever (whatsapp_mia_check_pending), ou um recado de outra rotina por tratar. Seguir o texto desta tarefa.";
+/** at: hora a que chegou o trabalho mais recente. again: a execução anterior acabou sem o tratar. held: são mensagens nossas seguradas ou um recado. */
+export type LaunchEvent = { at: Date; again: boolean; held?: boolean };
 
 /** Uma reserva sem resultado ao fim disto ficou a meio: não se sabe se a tarefa arrancou. */
 const STUCK_MS = 5 * MIN;
@@ -97,7 +99,7 @@ export function fireOutcome(status: number | null, retryAfterS: number | null, n
   const end = (state: LaunchState, error: string) => ({ state, error, nextTryAt: null });
   if (status === null) return end("por_confirmar", "O Claude não respondeu: pode ter arrancado ou não. Não se repetiu, para não correr duas vezes.");
   if (status >= 200 && status < 300) return end("ok", "");
-  if (status === 400) return end("falhou", "O Claude recusou: a tarefa está desligada lá. Tem de ficar ligada, só sem horário.");
+  if (status === 400) return end("falhou", "O Claude recusou: a tarefa está desligada lá. Tem de ficar ligada.");
   if (status === 401 || status === 403) return end("falhou", "O Claude recusou a chave: gerar outra na tarefa e guardá-la aqui.");
   if (status === 404) return end("falhou", "Esta tarefa já não existe no Claude.");
   // Só o que a documentação manda repetir. Noutro erro do servidor (502, 504) a tarefa pode ter arrancado.

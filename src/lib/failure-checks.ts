@@ -1,6 +1,6 @@
 import "server-only";
 import mongoose from "mongoose";
-import { launchIssues } from "@/lib/automation-launch";
+import { launchIssues, launchSeen } from "@/lib/automation-launch";
 import { launchPause } from "@/lib/automation-launch-core";
 import { recordRun } from "@/lib/automation-log";
 import { loadPauses } from "@/lib/automation-pause";
@@ -85,6 +85,13 @@ async function readCases(wid: Wid, now: Date): Promise<Finding[]> {
           ],
         },
         tail: { $map: { input: { $slice: [{ $ifNull: ["$timeline", []] }, -4] }, as: "t", in: entryText("$$t") } },
+        laura: {
+          $map: {
+            input: { $filter: { input: { $ifNull: ["$timeline", []] }, as: "t", cond: { $regexMatch: { input: entryText("$$t"), regex: "^\\s*(À ESPERA DA LAURA|Decisão da Laura)", options: "i" } } } },
+            as: "t",
+            in: entryText("$$t"),
+          },
+        },
         question: { $ifNull: ["$decisionQuestion", ""] },
         followReason: { $ifNull: ["$followUp.reason", ""] },
         followDoneAt: "$followUp.doneAt",
@@ -162,9 +169,9 @@ async function readRoutines(wid: Wid, now: Date): Promise<Finding[]> {
   // inboxRun é gravado pelas rotinas e não está no esquema do modelo: lê-se com aggregate.
   type Run = { startedAt?: Date; finishedAt?: Date; rulesReadAt?: Date; note?: string };
   const [doc] = await CsMiaCoverage.aggregate<{ inboxRun?: Record<string, Run> }>([{ $match: { workspaceId: wid } }, { $project: { inboxRun: 1 } }, { $limit: 1 }]);
-  const pauses = await loadPauses();
+  const [pauses, seen] = await Promise.all([loadPauses(), launchSeen()]);
   return Object.entries(doc?.inboxRun ?? {}).flatMap(([store, r]) => {
-    const found = routineFindings({ store, startedAt: r.startedAt, finishedAt: r.finishedAt, rulesReadAt: r.rulesReadAt, note: r.note ?? "" }, now);
+    const found = routineFindings({ store, startedAt: r.startedAt, finishedAt: r.finishedAt, rulesReadAt: r.rulesReadAt, note: r.note ?? "", ...seen.get(`caixa_${store}`) }, now);
     // Parada de propósito, ou retomada há pouco, não falhou: dizer que não correu levava alguém a lançá-la de novo.
     const p = launchPause(pauses.all, pauses.of(`caixa_${store}`));
     const finished = r.startedAt && r.finishedAt && r.finishedAt >= r.startedAt;

@@ -79,7 +79,7 @@ export default async function WhatsAppPage() {
         .map((s) => ({ jid: s.jid, name: s.name, heard: heard.has(s.jid) }))
         .sort((a, b) => a.name.localeCompare(b.name, "pt"))
     : [];
-  const [mia, primeflow] = await Promise.all([loadMiaPanel({ workspaceId: user.workspaceId, role: user.role }), loadPrimeflowPanel(wid)]);
+  const [mia, primeflow] = await Promise.all([loadMiaPanel({ workspaceId: user.workspaceId, role: user.role }), loadPrimeflowPanel(wid, user.role)]);
 
   return (
     <WhatsAppClient

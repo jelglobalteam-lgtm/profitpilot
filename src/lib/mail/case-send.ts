@@ -488,14 +488,14 @@ function liveDeps(gql: StoreGql): SendDeps {
   };
 }
 
-/** Propostas por aprovar de um template com envio automático ligado: as que podem sair e as que ficam, com o motivo. */
-async function autoPending(stores: string[]): Promise<string> {
+/** Propostas por aprovar de um template com envio automático ligado, mais antigas primeiro. */
+async function autoCases(stores: string[]): Promise<Json[]> {
   const templates = await mongoose.connection.db!
     .collection("cs_templates")
     .find({ number: { $in: [...AUTO_TEMPLATE_NUMBERS] }, autoSend: true, alwaysManual: { $ne: true }, deletedAt: null })
     .toArray();
-  if (!templates.length) return "";
-  const docs = await (await cases())
+  if (!templates.length) return [];
+  return (await cases())
     .find({
       store: { $in: stores },
       templateId: { $in: templates.map((t) => String(t._id)) },
@@ -506,6 +506,49 @@ async function autoPending(stores: string[]): Promise<string> {
     .sort({ updatedAt: 1 })
     .limit(30)
     .toArray();
+}
+
+const approvedCases = async (stores: string[]) =>
+  (await cases())
+    .find({ store: { $in: stores }, decision: { $in: ["aprovado", "aprovado_com_edicao"] }, status: { $in: SENDABLE_STATUSES }, deletedAt: null })
+    .sort({ decidedAt: 1 })
+    .limit(100)
+    .toArray();
+
+/** O que a tarefa dos envios confirma sozinha antes de enviar: não é razão para esperar. */
+const CONFIRMED_BY_TASK = new Set(["shopify", "anexo"]);
+
+/**
+ * Há trabalho para a tarefa dos envios? As respostas aprovadas prontas a sair contam sempre; as propostas sem aprovação e as promessas
+ * vencidas contam uma vez, porque as que a tarefa já viu e deixou ficar (`lastRunAt`) esperam por outra coisa. Só lê.
+ */
+export async function sendWork(lastRunAt: Date, now: Date): Promise<string[]> {
+  const stores = Object.keys(SHOP_BY_STORE);
+  const col = await cases();
+  const { resumedAt } = await loadPause("emails_envio");
+  const [approved, auto, promised] = await Promise.all([approvedCases(stores), autoCases(stores), col.find({ ...promiseQuery(now), store: { $in: stores } }).toArray()]);
+  const out: string[] = [];
+  if (approved.some((d) => caseBlocker(toSendCase(d as Json, resumedAt), now, CONFIRMED_BY_TASK) === null)) out.push("respostas aprovadas por enviar");
+  for (const d of auto) {
+    const c = toSendCase(d, resumedAt);
+    const ctx = await loadAutoContext(c.id);
+    if (!ctx) throw new Error("não foi possível ler um caso");
+    if (databaseBlocker(c, ctx, now) !== null) continue;
+    const isNew = !(c.updatedAt && c.updatedAt <= lastRunAt);
+    // Também conta a que só agora chegou à hora mínima.
+    if (isNew || databaseBlocker(c, ctx, lastRunAt) !== null) {
+      out.push("respostas que podem sair sem aprovação");
+      break;
+    }
+  }
+  const late = promised.map((d) => openPromise(d as Json, now)).filter((p) => p && p.state !== "em_dia" && !p.prepared);
+  if (late.some((p) => p!.dueAt > lastRunAt)) out.push("promessa a um cliente com o prazo passado");
+  return out;
+}
+
+/** As que podem sair e as que ficam, com o motivo. */
+async function autoPending(stores: string[]): Promise<string> {
+  const docs = await autoCases(stores);
   if (!docs.length) return "";
   const lines: string[] = [];
   for (const d of docs) {
@@ -555,16 +598,7 @@ async function pending(args: Json, gql: StoreGql): Promise<McpResult> {
   const mailbox = str(args.mailbox).trim();
   const stores = mailbox.includes("@") ? storesOfMailbox(mailbox) : mailbox ? [mailbox] : Object.keys(SHOP_BY_STORE);
   if (!stores.length || stores.some((s) => !SHOP_BY_STORE[s])) return fail(`Caixa ou loja desconhecida: ${mailbox}.`);
-  const docs = await (await cases())
-    .find({
-      store: { $in: stores },
-      decision: { $in: ["aprovado", "aprovado_com_edicao"] },
-      status: { $in: SENDABLE_STATUSES },
-      deletedAt: null,
-    })
-    .sort({ decidedAt: 1 })
-    .limit(100)
-    .toArray();
+  const docs = await approvedCases(stores);
   const now = new Date();
   const { resumedAt } = await loadPause("emails_envio");
   await recordMailCheck(now);

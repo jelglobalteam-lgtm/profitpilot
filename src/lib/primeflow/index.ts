@@ -213,6 +213,14 @@ export async function partsSince(minDate: string, maxPages = 30): Promise<{ part
   return { parts, complete: false };
 }
 
+/** Saldo da conta, em euros (só leitura). Sem um número certo dá erro: nunca se toma por zero. */
+export async function clientBalance(): Promise<number> {
+  const d = await request(await readCall(), "get-client-balance", {}, wait);
+  const value = d.balance === null || d.balance === undefined || d.balance === "" ? NaN : Number(d.balance);
+  if (!Number.isFinite(value)) throw new PrimeFlowError("a PrimeFlow não devolveu o saldo.");
+  return value;
+}
+
 /** Partes de uma encomenda, pelo número da Shopify (só leitura). */
 export async function orderParts(store: string, order: string, gql: StoreGql): Promise<{ parts: Part[]; complete: boolean }> {
   const id = await shopifyId(gql, store, order);

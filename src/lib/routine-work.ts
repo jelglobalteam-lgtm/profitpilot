@@ -1,0 +1,226 @@
+import "server-only";
+import mongoose from "mongoose";
+import { previousRun, routineOf } from "@/lib/automations-core";
+import { resolveMailbox } from "@/lib/mailbox";
+import { sendWork } from "@/lib/mail/case-send";
+import { senderOf, storesOfMailbox } from "@/lib/mail/case-send-core";
+import { withClient } from "@/lib/mail/imap-tools";
+import { MIA_ASKS } from "@/lib/cs-mia-batch";
+import { miaUnhandled } from "@/lib/mia-launch";
+import { clientBalance, partsSince } from "@/lib/primeflow";
+import { SENT_ENTRY } from "@/lib/failure-checks-core";
+import {
+  balanceWork,
+  isStalled,
+  lauraWork,
+  ms,
+  newMailSince,
+  storeWork,
+  validationWork,
+  type D,
+  type StoreRun,
+  type WorkCase,
+  type WorkChange,
+} from "@/lib/routine-work-core";
+import { teamSenders } from "@/lib/team-reminders";
+import { CsMiaMessage } from "@/models/CsMiaMessage";
+import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { WhatsAppMessage } from "@/models/WhatsAppMessage";
+import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
+
+/** Lê os dados que dizem se uma rotina tem trabalho (routine-work-core.ts). Só lê: nunca toca em casos, emails ou encomendas. */
+
+type Wid = mongoose.Types.ObjectId;
+type Json = Record<string, unknown>;
+
+/** `lastLaunchAt`: último arranque pela app. `slot`: hora marcada que se está a tratar. `balance`: último saldo lido pela app. */
+export type WorkContext = { slot: Date; lastLaunchAt: Date | null; balance: { value: number; at: Date } | null };
+/** `reasons` vazio = não há trabalho. `balance`: o saldo lido agora, a guardar só quando esta hora ficar tratada. */
+export type Work = { reasons: string[]; balance?: number };
+
+/** Uma leitura que demore mais do que isto conta como falhada: a tarefa ainda tem de arrancar neste pedido. */
+const READ_TIMEOUT_MS = 25_000;
+export const UNREAD = "não se conseguiu confirmar se havia";
+
+const db = () => mongoose.connection.db!;
+
+async function workspace() {
+  const b = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId miaChatJid teamChatJid").lean();
+  if (!b) throw new Error("sem ligação do WhatsApp não se sabe de quem são os dados");
+  return { wid: b.workspaceId as Wid, miaChatJid: b.miaChatJid ?? "", teamChatJid: b.teamChatJid ?? "" };
+}
+
+const sentEntry = new RegExp(SENT_ENTRY, "is");
+
+/** Vários destes campos são gravados pelas rotinas e não estão no esquema do modelo: lê-se a coleção tal como está. */
+async function readCases(wid: Wid, stores?: string[]): Promise<WorkCase[]> {
+  const rows = await db()
+    .collection("cs_cases")
+    .find({ workspaceId: wid, deletedAt: null, ...(stores ? { store: { $in: stores } } : {}) })
+    .project<Json>({
+      ...Object.fromEntries(
+        ["store", "status", "decision", "decidedAt", "updatedAt", "proposedReply", "sendState", "issueType", "emailFiledAt", "cancelSecondDueAt", "followUp", "addressChange", "addressAdjusted", "exchangeDraft", "compensation"].map((k) => [k, 1]),
+      ),
+      "timeline.at": 1,
+      "timeline.summary": 1,
+      "timeline.text": 1,
+    })
+    .toArray();
+  return rows.map((r) => {
+    const timeline = (Array.isArray(r.timeline) ? r.timeline : []) as WorkCase["timeline"];
+    const state = r.sendState as { stage?: string; at?: D } | null | undefined;
+    const sent = [state?.stage === "enviado" ? ms(state.at) : 0, ...timeline.filter((e) => sentEntry.test(`${e.summary ?? e.text ?? ""}`)).map((e) => ms(e.at))];
+    return {
+      store: String(r.store ?? ""),
+      status: String(r.status ?? ""),
+      decision: typeof r.decision === "string" ? r.decision : null,
+      decidedAt: r.decidedAt as D,
+      updatedAt: r.updatedAt as D,
+      reply: String(r.proposedReply ?? ""),
+      timeline,
+      sentAt: new Date(Math.max(...sent)),
+      issueType: String(r.issueType ?? ""),
+      emailFiledAt: r.emailFiledAt as D,
+      cancelSecondDueAt: r.cancelSecondDueAt as D,
+      followUp: (r.followUp as WorkCase["followUp"]) ?? null,
+      addressChange: (r.addressChange as WorkCase["addressChange"]) ?? null,
+      addressAdjusted: (r.addressAdjusted as WorkCase["addressAdjusted"]) ?? null,
+      exchangeDraft: (r.exchangeDraft as WorkCase["exchangeDraft"]) ?? null,
+      compensation: (r.compensation as WorkCase["compensation"]) ?? null,
+    };
+  });
+}
+
+const readChanges = (wid: Wid, stores?: string[]) =>
+  db()
+    .collection("cs_changes")
+    .find({ workspaceId: wid, deletedAt: null, ...(stores ? { store: { $in: stores } } : {}) })
+    .project<WorkChange>({ _id: 0, store: 1, status: 1, updatedAt: 1, doneAt: 1 })
+    .toArray();
+
+type Coverage = { inboxRun?: Record<string, StoreRun>; pfBalance?: { at?: D; value?: number } | null; bossReviewAt?: D; bossSweepAt?: D; chain?: { at?: D } | null; sendRun?: { at?: D } | null };
+const readCoverage = async (wid: Wid): Promise<Coverage> => ((await db().collection("cs_mia_coverage").findOne({ workspaceId: wid })) as Coverage | null) ?? {};
+
+/** Recados por fechar para esta rotina (agent_handoffs). */
+const hasHandoff = async (wid: Wid, to: string) => Boolean(await db().collection("agent_handoffs").findOne({ workspaceId: wid, to, doneAt: null }, { projection: { _id: 1 } }));
+
+const boxOf = (key: string) => senderOf(key === "rivasylt" ? "rivasylt-it" : key)!.mailbox;
+
+/** Hora de chegada de cada email da caixa de entrada nos últimos dois dias. Só conta: não abre nem marca nenhum como lido. */
+async function inboxDates(mailbox: string, now: Date): Promise<Date[]> {
+  return withClient(await resolveMailbox(mailbox), async (c) => {
+    const lock = await c.getMailboxLock("INBOX", { readOnly: true });
+    try {
+      const uids = await c.search({ since: new Date(now.getTime() - 2 * 86_400_000) }, { uid: true });
+      // false = o servidor recusou a procura: não é o mesmo que não haver emails.
+      if (!uids) throw new Error("a caixa não respondeu");
+      if (!uids.length) return [];
+      return (await c.fetchAll(uids, { uid: true, internalDate: true }, { uid: true })).map((m) => new Date(m.internalDate ?? now));
+    } finally {
+      lock.release();
+    }
+  });
+}
+
+async function storeCheck(key: string, ctx: WorkContext, now: Date): Promise<Work> {
+  const { wid } = await workspace();
+  const mailbox = boxOf(key);
+  const stores = storesOfMailbox(mailbox);
+  const [cases, changes, cov, handoff, received, balance] = await Promise.all([
+    readCases(wid, stores),
+    readChanges(wid, stores),
+    readCoverage(wid),
+    hasHandoff(wid, key),
+    inboxDates(mailbox, now),
+    // Só a tarefa da RivaSylt trata do saldo da PrimeFlow.
+    key === "rivasylt" ? clientBalance() : null,
+  ]);
+  const run = cov.inboxRun?.[key] ?? null;
+  const since = newMailSince(run, now);
+  const reasons = storeWork({ cases, changes, run, newMail: received.filter((d) => d > since).length, handoff }, now);
+  if (balance === null) return { reasons };
+  // A mais recente das duas leituras: a da app ou a que a tarefa gravou.
+  const own = ctx.balance;
+  const theirs = typeof cov.pfBalance?.value === "number" ? { value: cov.pfBalance.value, at: ms(cov.pfBalance.at) } : null;
+  const before = own && (!theirs || own.at.getTime() > theirs.at) ? own.value : (theirs?.value ?? null);
+  return { reasons: [...reasons, ...balanceWork(balance, before)], balance };
+}
+
+async function sendCheck(ctx: WorkContext, now: Date): Promise<Work> {
+  const { wid } = await workspace();
+  const certain = previousRun(routineOf("emails_envio")!.ifWork!.inClaude!.schedule, now);
+  const lastRun = new Date(Math.max(ms(ctx.lastLaunchAt), ms(certain)));
+  const [reasons, handoff] = await Promise.all([sendWork(lastRun, now), hasHandoff(wid, "envios")]);
+  return { reasons: handoff ? [...reasons, "recado de outra rotina"] : reasons };
+}
+
+async function lauraCheck(now: Date): Promise<Work> {
+  const { parts, complete } = await partsSince(new Date(now.getTime() - 30 * 86_400_000).toISOString().slice(0, 10));
+  if (!complete) throw new Error("a lista da PrimeFlow veio a meio");
+  return { reasons: lauraWork(parts) };
+}
+
+async function validationCheck(ctx: WorkContext, now: Date): Promise<Work> {
+  const { wid, miaChatJid, teamChatJid } = await workspace();
+  const [cases, changes, cov, handoff, drafts, queued, unhandled, senders] = await Promise.all([
+    readCases(wid),
+    readChanges(wid),
+    readCoverage(wid),
+    hasHandoff(wid, "validacao"),
+    CsMiaMessage.find({ workspaceId: wid, deletedAt: null, ...MIA_ASKS, status: "rascunho" }).select("updatedAt").lean<{ updatedAt?: Date }[]>(),
+    WhatsAppOutbox.find({ workspaceId: wid, chatJid: miaChatJid, status: "por_aprovar" }).select("updatedAt").lean<{ updatedAt?: Date }[]>(),
+    miaUnhandled(new Date(now.getTime() - 2 * 86_400_000)),
+    teamSenders(wid, teamChatJid),
+  ]);
+  const laura = senders.filter((s) => /laura/i.test(s.name)).map((s) => s.jid);
+  const boxes = ["rivasylt", "essenza-vera", "monique-amsterdam", "marlow-and-co"];
+  const [said, stalled] = await Promise.all([
+    WhatsAppMessage.findOne({ workspaceId: wid, chatJid: teamChatJid, senderJid: { $in: laura } }).sort({ at: -1 }).select("at").lean(),
+    Promise.all(boxes.map(async (k) => (await inboxDates(boxOf(k), now)).filter((d) => isStalled(d, cov.inboxRun?.[k] ?? null, now)).length)),
+  ]);
+  const pending = [...drafts, ...queued].map((m) => ms(m.updatedAt));
+  return {
+    reasons: validationWork(
+      {
+        cases,
+        changes,
+        reviewedAt: cov.bossReviewAt,
+        lastRunAt: new Date(Math.max(ms(cov.bossReviewAt), ms(ctx.lastLaunchAt))),
+        sweptAt: cov.bossSweepAt,
+        runs: Object.values(cov.inboxRun ?? {}),
+        dates: [cov.chain?.at, cov.pfBalance?.at, cov.sendRun?.at],
+        stalledMail: stalled.reduce((a, b) => a + b, 0),
+        miaToApproveAt: pending.length ? new Date(Math.max(...pending)) : null,
+        miaUnhandled: unhandled,
+        lauraSaidAt: said?.at,
+        handoff,
+        lookAtAll: ctx.slot.toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) === "16:30",
+      },
+      now,
+    ),
+  };
+}
+
+function check(key: string, ctx: WorkContext, now: Date): Promise<Work> {
+  if (key.startsWith("caixa_")) return storeCheck(key.slice("caixa_".length), ctx, now);
+  if (key === "emails_envio") return sendCheck(ctx, now);
+  if (key === "validacao") return validationCheck(ctx, now);
+  if (key.startsWith("cotacoes_laura")) return lauraCheck(now);
+  throw new Error(`sem verificação para «${key}»`);
+}
+
+/** Há trabalho para esta hora? Nunca lança: não conseguir ver não é o mesmo que não haver nada, e então a tarefa corre. */
+export async function routineWork(key: string, ctx: WorkContext, now: Date): Promise<Work> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("a leitura demorou demais")), READ_TIMEOUT_MS);
+    });
+    return await Promise.race([Promise.resolve().then(() => check(key, ctx, now)), late]);
+  } catch (e) {
+    console.error("[trabalho das rotinas]", key, e instanceof Error ? e.message : e);
+    return { reasons: [UNREAD] };
+  } finally {
+    clearTimeout(timer);
+  }
+}

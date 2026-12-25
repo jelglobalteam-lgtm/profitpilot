@@ -12,8 +12,8 @@ export const MIA_RUN_MS = 20 * MIN;
 export const MIA_SETTLE_MS = 5 * MIN;
 /** Arranques repetidos pelas mesmas mensagens, se a execução acabar sem as gravar. Depois disso ficam para a tarefa dos emails da RivaSylt. */
 export const MIA_MAX_RETRIES = 1;
-/** Depois disto já não se repete, pela mesma razão. Uma paragem pelo meio não conta. */
-export const MIA_RETRY_WINDOW_MS = 120 * MIN;
+/** Uma mensagem por gravar há mais do que isto já não repete arranques nem segura os das novas. Uma paragem pelo meio não conta. */
+export const MIA_RETRY_WINDOW_MS = 60 * MIN;
 
 export type MiaPending = { seenAt: Date; kind: string; text: string };
 export type MiaLaunchState = {
@@ -37,12 +37,26 @@ export function miaLaunchAt(pending: MiaPending[], s: MiaLaunchState, now: Date)
   if (!times.length) return null;
   const newest = Math.max(...times);
   const t = now.getTime();
-  const started = s.startedAt?.getTime();
   const slot = s.lastSlot?.getTime();
-  if (started !== undefined && slot !== undefined && t - started < MIA_RUN_MS && times.some((x) => x <= slot)) return null;
+  const resumed = s.resumedAt?.getTime() ?? 0;
+  const recent = times.filter((x) => t - Math.max(x, resumed) < MIA_RETRY_WINDOW_MS);
+  if (isRunning(s, now) && recent.some((x) => slot !== undefined && x <= slot)) return null;
   const reading = !s.lastReadAt || newest > s.lastReadAt.getTime();
   if (reading && t - newest < MIA_SETTLE_MS) return null;
-  const again = started !== undefined && slot !== undefined && newest <= slot;
-  if (again && (s.retries >= MIA_MAX_RETRIES || t - Math.max(started, s.resumedAt?.getTime() ?? 0) > MIA_RETRY_WINDOW_MS)) return null;
+  const again = s.startedAt !== null && slot !== undefined && newest <= slot;
+  // Quem parou a meio do tratamento tem direito a mais um arranque ao retomar.
+  if (again && (!recent.length || (s.retries >= MIA_MAX_RETRIES && resumed <= s.startedAt!.getTime()))) return null;
   return { at: new Date(newest), again };
+}
+
+const isRunning = (s: MiaLaunchState, now: Date) => s.startedAt !== null && now.getTime() - s.startedAt.getTime() < MIA_RUN_MS;
+
+/**
+ * Mensagens nossas à Mia seguradas há mais de 1 h, à espera de ser comparadas com o que se escreveu depois. Só chamam a tarefa se não
+ * houver mensagens dela a tratar, que têm prioridade, e uma vez por cada uma: `dueAt` é a hora a que se fez 1 h.
+ */
+export function heldLaunchAt(dueAt: Date[], pending: MiaPending[], s: MiaLaunchState, now: Date): LaunchEvent | null {
+  const due = dueAt.filter((d) => d <= now);
+  if (!due.length || isRunning(s, now) || miaToHandle(pending).some((m) => now.getTime() - m.seenAt.getTime() < MIA_RETRY_WINDOW_MS)) return null;
+  return { at: new Date(Math.max(...due.map((d) => d.getTime()))), again: false, held: true };
 }

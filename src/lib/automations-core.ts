@@ -44,6 +44,11 @@ export type Routine = {
   /** Horário quando é a app a lançar, se for diferente do marcado no Claude. */
   launchSchedule?: Schedule;
   launchEvery?: string;
+  /**
+   * Nas horas de launchSchedule a app só lança se vir trabalho (WORK em routine-work.ts). `inClaude` é a execução certa do dia, que
+   * continua marcada no próprio Claude: corre mesmo que a app ou a chave falhem. null = não há nenhuma.
+   */
+  ifWork?: { inClaude: { schedule: Schedule; text: string } | null };
   /** Nas tarefas que só se podem parar aqui quando é a app a lançá-las. */
   launchStop?: Stop;
 };
@@ -56,11 +61,21 @@ const ASK_AGAIN = "As mensagens que ficaram na fila voltam a pedir o seu sim: na
 const DROPPED = "As mensagens que ficaram na fila são canceladas, porque já passaram.";
 const NEXT_TIME = "Volta a correr na próxima vez marcada.";
 /** Dia em que se viu no Claude que estas tarefas estão ligadas. Atualizar sempre que se confirmar outra vez. */
-export const CLOUD_CHECKED = "23/12";
+export const CLOUD_CHECKED = "25/12";
 const IN_CLAUDE = { text: "Só se para no Claude: a app não consegue desligar esta tarefa.", href: CLAUDE_ROUTINES_URL, link: "Abrir as tarefas no Claude" };
 const lisbon = (...times: string[]): Schedule => ({ kind: "horas", times, tz: "Europe/Lisbon" });
 
 const G = { clientes: "Clientes", mia: "Mia e PrimeFlow", equipa: "Grupo da equipa", lojas: "Lojas e dados", claude: "Tarefas do Claude" };
+
+/** "8:05" em vez de "08:05". */
+const spoken = (time: string) => time.replace(/^0/, "");
+const listed = (times: string[]) => times.map(spoken).join(", ").replace(/, ([^,]*)$/, " e $1");
+/** A primeira hora do dia fica certa no Claude; nas outras, a app só lança com trabalho por fazer. */
+const onlyWithWork = (times: string[]): Pick<Routine, "launchSchedule" | "launchEvery" | "ifWork"> => ({
+  launchSchedule: lisbon(...times.slice(1)),
+  launchEvery: `Todos os dias às ${spoken(times[0])}. Também às ${listed(times.slice(1))}, se houver trabalho`,
+  ifWork: { inClaude: { schedule: lisbon(times[0]), text: spoken(times[0]) } },
+});
 
 const mailbox = (store: string, label: string, times: string[], every: string): Routine => ({
   key: `caixa_${store}`,
@@ -70,6 +85,7 @@ const mailbox = (store: string, label: string, times: string[], every: string): 
   unit: "leituras",
   every,
   schedule: lisbon(...times),
+  ...onlyWithWork(times),
   source: "registo",
   graceMin: 90,
   claudeTask: true,
@@ -82,6 +98,11 @@ const mailbox = (store: string, label: string, times: string[], every: string): 
     keeps: `Os emails continuam a chegar à caixa e as respostas já aprovadas continuam a sair. ${WAKES}`,
   },
 });
+
+const SEND_CERTAIN = "09:35";
+const SEND_HOURS = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:35`);
+const VALIDATION = ["08:30", "10:30", "16:30", "18:30"];
+const LAURA = ["11:00", "15:30"];
 
 const claude = (key: string, label: string, does: string, schedule: Schedule, every: string, stops: string, source: Routine["source"] = "nenhuma"): Routine => ({
   key,
@@ -102,7 +123,14 @@ const claude = (key: string, label: string, does: string, schedule: Schedule, ev
 
 const claudeNoDeadline = (...a: Parameters<typeof claude>): Routine => ({ ...claude(...a), graceMin: undefined });
 
-/** As horas das tarefas do Claude são as marcadas a 23/12/2026: a app não as consegue ler. */
+const lauraNotice = (key: string, label: string, time: string, stops: string): Routine => ({
+  ...claude(key, label, "Lembra a Laura das cotações por aceitar, no grupo da equipa.", lisbon(time), `Todos os dias às ${spoken(time)}`, `${stops} As cotações por aceitar ficam sem ele.`),
+  launchSchedule: lisbon(time),
+  launchEvery: `Todos os dias às ${spoken(time)}, se houver cotações por aceitar que atrasem uma encomenda`,
+  ifWork: { inClaude: null },
+});
+
+/** As horas das tarefas do Claude são as marcadas a 25/12/2026: a app não as consegue ler. */
 export const ROUTINES: Routine[] = [
   {
     key: "emails_envio",
@@ -112,6 +140,9 @@ export const ROUTINES: Routine[] = [
     unit: "emails enviados",
     every: "De hora a hora, aos 35 minutos",
     schedule: { kind: "hora_a_hora", minute: 35 },
+    launchSchedule: lisbon(...SEND_HOURS.filter((t) => t !== SEND_CERTAIN)),
+    launchEvery: `Todos os dias às ${spoken(SEND_CERTAIN)}. Nas outras horas, aos 35 minutos, se houver emails para enviar`,
+    ifWork: { inClaude: { schedule: lisbon(SEND_CERTAIN), text: spoken(SEND_CERTAIN) } },
     source: "dados",
     graceMin: 45,
     claudeTask: true,
@@ -359,24 +390,29 @@ export const ROUTINES: Routine[] = [
     stop: null,
     noStop: { text: "Liga-se e desliga-se nas Definições, no separador Cópias.", href: "/definicoes", link: "Abrir as Definições" },
   },
-  claude("supply_chain", "Supply Chain", "Confere moradas, cotações, alfândega e entregas, e prepara os pedidos à Mia.", lisbon("07:30"), "Todos os dias às 7:30", "A verificação diária de moradas, cotações, alfândega e entregas, e os pedidos à Mia que saem dela.", "registo"),
+  claude("supply_chain", "Supply Chain", "Confere moradas, cotações, alfândega e entregas, e prepara os pedidos à Mia. As faturas novas são conferidas à segunda-feira.", lisbon("07:30"), "Todos os dias às 7:30", "A verificação diária de moradas, cotações, alfândega e entregas, e os pedidos à Mia que saem dela.", "registo"),
   // Quando não há nada para rever, esta tarefa não grava a hora: não se pode dizer que se atrasou.
-  claudeNoDeadline(
-    "validacao",
-    "Validação do Chefe",
-    "Confere o trabalho das outras tarefas do atendimento.",
-    lisbon("08:55", "10:55", "12:55", "14:55", "16:55", "18:55", "20:55", "22:55"),
-    "De 2 em 2 horas, das 8:55 às 22:55",
-    "A conferência do trabalho das outras tarefas. Um erro delas pode passar sem ninguém o apanhar.",
-    "registo",
-  ),
+  {
+    ...claudeNoDeadline(
+      "validacao",
+      "Validação do Chefe",
+      "Confere o trabalho das outras tarefas do atendimento.",
+      lisbon(...VALIDATION),
+      `Todos os dias às ${listed(VALIDATION)}`,
+        "A conferência do trabalho das outras tarefas. Um erro delas pode passar sem ninguém o apanhar.",
+      "registo",
+    ),
+    ...onlyWithWork(VALIDATION),
+  },
   {
     ...claude("diaria_cs", "Diária do atendimento", "Revê os casos do dia e faz os reembolsos já confirmados.", { kind: "horas", times: ["07:47"], tz: "UTC" }, "Todos os dias às 7:47 (8:47 no verão)", "A revisão diária dos casos. Os reembolsos e créditos que já confirmou também ficam à espera, porque é esta tarefa que os faz."),
     launchSchedule: lisbon("07:47"),
     launchEvery: "Todos os dias às 7:47",
   },
   claude("relatorio", "Relatório do Chefe", "Escreve o relatório da manhã.", lisbon("08:17"), "Todos os dias às 8:17", "O relatório da manhã."),
-  claude("cotacoes_laura", "Avisos das cotações à Laura", "Lembra a Laura das cotações por aceitar, no grupo da equipa.", lisbon("11:00", "15:30"), "Todos os dias às 11:00 e às 15:30", "Os dois avisos do dia à Laura. As cotações por aceitar ficam sem lembrete."),
+  // No Claude são duas tarefas, uma por aviso: cada uma tem a sua chave.
+  lauraNotice("cotacoes_laura", "Primeiro aviso das cotações à Laura", LAURA[0], "O primeiro aviso do dia à Laura."),
+  lauraNotice("cotacoes_laura_2", "Segundo aviso das cotações à Laura", LAURA[1], "O segundo aviso do dia à Laura."),
   // A 23/12 é um lembrete que se marca a si próprio: para a app o lançar, tem primeiro de passar a tarefa.
   claude("resumo_18h", "Resumo das 18:00", "Procura falhas e prepara o resumo do dia para o grupo da equipa. Cada execução marca a do dia seguinte: se uma falhar, as outras deixam de acontecer.", lisbon("17:45"), "Todos os dias às 17:45", "O resumo do dia no grupo da equipa e a procura de falhas que o Chefe faz antes dele."),
 ];
@@ -387,8 +423,14 @@ export const routineOf = (key: string): Routine | undefined => ROUTINES.find((r)
 export function stopOf(r: Routine, launched: boolean): Stop | null {
   // Por ligar, uma tarefa sem horário não corre: não há nada para parar.
   if (!launched) return r.onEvent ? null : r.stop;
-  if (r.launchStop) return { ...r.launchStop, keeps: `${r.launchStop.keeps} ${NO_START}` };
-  return r.stop && { ...r.stop, withAll: true, keeps: r.stop.keeps.replace(WAKES, NO_START) };
+  const certain = r.ifWork?.inClaude;
+  const start = certain ? `Nas horas em que é a app a lançá-la, a tarefa não arranca nem gasta uso. A das ${certain.text}, marcada no Claude, ainda acorda, lê o aviso e termina.` : NO_START;
+  if (r.launchStop) {
+    // Estas tarefas só veem o «Parar tudo»: a hora que fica no Claude corre mesmo com o botão delas em pausa.
+    const own = certain ? `Nas horas em que é a app a lançá-la, a tarefa não arranca nem gasta uso. A das ${certain.text}, marcada no Claude, continua a correr: só para lá, ou com «Parar tudo».` : NO_START;
+    return { ...r.launchStop, keeps: `${r.launchStop.keeps} ${own}` };
+  }
+  return r.stop && { ...r.stop, withAll: true, keeps: r.stop.keeps.replace(WAKES, start) };
 }
 
 /* ---------- O que cada «Parar» trava ---------- */
