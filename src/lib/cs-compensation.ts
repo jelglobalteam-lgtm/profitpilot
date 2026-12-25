@@ -52,10 +52,12 @@ export type CompensationView = {
   /** Marca "negociada pelo Emanuel": quando a deu na app. null = sem marca. */
   negotiatedAt: string | null;
   status: CompensationStatus;
+  /** Início da última tentativa. */
+  startedAt: string | null;
   executedAt: string | null;
   transactionId: string;
   error: string;
-  /** Confirmada, mas parada até o Emanuel a confirmar de novo: o motivo (compensation-hold.ts). */
+  /** O que falta ao Emanuel fazer nesta compensação, ou null (compensation-hold.ts, compensationNeeds). */
   hold: string | null;
 };
 
@@ -120,7 +122,7 @@ export function compensationLabel(c: { kind: string; percent: number }): string 
 
 const eur = (n: number) => n.toLocaleString("pt-PT", { style: "currency", currency: "EUR" });
 
-/** Texto do aviso de confirmação mostrado ao Emanuel antes de aprovar. */
+/** Texto do aviso de confirmação mostrado ao Emanuel antes de devolver. */
 export function confirmationText(
   c: Pick<CompensationView, "kind" | "percent" | "amount"> & { baseAmount?: number | null; baseNote?: string },
   orderNumber: string,
@@ -136,15 +138,37 @@ export function confirmationText(
 /** O que ele viu além do valor: tipo, percentagem e base. O servidor compara com o que está gravado. */
 export const compensationKey = (c: NegotiableComp) => [normalizeCompensationKind(c.kind) ?? c.kind, c.percent, c.baseAmount ?? ""].join("|");
 
+/** Devolução por fazer que ainda não está a caminho: ao aprovar, ele diz se o email espera por ela. */
+export const asksWhenToSend = (status: string | null | undefined) => status === "proposta" || status === "falhada";
+
+/** A escolha dele ao aprovar, gravada no caso e dentro do selo. Vazia: não havia devolução por fazer. */
+export const WAIT_FOR_MONEY = "espera";
+/** «Enviar já» vale só para a devolução que ele viu: se o tipo ou o valor mudarem, o email volta a esperar. */
+export const sendNow = (c: NegotiableComp & { amount: number }) => `ja:${compensationKey(c)}|${c.amount}`;
+
 /**
- * Texto do botão que aprova. Leva sempre o valor da compensação que esse toque autoriza, e o que se autoriza a mais
- * pela resposta. promise: undefined = a resposta não promete nada (ou ainda se vai perguntar); 0 = sem custo.
+ * O email aprovado espera pela devolução do caso? Quem o decide é o Emanuel ao aprovar, e não uma leitura do texto: há
+ * sempre mais uma maneira de dizer que o dinheiro já foi. Sem a escolha dele, espera. Se escolheu, e a devolução
+ * desapareceu do caso, o email já não é o que ele viu: não sai.
  */
-export function approvalLabel(verb: string, comp: { kind: string; amount: number } | null, promise?: number | null): string {
-  if (!comp) return promise == null ? verb : promise ? `${verb} até ${euros(promise)}` : `${verb} sem custo para nós`;
-  const what =
-    comp.kind === "cancelamento" ? `cancelar a encomenda, com reembolso de ${euros(comp.amount)}` : `${comp.kind === "credito" ? "dar crédito de" : "reembolsar"} ${euros(comp.amount)}`;
-  return `${verb} e ${what}${promise ? `, mais até ${euros(promise)} de custo` : ""}`;
+export function waitsForMoney(comp: (NegotiableComp & { amount: number; status?: unknown }) | null | undefined, choice: string): boolean {
+  if (!comp) return choice !== "";
+  if (comp.status === "executada") return false;
+  return !(asksWhenToSend(String(comp.status)) && choice === sendNow(comp));
+}
+
+/**
+ * Texto do botão que aprova o email, com o custo que esse toque autoriza. Nunca leva uma compensação: aprovar não a paga.
+ * promise: undefined = a resposta não promete nada (ou ainda se vai perguntar); 0 = sem custo.
+ */
+export function approvalLabel(verb: string, promise?: number | null): string {
+  return promise == null ? verb : promise ? `${verb} até ${euros(promise)}` : `${verb} sem custo para nós`;
+}
+
+/** Texto do botão que devolve o dinheiro, sempre com o valor. */
+export function payLabel(comp: { kind: string; amount: number }): string {
+  if (comp.kind === "cancelamento") return `Cancelar a encomenda e devolver ${euros(comp.amount)} agora`;
+  return comp.kind === "credito" ? `Dar crédito de ${euros(comp.amount)} agora` : `Devolver ${euros(comp.amount)} agora`;
 }
 
 export type ApprovalCheck =
@@ -152,7 +176,7 @@ export type ApprovalCheck =
   | { error: null; kind: CompensationKind; negotiated: boolean };
 
 /**
- * Regras da confirmação de uma compensação proposta, no momento em que o Emanuel aprova o caso.
+ * Regras da confirmação de uma compensação, no momento em que o Emanuel carrega no botão que a faz.
  * Fora do funil ou com base negociada, só passa com a marca "negociada pelo Emanuel", e essa marca
  * só a dá o proprietário do espaço de trabalho (o Emanuel), nunca uma rotina nem outro membro.
  */
@@ -168,22 +192,22 @@ export function approvalCheck(input: {
   seenKey: string;
 }): ApprovalCheck {
   const { comp, store, confirmed, negotiated, role } = input;
-  if (!confirmed) return { error: "Confirme a compensação proposta antes de aprovar." };
+  if (!confirmed) return { error: "Confirme o valor antes de o devolver." };
   if (role !== "owner") return { error: "Só o Emanuel (proprietário) pode confirmar uma compensação: sai dinheiro." };
   const bad = compensationError(comp.kind, comp.percent, store);
   if (bad) return { error: bad };
   if (!amountConfirmed(input.seenAmount, Number(comp.amount.toFixed(2)))) {
-    return { error: `O valor deste caso mudou para ${eur(comp.amount)} e nada foi aprovado. Atualize a página e confirme o valor.` };
+    return { error: `O valor deste caso mudou para ${eur(comp.amount)} e nada foi feito. Atualize a página e confirme o valor.` };
   }
   if (input.seenKey !== compensationKey(comp)) {
-    return { error: `A compensação deste caso mudou para «${compensationLabel({ ...comp, kind: normalizeCompensationKind(comp.kind)! })}, ${comp.percent}%» e nada foi aprovado. Atualize a página e confirme.` };
+    return { error: `A compensação deste caso mudou para «${compensationLabel({ ...comp, kind: normalizeCompensationKind(comp.kind)! })}, ${comp.percent}%» e nada foi feito. Atualize a página e confirme.` };
   }
   const kind = normalizeCompensationKind(comp.kind)!;
   if (!needsNegotiation(comp)) return { error: null, kind, negotiated: false };
   const baseBad = negotiatedBaseError(comp);
   if (baseBad) return { error: baseBad };
   if (!negotiated) {
-    return { error: "Esta compensação está fora do funil: marque «Negociada por mim» na confirmação para a aprovar." };
+    return { error: "Esta compensação está fora do funil: marque «Negociada por mim» para a fazer." };
   }
   return { error: null, kind, negotiated: true };
 }

@@ -1,12 +1,13 @@
 "use client";
 
-import { CostBox, PromiseBox, TypedAmount } from "@/components/cost-confirm";
-import { costInCase, eur, scanReplyPromises } from "@/lib/cost-guard-core";
+import { PromiseBox, TypedAmount } from "@/components/cost-confirm";
+import { costInCase, eur, moneyClaim, scanReplyPromises } from "@/lib/cost-guard-core";
 import { parseLocaleNumber } from "@/lib/parse-number";
 import { HelpTip } from "@/components/help-tip";
 import { MailReadLine } from "./mail-read-line";
 import type { MailboxReadSummary } from "@/lib/mailbox-read-summary";
-import { approvalLabel, compensationKey, compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
+import { approvalLabel, asksWhenToSend, sendNow, WAIT_FOR_MONEY } from "@/lib/cs-compensation";
+import { CompensationBox } from "./compensation-box";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowUpRight,
@@ -804,7 +805,13 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase, only, onLeaveOnly
                 {c.compensation?.hold && (
                   <span className="mt-1.5 flex items-start gap-1.5 text-sm font-medium text-warning">
                     <TriangleAlert aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
-                    <span className="min-w-0">Compensação parada: {eur(c.compensation.amount)}, a confirmar de novo</span>
+                    <span className="min-w-0">Compensação parada: {eur(c.compensation.amount)}</span>
+                  </span>
+                )}
+                {c.replyHold && (
+                  <span className="mt-1.5 flex items-start gap-1.5 text-sm font-medium text-warning">
+                    <TriangleAlert aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span className="min-w-0">Email por aprovar outra vez</span>
                   </span>
                 )}
                 {searching && <SearchPlace c={c} found={foundIn.get(c.id) ?? null} />}
@@ -1564,52 +1571,56 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
     setSaved(false);
     set(v);
   };
-  const setReply = typing(setReplyText);
+  const setReply = typing((v) => {
+    setSureOffer(false);
+    setReplyText(v);
+  });
   const setDecisionText = typing(setDecisionNote);
   const [confirming, setConfirming] = useState(false);
-  const [negotiated, setNegotiated] = useState(false);
   const [promiseMax, setPromiseMax] = useState("");
   const [skipping, setSkipping] = useState(false);
+  const [offerNow, setOfferNow] = useState(false);
+  const [sureOffer, setSureOffer] = useState(false);
   const comp = c.compensation;
-  const hold = comp?.hold ?? null;
-  const needsConfirm = comp?.status === "proposta" || !!hold;
   // O que a resposta promete e nos pode custar dinheiro mostra-se antes de aprovar (cost-guard-core.ts).
   // Com o máximo já escrito no caso, usa-se esse, à vista, sem lho perguntar.
-  const promises = scanReplyPromises(reply, needsConfirm ? "confirmada" : (comp?.status ?? null));
+  const promises = scanReplyPromises(reply, comp?.status ?? null);
   const promiseCost = promises.length ? costInCase(c.decisionQuestion) : null;
   const edited = reply !== c.proposedReply;
   // Lê em português, se a tradução tiver as mesmas frases.
-  const promisesPt = edited ? [] : scanReplyPromises(c.proposedReplyPt, needsConfirm ? "confirmada" : (comp?.status ?? null));
+  const promisesPt = edited ? [] : scanReplyPromises(c.proposedReplyPt, comp?.status ?? null);
   useUnsavedText(canEdit && !saved && (edited || !!decisionText.trim() || !!reason.trim()));
   const decide = (input: Parameters<typeof decideCsCaseAction>[0]) => run(() => decideCsCaseAction(input), () => setSaved(true));
-  const approve = (confirmCompensation: boolean) =>
+  // Com uma devolução por fazer, é ele que diz se o email sai já ou espera por ela.
+  const asksOffer = asksWhenToSend(comp?.status);
+  const claim = asksOffer ? moneyClaim(reply) : null;
+  const approve = (offer = offerNow) =>
     decide({
       caseId: c.id,
       decision: edited ? "aprovado_com_edicao" : "aprovado",
       // Só a nota escrita nesta decisão: reaproveitar a nota antiga fazia a rotina reter o envio por "não bater com a nota".
       note: decisionText.trim(),
       editedReply: edited ? reply : undefined,
-      confirmCompensation,
-      negotiatedCompensation: confirmCompensation && negotiated,
-      // O valor que estava no ecrã: se o do caso mudou entretanto, o servidor recusa.
-      compensationAmount: confirmCompensation && comp ? comp.amount.toFixed(2) : undefined,
-      compensationSeen: confirmCompensation && comp ? compensationKey(comp) : undefined,
+      // Aprova-se o que estava no ecrã: se o texto ou o cliente mudaram entretanto, o servidor recusa.
+      seenReply: c.proposedReply,
+      seenEmail: c.customerEmail,
       promiseMax: !promises.length ? undefined : promiseCost !== null ? String(promiseCost) : promiseMax.trim() || "0",
+      moneyChoice: comp && asksOffer ? (offer ? sendNow(comp) : WAIT_FOR_MONEY) : undefined,
     });
-  const mustNegotiate = !!comp && needsNegotiation(comp);
-  // Um toque chega quando o valor está à vista. Só há janela para cancelar uma encomenda, sair do funil ou uma promessa sem valor no caso.
-  const asksFirst = (promises.length > 0 && promiseCost === null) || (needsConfirm && !!comp && (comp.kind === "cancelamento" || mustNegotiate));
+  // Uma promessa sem valor no caso pergunta-se primeiro.
+  const asksFirst = promises.length > 0 && promiseCost === null;
   const refundLocked = c.status === "reembolso" || c.classification === "vermelho";
-  const canDecide = (c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar") && groupOf(c) !== "aprovado";
+  // Aprovado, mas sem valer: só se aprova outra vez ou se reverte.
+  const heldApproval = !!c.replyHold;
+  const waitsSending = (c.status === "para_aprovar" || c.status === "reembolso") && (c.decision === "aprovado" || c.decision === "aprovado_com_edicao");
+  const canDecide = (c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar") && (!waitsSending || heldApproval);
   // Reverter: aprovação ainda por enviar, ou "não responder"; nunca com a compensação já em execução ou executada.
-  const compBusy = comp?.status === "em_execucao" || comp?.status === "executada";
-  // Aprovado mas parado pela compensação: só se confirma de novo ou se reverte.
-  const heldApproval = !!hold && (c.decision === "aprovado" || c.decision === "aprovado_com_edicao");
+  const compBusy = comp?.status === "em_execucao";
   const typedMax = parseLocaleNumber(promiseMax);
   const typedMaxOk = !promiseMax.trim() || (typedMax !== null && typedMax >= 0);
-  const verb = edited ? "Aprovar com edição" : heldApproval ? "Confirmar" : "Aprovar";
-  const approveLabel = approvalLabel(verb, needsConfirm ? comp : null, promiseCost);
-  const canRevert = (groupOf(c) === "aprovado" || heldApproval || c.decision === "nao_responder") && !compBusy;
+  const verb = edited ? "Aprovar com edição" : heldApproval ? "Aprovar outra vez" : "Aprovar";
+  const approveLabel = approvalLabel(verb, promiseCost);
+  const canRevert = (waitsSending || c.decision === "nao_responder") && !compBusy;
 
   return (
     <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
@@ -1651,33 +1662,12 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
           )}
         </div>
       )}
-      {comp && (
-        <div className={cn("rounded-lg border p-3 text-sm", hold ? "border-warning/60 bg-warning/10" : "border-border")}>
-          <p className="font-medium">
-            {compensationLabel(comp)}: {comp.percent}%
-            {comp.baseAmount ? ` de ${comp.baseAmount.toLocaleString("pt-PT", { style: "currency", currency: "EUR" })}${comp.baseNote ? ` (${comp.baseNote})` : ""}` : ""} (
-            {comp.amount.toLocaleString("pt-PT", { style: "currency", currency: "EUR" })})
-          </p>
-          {comp.negotiatedAt ? (
-            <p className="mt-1 inline-block rounded-full border border-accent/60 bg-accent/10 px-2 py-0.5 text-xs font-medium">
-              Negociada pelo Emanuel, fora do funil ({fmtDay(comp.negotiatedAt)})
-            </p>
-          ) : (
-            mustNegotiate && (
-              <p className="mt-1 rounded-md bg-warning/10 px-2 py-1 text-xs font-medium text-warning">
-                Fora do funil{comp.baseAmount ? " e só sobre parte dos artigos" : ""}: só avança se a aprovar com a marca «Negociada por mim».
-              </p>
-            )
-          )}
-          <p className="text-muted-foreground">
-            {comp.status === "proposta" && "Por confirmar: só é executada depois de aprovar."}
-            {hold && `Parada à espera de si. ${hold} A app não a executa e o email ao cliente não sai. ${canDecide ? "Confirme-a no botão em baixo." : "O caso já está fechado, por isso não se confirma aqui."}`}
-            {comp.status === "confirmada" && !hold && "Confirmado: a rotina executa no Shopify na próxima execução."}
-            {comp.status === "em_execucao" && "A executar."}
-            {comp.status === "executada" && `Executado${comp.transactionId ? ` (${comp.transactionId})` : ""}.`}
-            {comp.status === "falhada" && `Falhou: ${comp.error || "ver cronologia"}. Trate manualmente.`}
-          </p>
-        </div>
+      {comp && <CompensationBox c={c} reply={reply} canEdit={canEdit} />}
+      {c.replyHold && (
+        <p className="flex items-start gap-1.5 rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm font-medium">
+          <TriangleAlert aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+          <span className="min-w-0">{c.replyHold}</span>
+        </p>
       )}
       {c.issueType === "alteracao_morada" && <AddressStatus c={c} mia={mia} />}
       <CaseChanges changes={changes} />
@@ -1688,13 +1678,13 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
 
       {refundLocked && (
         <p className="text-xs text-warning">
-          Reembolsos e casos vermelhos são sempre decididos por si. Sem compensação confirmada, aprovar não executa nada no Shopify.
+          Reembolsos e casos vermelhos são sempre decididos por si. Aprovar o email nunca devolve dinheiro.
         </p>
       )}
       {c.decision && (
         <p className="text-xs text-muted-foreground">
           Última decisão: {CS_DECISION_LABEL[c.decision] ?? c.decision}
-          {groupOf(c) === "aprovado" && ". Já aprovado, a aguardar envio pela rotina da caixa."}
+          {waitsSending && !heldApproval && (c.waitsMoney ? ". Já aprovado: o email espera pela devolução, em cima." : ". Já aprovado, a aguardar envio pela rotina da caixa.")}
           {c.decision === "nao_responder" &&
             (c.emailFiledAt
               ? ". Nada foi enviado ao cliente; o Claude arrumou o email."
@@ -1703,28 +1693,46 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       )}
       {error && <p className="text-sm text-negative">{error}</p>}
 
-      {canEdit && canDecide && needsConfirm && comp && !asksFirst && (
-        <CostBox amount={comp.amount} title={comp.kind === "credito" ? "Crédito de loja para o cliente" : "Sai da sua conta"}>
-          <p className="text-sm">Ao aprovar, a rotina executa no Shopify uma única vez.</p>
-        </CostBox>
-      )}
       {canEdit && canDecide && !asksFirst && promiseCost !== null && (
         <PromiseBox sentences={promisesPt.length === promises.length ? promisesPt : promises}>
           <p className="text-sm font-medium">Custo indicado no caso: {promiseCost ? `até ${eur(promiseCost)}` : "nenhum"}. Ao aprovar, autoriza só isto.</p>
         </PromiseBox>
       )}
+      {canEdit && canDecide && asksOffer && (
+        <p role="status" className={cn("text-sm", sureOffer && claim === "feito" ? "font-medium text-warning" : "text-muted-foreground")}>
+          {sureOffer && claim === "feito"
+            ? "O texto parece dizer que o dinheiro já foi devolvido, e ainda não foi. Quer mesmo enviá-lo já?"
+            : "Este caso tem uma devolução por fazer. Diga quando sai o email:"}
+        </p>
+      )}
       {canEdit && (canDecide || c.status === "escalar" || c.status === "reembolso") && (
         <div className="flex flex-wrap gap-2">
           {canDecide && (<>
-          <button
-            type="button"
-            disabled={pending}
-            onClick={() => (asksFirst ? setConfirming(true) : approve(needsConfirm))}
-            className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
-          >
-            {approveLabel}
-          </button>
-          {!heldApproval && (<>
+          {(asksOffer ? (claim ? [false, true] : [true, false]) : [null]).map((offer, i) => (
+            <button
+              key={String(offer)}
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                if (offer !== null) setOfferNow(offer);
+                if (offer && claim === "feito" && !sureOffer) return setSureOffer(true);
+                if (asksFirst) setConfirming(true);
+                else approve(offer ?? false);
+              }}
+              className={cn(
+                "rounded-lg px-3 py-1.5 text-left text-sm font-medium disabled:opacity-50",
+                i === 0 ? "bg-accent text-accent-foreground" : "border border-border hover:bg-muted",
+              )}
+            >
+              {offer === null
+                ? approveLabel
+                : offer
+                  ? sureOffer && claim === "feito"
+                    ? "Sim, enviar já sem a devolução feita"
+                    : `${approveLabel}. Enviar já: não promete o dinheiro`
+                  : `${approveLabel}. Enviar só depois da devolução`}
+            </button>
+          ))}
           <button
             type="button"
             disabled={pending}
@@ -1755,7 +1763,6 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
           >
             🔕 Não responder
           </button>
-          </>)}
           </>)}
           {(c.status === "escalar" || c.status === "reembolso") && (
             <button
@@ -1791,7 +1798,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
               sinal 🔕 para a equipa não responder. Pode reverter enquanto quiser.
             </p>
             {comp?.status === "proposta" && (
-              <p className="text-xs text-muted-foreground">A compensação proposta fica por confirmar e não é executada.</p>
+              <p className="text-xs text-muted-foreground">A compensação proposta não é feita.</p>
             )}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setSkipping(false)} className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted">
@@ -1815,24 +1822,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       {confirming && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface p-4">
-            <h3 className="text-base font-semibold">{needsConfirm ? "Confirmar compensação" : "Esta resposta pode custar dinheiro"}</h3>
-            {needsConfirm && comp && (<>
-            <CostBox amount={comp.amount} title="Sai da sua conta">
-              <p className="text-sm">{confirmationText(comp, c.orderNumber)}</p>
-            </CostBox>
-            {outOfFunnel(comp.kind, comp.percent) && (
-              <p className="rounded-md bg-warning/10 px-2 py-1 text-xs font-medium text-warning">{outOfFunnel(comp.kind, comp.percent)}</p>
-            )}
-            {mustNegotiate && (
-              <label className="flex items-start gap-2 rounded-md border border-border p-2 text-sm">
-                <input type="checkbox" checked={negotiated} onChange={(e) => setNegotiated(e.target.checked)} className="mt-0.5" />
-                <span>
-                  <span className="font-medium">Negociada por mim.</span> Sei que está fora do funil e autorizo este valor. Fica registado na cronologia.
-                </span>
-              </label>
-            )}
-            <p className="text-xs text-muted-foreground">Depois de confirmar, a rotina executa no Shopify uma única vez.</p>
-            </>)}
+            <h3 className="text-base font-semibold">Esta resposta pode custar dinheiro</h3>
             {promises.length > 0 && (
               <PromiseBox sentences={promisesPt.length === promises.length ? promisesPt : promises}>
                 {promiseCost !== null ? (
@@ -1850,16 +1840,16 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
                 type="button"
                 disabled={
                   pending ||
-                  (needsConfirm && mustNegotiate && !negotiated) ||
                   (promises.length > 0 && promiseCost === null && !typedMaxOk)
                 }
                 onClick={() => {
                   setConfirming(false);
-                  approve(needsConfirm);
+                  approve();
                 }}
                 className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
               >
-                {approvalLabel(verb, needsConfirm ? comp : null, !promises.length ? null : (promiseCost ?? typedMax ?? 0))}
+                {approvalLabel(verb, !promises.length ? null : (promiseCost ?? typedMax ?? 0))}
+                {asksOffer && (offerNow ? ". Enviar já" : ". Enviar só depois da devolução")}
               </button>
             </div>
           </div>

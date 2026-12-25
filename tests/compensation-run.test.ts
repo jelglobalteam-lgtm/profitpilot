@@ -147,20 +147,27 @@ describe("runCompensation", () => {
     assert.deepEqual([log.calls, log.status], [[], "falhada"]);
     assert.match(log.error, /8,24/);
   });
-  it("recusa da Shopify volta a confirmada e à terceira fica falhada", async () => {
-    const refused: ShopResult = { ok: false, certain: true, error: "recusado" };
-    const a = makeDeps(makeCase(), makeOrder(), refused);
+  it("recusa da Shopify fica logo falhada, com o motivo, e não se repete sozinha", async () => {
+    const a = makeDeps(makeCase(), makeOrder(), { ok: false, certain: true, error: "recusado" });
+    assert.match((await run(a.deps)).why!, /recusou \(recusado\)/);
+    assert.equal(a.log.status, "falhada");
+    assert.match(a.log.error, /recusado/);
     await run(a.deps);
-    assert.equal(a.log.status, "confirmada");
-    const b = makeDeps(makeCase({ attempts: 2 }), makeOrder(), refused);
-    await run(b.deps);
-    assert.equal(b.log.status, "falhada");
+    assert.deepEqual(a.log.calls, ["refund"]);
+  });
+  it("«ver se ficou feita» nunca paga, mesmo que o estado mude entretanto", async () => {
+    const a = makeDeps(makeCase(), makeOrder());
+    assert.equal((await runCompensation(a.deps, { caseId: "x", confirm: true, onlySettle: true, now: NOW })).done, false);
+    assert.deepEqual([a.log.calls, a.log.status], [[], "confirmada"]);
   });
   it("falha incerta fica reservada; depois lê-se o Shopify antes de decidir", async () => {
     const startedAt = new Date("2026-12-18T13:00:00Z");
     const first = makeDeps(makeCase(), makeOrder(), { ok: false, certain: false, error: "timeout" });
     await run(first.deps);
     assert.equal(first.log.status, "em_execucao");
+    assert.match(first.log.error, /não se sabe se ficou feita/);
+    await run(first.deps);
+    assert.deepEqual(first.log.calls, ["refund"]);
 
     const existing = makeOrder({ refunded: 8.24, refunds: [{ id: "R9", amount: 8.24, createdAt: new Date("2026-12-18T13:00:05Z"), note: "" }] });
     const found = makeDeps(makeCase({ status: "em_execucao", startedAt }), existing);

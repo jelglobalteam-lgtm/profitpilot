@@ -42,6 +42,7 @@ import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsReviewItem } from "@/models/CsReviewItem";
 import { FailureControl } from "@/models/FailureControl";
 import { Order } from "@/models/Order";
+import { isArchivedStoreStatus } from "@/lib/store-scope";
 import { Store } from "@/models/Store";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
@@ -136,12 +137,24 @@ async function readOutbox(wid: Wid, now: Date): Promise<Finding[]> {
 }
 
 async function readOrders(wid: Wid, now: Date): Promise<Finding[]> {
-  const [rows, stores] = await Promise.all([
-    Order.find({ workspaceId: wid, cancelledAt: null, orderDate: { $gt: new Date(now.getTime() - 21 * 86_400_000), $lt: new Date(now.getTime() - 3 * 86_400_000) } })
-      .select("name storeId orderDate financialStatus fulfillmentStatus lineItems.unitPrice lineItems.unitCost")
-      .lean(),
-    Store.find({ workspaceId: wid }).select("name").lean(),
-  ]);
+  const stores = await Store.find({ workspaceId: wid }).select("name status").lean();
+  const recent = new Date(now.getTime() - 21 * 86_400_000);
+  const rows = await Order.find({
+    workspaceId: wid,
+    cancelledAt: null,
+    orderDate: { $lt: new Date(now.getTime() - 3 * 86_400_000) },
+    $or: [
+      { orderDate: { $gt: recent } },
+      // Mais antigas, só as que continuam sem custo, e só de lojas que ainda contam.
+      {
+        storeId: { $in: stores.filter((s) => !isArchivedStoreStatus(s.status)).map((s) => s._id) },
+        manualCogs: null,
+        lineItems: { $elemMatch: { unitPrice: { $gt: 10 }, unitCost: { $not: { $gt: 0 } } } },
+      },
+    ],
+  })
+    .select("name storeId orderDate financialStatus fulfillmentStatus manualCogs lineItems.unitPrice lineItems.unitCost")
+    .lean();
   const storeName = new Map(stores.map((s) => [String(s._id), s.name]));
   return rows.flatMap((o) => {
     const fact: OrderFact = {
@@ -151,8 +164,8 @@ async function readOrders(wid: Wid, now: Date): Promise<Finding[]> {
       orderDate: o.orderDate,
       financialStatus: o.financialStatus ?? "",
       fulfillmentStatus: o.fulfillmentStatus ?? "",
-      // Até 10 na moeda da loja são portes, seguros e ofertas, que não têm custo de produto.
-      missingCost: (o.lineItems ?? []).some((l) => (l.unitPrice ?? 0) > 10 && !((l.unitCost ?? 0) > 0)),
+      // Um custo escrito à mão na encomenda também conta. Até 10 na moeda da loja são portes, seguros e ofertas, que não têm custo de produto.
+      missingCost: o.manualCogs == null && (o.lineItems ?? []).some((l) => (l.unitPrice ?? 0) > 10 && !((l.unitCost ?? 0) > 0)),
     };
     return orderFindings(fact, now);
   });

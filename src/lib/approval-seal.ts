@@ -30,3 +30,7 @@ export const compensationSealOk = (c: SealedCompensation, seal: string | null | 
 export type SealedPromise = { caseId: string; reply: string; maxEur: number; at: Date | null | undefined };
 export const sealPromise = (p: SealedPromise) => hmac(["promessa", p.caseId, p.reply.trim(), p.maxEur, iso(p.at)]);
 export const promiseSealOk = (p: SealedPromise, seal: string | null | undefined) => same(sealPromise(p), seal ?? "");
+
+export type SealedReply = { caseId: string; reply: string; customerEmail: string; store: string; moneyChoice: string; decidedAt: Date | null | undefined };
+export const sealReply = (r: SealedReply) => hmac(["resposta", r.caseId, r.reply, r.customerEmail, r.store, r.moneyChoice, iso(r.decidedAt)]);
+export const replySealOk = (r: SealedReply, seal: string | null | undefined) => same(sealReply(r), seal ?? "");

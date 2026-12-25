@@ -10,6 +10,7 @@ import { Workspace } from "@/models/Workspace";
 import { Membership } from "@/models/Membership";
 import { Session } from "@/models/Session";
 import { normalizeStoreAccess, type StoreAccess } from "@/lib/store-access";
+import { assertRegistrationOpen } from "@/lib/registration";
 import { effectiveWorkspaceRole } from "@/lib/workspace-ownership";
 import {
   isEmailLike,
@@ -312,7 +313,7 @@ export async function logout() {
   cookieStore.delete(SESSION_COOKIE);
 }
 
-/** Regista um utilizador, cria o workspace e a membership de owner. */
+/** Regista o primeiro utilizador (depois dele, recusa), cria o workspace e a membership de owner. */
 export async function registerUser(input: {
   name: string;
   username?: string;
@@ -326,7 +327,7 @@ export async function registerUser(input: {
   const rateKey = `register:${(input.email ?? input.username ?? input.name).trim().toLowerCase()}`;
   assertAuthRateLimit(rateKey);
 
-  await connectToDatabase();
+  await assertRegistrationOpen();
 
   const parsed = parseRegistrationContact(
     input.username ?? "",
@@ -421,7 +422,7 @@ export async function loginUser(input: {
 
   if (!membership) {
     throw new Error(
-      "Esta conta não tem workspace activo. Pede um convite ou cria uma conta nova.",
+      "Esta conta não tem workspace activo. Pede acesso ao proprietário.",
     );
   }
 
@@ -430,7 +431,7 @@ export async function loginUser(input: {
     .lean();
   if (!workspace) {
     throw new Error(
-      "O workspace desta conta já não existe. Pede um convite ou cria uma conta nova.",
+      "O workspace desta conta já não existe. Pede acesso ao proprietário.",
     );
   }
 

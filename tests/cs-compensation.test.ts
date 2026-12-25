@@ -10,6 +10,7 @@ import {
   negotiatedBaseError,
   normalizeCompensationKind,
   outOfFunnel,
+  payLabel,
 } from "@/lib/cs-compensation";
 
 describe("compensationError", () => {
@@ -103,12 +104,11 @@ describe("um toque: o que ele viu é o que se aprova", () => {
     const k = { kind: "reembolso", percent: 10, amount: 8.125, baseAmount: null };
     assert.equal(approvalCheck({ ...base, comp: k, seenAmount: k.amount.toFixed(2), seenKey: compensationKey({ ...k, kind: "reembolso_parcial" }) }).error, null);
   });
-  it("o botão leva sempre o valor da compensação, com ou sem promessa na resposta", () => {
-    for (const kind of ["credito", "reembolso_parcial", "cancelamento"])
-      for (const promise of [undefined, null, 0, 7.5]) assert.match(approvalLabel("Aprovar", { kind, amount: 50 }, promise), /50,00 €/);
-    assert.equal(approvalLabel("Aprovar", { kind: "reembolso_parcial", amount: 50 }, 7.5), "Aprovar e reembolsar 50,00 €, mais até 7,50 € de custo");
-    assert.equal(approvalLabel("Aprovar", null, 0), "Aprovar sem custo para nós");
-    assert.equal(approvalLabel("Aprovar", null, 7.5), "Aprovar até 7,50 €");
-    assert.equal(approvalLabel("Aprovar", null), "Aprovar");
+  it("aprovar o email nunca fala de devolver; o botão que devolve leva sempre o valor", () => {
+    for (const kind of ["credito", "reembolso_parcial", "cancelamento"]) assert.match(payLabel({ kind, amount: 50 }), /50,00 €/);
+    assert.equal(payLabel({ kind: "reembolso_parcial", amount: 50 }), "Devolver 50,00 € agora");
+    assert.equal(approvalLabel("Aprovar", 0), "Aprovar sem custo para nós");
+    assert.equal(approvalLabel("Aprovar", 7.5), "Aprovar até 7,50 €");
+    assert.equal(approvalLabel("Aprovar"), "Aprovar");
   });
 });

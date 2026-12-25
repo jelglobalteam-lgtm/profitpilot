@@ -54,7 +54,7 @@ export type PendingInput = {
   cases: { id?: string; ref: string; question: string; at: string | null }[];
   /** Casos à espera do cliente ou do fornecedor com uma pergunta da rotina ao Emanuel (separador «Prazos e alertas»). */
   waitingQuestions?: { id?: string; ref: string; question: string; at: string | null }[];
-  /** Compensações aprovadas que não se executam até o Emanuel as confirmar de novo. */
+  /** Devoluções e créditos que não avançam sem o Emanuel (compensation-hold.ts, compensationNeeds). */
   heldCompensations?: { id?: string; ref: string; amount: number; reason: string; at: string | null }[];
   /** Clientes a quem prometemos notícias, com o prazo passado e sem resposta preparada a tempo. */
   lateNews?: { id?: string; ref: string; text: string; at: string | null }[];
@@ -114,7 +114,9 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
   const payments = i.invoiceMessages.filter(isPaymentIssue);
   const unproven = i.invoiceMessages.filter(isAwaitingProof);
   const otherInvoices = i.invoiceMessages.length - payments.length - unproven.length;
-  const cases = [...i.cases].sort(byAt).map((c) => ({ id: c.id, ref: c.ref, text: c.question ? shortText(c.question) : "Aprovar a resposta proposta.", at: c.at }));
+  // Um caso conta numa só linha: com a devolução parada, é essa que se resolve primeiro.
+  const heldIds = new Set((i.heldCompensations ?? []).flatMap((c) => c.id ?? []));
+  const cases = i.cases.filter((c) => !c.id || !heldIds.has(c.id)).sort(byAt).map((c) => ({ id: c.id, ref: c.ref, text: c.question ? shortText(c.question) : "Aprovar a resposta proposta.", at: c.at }));
   const offers = [...i.counterOffers].sort(byAt).map((o) => ({ ref: "Preço", text: o.title, at: o.at }));
 
   const items: PendingItem[] = [];
@@ -131,7 +133,7 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
     heldComp.map((c) => ({ id: c.id, ref: c.ref, text: `${eur(c.amount)}. ${c.reason}`, at: c.at })),
     `compensação parada (${total})`,
     `compensações paradas (${total})`,
-    heldComp.length === 1 ? `${heldComp[0].ref}: ${heldComp[0].reason}` : "abrir cada caso e confirmar o valor",
+    heldComp.length === 1 ? `${heldComp[0].ref}: ${heldComp[0].reason}` : "abrir cada caso e ver o que falta",
     "casos",
   );
   add("casos", cases, "caso de cliente", "casos de clientes", "aprovar a resposta ou escolher a opção", "casos");

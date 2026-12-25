@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { storedCompensationSealed } from "@/lib/compensation-hold";
 import { assertNotPaused } from "@/lib/automation-pause";
-import { runCompensation, type CompCase, type CompDeps, type CompOrder, type ShopResult } from "@/lib/compensation-run-core";
+import { runCompensation, type CompCase, type CompDeps, type CompOrder, type CompOutcome, type ShopResult } from "@/lib/compensation-run-core";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
 import { compensationKindAliases, normalizeCompensationKind } from "@/lib/cs-compensation";
 
@@ -211,6 +211,33 @@ function deps(gql: StoreGql): CompDeps {
     },
   };
 }
+
+/**
+ * Devolução pedida pelo botão da app, já confirmada. O que não ficou feito fica «falhada», com o motivo no caso, em vez
+ * de esperar por uma rotina: ele vê porquê e decide. Uma devolução a meio nunca muda aqui: lê-se primeiro o Shopify.
+ */
+export async function payCaseCompensation(gql: StoreGql, caseId: string): Promise<CompOutcome> {
+  let r: CompOutcome;
+  let threw = false;
+  try {
+    r = await runCompensation(deps(gql), { caseId, confirm: true });
+  } catch (e) {
+    threw = true;
+    r = { done: false, message: "", why: `algo falhou antes de a fazer (${e instanceof Error ? e.message : "sem resposta"}).` };
+  }
+  if (r.done) return r;
+  const why = r.why ?? "não foi possível fazer a devolução.";
+  const stopped = await mongoose.connection.db!.collection("cs_cases").updateOne(
+    { _id: oid(caseId), "compensation.status": "confirmada" },
+    { $set: { "compensation.status": "falhada", "compensation.error": why, "compensation.lastAttemptAt": new Date() } },
+  );
+  // O erro veio depois de o pedido sair: o caso continua reservado e o Shopify lê-se antes de tudo.
+  if (threw && !stopped.modifiedCount) return { ...r, why: "Não se sabe se ficou feita. Nada se repete: daqui a 10 minutos carregue em «Ver se ficou feita»." };
+  return { ...r, why };
+}
+
+/** Só lê o Shopify e regista como acabou uma tentativa interrompida; nunca paga. */
+export const reconcileCaseCompensation = (gql: StoreGql, caseId: string) => runCompensation(deps(gql), { caseId, confirm: true, onlySettle: true });
 
 export const executeCaseCompensation = (gql: StoreGql, caseId: string, confirm: boolean) =>
   runCompensation(deps(gql), { caseId, confirm });

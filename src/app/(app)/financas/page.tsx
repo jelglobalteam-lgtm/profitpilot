@@ -109,6 +109,14 @@ export default async function FinancasPage({
       share: totals.operatingExpenses,
     });
   }
+  if (totals.chargebacks > 0) {
+    lines.push({
+      label: "Chargebacks",
+      value: -totals.chargebacks,
+      tone: "text-negative",
+      share: totals.chargebacks,
+    });
+  }
   if (totals.refunds > 0) {
     lines.push({
       label: "Reembolsos (já na receita)",
@@ -179,7 +187,8 @@ export default async function FinancasPage({
               totals.cogs +
                 totals.fees +
                 totals.adSpend +
-                totals.operatingExpenses,
+                totals.operatingExpenses +
+                totals.chargebacks,
             )}
           </p>
         </div>

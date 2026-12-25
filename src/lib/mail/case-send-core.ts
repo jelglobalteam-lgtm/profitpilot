@@ -9,7 +9,7 @@
 
 import { parseReply, replyPlainText } from "@/lib/mail/reply-table";
 import { approvedBeforeResume } from "@/lib/automation-pause-core";
-import { scanReplyPromises } from "@/lib/cost-guard-core";
+import { repliesAsPaid, scanReplyPromises } from "@/lib/cost-guard-core";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 
 export type TimelineEntry = {
@@ -47,6 +47,10 @@ export type SendCase = {
   openedAt?: Date | null;
   lastCustomerEmailAt?: Date | null;
   compensationStatus: string | null;
+  /** O texto, o cliente e a loja são os que o Emanuel aprovou na app (approval-seal.ts). */
+  replySealOk?: boolean;
+  /** O email espera pela devolução do caso? A escolha dele ao aprovar, que entra no selo (waitsForMoney). Sem ela, espera. */
+  waitsMoney?: boolean;
   /** O Emanuel autorizou na app o custo do que este texto promete, e o texto não mudou depois. */
   promiseAuthorized?: boolean;
   cancelSecondDueAt?: Date | null;
@@ -185,6 +189,10 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
     return `esta aprovação já foi enviada a ${fmt(c.sendState.at)}.`;
   }
   if (!c.decidedAt || Number.isNaN(time(c.decidedAt))) return "não tem a data da aprovação.";
+  // O envio sem aprovação não tem selo: tem as suas próprias verificações (case-auto-core.ts).
+  if (!c.auto && c.replySealOk !== true) {
+    return "a aprovação não foi feita na app, ou o texto, o email do cliente ou a loja mudaram depois dela: ele aprova outra vez na app.";
+  }
   if (!EMAIL.test(c.customerEmail.trim())) return `o email do cliente não é válido («${c.customerEmail}»).`;
 
   const body = c.proposedReply.trim();
@@ -196,10 +204,13 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
   const tail = body.split("\n").map((l) => l.trim()).filter(Boolean).slice(-3).join(" ");
   if (!sender.signature.test(tail)) return "o texto não acaba com a assinatura da loja: pode estar cortado.";
 
-  // "proposta" é uma oferta ainda por aceitar: o email sai e a compensação fica por confirmar (não se executa).
-  // Confirmada, em execução ou falhada: a resposta só sai depois de executada.
-  if (c.compensationStatus && c.compensationStatus !== "executada" && c.compensationStatus !== "proposta") {
-    return `a compensação está «${c.compensationStatus}»: a resposta só sai depois de executada.`;
+  // Uma devolução por fazer retém o email, a não ser que o Emanuel o tenha aprovado para sair sem ela. O envio sem
+  // aprovação não tem essa escolha: só sai uma proposta cujo texto não fala do dinheiro como dado.
+  const open = c.compensationStatus !== null && c.compensationStatus !== "executada";
+  if (c.auto ? open && (c.compensationStatus !== "proposta" || repliesAsPaid(body)) : (c.waitsMoney ?? open)) {
+    if (!c.compensationStatus) return "a compensação que estava no caso quando foi aprovado já não está no caso: ele aprova outra vez na app.";
+    const exit = c.compensationStatus === "em_execucao" ? "" : " Se o texto não promete o dinheiro, ele reverte a aprovação na app e aprova com «Enviar já».";
+    return `a compensação está «${c.compensationStatus}»: a resposta só sai depois de executada.${exit}`;
   }
   const promises = c.promiseAuthorized ? [] : scanReplyPromises(body, c.compensationStatus);
   if (promises.length) {

@@ -10,6 +10,8 @@ export type Schedule =
   | { kind: "hora_a_hora"; minute: number }
   /** De 15 em 15 minutos, com a leitura do WhatsApp. */
   | { kind: "ponte" }
+  /** De 15 em 15 minutos certos, chamado pela Vercel. */
+  | { kind: "quarto_de_hora" }
   /** Só quando acontece alguma coisa: não tem hora marcada. */
   | { kind: "quando"; when: string };
 
@@ -124,16 +126,16 @@ export const ROUTINES: Routine[] = [
     key: "compensacoes",
     group: G.clientes,
     label: "Reembolsos e créditos",
-    does: "Faz no Shopify os reembolsos, créditos e cancelamentos cujo valor já confirmou.",
+    does: "Faz no Shopify o reembolso, crédito ou cancelamento quando carrega no botão do caso. Sem esse toque, nada sai.",
     unit: "reembolsos e créditos feitos",
-    every: "Todos os dias, na tarefa diária do atendimento",
-    schedule: { kind: "horas", times: ["07:47"], tz: "UTC" },
+    every: "Quando carrega em «Devolver» num caso",
+    schedule: { kind: "quando", when: "Quando carregar no botão" },
     source: "dados",
     stop: {
       withAll: true,
-      resume: "Os valores já confirmados são feitos na próxima tarefa diária.",
+      resume: "Os botões dos casos voltam a funcionar. O que já estava confirmado e por fazer é feito na próxima tarefa diária.",
       stops: "Todos os reembolsos, créditos e cancelamentos feitos pela app.",
-      keeps: "Pode continuar a confirmar valores: ficam à espera. O que fizer à mão no Shopify não é travado.",
+      keeps: "Os botões dos casos dizem que está parado e não mudam nada. O que fizer à mão no Shopify não é travado.",
     },
   },
   {
@@ -323,6 +325,23 @@ export const ROUTINES: Routine[] = [
     stop: { withAll: false, resume: "Volta a verificar dentro de 15 minutos.", stops: "A lista de falhas do Chefe deixa de ser atualizada.", keeps: "Tudo o resto continua, mas sem este aviso." },
   },
   {
+    key: "vigia",
+    group: G.lojas,
+    label: "Vigia das automações",
+    does: "Vê se alguma automação deixou de correr e avisa uma vez, e outra quando volta: no grupo da equipa ou, se parou a leitura do WhatsApp, por email ao proprietário. Lança também à hora certa o que a app lança, mesmo com o WhatsApp parado.",
+    unit: "verificações",
+    every: "De 15 em 15 minutos, sem depender do WhatsApp nem do Claude",
+    schedule: { kind: "quarto_de_hora" },
+    source: "registo",
+    graceMin: 45,
+    stop: {
+      withAll: true,
+      resume: "Volta a verificar dentro de 15 minutos.",
+      stops: "Os avisos de que uma automação deixou de correr.",
+      keeps: "As automações continuam, e o que a app lança à hora marcada também. Esta página continua a mostrar o que não correu.",
+    },
+  },
+  {
     key: "copia",
     group: G.lojas,
     label: "Cópia de segurança",
@@ -347,7 +366,7 @@ export const ROUTINES: Routine[] = [
     "registo",
   ),
   {
-    ...claude("diaria_cs", "Diária do atendimento", "Revê os casos do dia e faz os reembolsos já confirmados.", { kind: "horas", times: ["07:47"], tz: "UTC" }, "Todos os dias às 7:47 (8:47 no verão)", "A revisão diária dos casos. Os reembolsos e créditos que já confirmou também ficam à espera, porque é esta tarefa que os faz."),
+    ...claude("diaria_cs", "Diária do atendimento", "Revê os casos do dia e faz algum reembolso confirmado que tenha ficado por fazer.", { kind: "horas", times: ["07:47"], tz: "UTC" }, "Todos os dias às 7:47 (8:47 no verão)", "A revisão diária dos casos. Os reembolsos fazem-se no botão de cada caso e não dependem dela."),
     launchSchedule: lisbon("07:47"),
     launchEvery: "Todos os dias às 7:47",
   },
@@ -389,6 +408,7 @@ export function outboxRoutine(destino: "mia" | "equipa" | "primeflow", kind: str
   if (destino === "mia") return kind === "lista_diaria" ? "mia_lista" : "mia";
   if (kind === "resposta") return "equipa_respostas";
   if (kind === "ber") return "equipa_ber";
+  if (kind === "vigia") return "vigia";
   return ["lembrete", "colecao", "casos"].includes(kind ?? "") ? "equipa_lembretes" : "equipa_avisos";
 }
 
@@ -462,6 +482,7 @@ export function nextRun(s: Schedule, now: Date, lastBridge: Date | null): Date |
     d.setUTCMinutes(s.minute, 0, 0);
     return d > now ? d : new Date(d.getTime() + 60 * MIN);
   }
+  if (s.kind === "quarto_de_hora") return new Date((Math.floor(now.getTime() / BRIDGE_EVERY_MS) + 1) * BRIDGE_EVERY_MS);
   if (s.kind === "ponte") return lastBridge && new Date(lastBridge.getTime() + BRIDGE_EVERY_MS);
   return null;
 }
@@ -470,6 +491,7 @@ export function nextRun(s: Schedule, now: Date, lastBridge: Date | null): Date |
 export function previousRun(s: Schedule, now: Date): Date | null {
   if (s.kind === "horas") return occurrences(s, now).filter((d) => d <= now).at(-1) ?? null;
   if (s.kind === "hora_a_hora") return new Date(nextRun(s, now, null)!.getTime() - 60 * MIN);
+  if (s.kind === "quarto_de_hora") return new Date(nextRun(s, now, null)!.getTime() - BRIDGE_EVERY_MS);
   return null;
 }
 
@@ -477,7 +499,7 @@ export function previousRun(s: Schedule, now: Date): Date | null {
 export function isLate(r: Routine, last: Date | null, now: Date): boolean {
   if (!last || !r.graceMin) return false;
   const grace = r.graceMin * MIN;
-  if (r.schedule.kind === "ponte") return now.getTime() - last.getTime() > grace;
+  if (r.schedule.kind === "ponte" || r.schedule.kind === "quarto_de_hora") return now.getTime() - last.getTime() > grace;
   const due = previousRun(r.schedule, now);
   if (!due) return false;
   // Dentro da folga da última hora marcada, conta a anterior.

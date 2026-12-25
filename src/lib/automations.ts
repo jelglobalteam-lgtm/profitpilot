@@ -19,6 +19,7 @@ import {
   type InboxRun,
   type Routine,
 } from "@/lib/automations-core";
+import { watchIsOn } from "@/lib/automation-watch-on";
 import { destinoOf } from "@/lib/whatsapp-outbox";
 import { AutomationLaunch, type AutomationLaunchDoc } from "@/models/AutomationLaunch";
 import { AutomationRun } from "@/models/AutomationRun";
@@ -254,7 +255,7 @@ export async function loadAutomations(workspace: string, now = new Date()): Prom
         log = [...rows.map((x) => ({ at: stamp(x.at), text: runText(x), failed: x.failed > 0 })), ...log].slice(0, LOG_LINES);
       }
     }
-    const off = r.key === "copia" && !backup?.enabledAt;
+    const off = (r.key === "copia" && !backup?.enabledAt) || (r.key === "vigia" && !watchIsOn());
     if (r.key === "copia" && backup?.lastSuccessAt && (!last || backup.lastSuccessAt > last)) last = backup.lastSuccessAt;
     // A procura de falhas corre mesmo com a leitura do WhatsApp parada: conta a partir da sua última vez.
     const next = nextRun(schedule, now, r.key === "controlo_falhas" ? (last ?? lastBridge) : lastBridge);

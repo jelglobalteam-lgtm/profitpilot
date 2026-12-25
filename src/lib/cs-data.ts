@@ -7,8 +7,9 @@ import { CsCase, type CsCaseDoc } from "@/models/CsCase";
 import { CsTemplate, type CsTemplateDoc } from "@/models/CsTemplate";
 import { CsCaseImage } from "@/models/CsCaseImage";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
-import { normalizeCompensationKind, type CompensationStatus } from "@/lib/cs-compensation";
-import { compensationHold } from "@/lib/compensation-hold";
+import { normalizeCompensationKind, waitsForMoney, type CompensationStatus } from "@/lib/cs-compensation";
+import { compensationNeeds } from "@/lib/compensation-hold";
+import { replyHold } from "@/lib/reply-hold";
 import { plainText } from "@/lib/cs-case-search";
 import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 import { addressNoticeWindow } from "@/lib/cs-address";
@@ -123,6 +124,8 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
     managerNote: d.managerNote ?? "",
     decisionQuestion: d.decisionQuestion ?? "",
     decision: (d.decision as CsDecision | null) ?? null,
+    replyHold: replyHold(d),
+    waitsMoney: waitsForMoney(d.compensation, d.moneyChoice ?? ""),
     compensation: d.compensation
       ? {
           // Mostra "reembolso" (nome que as rotinas também escrevem) como reembolso_parcial.
@@ -136,7 +139,8 @@ function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): 
           executedAt: d.compensation.executedAt ? new Date(d.compensation.executedAt).toISOString() : null,
           transactionId: d.compensation.transactionId ?? "",
           error: d.compensation.error ?? "",
-          hold: compensationHold(String(d._id), d.compensation),
+          startedAt: d.compensation.startedAt ? new Date(d.compensation.startedAt).toISOString() : null,
+          hold: compensationNeeds({ id: String(d._id), status: d.status, decision: d.decision, moneyChoice: d.moneyChoice, replyHold: replyHold(d), compensation: d.compensation }, new Date(now)),
         }
       : null,
     pfDispute: d.pfDispute

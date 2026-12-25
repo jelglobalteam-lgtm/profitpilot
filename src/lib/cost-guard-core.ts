@@ -209,13 +209,94 @@ const WE_ACT = /(?<![\p{L}])(?!(?:possiamo|siamo)(?![\p{L}]))\p{L}+(?:remo|iamo)
 const notOurs = (s: string) =>
   !WE_ACT.test(s) && (CUSTOMER_PAYS.test(s) || (CARRIER_RETRY.test(s) && !SHIP_AGAIN.test(s.replace(/nuov[ao] consegna/giu, " "))));
 
+/** O dinheiro ou o crédito já dado, ou a caminho, dito como certo. Uma oferta por aceitar não entra aqui. */
+const MONEY_WORD =
+  "(?:rimbors\\p{L}*|credit[oi]|accredit[oi]|differenza|importo|somma|refund\\p{L}*|credit|amount|difference|erstattung\\p{L}*|rückerstattung\\p{L}*|gutschrift|guthaben|betrag|terugbetaling|tegoed|krediet|bedrag|reembols\\p{L}*|crédito)";
+/** Entre o verbo e o dinheiro: «abbiamo inviato la sua richiesta di rimborso» não paga nada. */
+const GAP = "(?:(?!richiest|request|anfrage|verzoek|pedido|politic|polic|richtlinie|beleid)[^.]){0,60}?";
+const anyOf = (list: string[]) => new RegExp(`(?<![\\p{L}])(?:${list.join("|")})`, "iu");
+const PAID = anyOf([
+  `(?:abbiamo|ho) (?:\\p{L}+ ){0,3}?(?:effettuato|emesso|disposto|elaborato|avviato|caricato|applicato|inviato|processato|autorizzato|riconosciuto|versato|provveduto|proceduto|eseguito|completato)${GAP}${MONEY_WORD}`,
+  "(?:abbiamo|ho) [^.]{0,80}?(?<![\\p{L}])(?:rimborsato|(?:ri)?accreditato|restituito|stornato)(?![\\p{L}])",
+  "(?:importo|somma) rimborsat[oa] è",
+  `${MONEY_WORD}${GAP}(?:è (?:già )?stat[oa]|risulta) (?:\\p{L}+ ){0,2}?(?:effettuat|emess|dispost|elaborat|avviat|caricat|applicat|inviat|accreditat|riconosciut|versat|process|rimborsat)`,
+  `(?:è|sono) (?:già )?stat[oaie] (?:effettuat|emess|elaborat|caricat|applicat|accreditat|riconosciut)\\p{L}*${GAP}${MONEY_WORD}`,
+  `${MONEY_WORD}${GAP}è (?:già )?in (?:corso|elaborazione)`,
+  "(?:è|sono) stat[oaie] (?:\\p{L}+ ){0,3}?rimborsat[oaie]",
+  "(?:rimborso|credito|refund|credit)[^.]{0,40}? (?:è (?:già )?(?:in arrivo|partito)|is (?:already )?on its way)",
+  "preso nota della sua scelta[^.]{0,40}(?:rimborso|credito)",
+  `we(?:'ve| have) (?:\\p{L}+ ){0,3}?(?:issued|processed|made|sent|added|applied|arranged|initiated|given)${GAP}${MONEY_WORD}`,
+  "we(?:'ve| have) (?:\\p{L}+ ){0,2}?(?:refunded|credited|reimbursed)",
+  `${MONEY_WORD}${GAP}(?:has|have) (?:now |already )?been (?:\\p{L}+ )?(?:issued|processed|made|sent|added|applied|credited|refunded)`,
+  `(?:haben|habe) [^.]{0,80}?${MONEY_WORD}${GAP}(?:veranlasst|überwiesen|ausgeführt|vorgenommen|gebucht|ausgestellt|hinterlegt)`,
+  "(?:haben|habe) [^.]{0,80}?(?:erstattet|gutgeschrieben|zurückerstattet|zurücküberwiesen|zurückgezahlt)",
+  `${MONEY_WORD}${GAP}wurde[^.]{0,40}?(?:veranlasst|überwiesen|ausgeführt|gutgeschrieben|erstattet|gebucht)`,
+  "(?:hebben|heb) [^.]{0,80}?(?:terugbetaald|teruggestort|gecrediteerd|bijgeschreven)",
+  `(?:hebben|heb) [^.]{0,80}?${MONEY_WORD}${GAP}(?:verwerkt|uitgevoerd|toegevoegd|toegekend|overgemaakt)`,
+  `${MONEY_WORD}${GAP}(?:is|werd) (?:\\p{L}+ ){0,2}?(?:verwerkt|uitgevoerd|toegevoegd|bijgeschreven|overgemaakt|terugbetaald)`,
+  "(?:reembols[áa]mos|devolvemos-lhe|credit[áa]mos|emitimos o (?:reembolso|crédito))",
+]);
+const PAYING = anyOf([
+  `(?:procederemo|procediamo|provvederemo|provvediamo|effettueremo|effettuiamo|emetteremo|emettiamo|riconosceremo|riconosciamo|caricheremo|applicheremo|invieremo|disporremo|verseremo)${GAP}${MONEY_WORD}`,
+  "(?:accrediteremo|accreditiamo|rimborseremo|rimborsiamo|restituiremo l'importo)",
+  `${MONEY_WORD}${GAP}(?:sarà|verrà) (?:\\p{L}+ ){0,2}?(?:effettuat|emess|elaborat|caricat|applicat|accreditat|versat|visibile|disponibile|rimborsat)`,
+  `we(?:'ll| will| are going to) (?:\\p{L}+ ){0,2}?(?:issue|process|add|apply|send|proceed with|arrange)${GAP}${MONEY_WORD}`,
+  "we(?:'ll| will| are going to) (?:\\p{L}+ ){0,2}?(?:refund|credit|reimburse)",
+  `${MONEY_WORD}${GAP}will be (?:\\p{L}+ )?(?:issued|processed|added|applied|credited|refunded|available|visible)`,
+  "(?:erstatten wir|wir (?:erstatten|schreiben[^.]{0,60}gut)|wir werden[^.]{0,80}(?:erstatten|gutschreiben))",
+  `${MONEY_WORD}${GAP}wird[^.]{0,40}?(?:gutgeschrieben|überwiesen|erstattet|veranlasst)`,
+  "wij? (?:betalen[^.]{0,60}terug|storten[^.]{0,60}terug|zullen[^.]{0,80}(?:terugbetal|terugstort|bijschrijv))",
+  `${MONEY_WORD}${GAP}(?:wordt|zal)[^.]{0,40}?(?:verwerkt|bijgeschreven|toegevoegd|overgemaakt|terugbetaald)`,
+  "(?:vamos|iremos) (?:reembolsar|devolver|creditar)",
+]);
+/** Falam de dinheiro sem o prometer: tiram-se antes de ler a frase. */
+const NOT_MONEY =
+  /(?:politic\p{L}*|condizioni|richiest[ae]|domanda) d[ie]l? ?(?:reso e )?(?:rimborso|credito)|refund (?:policy|request)|request for a refund|(?:rückerstattungs|erstattungs)(?:richtlinie|anfrage)\p{L}*|terugbetalings(?:beleid|verzoek)|(?:política|pedido) de reembolso|codice \S+[^.]{0,40}sconto/giu;
+/** Prazos e cortesias que parecem condições: «appena possibile», «dopo 5 giorni», «se ha domande». */
+const NOT_CONDITION =
+  /(?:non )?appena possibile|as soon as possible|so ?(?:bald|schnell) wie möglich|zo (?:snel|spoedig) mogelijk|assim que possível|(?:dopo|after|nach|na|após) (?:circa |about |etwa |ongeveer )?\d+|(?:se ha|if you have|wenn sie|als u|se tiver)[^.,]{0,20}(?:domande|dubbi|questions|fragen|vragen|dúvidas)[^.,]*|(?:quando|una volta che|once|when|sobald|zodra) (?:il|the|die|de|het|o) (?:rimborso|credito|refund|credit|erstattung|gutschrift|terugbetaling|tegoed|reembolso)/giu;
+/** A frase propõe, põe uma condição ou pergunta: ainda não há dinheiro dado como certo. */
+const OPEN =
+  /\?\s*$|(?<![\p{L}])(?:dopo|quando|una volta|solo se|se|appena|qualora|in caso|oppure|propon\p{L}*|propost[ae]|propor\p{L}*|offri\p{L}*|offert[ae]|opzion[ei]|a sua scelta|restano validi|già ricevut[oaie]|already received|bereits erhalten|al ontvangen|já recebid[oa]|resta valid[oa]|confermi|risponda|ci faccia sapere|preso nota (?:anche )?che|after|once|when|if|as soon as|let us know|offer\p{L}*|option|nachdem|sobald|wenn|falls|angebot|anbieten|bieten wir|option|nach (?:erhalt|eingang)|na ontvangst|zodra|indien|als (?:u|je|het|de)|aanbod|aanbieden|bieden|após|depois|quando|caso|propomos|oferecemos)(?![\p{L}])|refund[^.]{0,60}(?<![\p{L}])or(?![\p{L}])[^.]{0,40}credit|(?:erstattung)[^.]{0,60}(?<![\p{L}])oder(?![\p{L}])[^.]{0,40}(?:gutschrift|guthaben)|terugbetaling[^.]{0,60}(?<![\p{L}])of(?![\p{L}])[^.]{0,40}(?:tegoed|krediet)/iu;
+const REFUND_WORD = /(?<![\p{L}])(?:rimbors|accredit|credito|refund|reimburs|(?:store )?credit(?!\s*card)|(?:rück|zurück)?erstatt|gutschrift|gutgeschrieben|guthaben|terugbeta|teruggest|terugstort|betalen[^.]{0,60}(?<![\p{L}])terug|tegoed|reembols|crédito|creditar)/iu;
+
 /**
- * Frases de um email que prometem algo que nos custa dinheiro. Um reembolso com compensação confirmada tem a sua
- * própria confirmação do valor e não conta aqui.
+ * O que o email diz ao cliente sobre o dinheiro. "feito": já foi dado, ou vai já a caminho. "duvida": fala dele sem ser
+ * claramente uma proposta, uma condição ou uma recusa. null: não o dá como certo.
+ * Reconhece frases, não intenções, e nunca as apanha todas: serve para avisar e escolher o botão em destaque. Quem decide
+ * se o email espera pela devolução é ele, ao aprovar (waitsForMoney). Só o envio sem aprovação se guia por isto.
+ */
+export function moneyClaim(body: string): "feito" | "duvida" | null {
+  // O ponto dos valores («12.40 €») não acaba a frase.
+  const text = body.replace(/https?:\/\/\S+/g, " ").replace(/(\d)\.(?=\d)/g, "$1,").replace(NOT_MONEY, " ");
+  let doubt = false;
+  for (const s of sentences(text)) {
+    const hit = (re: RegExp) => {
+      const m = re.exec(s);
+      // «Abbiamo rimborsato, non deve restituire nulla»: só conta a negação junto do que se disse.
+      return m !== null && !NEGATED.test(s.slice(Math.max(0, m.index - 12), m.index + m[0].length));
+    };
+    if (hit(PAID)) return "feito";
+    const open = OPEN.test(s.replace(NOT_CONDITION, " "));
+    if (!open && (hit(PAYING) || hit(REFUND_NOW))) return "feito";
+    const m = REFUND_WORD.exec(s);
+    if (m && !open && !NEGATED.test(s.slice(0, m.index + m[0].length + 25))) doubt = true;
+  }
+  return doubt ? "duvida" : null;
+}
+
+/** Fala do dinheiro como dado, ou deixa dúvida? */
+export const repliesAsPaid = (body: string): boolean => moneyClaim(body) !== null;
+
+/**
+ * Frases de um email que prometem algo que nos custa dinheiro. Com uma compensação no caso, o reembolso tem o seu
+ * próprio botão e o email espera por ele, se ele não disser o contrário (waitsForMoney): não conta aqui. Sem compensação
+ * não há botão, por isso um dinheiro dado por feito pede o máximo antes de se aprovar.
  */
 export function scanReplyPromises(body: string, compensationStatus: string | null = null): string[] {
-  const covered = ["confirmada", "em_execucao", "executada"].includes(compensationStatus ?? "");
+  const covered = compensationStatus !== null;
   return sentences(body.replace(/https?:\/\/\S+/g, " ")).filter((s) => {
+    if (!covered && moneyClaim(s) === "feito") return true;
     const refund = REFUND_NOW.test(s) && !covered && !CONDITIONAL.test(s);
     const ship = SHIP_AGAIN.test(s) && (ON_US.test(s) || !notOurs(s)) && !(CONDITIONAL.test(s) && !ON_US.test(s));
     const free = ON_US.test(s) && !STANDARD_SHIPPING.test(s);

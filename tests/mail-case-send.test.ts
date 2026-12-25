@@ -44,6 +44,7 @@ function makeCase(over: Partial<SendCase> = {}): SendCase {
     openedAt: new Date("2026-12-18T08:00:00Z"),
     lastCustomerEmailAt: null,
     compensationStatus: null,
+    replySealOk: true,
     cancelSecondDueAt: null,
     addressAdjusted: null,
     attachments: [],
@@ -136,8 +137,34 @@ describe("caseBlocker", () => {
       assert.match(why({ compensationStatus: s })!, /compensação/);
     }
   });
-  it("deixa sair a oferta com a compensação só em proposta, sem a executar", () => {
-    assert.equal(why({ compensationStatus: "proposta" }), null);
+  it("com uma devolução por fazer, só sai o email que ele aprovou para sair já, diga o texto o que disser", () => {
+    for (const text of [
+      "Le proponiamo, a sua scelta, un rimborso parziale del 10% oppure un credito del 50%.",
+      "Abbiamo effettuato il rimborso parziale del 10%.",
+      "Riceverà 12,40 € sulla sua carta entro 5 giorni lavorativi.",
+    ]) {
+      const proposedReply = REPLY.replace(/\n/, `\n${text}\n`);
+      for (const compensationStatus of ["proposta", "falhada"]) {
+        for (const promiseAuthorized of [false, true]) assert.match(why({ compensationStatus, proposedReply, promiseAuthorized })!, /só sai depois de executada/);
+        assert.equal(why({ compensationStatus, proposedReply, waitsMoney: false }), null);
+      }
+      // A marca não passa à frente de uma devolução já confirmada ou a meio.
+      for (const compensationStatus of ["confirmada", "em_execucao"]) assert.match(why({ compensationStatus, proposedReply })!, /compensação/);
+      assert.equal(why({ compensationStatus: "executada", proposedReply }), null);
+    }
+    assert.match(why({ compensationStatus: null, waitsMoney: true })!, /já não está no caso/);
+  });
+  it("no envio sem aprovação, só sai uma proposta que não fala do dinheiro como dado", () => {
+    const paid = REPLY.replace(/\n/, "\nAbbiamo effettuato il rimborso parziale del 10%.\n");
+    assert.equal(why({ auto: true, compensationStatus: "proposta" }), null);
+    assert.match(why({ auto: true, compensationStatus: "proposta", proposedReply: paid })!, /compensação/);
+    assert.match(why({ auto: true, compensationStatus: "falhada", waitsMoney: false })!, /compensação/);
+  });
+  it("sem o selo da app, a aprovação não vale; o envio dos templates sem aprovação não o usa", () => {
+    for (const replySealOk of [undefined, false]) {
+      assert.match(why({ replySealOk })!, /não foi feita na app/);
+      assert.equal(why({ replySealOk, auto: true }), null);
+    }
   });
   it("retém a promessa de um reenvio ou de um gasto nosso sem o máximo autorizado pelo Emanuel", () => {
     const promise = (text: string) => makeCase().proposedReply.replace(/\n/, `\n${text}\n`);
@@ -145,7 +172,8 @@ describe("caseBlocker", () => {
     assert.match(why({ proposedReply })!, /máximo autorizado/);
     assert.equal(why({ proposedReply, promiseAuthorized: true }), null);
     const refund = promise("Procederemo con il rimborso parziale del 10%.");
-    assert.match(why({ proposedReply: refund, compensationStatus: "proposta" })!, /máximo autorizado/);
+    // Sem compensação no caso não há botão que o pague: continua a precisar do valor autorizado.
+    assert.match(why({ proposedReply: refund })!, /máximo autorizado/);
     assert.equal(why({ proposedReply: refund, compensationStatus: "executada" }), null);
   });
   it("retém marcadores, avisos da rotina e textos cortados", () => {

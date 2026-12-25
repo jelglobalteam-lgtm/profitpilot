@@ -16,7 +16,7 @@ function makeCase(proposedReply: string): SendCase {
     decidedAt: new Date("2026-12-18T10:00:00Z"), deletedAt: null, customerName: "Franco", customerEmail: "franco@example.com",
     language: "IT", orderNumber: "#1010", templateLabel: "", proposedReply, proposedReplyPt: "",
     timeline: [{ n: 1, at, summary: "1.º email", role: "cliente" }], openedAt: at, lastCustomerEmailAt: null,
-    compensationStatus: null, cancelSecondDueAt: null, addressAdjusted: null, attachments: [], sendState: null,
+    compensationStatus: null, replySealOk: true, cancelSecondDueAt: null, addressAdjusted: null, attachments: [], sendState: null,
   };
 }
 const NOW = new Date("2026-12-18T14:00:00Z");

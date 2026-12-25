@@ -5,14 +5,8 @@ import { toolRoutine, writeOutcome } from "@/lib/automations-core";
 import { pauseNotice, toolRunsWhilePaused } from "@/lib/automation-pause-core";
 import { moneyMutations } from "@/lib/cost-guard-core";
 import { connectToDatabase } from "@/lib/db";
-import { getStoreCredentials } from "@/lib/shopify-sync";
-import {
-  SHOPIFY_API_VERSION,
-  getClientCredentialsToken,
-  normalizeShopDomain,
-} from "@/lib/shopify";
+import { loadStores, runOnStore, storeGql } from "@/lib/shop-gql";
 import { timingSafeStringEqual } from "@/lib/timing-safe";
-import { Store } from "@/models/Store";
 import mongoose from "mongoose";
 import { randomUUID } from "node:crypto";
 import {
@@ -257,42 +251,6 @@ function text(t: string, isError = false) {
   return { content: [{ type: "text", text: t }], isError };
 }
 
-async function loadStores() {
-  await connectToDatabase();
-  return Store.find({
-    platform: "shopify",
-    deletedAt: null,
-    credentials: { $exists: true, $ne: null },
-  }).lean();
-}
-
-async function runOnStore(
-  store: Awaited<ReturnType<typeof loadStores>>[number],
-  query: string,
-  variables?: Json,
-) {
-  const domain = normalizeShopDomain(store.shopDomain ?? "");
-  const { clientId, clientSecret } = getStoreCredentials(store as never);
-  const { accessToken } = await getClientCredentialsToken(
-    domain,
-    clientId,
-    clientSecret,
-  );
-  const res = await fetch(
-    `https://${domain}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Shopify-Access-Token": accessToken,
-      },
-      body: JSON.stringify({ query, variables }),
-      cache: "no-store",
-    },
-  );
-  return res.json();
-}
-
 const BACKUPS: BackupStore = {
   async save(backupId, themeId, files) {
     if (!files.length) return;
@@ -367,19 +325,10 @@ async function runTool(name: string, args: Json) {
   if (name.startsWith("failure_check")) return callFailureTool(name, args);
   if (name.startsWith("whatsapp_")) {
     // Só o pedido de juntar partes lê o Shopify (para encontrar a encomenda na PrimeFlow).
-    return callWhatsAppTool(name, args, async (shopDomain, query, variables) => {
-      const store = (await loadStores()).find((s) => normalizeShopDomain(s.shopDomain ?? "") === shopDomain);
-      if (!store) throw new Error(`loja ${shopDomain} não está ligada`);
-      return runOnStore(store, query, variables);
-    });
+    return callWhatsAppTool(name, args, storeGql());
   }
-  const stores = await loadStores();
   if (name.startsWith("case_") || name.startsWith("primeflow_")) {
-    const gql = async (shopDomain: string, query: string, variables: Json) => {
-      const store = stores.find((s) => normalizeShopDomain(s.shopDomain ?? "") === shopDomain);
-      if (!store) throw new Error(`loja ${shopDomain} não está ligada`);
-      return runOnStore(store, query, variables);
-    };
+    const gql = storeGql();
     if (name.startsWith("primeflow_")) return callPrimeFlowTool(name, args, gql);
     if (name === "case_compensation_run") {
       const r = await executeCaseCompensation(gql, String(args.case_id ?? ""), args.confirm === true);
@@ -387,6 +336,7 @@ async function runTool(name: string, args: Json) {
     }
     return callCaseTool(name, args, gql);
   }
+  const stores = await loadStores();
   if (name === "collection_import_pending") {
     const out = await pendingImportCopies(args.tag ? String(args.tag) : undefined);
     return text(out.length ? JSON.stringify(out, null, 2) : "Nenhum produto à espera de texto.");

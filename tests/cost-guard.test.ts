@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { amountConfirmed, checkCostAuthorization, costInCase, miaApprovalBlocker, moneyMutations, quoteGaps, scanMiaCost, scanReplyPromises, specialRequestCostBlocker, spokenAmount, type CostAuthorization } from "../src/lib/cost-guard-core.ts";
+import { amountConfirmed, checkCostAuthorization, costInCase, miaApprovalBlocker, moneyClaim, moneyMutations, quoteGaps, repliesAsPaid, scanMiaCost, scanReplyPromises, specialRequestCostBlocker, spokenAmount, type CostAuthorization } from "../src/lib/cost-guard-core.ts";
 
 const accepts = (en: string, pt = "") => scanMiaCost(en, pt).accepts.length > 0;
 const maybe = (en: string, pt = "") => scanMiaCost(en, pt).maybe.length > 0;
@@ -182,4 +182,104 @@ test("o máximo já escrito no caso usa-se sem o perguntar", () => {
     "CUSTO se decidir reenviar: até 21,75 €.",
   ]) assert.equal(costInCase(s), null, s);
   for (const s of ["", "Respondemos assim?", "O cliente pagou 80,00 €.", "O reenvio é sem custo?"]) assert.equal(costInCase(s), null, s);
+});
+
+test("emails que dão o dinheiro ou o crédito como feito só saem depois de pago", () => {
+  for (const s of [
+    "Abbiamo effettuato il rimborso parziale del 10% (12.40 €) sul metodo di pagamento originale.",
+    "Come concordato, abbiamo effettuato un rimborso.",
+    "Procederemo con il rimborso parziale del 10%.",
+    "Come da sua richiesta, le riconosciamo un credito del 50% sul prossimo acquisto.",
+    "Il credito sarà caricato sul suo account entro oggi.",
+    "Abbiamo emesso il credito del 50%, pari a 20,00 €.",
+    "Abbiamo effettuato l'accredito del credito.",
+    "Le abbiamo accreditato la differenza di 5,00 € come credito.",
+    "Il credito del 50% sarà applicato automaticamente al prossimo ordine.",
+    "Abbiamo preso nota della sua scelta: rimborso parziale.",
+    "Le abbiamo rimborsato l'importo e non deve restituire nulla.",
+    "Il rimborso è stato emesso oggi e lo vedrà quando la banca lo registra.",
+    "È stato emesso un credito di 20,00 €.",
+    "We have issued your partial refund of 10%.",
+    "Your store credit has been added to your account.",
+    "We will refund £12.40 to your card today.",
+    "Wir haben Ihnen den Betrag heute erstattet.",
+    "Ihre Gutschrift wurde heute gebucht.",
+    "Wij hebben het bedrag teruggestort.",
+    "Het tegoed is toegevoegd aan uw account.",
+  ]) assert.equal(repliesAsPaid(s), true, s);
+});
+
+test("ofertas por aceitar, pedidos registados e condições não esperam por pagamento", () => {
+  for (const s of [
+    "Le proponiamo, a sua scelta, un rimborso parziale del 10% oppure un credito del 50% da utilizzare nel nostro negozio.",
+    "Manteniamo la nostra offerta: un rimborso parziale del 10% oppure un credito del 50%.",
+    "Le opzioni che possiamo offrirle sono un rimborso parziale o un credito.",
+    "Tenere la giacca, con un rimborso parziale del 10% oppure un credito.",
+    "Our offer remains a partial refund of 10% or a store credit of 50%.",
+    "Dopo aver ricevuto e verificato l'articolo, effettueremo il rimborso totale.",
+    "Il rimborso viene effettuato dopo il ricevimento della merce.",
+    "The credit already received can be used on your next order.",
+    "Se accetta, procederemo con il rimborso parziale.",
+    "Ci confermi la sua scelta e procederemo con il rimborso.",
+    "Abbiamo inviato la sua richiesta di rimborso al reparto competente.",
+    "Non abbiamo ancora effettuato il rimborso.",
+    "Le offriamo il codice 20RIVA per il prossimo acquisto.",
+    "La ringraziamo per la pazienza e restiamo a disposizione.",
+  ]) assert.equal(repliesAsPaid(s), false, s);
+});
+
+test("o dinheiro dado como certo segura o email, mesmo com um verbo que não se conhece ou um prazo com «or», «of» e «oder»", () => {
+  for (const s of [
+    "abbiamo annullato il suo ordine e rimborsato l'intero importo.",
+    "Abbiamo provveduto al rimborso di 12,40 €.",
+    "We have cancelled your order and issued a full refund.",
+    "We will refund £12.40 within 5 or 7 working days.",
+    "Abbiamo proceduto con il rimborso.",
+    "Riceverà il rimborso entro 5 giorni.",
+    "Your refund is on its way.",
+    "Wij betalen € 12,40 terug binnen 3 of 5 werkdagen.",
+    "Wir erstatten Ihnen 12,40 € in 5 oder 7 Werktagen.",
+    "L'importo rimborsato è di 12,40 €, al netto degli oneri.",
+    "Procederemo con il rimborso parziale del 10%, pari a 12,40 €.",
+    "Le rimborseremo 12,40 € appena possibile.",
+    "Come da lei scelto, le riconosciamo un credito del 50%.",
+    "Riceverà una conferma quando il rimborso sarà stato effettuato.",
+    "Il suo credito del 50% è già attivo.",
+    "Abbiamo provveduto al rimborso, come da nostra politica di rimborso.",
+    "Le rimborseremo 12,40 €, se ha domande ci scriva.",
+    "Il rimborso arriva dopo 5 giorni lavorativi.",
+    "Le abbiamo accreditato la differenza di prezzo.",
+    "Abbiamo effettuato il rimborso: non deve restituire nulla.",
+    "Het tegoed staat als tegoed op uw account.",
+  ]) assert.equal(repliesAsPaid(s), true, s);
+  for (const s of [
+    "Le proponiamo, a sua scelta, un rimborso parziale del 10% oppure un credito del 50%.",
+    "Dopo il ricevimento e la verifica le rimborseremo l'intero importo pagato.",
+    "Restano validi il rimborso parziale del 20% oppure il credito del 75%.",
+    "Il rimborso viene effettuato dopo aver ricevuto e verificato gli articoli.",
+    "Abbiamo preso nota anche della sua richiesta di rimborso.",
+    "In questo momento non possiamo procedere con il rimborso.",
+    "Può consultare qui la nostra politica di rimborso.",
+    "Abbiamo preso nota che considera insufficiente il rimborso del 10% e che non desidera un credito.",
+    "Our offer remains a partial refund of 10% or a store credit of 50%.",
+    "You can receive a full refund once we have received and checked it.",
+    "Tenere la giacca, con un rimborso parziale del 10% oppure un credito del 50%.",
+    "Non possiamo riconoscerle un rimborso del 60 o 70% tenendo l'articolo.",
+    "Se Klarna le ha comunicato un rimborso, la preghiamo di inviarci quella comunicazione.",
+    "La sua richiesta di rimborso è stata registrata.",
+    "Le offriamo il codice 20RIVA, con il 20% di sconto.",
+    "Vuole un rimborso parziale del 20%?",
+    "Wir bieten Ihnen eine Teilerstattung von 10 % oder eine Gutschrift von 50 % an.",
+    "Wij bieden u een gedeeltelijke terugbetaling van 10% of een tegoed van 50%.",
+    "Nach Erhalt der Ware erstatten wir den Betrag.",
+    "Non offriamo il pagamento in contrassegno.",
+    "Dopo averlo ricevuto, potrà restituire l'articolo entro 30 giorni.",
+  ]) assert.equal(moneyClaim(s), null, s);
+  for (const s of ["Il suo ordine è stato annullato e rimborsato.", "Il rimborso di 12,40 € è in arrivo.", "Le abbiamo riaccreditato 12,40 €.", "Your refund is on its way."]) {
+    assert.equal(moneyClaim(s), "feito", s);
+    assert.equal(scanReplyPromises(s).length, 1, s);
+  }
+  // Sem compensação no caso não há botão: pede-se o máximo antes de aprovar.
+  assert.equal(scanReplyPromises("Abbiamo effettuato il rimborso di 12,40 €.").length, 1);
+  assert.deepEqual(scanReplyPromises("Abbiamo effettuato il rimborso di 12,40 €.", "executada"), []);
 });
