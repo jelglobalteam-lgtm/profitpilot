@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { cleanError, readSpendToday, type SpendAccount } from "@/lib/google-spend-core";
+import { fetchGoogleAdSpendForDay } from "@/lib/google-ads";
 
 const account = (store: string, customerId: string): SpendAccount => ({ store, savedTimezone: "Europe/Rome", customerId, refreshToken: "segredo-de-teste" });
 const clock = () => new Date("2026-01-01T23:30:00Z");
@@ -53,14 +54,28 @@ describe("gasto de hoje no Google Ads", () => {
     assert.ok(!JSON.stringify(out).includes("1111111111"));
   });
 
-  it("um 0 só vale se o Google tiver respondido ao fuso", async () => {
-    const spend = async () => ({ spend: 0, currency: "USD" });
-    const [sem] = await readSpendToday([account("Loja A", "1111111111")], { timezone: async () => null, spend }, clock);
-    assert.equal(sem.gasto_hoje, null);
-    assert.ok(sem.erro);
-    const [com] = await readSpendToday([account("Loja A", "1111111111")], { timezone: async () => "Europe/Lisbon", spend }, clock);
-    assert.equal(com.gasto_hoje, 0);
-    assert.equal(com.moeda, null);
+  it("um gasto 0 verdadeiro vem como 0, sem adivinhar a moeda", async () => {
+    const [r] = await readSpendToday([account("Loja A", "1111111111")], { timezone: async () => null, spend: async () => ({ spend: 0, currency: "USD" }) }, clock);
+    assert.equal(r.gasto_hoje, 0);
+    assert.equal(r.moeda, null);
+  });
+
+  it("uma resposta ilegível do Google dá erro só a quem pede leitura estrita", async (t) => {
+    const env = { ...process.env };
+    Object.assign(process.env, { GOOGLE_ADS_CLIENT_ID: "teste", GOOGLE_ADS_CLIENT_SECRET: "teste", GOOGLE_ADS_DEVELOPER_TOKEN: "teste" });
+    t.after(() => { process.env = env; });
+    const pages = ["<html>", JSON.stringify({ results: [{ metrics: { costMicros: "5000000" } }], nextPageToken: "2" }), ""];
+    let ads: string[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string | URL | Request) =>
+      String(url).includes("oauth2") ? Response.json({ access_token: "teste", expires_in: 3600 }) : new Response(ads.shift() ?? "", { status: 200 }),
+    );
+    const read = (strict?: boolean) => fetchGoogleAdSpendForDay("autorizacao-de-teste", "1111111111", "2026-01-01", undefined, strict);
+    for (const queue of [[pages[0]], [pages[1], pages[2]]]) {
+      ads = [...queue];
+      await assert.rejects(read(true), /sem dados legíveis/);
+    }
+    ads = [pages[0]];
+    assert.equal((await read()).spend, 0);
   });
 
   it("se a autorização de uma loja falhar, tenta a da outra", async () => {

@@ -44,7 +44,7 @@ export async function googleSpendToday(stores: { _id: Types.ObjectId; name: stri
   }
   const contas = await readSpendToday(accounts, {
     timezone: (a) => fetchGoogleCustomerTimezone(a.refreshToken, a.customerId, a.loginCustomerId),
-    spend: (a, dateKey) => fetchGoogleAdSpendForDay(a.refreshToken, a.customerId, dateKey, a.loginCustomerId),
+    spend: (a, dateKey) => fetchGoogleAdSpendForDay(a.refreshToken, a.customerId, dateKey, a.loginCustomerId, true),
   });
   return { contas, ...(failed.length ? { sem_leitura: failed.map((loja) => `${loja}: a ligação ao Google tem de ser feita outra vez.`) } : {}) };
 }

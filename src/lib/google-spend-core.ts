@@ -41,13 +41,10 @@ export function cleanError(e: unknown): string {
 
 async function readAccount(a: SpendAccount, read: SpendReader, clock: () => Date) {
   // Sem o fuso segue-se com o guardado, como na leitura da 1:00.
-  const fromGoogle = await read.timezone(a).catch(() => null);
-  const fuso = fromGoogle ?? a.savedTimezone;
+  const fuso = (await read.timezone(a).catch(() => null)) ?? a.savedTimezone;
   const now = clock();
   const dia = dateKeyInTimezone(now, fuso);
   const { spend, currency } = await read.spend(a, dia);
-  // Uma resposta vazia também dá 0. Só se aceita se o Google tiver respondido à outra pergunta.
-  if (!spend && !fromGoogle) throw new Error("O Google não devolveu dados: não se sabe se o gasto é zero.");
   // Sem gasto o Google não manda a linha, e a moeda que vem é só a de omissão.
   return { gasto_hoje: Math.round(spend * 100) / 100, moeda: spend ? currency : null, dia, fuso, lido_as: now.toISOString() };
 }

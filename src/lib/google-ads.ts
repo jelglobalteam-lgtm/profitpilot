@@ -425,6 +425,7 @@ async function googleAdsSearchOnce<T>(
   customerId: string,
   query: string,
   loginCustomerId?: string,
+  strict = false,
 ): Promise<T[]> {
   const cid = normalizeCustomerId(customerId);
   const headers = googleAdsAuthHeaders(accessToken, loginCustomerId);
@@ -450,14 +451,19 @@ async function googleAdsSearchOnce<T>(
       nextPageToken?: string;
       error?: GoogleApiErrorBody;
     } = {};
+    let parsed = false;
     try {
       json = JSON.parse(text);
+      parsed = true;
     } catch {
       /* resposta sem JSON (ex.: HTML de erro) */
     }
     if (!res.ok) {
       const raw = describeGoogleApiError(res.status, json.error, text);
       throw new GoogleAdsApiError(humanizeGoogleAdsError(raw, cid));
+    }
+    if (strict && !parsed) {
+      throw new GoogleAdsApiError("O Google respondeu sem dados legíveis.");
     }
     all.push(...(json.results ?? []));
     pageToken = json.nextPageToken || undefined;
@@ -471,6 +477,7 @@ async function googleAdsSearch<T>(
   customerId: string,
   query: string,
   preferredLoginCustomerId?: string,
+  strict = false,
 ): Promise<T[]> {
   const cid = normalizeCustomerId(customerId);
   const envLogin = envLoginCustomerId();
@@ -482,6 +489,7 @@ async function googleAdsSearch<T>(
         cid,
         query,
         normalizeCustomerId(preferredLoginCustomerId),
+        strict,
       );
     } catch (e) {
       const msg = e instanceof GoogleAdsApiError ? e.message : String(e);
@@ -491,7 +499,7 @@ async function googleAdsSearch<T>(
 
   if (preferredLoginCustomerId === undefined && envLogin) {
     try {
-      return await googleAdsSearchOnce(accessToken, cid, query, envLogin);
+      return await googleAdsSearchOnce(accessToken, cid, query, envLogin, strict);
     } catch (e) {
       const msg = e instanceof GoogleAdsApiError ? e.message : String(e);
       if (!isGooglePermissionError(msg)) throw e;
@@ -499,7 +507,7 @@ async function googleAdsSearch<T>(
   }
 
   try {
-    return await googleAdsSearchOnce(accessToken, cid, query);
+    return await googleAdsSearchOnce(accessToken, cid, query, undefined, strict);
   } catch (e) {
     const msg = e instanceof GoogleAdsApiError ? e.message : String(e);
     if (!isGooglePermissionError(msg)) throw e;
@@ -525,7 +533,7 @@ async function googleAdsSearch<T>(
       if (seen.has(loginId)) continue;
       seen.add(loginId);
       try {
-        return await googleAdsSearchOnce(accessToken, cid, query, loginId);
+        return await googleAdsSearchOnce(accessToken, cid, query, loginId, strict);
       } catch {
         /* próximo login-customer-id */
       }
@@ -862,12 +870,13 @@ export async function fetchGoogleCustomerTimezone(
   return normalizeGoogleAdsTimezone(rows[0]?.customer?.timeZone);
 }
 
-/** Gasto num único dia (segments.date). */
+/** Gasto num único dia (segments.date). Com `strict`, uma resposta ilegível dá erro em vez de gasto 0. */
 export async function fetchGoogleAdSpendForDay(
   refreshToken: string,
   customerId: string,
   dateKey: string,
   loginCustomerId?: string,
+  strict = false,
 ): Promise<{ spend: number; currency: string }> {
   const accessToken = await refreshGoogleAccessToken(refreshToken);
   const rows = await googleAdsSearch<{
@@ -878,6 +887,7 @@ export async function fetchGoogleAdSpendForDay(
     customerId,
     `SELECT metrics.cost_micros, customer.currency_code FROM customer WHERE segments.date = '${dateKey}'`,
     loginCustomerId,
+    strict,
   );
   let micros = 0;
   let currency = "USD";
