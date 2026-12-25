@@ -5,7 +5,7 @@
  * O endereço /fire abre uma conversa nova por cada chamada e não reconhece repetições: cada hora marcada
  * reserva-se antes de chamar, e na dúvida não se repete.
  */
-import { previousRun, type Routine, type Schedule } from "@/lib/automations-core";
+import { previousRun, type LaunchSource, type Routine, type Schedule } from "@/lib/automations-core";
 import type { PauseState } from "@/lib/automation-pause-core";
 
 const MIN = 60_000;
@@ -17,16 +17,25 @@ const FIRE_TOKEN = /^sk-ant-\S{20,}$/;
 /** Texto junto a cada arranque: a tarefa recebe-o como informação, não como ordem. */
 export const LAUNCH_TEXT = "Execução à hora marcada, lançada pela app. Seguir o texto desta tarefa.";
 
+/** Nas tarefas lançadas por haver trabalho. Nunca leva o que alguém escreveu, que se lê pela app como dado. */
+export const EVENT_LAUNCH_TEXT: Record<LaunchSource, string> = {
+  mia: "Há mensagens novas da Mia por tratar, já lidas no grupo. Seguir o texto desta tarefa.",
+};
+/** Quando o que há são mensagens nossas à Mia seguradas, ou um recado de outra rotina. */
+export const HELD_LAUNCH_TEXT = "Não há mensagens novas da Mia. Há mensagens nossas para ela seguradas há mais de 1 hora, por rever (whatsapp_mia_check_pending), ou um recado de outra rotina por tratar. Seguir o texto desta tarefa.";
+/** at: hora a que chegou o trabalho mais recente. again: a execução anterior acabou sem o tratar. held: são mensagens nossas seguradas ou um recado. */
+export type LaunchEvent = { at: Date; again: boolean; held?: boolean };
+
 /** Uma reserva sem resultado ao fim disto ficou a meio: não se sabe se a tarefa arrancou. */
 const STUCK_MS = 5 * MIN;
 /** Sem a app ter tratado a hora marcada ao fim disto, avisa-se. */
 const OVERDUE_MS = 35 * MIN;
 
 /**
- * ok = a última hora ficou tratada; a_lancar = reservada, ainda sem resposta; repetir = recusada, tenta outra vez;
+ * ok = a última hora ficou tratada; a_verificar = reservada, a ver se há trabalho, ainda nada foi chamado; a_lancar = reservada, ainda sem resposta; repetir = recusada, tenta outra vez;
  * falhou = recusada de vez; por_confirmar = sem resposta, pode ter arrancado; perdida = passou a hora.
  */
-export const LAUNCH_STATES = ["ok", "a_lancar", "repetir", "falhou", "por_confirmar", "perdida"] as const;
+export const LAUNCH_STATES = ["ok", "a_verificar", "a_lancar", "repetir", "falhou", "por_confirmar", "perdida"] as const;
 export type LaunchState = (typeof LAUNCH_STATES)[number];
 
 export type LaunchRow = {
@@ -48,8 +57,8 @@ export const launchWindowMs = (r: Routine): number => (r.schedule.kind === "hora
 
 export type LaunchStep =
   | { do: "nada" }
-  /** Reservar esta hora e lançar. */
-  | { do: "lancar"; slot: Date }
+  /** Reservar esta hora e lançar. unchecked: a verificação ficou a meio, por isso lança-se sem a repetir. */
+  | { do: "lancar"; slot: Date; unchecked?: boolean }
   /** Parada: a hora passa sem arranque e não se recupera ao retomar. */
   | { do: "saltar"; slot: Date }
   | { do: "perdida"; slot: Date }
@@ -57,17 +66,28 @@ export type LaunchStep =
 
 const NOTHING: LaunchStep = { do: "nada" };
 
-export function launchStep(r: Routine, row: LaunchRow, paused: boolean, resumedAt: Date | null, now: Date): LaunchStep {
+/** `event`: nas tarefas sem horário, o trabalho por tratar e se é para repetir o arranque dele (null = não há nada a lançar). */
+export function launchStep(r: Routine, row: LaunchRow, paused: boolean, resumedAt: Date | null, now: Date, event: LaunchEvent | null = null): LaunchStep {
   if (!row.enabled || !row.enabledAt) return NOTHING;
   if (row.state === "a_lancar" && row.lastSlot && (!row.claimedAt || now.getTime() - row.claimedAt.getTime() > STUCK_MS)) {
     return { do: "por_confirmar", slot: row.lastSlot };
   }
-  const slot = previousRun(launchSchedule(r), now);
+  if (row.state === "a_verificar" && row.lastSlot) {
+    if (row.claimedAt && now.getTime() - row.claimedAt.getTime() <= STUCK_MS) return NOTHING;
+    // Nada foi chamado ainda: lança-se agora, sem arriscar outra verificação a meio.
+    if (paused || (resumedAt && row.lastSlot <= resumedAt)) return { do: "saltar", slot: row.lastSlot };
+    return now.getTime() - row.lastSlot.getTime() > launchWindowMs(r) ? { do: "perdida", slot: row.lastSlot } : { do: "lancar", slot: row.lastSlot, unchecked: true };
+  }
+  const slot = r.onEvent ? (event?.at ?? null) : previousRun(launchSchedule(r), now);
   if (!slot || slot <= row.enabledAt) return NOTHING;
-  const again = row.state === "repetir" && row.lastSlot?.getTime() === slot.getTime();
+  const again = event?.again || (row.state === "repetir" && row.lastSlot !== null && (r.onEvent ? slot <= row.lastSlot : row.lastSlot.getTime() === slot.getTime()));
   if (row.lastSlot && slot <= row.lastSlot && !again) return NOTHING;
   // Uma chamada ainda a decorrer acaba primeiro: a hora seguinte fica para a verificação a seguir.
   if (row.state === "a_lancar") return NOTHING;
+  if (r.onEvent) {
+    // O trabalho por fazer não perde a validade: parada espera, e ao retomar ainda se trata.
+    return paused || (row.state === "repetir" && row.nextTryAt && row.nextTryAt > now) ? NOTHING : { do: "lancar", slot: row.lastSlot && row.lastSlot > slot ? row.lastSlot : slot };
+  }
   if (paused || (resumedAt && slot <= resumedAt)) return { do: "saltar", slot };
   if (now.getTime() - slot.getTime() > launchWindowMs(r)) return { do: "perdida", slot };
   if (again && row.nextTryAt && row.nextTryAt > now) return NOTHING;
@@ -85,7 +105,7 @@ export function fireOutcome(status: number | null, retryAfterS: number | null, n
   const end = (state: LaunchState, error: string) => ({ state, error, nextTryAt: null });
   if (status === null) return end("por_confirmar", "O Claude não respondeu: pode ter arrancado ou não. Não se repetiu, para não correr duas vezes.");
   if (status >= 200 && status < 300) return end("ok", "");
-  if (status === 400) return end("falhou", "O Claude recusou: a tarefa está desligada lá. Tem de ficar ligada, só sem horário.");
+  if (status === 400) return end("falhou", "O Claude recusou: a tarefa está desligada lá. Tem de ficar ligada.");
   if (status === 401 || status === 403) return end("falhou", "O Claude recusou a chave: gerar outra na tarefa e guardá-la aqui.");
   if (status === 404) return end("falhou", "Esta tarefa já não existe no Claude.");
   // Só o que a documentação manda repetir. Noutro erro do servidor (502, 504) a tarefa pode ter arrancado.

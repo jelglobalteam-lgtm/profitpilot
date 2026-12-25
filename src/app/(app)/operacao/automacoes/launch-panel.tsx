@@ -21,6 +21,14 @@ export function LaunchPanel({ routine, label, launch }: { routine: string; label
   const [pending, start] = useTransition();
   const id = useId();
   const byApp = launch.by === "app";
+  const { onEvent, ifWork } = launch;
+  const certain = ifWork?.inClaude;
+  const twice = certain
+    ? `No Claude, esta tarefa ficou marcada só para as ${certain}. Com as outras horas lá, corria a dobrar.`
+    : "Esta tarefa já não tem horário no Claude. Com os dois ligados, corria a dobrar.";
+  const byAppText = certain
+    ? `Às ${certain} continua marcada no Claude e corre sempre, mesmo que a app falhe. Nas outras horas, a app só a lança se houver trabalho.`
+    : `${ifWork ? "Só arranca se houver trabalho. " : ""}Parada, não arranca e não gasta uso. Arranca normalmente até 15 minutos depois da hora marcada.`;
   useUnsavedText(Boolean(url || token));
 
   const run = (action: () => Promise<AutomationResult>, done: () => void) =>
@@ -45,10 +53,16 @@ export function LaunchPanel({ routine, label, launch }: { routine: string; label
   return (
     <div className="space-y-3 rounded-lg border border-border bg-surface p-3">
       <div>
-        <h3 className="font-medium">{byApp ? "Quem a lança: a app" : "Quem a lança: o Claude"}</h3>
+        <h3 className="font-medium">{onEvent ? (byApp ? "Ligada" : "Por ligar") : byApp ? (certain ? "Quem a lança: o Claude e a app" : "Quem a lança: a app") : "Quem a lança: o Claude"}</h3>
         <p className="mt-1 text-muted-foreground">
-          {byApp
-            ? `Parada, não arranca e não gasta uso. Arranca normalmente até 15 minutos depois da hora marcada.${launch.last ? ` Último arranque: ${launch.last}.` : ""}`
+          {onEvent
+            ? byApp
+              ? `Arranca quando ${onEvent}. Parada, não arranca e não gasta uso.${launch.last ? ` Último arranque: ${launch.last}.` : ""}`
+              : launch.hasKey
+                ? "A chave está guardada. Falta ligar."
+                : "Falta guardar a chave da tarefa do Claude."
+            : byApp
+            ? `${byAppText}${launch.last ? ` Último arranque: ${launch.last}.` : ""}`
             : launch.hasKey
               ? "A chave está guardada, mas a app ainda não a lança: só corre se tiver horário no Claude."
               : "Arranca pelo horário do Claude, mesmo parada aqui. Para parada não gastar uso, tem de ser a app a lançá-la."}
@@ -98,22 +112,22 @@ export function LaunchPanel({ routine, label, launch }: { routine: string; label
         </form>
       ) : (
         <>
-          {!byApp && launch.hasKey && (
+          {!byApp && launch.hasKey && !onEvent && (
             <label className="flex items-start gap-2 py-1">
               <input type="checkbox" name="sem-horario" checked={noSchedule} onChange={(e) => setNoSchedule(e.target.checked)} className="mt-0.5 h-4 w-4" />
-              <span>Esta tarefa já não tem horário no Claude. Com os dois ligados, corria a dobrar.</span>
+              <span>{twice}</span>
             </label>
           )}
-          {returning && <p>Devolver «{label}» ao Claude? Tem de pôr lá o horário outra vez, ou ela não volta a correr.</p>}
+          {returning && <p>{onEvent ? `Desligar «${label}»? A tarefa deixa de arrancar.` : `Devolver «${label}» ao Claude? ${certain ? `Tem de pôr lá todas as horas outra vez, ou só corre às ${certain}.` : "Tem de pôr lá o horário outra vez, ou ela não volta a correr."}`}</p>}
           <div className="flex flex-wrap gap-2">
             {!byApp && launch.hasKey && (
               <button
                 type="button"
-                disabled={pending || !noSchedule}
+                disabled={pending || (!noSchedule && !onEvent)}
                 onClick={() => run(() => setLaunchEnabledAction(routine, true), () => setNoSchedule(false))}
                 className={cn(btn, "bg-accent text-accent-foreground hover:opacity-90")}
               >
-                {pending ? "Um momento…" : "Passar para a app"}
+                {pending ? "Um momento…" : onEvent ? "Ligar" : "Passar para a app"}
               </button>
             )}
             {byApp && (
@@ -123,7 +137,7 @@ export function LaunchPanel({ routine, label, launch }: { routine: string; label
                 onClick={() => (returning ? run(() => setLaunchEnabledAction(routine, false), () => setReturning(false)) : setReturning(true))}
                 className={cn(btn, "border border-border hover:bg-muted")}
               >
-                {pending ? "Um momento…" : returning ? "Sim, devolver ao Claude" : "Devolver ao Claude"}
+                {pending ? "Um momento…" : returning ? (onEvent ? "Sim, desligar" : "Sim, devolver ao Claude") : onEvent ? "Desligar" : "Devolver ao Claude"}
               </button>
             )}
             {returning ? (

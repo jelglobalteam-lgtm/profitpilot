@@ -123,9 +123,12 @@ describe("pergunta de decisão de um caso", () => {
     assert.equal(miaAfterQuestion({ ...c, question: " " }, [mia(11, reply)]), null);
   });
 
-  it("ao fim de uma hora conta como falha", () => {
+  it("ao fim de duas horas e meia conta como falha", () => {
     const q = { id: "c1", orderNumber: "#1001", store: "rivasylt-it", miaAt: at(11) };
-    assert.equal(staleQuestionFindings(q, at(12)).length, 0);
-    assert.equal(staleQuestionFindings(q, at(13)).length, 1);
+    assert.equal(staleQuestionFindings(q, at(13)).length, 0);
+    assert.equal(staleQuestionFindings(q, at(14)).length, 1);
+    // A resposta que chegou de noite só se trata a partir das 7:00.
+    assert.equal(staleQuestionFindings({ ...q, miaAt: at(2) }, at(9)).length, 0);
+    assert.equal(staleQuestionFindings({ ...q, miaAt: at(2) }, at(10)).length, 1);
   });
 });

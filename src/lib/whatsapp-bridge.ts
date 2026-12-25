@@ -1,5 +1,6 @@
 import "server-only";
 import mongoose from "mongoose";
+import { queueApprovalNotice } from "@/lib/mia-approval-notice";
 import { connectToDatabase } from "@/lib/db";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
@@ -176,6 +177,7 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     if (mode !== "ler") return { enviar: [] };
     const pauses = await loadPauses();
     if (pauses.all.paused || pauses.of("ponte").paused) return { enviar: [] };
+    if (!pauses.of("equipa_avisos").paused) await queueApprovalNotice(b, now).catch((e) => console.error("[whatsapp-ponte] aviso por aprovar:", e?.message ?? e));
     const team = await claimForRun(b, runId, now, "equipa").catch(() => []);
     const mia = await claimForRun(b, runId, now, "mia").catch(() => []);
     // Para fora da equipa seguem no máximo SENDS_PER_RUN no total: o que não couber fica para a leitura seguinte.

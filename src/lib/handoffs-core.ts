@@ -13,6 +13,7 @@ export const AGENTS: Record<string, string> = {
   diaria: "Diária do atendimento",
   supply_chain: "Supply Chain",
   envios: "Envios aprovados",
+  mensagens_mia: "Mensagens da Mia",
 };
 export const AGENT_IDS = Object.keys(AGENTS);
 export const agentName = (id: string) => (Object.hasOwn(AGENTS, id) ? AGENTS[id] : id);

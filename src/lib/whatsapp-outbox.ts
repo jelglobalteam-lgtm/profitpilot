@@ -88,7 +88,7 @@ export async function requestOutbox(input: {
   category?: string | null;
   miaMessageIds?: string[];
   /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
-  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta" | "ber";
+  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta" | "ber" | "por_aprovar";
   /** Só com kind "resposta": o tipo, até onde o grupo foi lido e a mensagem a citar. */
   reply?: { type: ReplyType; seenAt: Date; quote: { msgId: string; participant: string; text: string } };
   /**
@@ -96,6 +96,8 @@ export async function requestOutbox(input: {
    * Nunca passar aqui nada que venha de quem pede.
    */
   verifiedOrderKeys?: string[];
+  /** Só com kind "por_aprovar": as mensagens de que o aviso fala, para não avisar duas vezes. */
+  noticeKeys?: string[];
   ref?: string;
   mentions?: string[];
   /** Texto livre para o grupo da equipa: até onde o grupo tinha sido lido. Se alguém escrever depois, espera por nova conferência. */
@@ -139,7 +141,8 @@ export async function requestOutbox(input: {
   const doubt = !written && outside && scanMiaCost(clean.text, textPt).maybe.length > 0;
   const category = written ? "operacional" : effectiveCategory(clean.text, cost || doubt ? "dinheiro" : input.category);
   const hash = textHash(clean.text);
-  const dup = await WhatsAppOutbox.findOne({
+  // Dois avisos com o mesmo número de mensagens têm o mesmo texto e falam de outras: quem os escreve é que evita repetições.
+  const dup = input.kind !== "por_aprovar" && await WhatsAppOutbox.findOne({
     workspaceId: input.workspaceId,
     chatJid,
     hash,
@@ -208,7 +211,7 @@ export async function requestOutbox(input: {
     miaMessageIds: miaIds,
     kind: input.kind ?? "",
     ref: (input.ref ?? "").slice(0, 100),
-    orderKeys: input.verifiedOrderKeys ?? [],
+    orderKeys: input.verifiedOrderKeys ?? input.noticeKeys ?? [],
     mentions: (input.mentions ?? []).filter(Boolean).slice(0, 10),
     why: why.slice(0, 200),
     ...(input.seenAt ? { seenAt: input.seenAt } : {}),
@@ -763,6 +766,21 @@ export async function listOutbox(workspaceId: Wid, limit = 30, destino?: OutboxD
     createdAt: r.createdAt.toISOString(),
     sentAt: r.sentAt ? r.sentAt.toISOString() : null,
     error: r.error ?? "",
+  }));
+}
+
+/**
+ * As palavras que autorizam um custo ou uma aprovação são da conta do proprietário: as outras veem só o valor autorizado.
+ * Aplica-se no servidor, para não chegarem ao navegador.
+ */
+export function forViewer(rows: OutboxView[], role: string): OutboxView[] {
+  if (role === "owner") return rows;
+  return rows.map((r) => ({
+    ...r,
+    approvalQuote: "",
+    approvalSaidAt: null,
+    approvalMessageId: "",
+    cost: r.cost && { ...r.cost, quote: "", saidAt: "", messageId: "" },
   }));
 }
 

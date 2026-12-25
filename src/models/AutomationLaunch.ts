@@ -15,6 +15,12 @@ const AutomationLaunchSchema = new Schema(
     claimedAt: { type: Date, default: null },
     nextTryAt: { type: Date, default: null },
     lastLaunchAt: { type: Date, default: null },
+    /** Última hora em que a app viu que não havia trabalho e não a lançou. */
+    quietAt: { type: Date, default: null },
+    /** Só na tarefa da RivaSylt: último saldo da PrimeFlow lido pela app, para saber quanto desceu. */
+    balance: { type: new Schema({ value: Number, low: Boolean, at: Date }, { _id: false }), default: null },
+    /** Só na tarefa das mensagens da Mia: arranques repetidos pelas mesmas mensagens. */
+    retries: { type: Number, default: 0 },
     error: { type: String, default: "" },
     updatedByName: { type: String, default: "" },
   },

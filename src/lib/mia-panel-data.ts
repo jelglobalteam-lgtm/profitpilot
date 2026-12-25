@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import { plainText } from "@/lib/cs-case-search";
 import { connectToDatabase } from "@/lib/db";
 import { toMiaView } from "@/lib/cs-data";
-import { listOutbox } from "@/lib/whatsapp-outbox";
+import { forViewer, listOutbox } from "@/lib/whatsapp-outbox";
 import { MIA_ASKS, planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
 import type { MiaCoverageData } from "@/lib/mia-coverage";
 import { loadAsked, removedAsks } from "@/lib/mia-asked";
@@ -60,7 +60,7 @@ export async function loadMiaPanel(user: { workspaceId: string; role: string }) 
     canApprove: user.role === "owner",
     policy: bridge?.sendPolicy ?? "tudo_com_sim",
     // Todas as que ainda não saíram (nenhuma por aprovar pode ficar de fora) e as últimas já tratadas.
-    outbox: bridge?.miaChatJid ? (await Promise.all([listOutbox(wid, 100, "mia", "abertas"), listOutbox(wid, 60, "mia", "fechadas")])).flat() : [],
+    outbox: bridge?.miaChatJid ? forViewer((await Promise.all([listOutbox(wid, 100, "mia", "abertas"), listOutbox(wid, 60, "mia", "fechadas")])).flat(), user.role) : [],
   };
   const since = Date.now() - OPEN_POINT_DAYS * 86_400_000;
   const unanswered = openPoints(

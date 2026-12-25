@@ -79,6 +79,11 @@ describe("controlo de falhas: casos", () => {
     assert.deepEqual(checks(caseFindings(kase({ sentAt: ago(10), customerAt: ago(3) }), NOW)), ["cliente_sem_resposta"]);
     assert.deepEqual(caseFindings(kase({ sentAt: ago(10), customerAt: ago(3), tail: ["Cliente agradece (R6)."] }), NOW), []);
   });
+  it("um caso à espera da Laura não é um cliente esquecido, até ela decidir", () => {
+    const c = { sentAt: ago(10), customerAt: ago(3) };
+    assert.deepEqual(caseFindings(kase({ ...c, laura: ["À ESPERA DA LAURA: aceitar?"] }), NOW), []);
+    assert.deepEqual(checks(caseFindings(kase({ ...c, laura: ["À ESPERA DA LAURA: aceitar?", "Decisão da Laura no grupo: «sim»"] }), NOW)), ["cliente_sem_resposta"]);
+  });
   it("compensação presa e segunda resposta de cancelamento", () => {
     assert.deepEqual(checks(caseFindings(kase({ status: "resolvido", compensation: "falhada" }), NOW)), ["compensacao_presa"]);
     const c = { status: "para_aprovar", sentAt: ago(30), customerAt: ago(40) };
@@ -129,6 +134,14 @@ describe("controlo de falhas: rotinas", () => {
     assert.deepEqual(checks(routineFindings({ ...r, startedAt: ago(20), finishedAt: ago(19), rulesReadAt: ago(20) }, NOW)), ["rotina_parada"]);
     assert.deepEqual(checks(routineFindings({ ...r, finishedAt: ago(10), rulesReadAt: null }, NOW)), ["rotina_parada"]);
     assert.deepEqual(routineFindings({ ...r, startedAt: ago(0.5), finishedAt: ago(10), rulesReadAt: null }, NOW), []);
+  });
+  it("lançada pela app: não haver trabalho não é falha; lançada sem começar, é", () => {
+    const old = { ...r, startedAt: ago(20), finishedAt: ago(19), rulesReadAt: ago(20) };
+    assert.deepEqual(routineFindings({ ...old, quietAt: ago(3) }, NOW), []);
+    assert.deepEqual(checks(routineFindings({ ...old, quietAt: ago(18) }, NOW)), ["rotina_parada"]);
+    assert.deepEqual(checks(routineFindings({ ...old, quietAt: ago(3), launchedAt: ago(2) }, NOW)), ["rotina_parada"]);
+    assert.deepEqual(routineFindings({ ...old, quietAt: ago(3), launchedAt: ago(1) }, NOW), []);
+    assert.deepEqual(routineFindings({ ...r, launchedAt: ago(2.05) }, NOW), []);
   });
 });
 

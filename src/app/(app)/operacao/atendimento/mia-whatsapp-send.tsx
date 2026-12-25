@@ -295,14 +295,16 @@ export function MiaOutboxCard({ send, message: o, shared = [], open = [], place,
         {o.sentAt ? ` · enviada a ${when(o.sentAt)}` : ""}
       </p>
       {o.cost && (
-        <CostBox amount={o.cost.maxEur} title={pending ? "Vai pagar, no máximo" : "Custo máximo autorizado"}>
+        <CostBox amount={o.cost.maxEur} title={pending && o.cost.quote ? "Vai pagar, no máximo" : "Custo máximo autorizado"}>
           <p className="text-sm">
             {o.cost.what} · {o.cost.orders.map((n) => `#${n}`).join(", ")}
           </p>
-          <p className="text-sm">
-            O que escreveu a {when(o.cost.saidAt)}: &laquo;{o.cost.quote}&raquo;
-          </p>
-          {quoteGaps(o.cost) && <p className="text-sm font-medium text-negative">{quoteGaps(o.cost)}</p>}
+          {o.cost.quote && (
+            <p className="text-sm">
+              O que escreveu a {when(o.cost.saidAt)}: &laquo;{o.cost.quote}&raquo;
+            </p>
+          )}
+          {o.cost.quote && quoteGaps(o.cost) && <p className="text-sm font-medium text-negative">{quoteGaps(o.cost)}</p>}
         </CostBox>
       )}
       {!o.cost && scan.accepts.length > 0 && (
