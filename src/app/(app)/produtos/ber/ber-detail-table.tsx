@@ -345,6 +345,12 @@ export function BerDetailTable({ data, rows }: { data: StoreBerAnalysis; rows: B
           artigos da encomenda. Só no BER produto + UE conta inteira em cada artigo, porque a encomenda pode levar só um.
           {t.unassignedOrders > 0 &&
             ` Os totais incluem os custos de ${t.unassignedOrders} encomenda(s) devolvida(s) por inteiro, que não têm linha.`}
+          {t.protectionRevenue > 0 && (
+            <>
+              {" "}
+              Os totais incluem <Sensitive>{money(t.protectionRevenue)}</Sensitive> de proteção de envio, que não tem linha.
+            </>
+          )}
           {data.ordersWithEstimatedFees > 0 &&
             ` Em ${data.ordersWithEstimatedFees} encomenda(s) a taxa de pagamento ainda é uma estimativa.`}
         </p>

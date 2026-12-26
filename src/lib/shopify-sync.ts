@@ -74,6 +74,7 @@ import { enforceDayCogsIfSecondarySessionOrders } from "@/lib/session-cogs-polic
 import { normalizeShippingCountryCode } from "@/lib/eu-customs-countries";
 import { purgeLegacyManualEuFeesForStore } from "@/lib/eu-category-fees";
 import { EU_CUSTOMS_FEE_EFFECTIVE_FROM } from "@/lib/eu-category-fees-types";
+import { shippedFulfillmentStatus } from "@/lib/shipping-protection";
 import { mergePaidOrderFilter } from "@/lib/order-financial-status";
 import { parseDateInput, startOfDay } from "@/lib/period";
 import {
@@ -1343,6 +1344,7 @@ export async function syncOrdersPage(
           nodes {
             quantity
             currentQuantity
+            unfulfilledQuantity
             title
             variant { id }
             product { id }
@@ -1379,6 +1381,7 @@ export async function syncOrdersPage(
       nodes: Array<{
         quantity: number;
         currentQuantity: number | null;
+        unfulfilledQuantity: number | null;
         title: string;
         variant: { id: string } | null;
         product: { id: string } | null;
@@ -1478,8 +1481,9 @@ export async function syncOrdersPage(
 
     for (const o of conn.nodes) {
       const finStatus = normalizeOrderFinancialStatus(o.displayFinancialStatus);
-      const fulfillmentStatus = normalizeOrderFulfillmentStatus(
-        o.displayFulfillmentStatus,
+      const fulfillmentStatus = shippedFulfillmentStatus(
+        normalizeOrderFulfillmentStatus(o.displayFulfillmentStatus),
+        o.lineItems.nodes,
       );
       if (orderShouldBeRemoved(finStatus)) {
         ops.push({

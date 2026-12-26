@@ -36,9 +36,11 @@ export type BerAnalysisLineInput = {
   paymentFees: number;
 };
 
-/** Valores de encomendas que ficaram sem artigos (devolvidas por inteiro). */
+/** Valores sem linha de produto: encomendas devolvidas por inteiro e a proteção de envio. */
 export type BerUnassigned = {
   orders: number;
+  /** Parte da faturação que é proteção de envio. */
+  protection: number;
   revenue: number;
   productCost: number;
   euFee: number;
@@ -120,6 +122,8 @@ export type BerAnalysisTotals = {
   result: number;
   /** Encomendas devolvidas por inteiro: contam nos totais, não têm linha. */
   unassignedOrders: number;
+  /** Proteção de envio vendida: conta nos totais, não tem linha. */
+  protectionRevenue: number;
 };
 
 export type BerAnalysis = {
@@ -174,7 +178,7 @@ export function computeBerAnalysis(input: BerAnalysisInput): BerAnalysis {
   const products = [...merged.values()];
   const sum = (f: (p: Required<BerAnalysisLineInput>) => number) =>
     products.reduce((s, p) => s + f(p), 0);
-  const extra = input.unassigned ?? { orders: 0, revenue: 0, productCost: 0, euFee: 0, paymentFees: 0 };
+  const extra = input.unassigned ?? { orders: 0, protection: 0, revenue: 0, productCost: 0, euFee: 0, paymentFees: 0 };
 
   const soldRevenue = sum((p) => p.paidRevenue);
   const agencyFee = Math.max(0, input.agencyFee);
@@ -276,6 +280,7 @@ export function computeBerAnalysis(input: BerAnalysisInput): BerAnalysis {
       roasBreakEven: berReal != null ? berReal * (1 + agencyRate) : null,
       result: grossMargin - (adSpend ?? 0) - agencyFee,
       unassignedOrders: extra.orders,
+      protectionRevenue: extra.protection,
     },
   };
 }

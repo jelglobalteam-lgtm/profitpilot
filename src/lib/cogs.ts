@@ -19,6 +19,7 @@ import {
   type CostResolver,
 } from "@/lib/line-snapshots";
 import { buildOrderAmountsBase } from "@/lib/order-money";
+import { SHIPPING_PROTECTION_TITLES } from "@/lib/shipping-protection";
 import { mergePaidOrderFilter } from "@/lib/order-financial-status";
 import { shouldRevertUnshippedProductCogs } from "@/lib/order-fulfillment-status";
 
@@ -74,6 +75,7 @@ async function listSoldVariantsMissingCostFromOrders(
       $match: {
         "lineItems.variantId": { $exists: true, $nin: ["", null] },
         "lineItems.unitCost": { $lte: 0 },
+        "lineItems.title": { $nin: [...SHIPPING_PROTECTION_TITLES] },
       },
     },
     {
@@ -190,6 +192,7 @@ export async function countSoldVariantsMissingCost(
       $match: {
         "lineItems.variantId": { $exists: true, $nin: ["", null] },
         "lineItems.unitCost": { $lte: 0 },
+        "lineItems.title": { $nin: [...SHIPPING_PROTECTION_TITLES] },
       },
     },
     {
@@ -233,6 +236,7 @@ export async function countMissingCogsByDay(
       $match: {
         "lineItems.variantId": { $exists: true, $nin: ["", null] },
         "lineItems.unitCost": { $lte: 0 },
+        "lineItems.title": { $nin: [...SHIPPING_PROTECTION_TITLES] },
       },
     },
     {

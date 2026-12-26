@@ -43,6 +43,7 @@ import { CsMiaCoverage } from "@/models/CsMiaCoverage";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsReviewItem } from "@/models/CsReviewItem";
 import { FailureControl } from "@/models/FailureControl";
+import { onlyShippingProtection } from "@/lib/shipping-protection";
 import { Order } from "@/models/Order";
 import { Store } from "@/models/Store";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
@@ -147,7 +148,7 @@ async function readOutbox(wid: Wid, now: Date): Promise<Finding[]> {
 async function readOrders(wid: Wid, now: Date): Promise<Finding[]> {
   const [rows, stores] = await Promise.all([
     Order.find({ workspaceId: wid, cancelledAt: null, orderDate: { $gt: new Date(now.getTime() - 21 * 86_400_000), $lt: new Date(now.getTime() - 3 * 86_400_000) } })
-      .select("name storeId orderDate financialStatus fulfillmentStatus lineItems.unitPrice lineItems.unitCost")
+      .select("name storeId orderDate financialStatus fulfillmentStatus lineItems.title lineItems.quantity lineItems.unitPrice lineItems.unitCost")
       .lean(),
     Store.find({ workspaceId: wid }).select("name").lean(),
   ]);
@@ -159,7 +160,7 @@ async function readOrders(wid: Wid, now: Date): Promise<Finding[]> {
       store: storeName.get(String(o.storeId)) ?? "",
       orderDate: o.orderDate,
       financialStatus: o.financialStatus ?? "",
-      fulfillmentStatus: o.fulfillmentStatus ?? "",
+      fulfillmentStatus: onlyShippingProtection(o.lineItems ?? []) ? "fulfilled" : (o.fulfillmentStatus ?? ""),
       // Até 10 na moeda da loja são portes, seguros e ofertas, que não têm custo de produto.
       missingCost: (o.lineItems ?? []).some((l) => (l.unitPrice ?? 0) > 10 && !((l.unitCost ?? 0) > 0)),
     };
