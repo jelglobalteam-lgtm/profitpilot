@@ -113,6 +113,66 @@ describe("mensagem única à Mia", () => {
     assert.match(buildJoint(jointItems({ fresh: [a], reminders: [] }, [])).text, /\(fraz\. Santa Prova\), 00000 Town/);
   });
 
+  describe("uma morada nunca se parte", () => {
+    const point = (textEn: string, textPt = "Encomenda #1001.") => buildJoint(jointItems({ fresh: [ask("w", textEn, textPt)], reminders: [] }, []));
+    const ADDRESSES = [
+      "Viale N. Prova 61, 00000 Town (RE), Italy",
+      "Via S. Prova 3, 00000 Town (RE), Italy",
+      "Via G. B. Prova 3, 00000 Town (RE), Italy",
+      "Str. Prova 5, 00000 Town (RE), Italy",
+      "Via Prova n. 12, Int. 4, Sc. B, 00000 Town (RE), Italy",
+      "Via Prova 12. Interno 4. 00000 Town (RE), Italy",
+      "P.zza Prova 1, 00000 Town (RE), Italy",
+      "F.lli Prova S.r.l., Via Prova 1, 00000 Town (RE), Italy",
+      "Strada Prov. 12, Loc. Prova, 00000 Town (RE), Italy",
+      "C.da Prova snc, Fraz. Santa Prova, 00000 Town (RE), Italy",
+      "Largo Dott. Ing. Prova 2, 00000 Town (RE), Italy",
+      "Viale Zzz. Prova 7, 00000 Town (RE), Italy",
+      "Apt. 5, 10 St. Example Road, Town, United Kingdom",
+      "Hauptstr. 5, 00000 Town, Germany",
+      "Via Mons. Prova 3, 00000 Town (RE), Italy",
+      "Cond. Prova, Isol. 4, 00000 Town (RE), Italy",
+    ];
+    it("no meio de uma frase, com rótulo ou sozinha", () => {
+      for (const a of ADDRESSES)
+        for (const t of [`The address is right. It is ${a}. Can it be delivered again?`, `Can it be delivered again? Address: ${a}. If there is a fee, tell us first.`, `Can it be delivered again? ${a}. Thank you.`, `Please deliver to ${a}. Any news?`]) {
+          const { text } = point(`Order #1001 (Loja Teste), tracking TESTE1. ${t}`);
+          assert.ok(text.includes(a), `${t}\n=>\n${text}`);
+          assert.match(text, /Can it be delivered again\?|Any news\?/);
+        }
+    });
+    it("no próprio início do pedido, antes de haver outra frase", () => {
+      for (const a of ADDRESSES) assert.ok(point(`Order #1001 (Loja Teste): please deliver to ${a}. Any news?`).text.includes(a), a);
+    });
+    it("a frase corrida fica onde foi escrita, nas duas línguas", () => {
+      const j = point(
+        "Order #1001-A (Loja Teste), tracking TESTE1: the customer has confirmed the address. It is Viale N. Prova 61, 00000 Town (RE), Italy. The number is right. Can it be delivered again?",
+        "Encomenda #1001-A (Loja Teste), rastreio TESTE1: o cliente confirmou a morada. É Viale N. Prova 61, 00000 Town (RE), Itália. O número está certo. Pode ser entregue de novo?",
+      );
+      assert.equal(j.text, "*#1001-A* (Loja Teste)\nTracking TESTE1: the customer has confirmed the address.\nIt is Viale N. Prova 61, 00000 Town (RE), Italy. The number is right. Can it be delivered again?\n\nThank you.");
+      assert.match(j.textPt, /\nÉ Viale N\. Prova 61, 00000 Town \(RE\), Itália\. O número está certo\./);
+    });
+    it("se não se vê onde a morada acaba, o pedido não muda de ordem", () => {
+      const t = "Address: Via Prova 3. Can the carrier try again? Please confirm.";
+      assert.ok(point(`Order #1001 (Loja Teste). ${t}`).text.includes(t));
+    });
+    it("um pedido com a morada dentro não vai para os dados de entrega", () => {
+      assert.doesNotMatch(point("Order #1001 (Loja Teste). Send it again to Via Prova 3, 00000 Town, Italy. Thank you.").text, /Delivery details/);
+      assert.doesNotMatch(point("Order #1001 (Loja Teste). Address: Via Prova 3, 00000 Town, Italy.\nCan you send it again?").text, /Delivery details/);
+    });
+    it("tirar uma nota interna não deixa restos nem leva o pedido", () => {
+      assert.equal(point("Order #1001 (Loja Teste). The routine saw Via Prova n. 12 as wrong. Can you retry?").text, "*#1001* (Loja Teste)\nCan you retry?\n\nThank you.");
+      assert.match(point("Order #1001 (Loja Teste). Please ship 1001-A. Quote not read in this run.").text, /Please ship 1001-A\.\n\nThank you\.$/);
+    });
+    it("uma linha numerada não se confunde com os pontos da mensagem", () => {
+      assert.match(point("Order #1001 (Loja Teste). Address:\nVia Prova 3\n2. Stock\n00000 Town, Italy").text, /\nVia Prova 3 2\. Stock\n00000 Town, Italy/);
+    });
+    it("escrita linha a linha, fica linha a linha", () => {
+      const t = "Example Co\nVia N. Prova 3\n00000 Town (RE), Italy\nPhone: +39 000\nPlease send us the new tracking.";
+      assert.ok(point(`Order #1001 (Loja Teste). Can it be delivered here?\n${t}`).text.includes(`Can it be delivered here?\n${t}`));
+    });
+  });
+
   it("o que fala de dinheiro vai numa mensagem e as perguntas noutra, sem perder nenhum pedido", () => {
     const cost = ask("c", "Order #9010 (Loja Teste). Can it still be changed? Tell us the cost first.", "Encomenda #9010 (Loja Teste). Ainda se pode trocar? Diga-nos primeiro o custo.");
     const ready = ask("r", "The list will have the orders that are fully paid and ready to ship.", "A lista terá as encomendas pagas por inteiro e prontas a seguir.");
