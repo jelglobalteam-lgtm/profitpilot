@@ -21,6 +21,9 @@ export const isProtectionPart = (part: { item: string }): boolean => isShippingP
 /** As peças que se cotam, pagam e enviam. */
 export const goodsParts = <T extends { item: string }>(parts: T[]): T[] => parts.filter((p) => !isProtectionPart(p));
 
+/** Um processamento só com a proteção não é um envio: não tem pacote nem rastreio. */
+export const isProtectionFulfillment = (titles: string[]): boolean => titles.length > 0 && titles.every(isShippingProtection);
+
 /**
  * Se só falta processar a proteção, a encomenda já foi toda enviada. A Shopify continua a dizer
  * «parcialmente processada», porque ninguém processa uma linha que não vai no pacote.

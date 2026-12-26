@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isShippingProtection, onlyShippingProtection, shippedFulfillmentStatus, splitProtection } from "../src/lib/shipping-protection.ts";
+import { isProtectionFulfillment, isShippingProtection, onlyShippingProtection, shippedFulfillmentStatus, splitProtection } from "../src/lib/shipping-protection.ts";
 
 describe("proteção de envio", () => {
   it("reconhece o título de cada loja e não confunde outros artigos", () => {
@@ -24,6 +24,13 @@ describe("proteção de envio", () => {
     assert.ok(onlyShippingProtection([protecao]));
     assert.ok(!onlyShippingProtection([protecao, { title: "Casaco de teste", quantity: 1 }]));
     assert.ok(!onlyShippingProtection([]));
+  });
+
+  it("não confunde o processamento da proteção com um envio", () => {
+    assert.ok(isProtectionFulfillment(["Protezione Spedizione"]));
+    assert.ok(!isProtectionFulfillment(["Protezione Spedizione", "Casaco de teste"]));
+    assert.ok(!isProtectionFulfillment(["Casaco de teste"]));
+    assert.ok(!isProtectionFulfillment([]));
   });
 
   it("não esconde artigos por enviar nem mexe nos outros estados", () => {
