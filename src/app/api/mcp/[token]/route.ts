@@ -4,6 +4,7 @@ import { assertNotPaused, loadPauses } from "@/lib/automation-pause";
 import { toolRoutine, writeOutcome } from "@/lib/automations-core";
 import { pauseNotice, toolRunsWhilePaused } from "@/lib/automation-pause-core";
 import { moneyMutations } from "@/lib/cost-guard-core";
+import { graphqlCode } from "@/lib/graphql-code";
 import { fulfillmentMutations } from "@/lib/protection-close-core";
 import { connectToDatabase } from "@/lib/db";
 import { getStoreCredentials } from "@/lib/shopify-sync";
@@ -468,7 +469,7 @@ async function runTool(name: string, args: Json) {
         wanted.includes(s.name.toLowerCase()),
     );
     if (!targets.length) return text("Nenhuma loja corresponde.", true);
-    const isMutation = /\bmutation\b/i.test(query.replace(/#.*$/gm, ""));
+    const isMutation = /\bmutation\b/i.test(graphqlCode(query));
     const money = moneyMutations(query);
     if (money.length)
       return text(
@@ -477,7 +478,7 @@ async function runTool(name: string, args: Json) {
       );
     const shipping = fulfillmentMutations(query);
     if (shipping.length)
-      return text(`RECUSADO: ${shipping.join(", ")} dá artigos como enviados e pode avisar o cliente. Os envios são da PrimeFlow; a app só fecha, sozinha, a linha da proteção de envio.`, true);
+      return text(`RECUSADO: ${shipping.join(", ")} pode dar artigos como enviados e avisar o cliente, ou esconder outra operação nas variáveis. Os envios são da PrimeFlow; a app só fecha, sozinha, a linha da proteção de envio.`, true);
     if (isMutation && args.confirm !== true) {
       return text(
         `PRÉ-VISUALIZAÇÃO (nada executado). Lojas: ${targets

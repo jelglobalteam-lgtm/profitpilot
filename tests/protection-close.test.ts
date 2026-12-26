@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { canClose, fulfillmentMutations, onlyProtectionLeft, protectionFulfillments, type CloseOrder, type FulfillmentOrderRow } from "../src/lib/protection-close-core.ts";
+import { moneyMutations } from "../src/lib/cost-guard-core.ts";
+import { canClose, closeInStore, fulfillmentMutations, onlyProtectionLeft, protectionFulfillments, type CloseGql, type CloseOrder, type FulfillmentOrderRow } from "../src/lib/protection-close-core.ts";
 
 const PROTECTION = "Protezione Spedizione";
 const line = (title: string, unfulfilledQuantity: number) => ({ title, unfulfilledQuantity });
@@ -10,7 +11,7 @@ const order = (lines: ReturnType<typeof line>[], fulfillments: ReturnType<typeof
 });
 const row = (items: [string, number][], over: Partial<FulfillmentOrderRow> = {}): FulfillmentOrderRow => ({
   id: "fo1", status: "OPEN", supportedActions: [{ action: "CREATE_FULFILLMENT" }],
-  lineItems: { pageInfo: { hasNextPage: false }, nodes: items.map(([title, remainingQuantity], i) => ({ id: `l${i}`, remainingQuantity, lineItem: { title } })) }, ...over,
+  lineItems: { pageInfo: { hasNextPage: false }, nodes: items.map(([title, remainingQuantity], i) => ({ id: `l${i}`, remainingQuantity, requiresShipping: title !== PROTECTION, lineItem: { title } })) }, ...over,
 });
 
 describe("fechar a proteção de envio", () => {
@@ -48,10 +49,52 @@ describe("fechar a proteção de envio", () => {
     assert.deepEqual(protectionFulfillments([{ ...half, lineItems: { ...half.lineItems, pageInfo: { hasNextPage: true } } }]), []);
   });
 
+  it("não toca numa linha com o nome da proteção que afinal se envia", () => {
+    const r = row([[PROTECTION, 1]]);
+    r.lineItems.nodes[0].requiresShipping = true;
+    assert.deepEqual(protectionFulfillments([r]), []);
+  });
+
   it("sem as duas permissões fica desligada", () => {
     assert.ok(!canClose(["write_orders", "read_fulfillments"]));
     assert.ok(!canClose(["read_merchant_managed_fulfillment_orders"]));
     assert.ok(canClose(["read_merchant_managed_fulfillment_orders", "write_merchant_managed_fulfillment_orders"]));
+  });
+});
+
+describe("a volta da noite", () => {
+  const SCOPES = ["read_merchant_managed_fulfillment_orders", "write_merchant_managed_fulfillment_orders"];
+  const ready = (id: string) => order([line(PROTECTION, 1), line("Casaco de teste", 0)], [sent(["Casaco de teste"])], { id, name: `#${id}` });
+  const shop = (scopes: string[], orders: CloseOrder[], bad: string[] = []) => {
+    const writes: string[] = [];
+    const gql = (async (query: string, v: Record<string, never>) => {
+      if (query.includes("accessScopes")) return { currentAppInstallation: { accessScopes: scopes.map((handle) => ({ handle })) } };
+      if (query.includes("orders(first")) return { orders: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: orders } };
+      if (query.includes("fulfillmentOrders")) return { order: { fulfillmentOrders: { nodes: [row([[PROTECTION, 1]], { id: v.id })] } } };
+      const { notifyCustomer, lineItemsByFulfillmentOrder: [{ fulfillmentOrderId }] } = v.fulfillment as { notifyCustomer: boolean; lineItemsByFulfillmentOrder: { fulfillmentOrderId: string }[] };
+      assert.equal(notifyCustomer, false);
+      if (bad.includes(fulfillmentOrderId)) return { fulfillmentCreate: { fulfillment: null, userErrors: [{ message: "recusado" }] } };
+      writes.push(fulfillmentOrderId);
+      return { fulfillmentCreate: { fulfillment: { status: "SUCCESS" }, userErrors: [] } };
+    }) as unknown as CloseGql;
+    return { gql, writes };
+  };
+  const yes = async () => true;
+
+  it("uma encomenda que falha não trava as outras nem apaga a conta", async () => {
+    const s = shop(SCOPES, [ready("1001"), ready("1002"), ready("1003")], ["1002"]);
+    assert.deepEqual(await closeInStore(s.gql, new Date(), yes), { closed: 2, errors: ["#1002: recusado"] });
+    assert.deepEqual(s.writes, ["1001", "1003"]);
+  });
+
+  it("sem permissão, parada ou com roupa por sair, não escreve nada", async () => {
+    const off = shop(["write_orders"], [ready("1001")]);
+    assert.deepEqual(await closeInStore(off.gql, new Date(), yes), { closed: 0, errors: [] });
+    const paused = shop(SCOPES, [ready("1001")]);
+    assert.deepEqual(await closeInStore(paused.gql, new Date(), async () => false), { closed: 0, errors: [] });
+    const waiting = shop(SCOPES, [order([line(PROTECTION, 1), line("Casaco de teste", 1)], [])]);
+    assert.deepEqual(await closeInStore(waiting.gql, new Date(), yes), { closed: 0, errors: [] });
+    assert.deepEqual([...off.writes, ...paused.writes, ...waiting.writes], []);
   });
 });
 
@@ -61,8 +104,16 @@ describe("conector: envios", () => {
     for (const m of ["fulfillmentCreateV2", "fulfillmentCancel", "fulfillmentEventCreate", "fulfillmentTrackingInfoUpdate", "fulfillmentTrackingInfoUpdateV2", "fulfillmentOrderMove", "fulfillmentOrdersSetFulfillmentDeadline"])
       assert.deepEqual(fulfillmentMutations(`mutation M($i: ID!) { ${m} (id: $i) { userErrors { message } } }`), [m]);
   });
+  it("não se contorna com vírgulas, textos, comentários ou alterações em massa", () => {
+    assert.deepEqual(fulfillmentMutations("mutation { fulfillmentCreate,(fulfillment: {}) { userErrors { message } } }"), ["fulfillmentCreate"]);
+    assert.deepEqual(fulfillmentMutations('mutation { a: tagsAdd(id: "x", tags: ["#"]) { node { id } } fulfillmentCreate(fulfillment: {}) { userErrors { message } } }'), ["fulfillmentCreate"]);
+    assert.deepEqual(fulfillmentMutations('mutation { # "\n fulfillmentCreate(fulfillment: {}) { userErrors { message } } # "\n }'), ["fulfillmentCreate"]);
+    assert.deepEqual(fulfillmentMutations('mutation($m: String!) { bulkOperationRunMutation(mutation: $m, stagedUploadPath: "x") { userErrors { message } } }'), ["bulkOperationRunMutation"]);
+    assert.deepEqual(moneyMutations('mutation { a: tagsAdd(id: "x", tags: ["#1001"]) { node { id } } refundCreate(input: {}) { refund { id } } }'), ["refundCreate"]);
+  });
   it("não trava leituras nem outras alterações que falem de envios", () => {
     assert.deepEqual(fulfillmentMutations("{ order(id: 1) { fulfillmentOrders(first: 5) { nodes { id } } } }"), []);
-    assert.deepEqual(fulfillmentMutations("mutation { orderUpdate(input: {}) { order { displayFulfillmentStatus fulfillments(first: 2) { id } } } }"), []);
+    assert.deepEqual(fulfillmentMutations("mutation { orderUpdate(input: {}) { order { displayFulfillmentStatus fulfillments(first: 2) { id } fulfillmentOrders(first: 2) { nodes { id } } } } }"), []);
+    assert.deepEqual(fulfillmentMutations('mutation { orderUpdate(input: { note: "fulfillmentCreate" }) { order { id } } }'), []);
   });
 });

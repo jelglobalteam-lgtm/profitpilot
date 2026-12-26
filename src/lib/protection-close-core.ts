@@ -1,3 +1,4 @@
+import { graphqlCode } from "@/lib/graphql-code";
 import { isProtectionFulfillment, isShippingProtection } from "@/lib/shipping-protection";
 
 /**
@@ -31,7 +32,7 @@ export type FulfillmentOrderRow = {
   id: string;
   status: string;
   supportedActions: { action: string }[];
-  lineItems: { pageInfo: { hasNextPage: boolean }; nodes: { id: string; remainingQuantity: number; lineItem: { title: string } }[] };
+  lineItems: { pageInfo: { hasNextPage: boolean }; nodes: { id: string; remainingQuantity: number; requiresShipping: boolean; lineItem: { title: string } }[] };
 };
 
 export type ProtectionFulfillment = {
@@ -45,9 +46,9 @@ export type ProtectionFulfillment = {
  */
 export function protectionFulfillments(rows: FulfillmentOrderRow[]): ProtectionFulfillment[] {
   return rows.flatMap((r) => {
-    if (r.status !== "OPEN" || r.lineItems.pageInfo.hasNextPage || !r.supportedActions.some((a) => a.action === "CREATE_FULFILLMENT")) return [];
+    if (!["OPEN", "IN_PROGRESS"].includes(r.status) || r.lineItems.pageInfo.hasNextPage || !r.supportedActions.some((a) => a.action === "CREATE_FULFILLMENT")) return [];
     const left = r.lineItems.nodes.filter((l) => l.remainingQuantity > 0);
-    if (!left.length || !left.every((l) => isShippingProtection(l.lineItem.title))) return [];
+    if (!left.length || !left.every((l) => isShippingProtection(l.lineItem.title) && !l.requiresShipping)) return [];
     return [
       {
         notifyCustomer: false as const,
@@ -62,10 +63,67 @@ export const CLOSE_SCOPES = ["read_merchant_managed_fulfillment_orders", "write_
 
 export const canClose = (scopes: string[]): boolean => CLOSE_SCOPES.every((s) => scopes.includes(s));
 
-/** Operações que dão artigos como enviados ou mexem num envio. Só a app as faz, e só para a proteção. */
-const FULFILLMENT_MUTATIONS = /\b(?:fulfillment(?:Create|Cancel|Event|Order|TrackingInfo)\w*|reverse(?:Delivery|Fulfillment)\w*)(?=\s*\()/g;
+const PAGES = 5;
+const SCOPES = `{ currentAppInstallation { accessScopes { handle } } }`;
+const ORDERS = `query($q: String!, $after: String) { orders(first: 50, after: $after, sortKey: CREATED_AT, reverse: true, query: $q) {
+  pageInfo { hasNextPage endCursor }
+  nodes {
+    id name cancelledAt
+    lineItems(first: 50) { pageInfo { hasNextPage } nodes { title unfulfilledQuantity } }
+    fulfillments(first: 20) { status fulfillmentLineItems(first: 5) { nodes { lineItem { title } } } }
+  }
+} }`;
+const WAITING = `query($id: ID!) { order(id: $id) { fulfillmentOrders(first: 20) { nodes {
+  id status supportedActions { action }
+  lineItems(first: 50) { pageInfo { hasNextPage } nodes { id remainingQuantity requiresShipping lineItem { title } } }
+} } } }`;
+const CLOSE = `mutation($fulfillment: FulfillmentInput!) { fulfillmentCreate(fulfillment: $fulfillment) { fulfillment { status } userErrors { message } } }`;
+
+export type CloseGql = <T>(query: string, variables?: Record<string, unknown>) => Promise<T>;
+type OrdersPage = { orders: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: CloseOrder[] } };
+type Closed = { fulfillmentCreate: { fulfillment: { status: string } | null; userErrors: { message: string }[] } };
+
+/**
+ * Fecha a proteção nas encomendas de uma loja cujos artigos já saíram. `mayWrite` corre antes de cada escrita e diz se
+ * ainda se pode continuar. Uma encomenda que falhe fica nos erros e não trava as outras; a noite seguinte volta a tentar.
+ */
+export async function closeInStore(gql: CloseGql, since: Date, mayWrite: () => Promise<boolean>): Promise<{ closed: number; errors: string[] }> {
+  const out = { closed: 0, errors: [] as string[] };
+  const { currentAppInstallation: app } = await gql<{ currentAppInstallation: { accessScopes: { handle: string }[] } }>(SCOPES);
+  if (!canClose(app.accessScopes.map((s) => s.handle))) return out;
+  const q = `fulfillment_status:partial created_at:>='${since.toISOString()}'`;
+  let after: string | null = null;
+  for (let page = 0; page < PAGES; page++) {
+    const { orders }: OrdersPage = await gql<OrdersPage>(ORDERS, { q, after });
+    for (const o of orders.nodes.filter(onlyProtectionLeft)) {
+      try {
+        const { order } = await gql<{ order: { fulfillmentOrders: { nodes: FulfillmentOrderRow[] } } | null }>(WAITING, { id: o.id });
+        const rows = order?.fulfillmentOrders.nodes ?? [];
+        const asks = protectionFulfillments(rows);
+        if (!asks.length && rows.some((r) => r.lineItems.nodes.some((l) => l.remainingQuantity > 0))) out.errors.push(`${o.name}: a Shopify não deixa fechar a proteção.`);
+        for (const fulfillment of asks) {
+          if (!(await mayWrite())) return out;
+          const { fulfillmentCreate: r } = await gql<Closed>(CLOSE, { fulfillment });
+          if (r.userErrors.length || !r.fulfillment) throw new Error(r.userErrors[0]?.message ?? "a Shopify não confirmou.");
+          out.closed++;
+        }
+      } catch (e) {
+        out.errors.push(`${o.name}: ${e instanceof Error ? e.message : "erro"}`);
+      }
+    }
+    if (!orders.pageInfo.hasNextPage) break;
+    after = orders.pageInfo.endCursor;
+  }
+  return out;
+}
+
+/**
+ * Operações que dão artigos como enviados ou mexem num envio: só a app as faz, e só para a proteção.
+ * As alterações em massa trazem a operação escondida nas variáveis, por isso também não passam.
+ */
+const FULFILLMENT_MUTATIONS = /\b(?:fulfillment(?:Create|Cancel|EventCreate|TrackingInfoUpdate)\w*|fulfillmentOrder(?!s?\b)\w+|reverse(?:Delivery|Fulfillment)\w+|bulkOperationRunMutation)\b/g;
 
 export function fulfillmentMutations(query: string): string[] {
-  const code = query.replace(/#.*$/gm, "");
+  const code = graphqlCode(query);
   return /\bmutation\b/i.test(code) ? [...new Set(code.match(FULFILLMENT_MUTATIONS) ?? [])] : [];
 }

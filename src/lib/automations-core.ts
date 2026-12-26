@@ -326,7 +326,7 @@ export const ROUTINES: Routine[] = [
       withAll: true,
       resume: "As tarefas voltam a poder alterar as lojas. O que falhou entretanto não se repete sozinho.",
       stops:
-        "Tudo o que o Claude altera nas lojas: produtos, coleções, importações, textos e tema. Também deixa de corrigir moradas de clientes nas encomendas e de criar encomendas de troca, por isso uma encomenda pode seguir para a morada antiga.",
+        "Tudo o que o Claude altera nas lojas: produtos, coleções, importações, textos e tema. Também deixa de fechar a linha da proteção de envio, de corrigir moradas de clientes nas encomendas e de criar encomendas de troca, por isso uma encomenda pode seguir para a morada antiga.",
       keeps: "As lojas continuam a vender. O que alterar no Shopify, ou importar na Montagem, não é travado. Os reembolsos têm o seu botão.",
     },
   },

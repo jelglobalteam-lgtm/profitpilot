@@ -1,3 +1,4 @@
+import { graphqlCode } from "@/lib/graphql-code";
 import { parseLocaleNumber } from "@/lib/parse-number";
 import { isServerWritten } from "@/lib/whatsapp-outbox-limits";
 
@@ -245,6 +246,6 @@ const MONEY_MUTATIONS =
   /\b(refundCreate|returnRefund|returnProcess|orderCancel|orderCreate|draftOrderComplete|orderMarkAsPaid|orderCreateManualPayment|storeCreditAccountCredit|giftCardCreate|giftCardCredit|appPurchaseOneTimeCreate|appSubscriptionCreate|appSubscriptionLineItemUpdate)\b/g;
 
 export function moneyMutations(query: string): string[] {
-  const code = query.replace(/#.*$/gm, "");
+  const code = graphqlCode(query);
   return /\bmutation\b/i.test(code) ? [...new Set(code.match(MONEY_MUTATIONS) ?? [])] : [];
 }
