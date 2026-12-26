@@ -29,6 +29,7 @@ import { convertToBaseCurrency } from "@/lib/fx";
 import { failedUpsellLines } from "@/lib/order-removed-lines";
 import { WebhookEvent } from "@/models/WebhookEvent";
 import { AdAccount } from "@/models/AdAccount";
+import { splitProtection } from "@/lib/shipping-protection";
 import { getBaseCurrency } from "@/lib/manual-cogs";
 import type { CogsMode } from "@/lib/cogs-modes";
 import type { PeriodInput } from "@/lib/period";
@@ -174,7 +175,7 @@ export async function buildStoreBerAnalysis(
 
   const today = dateKeyInTimezone(new Date(), tz);
   const priceEuFee = (await convertToBaseCurrency(await priceEuFeeEur(store), "EUR", currency, today)).amountBase;
-  const emptyUnassigned = (): BerUnassigned => ({ orders: 0, revenue: 0, productCost: 0, euFee: 0, paymentFees: 0 });
+  const emptyUnassigned = (): BerUnassigned => ({ orders: 0, protection: 0, revenue: 0, productCost: 0, euFee: 0, paymentFees: 0 });
   const lines: (BerAnalysisLineInput & { today: boolean })[] = [];
   const unassignedToday = emptyUnassigned();
   const unassignedBefore = emptyUnassigned();
@@ -184,7 +185,10 @@ export async function buildStoreBerAnalysis(
   let correctedCurrency: string | null = null;
 
   for (const o of orders) {
-    const items = ((o.lineItems ?? []) as LeanLine[]).filter((li) => (li.quantity ?? 0) > 0);
+    // A proteção de envio não é produto: fica sem linha e a taxa da UE reparte-se só pelos artigos.
+    const { goods: items, protectionValue } = splitProtection(
+      ((o.lineItems ?? []) as LeanLine[]).filter((li) => (li.quantity ?? 0) > 0),
+    );
     const dayKey = dateKeyInTimezone(new Date(o.orderDate), tz);
     const isToday = dayKey === today;
     if (isToday) ordersToday += 1;
@@ -220,12 +224,24 @@ export async function buildStoreBerAnalysis(
 
     if (units <= 0) {
       const unassigned = isToday ? unassignedToday : unassignedBefore;
-      unassigned.orders += 1;
+      if (protectionValue > 0) unassigned.protection += paidBase;
+      else unassigned.orders += 1;
       unassigned.revenue += paidBase;
       unassigned.productCost += cogsBase;
       unassigned.euFee += euBase;
       unassigned.paymentFees += feesBase;
       continue;
+    }
+
+    // A proteção não leva os descontos dos artigos: conta pelo preço dela, até ao que foi pago.
+    const protectionPaid = Math.min(protectionValue * fx, Math.max(0, paidBase));
+    const goodsPaid = paidBase - protectionPaid;
+    const protectionFees = protectionPaid > 0 ? feesBase * (protectionPaid / paidBase) : 0;
+    if (protectionPaid > 0) {
+      const unassigned = isToday ? unassignedToday : unassignedBefore;
+      unassigned.protection += protectionPaid;
+      unassigned.revenue += protectionPaid;
+      unassigned.paymentFees += protectionFees;
     }
 
     for (const li of items) {
@@ -240,11 +256,11 @@ export async function buildStoreBerAnalysis(
         title: li.title || "(sem nome)",
         units: qty,
         unitsMissingCost: (li.unitCost ?? 0) > 0 ? 0 : qty,
-        paidRevenue: paidBase * share,
+        paidRevenue: goodsPaid * share,
         currentListRevenue: (current ?? li.unitPrice ?? 0) * qty * fx,
         productCost: lineCostStore > 0 ? cogsBase * (costStore / lineCostStore) : costStore * fx,
         euFee: (euBase * qty) / units,
-        paymentFees: feesBase * share,
+        paymentFees: (feesBase - protectionFees) * share,
       });
     }
   }
@@ -272,6 +288,7 @@ export async function buildStoreBerAnalysis(
     lines,
     unassigned: {
       orders: unassignedToday.orders + unassignedBefore.orders,
+      protection: unassignedToday.protection + unassignedBefore.protection,
       revenue: unassignedToday.revenue + unassignedBefore.revenue,
       productCost: unassignedToday.productCost + unassignedBefore.productCost,
       euFee: unassignedToday.euFee + unassignedBefore.euFee,

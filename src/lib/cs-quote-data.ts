@@ -9,6 +9,7 @@ import { CogsHistory } from "@/models/CogsHistory";
 import { ProductCatalog } from "@/models/ProductCatalog";
 import { CsQuote, type CsQuoteDoc } from "@/models/CsQuote";
 import { observedDiffers as obsDiffersFn, productCostHistory, type CostPoint as VariantCostPoint } from "@/lib/cogs-variant-history";
+import { SHIPPING_PROTECTION_TITLES } from "@/lib/shipping-protection";
 import { quoteStatus, type QuoteResponse, type QuoteRoundView, type QuoteStatus } from "@/lib/cs-quotes";
 
 export type QuoteProductView = {
@@ -74,7 +75,7 @@ export async function loadQuotes(
   }>([
     { $match: { workspaceId: wid, storeId: { $in: storeIds }, cancelledAt: null } },
     { $unwind: "$lineItems" },
-    { $match: { "lineItems.productId": { $nin: [null, ""] } } },
+    { $match: { "lineItems.productId": { $nin: [null, ""] }, "lineItems.title": { $nin: [...SHIPPING_PROTECTION_TITLES] } } },
     { $sort: { orderDate: 1 } },
     {
       $group: {

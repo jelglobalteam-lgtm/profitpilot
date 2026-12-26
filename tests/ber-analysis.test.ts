@@ -96,13 +96,28 @@ describe("computeBerAnalysis", () => {
     const { rows, totals } = computeBerAnalysis({
       ...base,
       lines: [casaco],
-      unassigned: { orders: 1, revenue: 0, productCost: 0, euFee: 5, paymentFees: 2 },
+      unassigned: { orders: 1, protection: 0, revenue: 0, productCost: 0, euFee: 5, paymentFees: 2 },
     });
     assert.equal(rows.length, 1);
     close(rows[0]!.real.margin, 50);
     close(totals.grossMargin, 43);
     assert.equal(totals.unassignedOrders, 1);
   });
+  it("a proteção de envio conta nos totais e não como artigo", () => {
+    const { rows, totals } = computeBerAnalysis({
+      ...base,
+      lines: [casaco],
+      unassigned: { orders: 0, protection: 5, revenue: 5, productCost: 0, euFee: 0, paymentFees: 0.25 },
+    });
+    assert.equal(rows.length, 1);
+    assert.equal(totals.units, 1);
+    assert.equal(totals.unitsMissingCost, 0);
+    assert.equal(totals.unassignedOrders, 0);
+    close(totals.revenue, 95);
+    close(totals.protectionRevenue, 5);
+    close(totals.grossMargin, 95 - 30 - 5 - 5.25);
+  });
+
 });
 
 describe("orderPaysEuFee", () => {
