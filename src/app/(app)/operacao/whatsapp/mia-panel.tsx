@@ -110,9 +110,9 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: 
           {cards.map(({ kind, joint, row }, i) => {
             const place = { kind, n: i + 1, total: cards.length };
             return joint ? (
-              <MiaJointCard key={kind} send={whatsapp} items={joint.items} unsent={[...joints.filter((j) => j !== joint).map((j) => j.text), ...unsent.map((o) => o.text)]} place={place} changes={changes} />
+              <MiaJointCard key={kind} send={whatsapp} items={joint.items} unsent={[...joints.filter((j) => j !== joint).map((j) => j.text), ...unsent.map((o) => o.text)]} place={place} changes={changes} proofs={asked.proofs} />
             ) : (
-              <MiaOutboxCard key={row.id} send={whatsapp} message={row} shared={sharedOrders(row.text, othersOf(row.id))} place={place} changes={changesOf(`f:${row.id}`)} />
+              <MiaOutboxCard key={row.id} send={whatsapp} message={row} shared={sharedOrders(row.text, othersOf(row.id))} place={place} changes={changesOf(`f:${row.id}`)} proofs={asked.proofs.filter((p) => p.key === `f:${row.id}`)} />
             );
           })}
           {problems.map((o) => (
@@ -120,7 +120,7 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: 
           ))}
         </ul>
       )}
-      <MiaAskedHeld asked={asked} />
+      <MiaAskedHeld asked={asked} canRelease={whatsapp.canApprove} />
       {costly.length > 0 && (
         <div className="space-y-1 rounded-lg border-2 border-negative bg-negative/10 p-3 text-sm">
           <p className="font-semibold text-negative">Retidos: aceitam um custo que não autorizou</p>

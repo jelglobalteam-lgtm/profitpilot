@@ -19,11 +19,11 @@ export const ASKED_WAIT = "A conferir se ainda faz sentido.";
 /**
  * O que pode mudar um pedido por enviar. Sem kind: mensagem do nosso lado no grupo da Mia. mia: escrita por ela.
  * rastreio, caso: mudança na PrimeFlow ou no caso, já escolhida para este pedido (mia-review-core.ts).
- * texto: lembrete com um texto que ninguém conferiu com o português. seenAt: quando a app a recebeu.
+ * texto: lembrete com um texto que ninguém conferiu com o português. prova: falta uma prova ou o texto diz o que não deve (mia-proof-core.ts). seenAt: quando a app a recebeu.
  */
-export type GroupMessage = { id: string; msgId: string; at: Date; seenAt: Date | null; from: string; text: string; kind?: "mia" | "rastreio" | "caso" | "texto" };
+export type GroupMessage = { id: string; msgId: string; at: Date; seenAt: Date | null; from: string; text: string; kind?: "mia" | "rastreio" | "caso" | "texto" | "prova" };
 
-export type AskedCheck = { until?: Date | null; at?: Date | null; hash?: string | null } | null | undefined;
+export type AskedCheck = { until?: Date | null; at?: Date | null; hash?: string | null; proof?: { hash: string; kinds: string[]; note: string; by: string; at: Date } | null } | null | undefined;
 
 export type AskedItem = {
   /** "m:<id>" (cs_mia_messages) ou "f:<id>" (whatsapp_outbox). */

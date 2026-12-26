@@ -6,7 +6,8 @@ import type { McpContent } from "@/lib/mail/imap-tools";
  */
 
 type Json = Record<string, unknown>;
-export type ConversationImage = { n: number; supplier: string; by: string; at: string; note: string; url: string };
+/** key: a mesma imagem em leituras diferentes (a ligação muda de cada vez e n depende do filtro). */
+export type ConversationImage = { n: number; key: string; supplier: string; by: string; at: string; note: string; url: string };
 type Fetched = { data: string; mimeType: string };
 export type ImageLoader = (url: string) => Promise<Fetched>;
 
@@ -37,23 +38,27 @@ export function safeImageUrl(v: unknown): string {
 export function conversationImages(d: Json, supplier = ""): ConversationImage[] {
   const out: ConversationImage[] = [];
   const wanted = supplier.toLowerCase();
+  const seen = new Map<string, number>();
   for (const s of list(d.suppliers)) {
     const name = str(s.supplier_name);
-    if (wanted && !name.toLowerCase().includes(wanted)) continue;
     for (const m of list(s.conversation)) {
       for (const a of list(m.attachment)) {
         const url = safeImageUrl(a?.attachment_link);
         if (!url) continue;
+        const from = [name, str(m.created_at), str(m.created_by)].join("|");
+        const at = (seen.get(from) ?? 0) + 1;
+        seen.set(from, at);
+        if (wanted && !name.toLowerCase().includes(wanted)) continue;
         const note = str(m.description).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
-        out.push({ n: out.length + 1, supplier: name, by: str(m.created_by), at: str(m.created_at), note, url });
+        out.push({ n: out.length + 1, key: `${from}|${at}`, supplier: name, by: str(m.created_by), at: str(m.created_at), note, url });
       }
     }
   }
   return out;
 }
 
-/** Descarrega a partir da imagem 'from' até ao limite de número ou de tamanho e diz por onde continuar. */
-export async function imagesContent(images: ConversationImage[], from: number, load: ImageLoader): Promise<McpContent[]> {
+/** Descarrega a partir da imagem 'from' até ao limite de número ou de tamanho e diz por onde continuar. Junta a 'shown' as que mostrou. */
+export async function imagesContent(images: ConversationImage[], from: number, load: ImageLoader, shown: string[] = []): Promise<McpContent[]> {
   if (!images.length) return [{ type: "text", text: "Imagens: nenhuma nesta conversa." }];
   const start = Math.max(1, Math.floor(from) || 1);
   const batch = images.slice(start - 1, start - 1 + MAX_IMAGES);
@@ -80,6 +85,7 @@ export async function imagesContent(images: ConversationImage[], from: number, l
       break;
     }
     total += file.data.length;
+    shown.push(img.key);
     content.push({ type: "text", text: label }, { type: "image", data: file.data, mimeType: file.mimeType });
   }
   if (next <= images.length) content.push({ type: "text", text: `Há mais imagens: pedir com image_from=${next}.` });

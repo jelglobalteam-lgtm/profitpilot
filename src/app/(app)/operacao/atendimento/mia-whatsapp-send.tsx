@@ -126,6 +126,24 @@ function ChangesNote({ changes }: { changes: MiaChange[] }) {
   );
 }
 
+/** O pedido passou o travão das perguntas repetidas: o que se viu na cotação, ou porque foi libertado. */
+export type MiaProof = { key: string; orders: string[]; note: string };
+
+function ProofsNote({ proofs }: { proofs: MiaProof[] }) {
+  if (proofs.length === 0) return null;
+  return (
+    <div className="rounded-md bg-accent/10 px-2 py-1 text-xs">
+      <p className="font-medium">Já conferido antes de perguntar</p>
+      {proofs.map((p) => (
+        <p key={p.key} className="whitespace-pre-line break-words">
+          {p.orders.length > 0 && <span className="font-medium">{p.orders.map((n) => `#${n}`).join(", ")}: </span>}
+          {p.note}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 export type MiaMessageKind = "dinheiro" | "perguntas" | "envio";
 const LOOK: Record<MiaMessageKind, { title: string; hint: string; icon: LucideIcon; box: string; head: string; badge: string }> = {
   dinheiro: {
@@ -219,7 +237,7 @@ function JointRow({ item, checked, disabled, onToggle }: { item: JointItem; chec
 }
 
 /** Uma mensagem que junta vários pedidos por enviar, com um só sim. */
-export function MiaJointCard({ send, items, unsent, place, changes = [] }: { send: MiaWhatsAppSend; items: JointItem[]; unsent: string[]; place: MiaMessagePlace; changes?: MiaChange[] }) {
+export function MiaJointCard({ send, items, unsent, place, changes = [], proofs = [] }: { send: MiaWhatsAppSend; items: JointItem[]; unsent: string[]; place: MiaMessagePlace; changes?: MiaChange[]; proofs?: MiaProof[] }) {
   const [out, setOut] = useState<ReadonlySet<string>>(new Set());
   const chosen = items.filter((i) => !out.has(i.key));
   const { keys, text, textPt, left } = buildJoint(chosen);
@@ -254,6 +272,7 @@ export function MiaJointCard({ send, items, unsent, place, changes = [] }: { sen
         </p>
       )}
       <ChangesNote changes={changes.filter((c) => keys.includes(c.key))} />
+      <ProofsNote proofs={proofs.filter((p) => keys.includes(p.key))} />
       <SharedOrdersNote orders={sharedOrders(text, unsent)} />
       {text ? <WaText text={textPt} /> : <p className="text-muted-foreground">Nenhum pedido escolhido.</p>}
       {text && <OriginalText text={text} />}
@@ -274,7 +293,7 @@ export function MiaJointCard({ send, items, unsent, place, changes = [] }: { sen
 }
 
 /** Uma mensagem da fila do WhatsApp para a Mia ou para a PrimeFlow, com os botões que o estado permite. */
-export function MiaOutboxCard({ send, message: o, shared = [], open = [], place, changes = [] }: { send: Pick<MiaWhatsAppSend, "canApprove">; message: OutboxView; shared?: string[]; open?: OpenPoint[]; place?: MiaMessagePlace; changes?: MiaChange[] }) {
+export function MiaOutboxCard({ send, message: o, shared = [], open = [], place, changes = [], proofs = [] }: { send: Pick<MiaWhatsAppSend, "canApprove">; message: OutboxView; shared?: string[]; open?: OpenPoint[]; place?: MiaMessagePlace; changes?: MiaChange[]; proofs?: MiaProof[] }) {
   const { busy, run, error, done } = useDecision(o.status);
   const waits = o.status === "aprovada" && Boolean(o.error);
   const st = waits ? { label: "Aprovada, à espera", tone: "text-accent" } : (STATUS[o.status] ?? { label: o.status, tone: "" });
@@ -322,6 +341,7 @@ export function MiaOutboxCard({ send, message: o, shared = [], open = [], place,
         </p>
       )}
       <ChangesNote changes={changes} />
+      <ProofsNote proofs={proofs} />
       <SharedOrdersNote orders={shared} />
       {o.destino === "primeflow" && (
         <p className="text-xs">

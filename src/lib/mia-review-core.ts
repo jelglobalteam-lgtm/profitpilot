@@ -23,6 +23,9 @@ export function citedOrders(text: string): CitedOrder[] {
   });
 }
 
+/** Lojas de que o texto fala, pelo nome. */
+export const shopsIn = (text: string): CsStoreKey[] => (Object.entries(CS_STORE_LABEL) as [CsStoreKey, string][]).filter(([, label]) => text.toLowerCase().includes(label.toLowerCase())).map(([store]) => store);
+
 export type TrackedPart = { number: string; state: string; before: string; changedAt: Date | null };
 export type TrackedOrder = { store: string; order: string; parts: TrackedPart[] };
 
@@ -40,11 +43,14 @@ export function mergeTracking(prev: TrackedOrder | undefined, read: { store: str
   };
 }
 
+/** Esta parte (#1001-A-1) é das que o texto cita? */
+export const partCited = (number: string, c: CitedOrder) => !c.parts.length || c.parts.some((l) => number.replace(/^#/, "").startsWith(`${c.order}-${l}`));
+
 /** Mudanças no rastreio ou no estado das partes de que o pedido fala. */
 export function trackingChanges(text: string, tracked: TrackedOrder[]): GroupMessage[] {
   return citedOrders(text).flatMap((c) =>
     (tracked.find((t) => t.store === c.store && t.order === c.order)?.parts ?? [])
-      .filter((p) => p.changedAt && (!c.parts.length || c.parts.some((l) => p.number.replace(/^#/, "").startsWith(`${c.order}-${l}`))))
+      .filter((p) => p.changedAt && partCited(p.number, c))
       .map((p) => ({
         id: `rastreio:${p.number}`,
         msgId: "",
@@ -80,12 +86,14 @@ const WHAT: Record<NonNullable<GroupMessage["kind"]>, string> = {
   rastreio: "O rastreio ou o estado mudou na PrimeFlow",
   caso: "O caso do cliente mudou",
   texto: "O texto do lembrete mudou e falta conferir a tradução",
+  prova: "Falta uma prova",
 };
 
 /** Porque está à espera, numa frase para quem aprova. */
 export function heldReason(blocking: GroupMessage[]): string {
-  const kinds = [...new Set(blocking.map((b) => b.kind))];
-  return kinds.map((k) => (k ? WHAT[k] : "Já se escreveu no grupo sobre esta encomenda")).join(". ") + (kinds.length ? "." : "");
+  // Cada travão tem a sua própria razão escrita.
+  const why = [...new Set(blocking.map((b) => (b.kind === "prova" ? b.text : b.kind ? WHAT[b.kind] : "Já se escreveu no grupo sobre esta encomenda")))];
+  return why.join(". ") + (why.length ? "." : "");
 }
 
 export type QuestionFacts = { orderNumber: string; question: string; /** Quando a pergunta foi escrita. */ since: Date | null; decision: string };

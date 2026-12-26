@@ -8,6 +8,7 @@ import { loadPauses } from "@/lib/automation-pause";
 import { outboxRoutine } from "@/lib/automations-core";
 import { heldKeys, loadAsked, seenUntil } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash } from "@/lib/mia-asked-core";
+import { proofNeeds } from "@/lib/mia-proof-core";
 import { loadRules } from "@/lib/mia-rules";
 import { onlyWaitForRules, RULES_WAIT } from "@/lib/mia-rules-core";
 import { checkBeforeSend, orderOfKey } from "@/lib/mia-daily-list";
@@ -187,8 +188,10 @@ export async function requestOutbox(input: {
       WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, status: "enviada" }),
     ]);
     const auto = canAutoApprove({ policy: b.sendPolicy, category, autoApprovedToday, firstInChat: sentBefore === 0, shipTogether, dailyList });
-    why = auto.why;
-    if (auto.ok) {
+    // Um pedido com travão nunca segue sozinho, seja qual for a política: fica por aprovar e segurado até haver prova.
+    const braked = !written && proofNeeds({ text: clean.text, textPt }).length > 0;
+    why = braked ? "precisa de prova antes de poder ser aprovada" : auto.why;
+    if (auto.ok && !braked) {
       status = "aprovada";
       Object.assign(set, { approvedHow: "politica", approvedAt: now, autoDay: day });
     }
@@ -327,7 +330,14 @@ export async function approveJoint(
   // Cada pedido que leva está conferido: a mensagem única só volta a esperar pelo que se escrever a partir daqui.
   const own = await WhatsAppOutbox.findById(made.id).select("text textPt").lean();
   const until = seenUntil(asked);
-  if (own && until) await WhatsAppOutbox.updateOne({ _id: made.id }, { $set: { asked: { until, at: new Date(), by: "app", hash: askedHash(own) } } });
+  if (own) {
+    const hash = askedHash(own);
+    const at = new Date();
+    // As provas de cada pedido passam para a mensagem que os junta; nenhum chega aqui segurado.
+    const note = asked.items.flatMap((i) => (parts.has(i.key) && i.check?.proof?.note ? [i.check.proof.note] : [])).join("\n");
+    const proof = { hash, kinds: proofNeeds(own), note, by: "app", at };
+    await WhatsAppOutbox.updateOne({ _id: made.id }, { $set: { asked: { until, at, by: "app", hash, proof } } });
+  }
   const taken = await WhatsAppOutbox.updateMany(
     { _id: { $in: joins }, workspaceId, status: "por_aprovar" },
     { $set: { status: "cancelada", error: joinedInto(made.id) } },

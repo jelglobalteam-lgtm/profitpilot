@@ -543,6 +543,17 @@ export function quoteHistoryReport(d: Json): string {
     .join("\n\n");
 }
 
+/** Nome, loja e fornecedor da cotação aceite de um produto; accepted vazio se não houver nenhuma. */
+export function acceptedQuote(d: Json, productId: number): { name: string; shop: string; accepted: string } {
+  const rows = list(d.quotation_requests).filter((r) => num(r.product_id) === productId);
+  for (const r of rows) {
+    const approvedId = str(r.approved_quotation_id);
+    const q = list(r.quotations).find((x) => x.is_approved_quotation === true || (approvedId && str(x.quotation_id) === approvedId));
+    if (q) return { name: str(r.product_name), shop: str(r.store_name), accepted: str(q.supplier_name) || str(q.agent_supplier_name) || "fornecedor sem nome" };
+  }
+  return { name: str(rows[0]?.product_name), shop: str(rows[0]?.store_name), accepted: "" };
+}
+
 /** Resposta por produto do request-quotation. */
 export function perProductReport(body: Json, done: string): string {
   const rows = list(body.data);
