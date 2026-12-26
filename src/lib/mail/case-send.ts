@@ -7,7 +7,7 @@ import { assertNotPaused, loadPause } from "@/lib/automation-pause";
 import { PROMISE_HOURS, openPromise, promiseQuery, promisesNews } from "@/lib/cs-promise";
 import { resolveMailbox } from "@/lib/mailbox";
 import { MailError, fail, ok, type MailboxCred, type McpResult } from "@/lib/mail/imap-tools";
-import { goodsParts, shippedFulfillmentStatus } from "@/lib/shipping-protection";
+import { goodsParts, isProtectionFulfillment, shippedFulfillmentStatus } from "@/lib/shipping-protection";
 import {
   buildRaw,
   readCustomerMail,
@@ -186,7 +186,7 @@ const AUTO_ORDER_QUERY = `query($q: String!, $address: Boolean!) { orders(first:
   name email createdAt cancelledAt displayFulfillmentStatus
   refunds(first: 1) { id }
   disputes { status }
-  fulfillments(first: 20) { createdAt status displayStatus trackingInfo { number } }
+  fulfillments(first: 20) { createdAt status displayStatus trackingInfo { number } fulfillmentLineItems(first: 5) { nodes { lineItem { title } } } }
   lineItems(first: 100) { nodes { title unfulfilledQuantity } }
   shippingAddress @include(if: $address) { validationResultSummary }
   events(first: 100, reverse: true) @include(if: $address) { nodes { message } }
@@ -209,7 +209,7 @@ async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string, 
             displayFulfillmentStatus: string;
             refunds: unknown[];
             disputes: unknown[];
-            fulfillments: Array<{ createdAt: string; status: string; displayStatus: string | null; trackingInfo: Array<{ number: string | null }> }>;
+            fulfillments: Array<{ createdAt: string; status: string; displayStatus: string | null; trackingInfo: Array<{ number: string | null }>; fulfillmentLineItems: { nodes: Array<{ lineItem: { title: string } }> } }>;
             lineItems: { nodes: Array<{ title: string; unfulfilledQuantity: number }> };
             shippingAddress?: { validationResultSummary: string | null } | null;
             events?: { nodes: Array<{ message: string }> };
@@ -228,7 +228,7 @@ async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string, 
       anyDispute: o.disputes.length > 0,
       fulfillmentStatus: shippedFulfillmentStatus(o.displayFulfillmentStatus, o.lineItems.nodes),
       fulfillments: o.fulfillments
-        .filter((f) => f.status !== "CANCELLED")
+        .filter((f) => f.status !== "CANCELLED" && !isProtectionFulfillment(f.fulfillmentLineItems.nodes.map((x) => x.lineItem.title)))
         .map((f) => ({
           createdAt: new Date(f.createdAt),
           displayStatus: f.displayStatus ?? "",
