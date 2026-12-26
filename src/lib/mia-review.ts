@@ -6,6 +6,7 @@ import { SHOP_BY_STORE } from "@/lib/mail/case-send";
 import type { GroupMessage } from "@/lib/mia-asked-core";
 import { miaChatKey, repeatedMessages } from "@/lib/mia-chat-bridge";
 import { caseChanges, citedOrders, isMiaInvoice, mergeTracking, miaAfterQuestion, partCited, type CitedOrder, type MiaNews, type TrackedOrder } from "@/lib/mia-review-core";
+import { goodsParts } from "@/lib/shipping-protection";
 import { CsCase } from "@/models/CsCase";
 import { CsMiaChat } from "@/models/CsMiaChat";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
@@ -157,7 +158,7 @@ export async function itemsOfOrder(wid: Wid, c: CitedOrder): Promise<string[] | 
   if (!id) return null;
   const { partsOfShopifyOrder } = await import("@/lib/primeflow");
   const { parts } = await partsOfShopifyOrder(id);
-  const mine = parts.filter((p) => partCited(p.number, c));
+  const mine = goodsParts(parts).filter((p) => partCited(p.number, c));
   return [...new Set(mine.map((p) => p.item))];
 }
 

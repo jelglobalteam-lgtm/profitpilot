@@ -7,7 +7,7 @@ import { assertNotPaused, loadPause } from "@/lib/automation-pause";
 import { PROMISE_HOURS, openPromise, promiseQuery, promisesNews } from "@/lib/cs-promise";
 import { resolveMailbox } from "@/lib/mailbox";
 import { MailError, fail, ok, type MailboxCred, type McpResult } from "@/lib/mail/imap-tools";
-import { shippedFulfillmentStatus } from "@/lib/shipping-protection";
+import { goodsParts, shippedFulfillmentStatus } from "@/lib/shipping-protection";
 import {
   buildRaw,
   readCustomerMail,
@@ -254,7 +254,7 @@ async function readAutoParts(gql: StoreGql, store: string, orderNumber: string):
     const { orderParts } = await import("@/lib/primeflow");
     const { parts, complete } = await orderParts(store, orderNumber, gql);
     if (!complete || !parts.length) return null;
-    return parts
+    return goodsParts(parts)
       .filter((p) => !/cancel/i.test(p.status))
       .map((p) => {
         // «22-12-2026 08:24 : Shipment ... · 2026-12-22 07:24:09» (a segunda hora é UTC).

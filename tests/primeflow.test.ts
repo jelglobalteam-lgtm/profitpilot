@@ -57,6 +57,9 @@ describe("partes da encomenda", () => {
   });
   it("uma encomenda por pagar diz-se sem ambiguidade", () => {
     assert.match(partLine(toPart(row({ order_payment_status: "0" })), false), /POR PAGAR por nós/);
+    const protection = partLine(toPart({ status: "Not quoted", order_payment_status: "0", line_item: { app_order_detail_number: "1001-A-1", quantity: "1", product_title: "Protezione Spedizione", product_variant_title: "Default" } }), false);
+    assert.match(protection, /Not quoted · serviço da loja: não se cota, não se paga nem se envia · 1x/);
+    assert.doesNotMatch(protection, /POR PAGAR|sem preço/);
   });
   it("não rebenta com campos vazios", () => {
     assert.doesNotThrow(() => partLine(toPart({}), true));
@@ -205,6 +208,17 @@ describe("pedidos especiais", () => {
       mapping_ids: [11, 12, 13], special_request_category: 2, description: "Please send proof of delivery.",
     });
     assert.deepEqual(planSpecialRequest(parts, "rastreio_local", "Local tracking please.", "1003-b").body?.mapping_ids, [13]);
+  });
+  it("a proteção de envio não vai no pedido ao fornecedor nem recebe a morada nova", () => {
+    const made = (id: string, letter: string, title: string, over = {}) =>
+      toPart({ ...row({ id, order_group_id: "40", ...over }, { app_order_detail_number: `1003-${letter}`, product_title: title }), mapping_ids: [Number(id)] });
+    const protection = made("1", "A", "Protezione Spedizione", { status: "Not quoted", order_payment_status: "0" });
+    const coat = made("2", "B", "Casaco de teste", { status: "Shipped", tracking: { airway_bill_number: "X1" } });
+    const r = planSpecialRequest([protection, coat], "outro", "Please check this order.");
+    assert.deepEqual(r.chosen.map((p) => p.number), ["1003-B"]);
+    // O casaco já seguiu: não há morada a gravar, mesmo com a proteção parada.
+    const plan = planAddress([protection, coat], { zip: "00199" });
+    assert.deepEqual([plan.writes.length, plan.skipped.map((x) => x.part.number)], [0, ["1003-B"]]);
   });
   it("recusa categoria, descrição curta e parte inexistente", () => {
     assert.match(planSpecialRequest(parts, "reembolso", "Please refund this.").error, /Categoria inválida/);

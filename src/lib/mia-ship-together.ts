@@ -1,4 +1,5 @@
 import type { Part } from "@/lib/primeflow/core";
+import { goodsParts } from "@/lib/shipping-protection";
 
 /**
  * Pedido à Mia para segurar uma parte e enviar a encomenda toda junta: a única mensagem à Mia que sai sem o sim
@@ -36,7 +37,7 @@ export function planShipTogether(
   const n = input.number;
   const no = (why: string) => ({ ok: false as const, error: `#${n}: ${why}` });
   if (!input.complete) return no("a PrimeFlow não devolveu todas as partes.");
-  const parts = all.filter((p) => !CANCELLED.test(p.status));
+  const parts = goodsParts(all).filter((p) => !CANCELLED.test(p.status));
   const by = new Map<string, Group>();
   for (const p of parts) {
     const m = /^(\d+)-([A-Z]+)(?:-\d+)?$/.exec(p.number);

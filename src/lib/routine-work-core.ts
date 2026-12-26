@@ -4,6 +4,7 @@
  * texto geral, sem números nem dados de clientes, para o registo da página Automações. A leitura está em routine-work.ts.
  */
 import { isApproved, SENDABLE_STATUSES } from "@/lib/mail/case-send-core";
+import { goodsParts } from "@/lib/shipping-protection";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -98,7 +99,7 @@ export type PartFact = { store: string; number: string; status: string; paid: bo
 /** Alguma encomenda com duas ou mais partes ativas de produtos diferentes, uma delas por pagar, e nenhuma expedida. */
 export function lauraWork(parts: PartFact[]): string[] {
   const orders = new Map<string, PartFact[]>();
-  for (const p of parts) {
+  for (const p of goodsParts(parts)) {
     if (/cancel|refund|reembols/i.test(p.status)) continue;
     const key = `${p.store}|${p.number.split("-")[0]}`;
     orders.set(key, [...(orders.get(key) ?? []), p]);
