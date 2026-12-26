@@ -317,7 +317,7 @@ export const ROUTINES: Routine[] = [
     key: "shopify_escrita",
     group: G.lojas,
     label: "Alterações nas lojas",
-    does: "Alterações no Shopify feitas pelas tarefas do Claude: produtos, coleções, tema e moradas de encomendas.",
+    does: "Alterações no Shopify feitas pelas tarefas do Claude: produtos, coleções, tema e moradas de encomendas. De noite, a app fecha também a linha da proteção de envio nas encomendas já enviadas.",
     unit: "alterações feitas",
     every: "Quando uma tarefa precisa",
     schedule: { kind: "quando", when: "Quando uma tarefa precisar" },

@@ -4,6 +4,7 @@ import { assertNotPaused, loadPauses } from "@/lib/automation-pause";
 import { toolRoutine, writeOutcome } from "@/lib/automations-core";
 import { pauseNotice, toolRunsWhilePaused } from "@/lib/automation-pause-core";
 import { moneyMutations } from "@/lib/cost-guard-core";
+import { fulfillmentMutations } from "@/lib/protection-close-core";
 import { connectToDatabase } from "@/lib/db";
 import { getStoreCredentials } from "@/lib/shopify-sync";
 import {
@@ -474,6 +475,9 @@ async function runTool(name: string, args: Json) {
         `RECUSADO: ${money.join(", ")} mexe em dinheiro e não se faz por aqui (Emanuel, 23/12/2026). Reembolsos, créditos e cancelamentos propõem-se no caso, o Emanuel confirma o valor na app e só depois se usa case_compensation_run.`,
         true,
       );
+    const shipping = fulfillmentMutations(query);
+    if (shipping.length)
+      return text(`RECUSADO: ${shipping.join(", ")} dá artigos como enviados e pode avisar o cliente. Os envios são da PrimeFlow; a app só fecha, sozinha, a linha da proteção de envio.`, true);
     if (isMutation && args.confirm !== true) {
       return text(
         `PRÉ-VISUALIZAÇÃO (nada executado). Lojas: ${targets

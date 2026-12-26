@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { logCron } from "@/lib/automation-log";
 import { runDueSyncs } from "@/lib/auto-sync";
+import { closeShippingProtection } from "@/lib/protection-close";
 import { timingSafeStringEqual } from "@/lib/timing-safe";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +29,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
   }
 
+  // Primeiro, para a sincronização já ler a encomenda como processada.
+  await closeShippingProtection();
   const result = await logCron("sync_vendas", runDueSyncs, (r) => ({ ok: r.synced, failed: r.failed }));
   if (!result) return NextResponse.json({ ok: true, paused: true });
   return NextResponse.json(
