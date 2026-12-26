@@ -4,7 +4,7 @@
  * só se gravam com confirm=true. Aceitar cotações, pagamentos, carregamentos e cancelamentos ficam fora daqui.
  * As disputas estão em disputes.ts.
  */
-import { isProtectionPart } from "@/lib/shipping-protection";
+import { goodsParts, isProtectionPart } from "@/lib/shipping-protection";
 
 type Json = Record<string, unknown>;
 export type PfResult = { status: number; body: Json | null };
@@ -374,7 +374,7 @@ export type AddressPlan = {
 export function planAddress(parts: Part[], change: Partial<PfAddress>, only = ""): AddressPlan {
   const plan: AddressPlan = { writes: [], skipped: [], error: "" };
   const wanted = only.trim().replace(/^#/, "").toUpperCase();
-  const chosen = wanted ? parts.filter((p) => p.number.replace(/^#/, "").toUpperCase() === wanted) : parts;
+  const chosen = wanted ? parts.filter((p) => p.number.replace(/^#/, "").toUpperCase() === wanted) : goodsParts(parts);
   if (!parts.length) return { ...plan, error: "A encomenda não está na PrimeFlow." };
   if (!chosen.length) return { ...plan, error: `Não há a parte ${only} nesta encomenda (há ${parts.map((p) => p.number).join(", ")}).` };
   const given = ADDRESS_FIELDS.filter((k) => str(change[k]));
@@ -491,7 +491,7 @@ export function planSpecialRequest(parts: Part[], category: string, description:
   const text = description.trim();
   if (text.length < 10) return fail("Escreva a descrição do pedido ao fornecedor (pelo menos 10 caracteres).");
   const wanted = only.trim().replace(/^#/, "").toUpperCase();
-  const chosen = wanted ? parts.filter((p) => p.number.replace(/^#/, "").toUpperCase() === wanted) : parts;
+  const chosen = wanted ? parts.filter((p) => p.number.replace(/^#/, "").toUpperCase() === wanted) : goodsParts(parts);
   if (!chosen.length) return fail(`Não há a parte ${only} nesta encomenda (há ${parts.map((p) => p.number).join(", ")}).`);
   const ids = [...new Set(chosen.flatMap((p) => p.mappingIds))];
   if (!ids.length) return fail("A PrimeFlow não deu os ids de ligação desta encomenda.");
