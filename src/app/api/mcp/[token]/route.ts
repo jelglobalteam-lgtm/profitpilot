@@ -3,8 +3,7 @@ import { recordRun } from "@/lib/automation-log";
 import { assertNotPaused, loadPauses } from "@/lib/automation-pause";
 import { toolRoutine, writeOutcome } from "@/lib/automations-core";
 import { pauseNotice, toolRunsWhilePaused } from "@/lib/automation-pause-core";
-import { moneyMutations } from "@/lib/cost-guard-core";
-import { graphqlCode } from "@/lib/graphql-code";
+import { isMutationText, moneyMutations } from "@/lib/cost-guard-core";
 import { connectToDatabase } from "@/lib/db";
 import { getStoreCredentials } from "@/lib/shopify-sync";
 import {
@@ -468,7 +467,7 @@ async function runTool(name: string, args: Json) {
         wanted.includes(s.name.toLowerCase()),
     );
     if (!targets.length) return text("Nenhuma loja corresponde.", true);
-    const isMutation = /\bmutation\b/i.test(graphqlCode(query));
+    const isMutation = isMutationText(query);
     const money = moneyMutations(query);
     if (money.length)
       return text(
