@@ -112,6 +112,8 @@ describe("avisos à Laura", () => {
     assert.deepEqual(lauraWork([part("1001-A", { item: "Igual" }), part("1001-B", { item: "igual ", paid: false })]), []);
     assert.deepEqual(lauraWork([part("1001-A", { tracking: "X1" }), part("1001-B", { paid: false })]), []);
     assert.deepEqual(lauraWork([part("1001-A"), part("1001-B", { paid: false, status: "Cancelled" })]), []);
+    // A proteção de envio nunca se cota: não há nada para a Laura aceitar.
+    assert.deepEqual(lauraWork([part("1001-A", { item: "Protezione Spedizione / Default", paid: false }), part("1001-B")]), []);
     // O mesmo número em duas lojas são duas encomendas.
     assert.deepEqual(lauraWork([part("1001-A"), part("1001-B", { paid: false, store: "outra" })]), []);
   });

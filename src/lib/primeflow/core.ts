@@ -4,6 +4,7 @@
  * só se gravam com confirm=true. Aceitar cotações, pagamentos, carregamentos e cancelamentos ficam fora daqui.
  * As disputas estão em disputes.ts.
  */
+import { isProtectionPart } from "@/lib/shipping-protection";
 
 type Json = Record<string, unknown>;
 export type PfResult = { status: number; body: Json | null };
@@ -216,8 +217,9 @@ export function partLine(p: Part, full: boolean): string {
   const bits = [
     `${p.number}${p.store ? ` (${p.store})` : ""}`,
     p.status,
-    p.paid ? "paga por nós" : "POR PAGAR por nós",
-    p.quote ? eur(p.quote) : "sem preço",
+    ...(isProtectionPart(p) && !p.paid
+      ? ["serviço da loja: não se cota, não se paga nem se envia"]
+      : [p.paid ? "paga por nós" : "POR PAGAR por nós", p.quote ? eur(p.quote) : "sem preço"]),
     `${p.quantity}x ${p.item}`,
     p.tracking ? `rastreio ${p.tracking}` : "sem rastreio",
   ];

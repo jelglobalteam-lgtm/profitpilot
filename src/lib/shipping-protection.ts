@@ -15,6 +15,12 @@ export function isShippingProtection(title?: string | null): boolean {
   return TITLES.has((title ?? "").trim().toLowerCase());
 }
 
+/** Peça da PrimeFlow que é a proteção: fica lá «Not quoted» e por pagar para sempre. O `item` é «título / variante». */
+export const isProtectionPart = (part: { item: string }): boolean => isShippingProtection(part.item.split(" / ")[0]);
+
+/** As peças que se cotam, pagam e enviam. */
+export const goodsParts = <T extends { item: string }>(parts: T[]): T[] => parts.filter((p) => !isProtectionPart(p));
+
 /**
  * Se só falta processar a proteção, a encomenda já foi toda enviada. A Shopify continua a dizer
  * «parcialmente processada», porque ninguém processa uma linha que não vai no pacote.

@@ -57,6 +57,9 @@ describe("partes da encomenda", () => {
   });
   it("uma encomenda por pagar diz-se sem ambiguidade", () => {
     assert.match(partLine(toPart(row({ order_payment_status: "0" })), false), /POR PAGAR por nós/);
+    const protection = partLine(toPart({ status: "Not quoted", order_payment_status: "0", line_item: { app_order_detail_number: "1001-A-1", quantity: "1", product_title: "Protezione Spedizione", product_variant_title: "Default" } }), false);
+    assert.match(protection, /Not quoted · serviço da loja: não se cota, não se paga nem se envia · 1x/);
+    assert.doesNotMatch(protection, /POR PAGAR|sem preço/);
   });
   it("não rebenta com campos vazios", () => {
     assert.doesNotThrow(() => partLine(toPart({}), true));

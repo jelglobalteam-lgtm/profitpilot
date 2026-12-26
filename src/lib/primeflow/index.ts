@@ -7,6 +7,7 @@ import type { QuoteImages } from "@/lib/mia-proof-core";
 import { PrimeflowImageView } from "@/models/PrimeflowImageView";
 import { WorkspaceAccessCredential } from "@/models/WorkspaceAccessCredential";
 import { readEmailPhotos } from "@/lib/mail/case-photos";
+import { goodsParts } from "@/lib/shipping-protection";
 import { MailError, fail, ok, type McpResult } from "@/lib/mail/imap-tools";
 import { photoToJpeg } from "@/lib/mail/photos";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
@@ -260,7 +261,7 @@ export async function openOrderParts(shop: string): Promise<Part[]> {
   for (const s of OPEN_STATUS) {
     const r = await fetchParts(call, { order_status: ORDER_STATUS[s] }, wait);
     if (!r.complete) throw cut();
-    open.push(...r.parts.filter((p) => p.store === name && !p.tracking && !p.localTracking));
+    open.push(...goodsParts(r.parts).filter((p) => p.store === name && !p.tracking && !p.localTracking));
   }
   if (!open.length) return [];
   const days = open.map((p) => p.created.slice(0, 10));

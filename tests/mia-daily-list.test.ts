@@ -7,12 +7,12 @@ import { AUTO_SEND_DAILY_CAP, canAutoApprove } from "@/lib/whatsapp-outbox-core"
 import { toPart, type Part } from "@/lib/primeflow/core";
 
 // Dados inventados, com a forma dos reais.
-const part = (number: string, over: { status?: string; paid?: boolean; quote?: string; tracking?: string; refunded?: string; shipped?: string } = {}): Part =>
+const part = (number: string, over: { item?: string; status?: string; paid?: boolean; quote?: string; tracking?: string; refunded?: string; shipped?: string } = {}): Part =>
   toPart({
     status: over.status ?? "Processing",
     order_payment_status: over.paid === false ? "0" : "1",
     in_transit_date: over.shipped ?? "",
-    line_item: { app_order_detail_number: number, quantity: "1", quote_price: over.quote ?? "10", refunded_amount: over.refunded ?? "0" },
+    line_item: { app_order_detail_number: number, product_title: over.item ?? "Casaco de teste", product_variant_title: "Default", quantity: "1", quote_price: over.quote ?? "10", refunded_amount: over.refunded ?? "0" },
     tracking: { airway_bill_number: over.tracking ?? "" },
   });
 const plan = (...parts: Part[]) => planDailyList("rivasylt-it", parts);
@@ -41,6 +41,12 @@ describe("o que entra na lista", () => {
     );
     assert.deepEqual(r.orders.flatMap((o) => o.pieces), ["1001-A-1", "1004-A-1", "1005-A-1"]);
     assert.deepEqual(r.out, []);
+  });
+  it("a proteção de envio não conta: a peça paga segue e a proteção não se pede à Mia", () => {
+    const protection = (n: string) => part(n, { item: "Protezione Spedizione", paid: false, quote: "0", status: "Not quoted" });
+    const r = plan(protection("1001-A-1"), part("1001-B-1"), protection("1002-A-1"), part("1002-B-1", { paid: false }), protection("1003-A-1"), part("1003-B-1", TRACK));
+    assert.deepEqual(r.orders.map((o) => [o.key, o.pieces]), [["rivasylt-it#1001:B|", ["1001-B-1"]]]);
+    assert.deepEqual(r.out, ["#1002: a peça 1002-B-1 está por pagar."]);
   });
   it("uma peça por pagar, por cotar ou presa deixa a encomenda toda de fora, com o motivo", () => {
     const cases: [Part, RegExp][] = [

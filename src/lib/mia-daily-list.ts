@@ -1,5 +1,6 @@
 import type { Part } from "@/lib/primeflow/core";
 import { asksShipTogether } from "@/lib/mia-ship-together";
+import { goodsParts } from "@/lib/shipping-protection";
 
 /**
  * Lista diária para a Mia no formato que ela pediu a 24/12/2026: uma peça por linha (1001-A-1), com tudo o que está pago e
@@ -44,7 +45,7 @@ function planOrder(store: string, number: string, all: Part[]): DailyOrder | { w
 /** Todas as encomendas de uma loja com peças por enviar, pela ordem do número. `parts` tem de trazer as encomendas inteiras. */
 export function planDailyList(store: string, parts: Part[]): DailyPlan {
   const by = new Map<string, Part[]>();
-  for (const p of parts) {
+  for (const p of goodsParts(parts)) {
     const n = /^\d+/.exec(p.number)?.[0] ?? p.number;
     by.set(n, [...(by.get(n) ?? []), p]);
   }

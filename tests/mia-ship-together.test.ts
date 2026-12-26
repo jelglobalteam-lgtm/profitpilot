@@ -17,6 +17,15 @@ const info = { store: "rivasylt-it", storeLabel: "RivaSylt IT", number: "1001", 
 const plan = (parts: Part[], over = {}) => planShipTogether({ ...info, ...over }, parts);
 
 describe("planShipTogether", () => {
+  it("a proteção de envio não é uma parte por juntar", () => {
+    const protection = part("1001-A-1", { item: "Protezione Spedizione", status: "Not quoted", paid: false });
+    const one = plan([protection, part("1001-B-1")]);
+    assert.ok(!one.ok);
+    assert.match(one.error, /não tem duas partes por enviar/);
+    const two = plan([protection, part("1001-B-1"), part("1001-C-1")]);
+    assert.ok(two.ok);
+    assert.equal(two.order.key, "rivasylt-it#1001:B+C|");
+  });
   it("uma parte paga com etiqueta e outra sem cotação: segurar e enviar juntas", () => {
     const r = plan([part("1001-A-1", { status: "Waiting for tracking update", tracking: "4PX0000000001CN" }), part("1001-B-1", { status: "Not quoted", paid: false })]);
     assert.ok(r.ok);
