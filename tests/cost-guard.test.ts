@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { amountConfirmed, checkCostAuthorization, costInCase, miaApprovalBlocker, moneyMutations, quoteGaps, scanMiaCost, scanReplyPromises, specialRequestCostBlocker, spokenAmount, type CostAuthorization } from "../src/lib/cost-guard-core.ts";
+import { graphqlCode } from "../src/lib/graphql-code.ts";
 
 const accepts = (en: string, pt = "") => scanMiaCost(en, pt).accepts.length > 0;
 const maybe = (en: string, pt = "") => scanMiaCost(en, pt).maybe.length > 0;
@@ -131,6 +132,14 @@ test("travão do conector: um «#» num texto, uma vírgula ou um pedido em mass
   assert.deepEqual(moneyMutations("mutation { refundCreate,(input: {}) { refund { id } } }"), ["refundCreate"]);
   assert.deepEqual(moneyMutations('mutation { # "\n refundCreate(input: {}) { refund { id } } # "\n }'), ["refundCreate"]);
   assert.deepEqual(moneyMutations('mutation($m: String!) { bulkOperationRunMutation(mutation: $m, stagedUploadPath: "x") { userErrors { message } } }'), ["bulkOperationRunMutation"]);
+});
+
+test("travão do conector: um texto que se pode ler de duas maneiras não esconde a operação", () => {
+  const block = String.raw`mutation { tagsAdd(id: "x", tags: ["""a\""""b"]) { node { id } } refundCreate(input: { note: """z""" }) { refund { id } } }`;
+  assert.deepEqual(moneyMutations(block), ["refundCreate"]);
+  assert.match(graphqlCode(String.raw`fragment F on Product { metafields(first: 1, keys: ["""a\""""b"]) { nodes { id } } } mutation { tagsAdd(id: "x", tags: ["""t"""]) { node { ...F } } }`), /\bmutation\b/);
+  assert.deepEqual(moneyMutations('mutation { tagsAdd(id: "x", tags: ["\n"]) { node { id } } refundCreate(input: { note: "z" }) { refund { id } } }'), ["refundCreate"]);
+  assert.deepEqual(moneyMutations('mutation { tagsAdd(id: "x", tags: ["\n", "\n"]) { node { id } } refundCreate(input: { note: "z" }) { refund { id } } }'), ["refundCreate"]);
 });
 
 test("travão do conector: o nome de uma operação dentro de um texto ou comentário não trava", () => {
