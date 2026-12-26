@@ -241,9 +241,12 @@ export function costInCase(question: string): number | null {
 
 /* ---------------------------------------------------------------- Shopify pelo conector */
 
-/** Operações do Shopify que devolvem, dão ou gastam dinheiro. Pelo conector ninguém escreve o valor nem confirma. */
+/**
+ * Operações do Shopify que devolvem, dão ou gastam dinheiro. Pelo conector ninguém escreve o valor nem confirma.
+ * A bulkOperationRunMutation também: leva a operação verdadeira nas variáveis, onde não se vê.
+ */
 const MONEY_MUTATIONS =
-  /\b(refundCreate|returnRefund|returnProcess|orderCancel|orderCreate|draftOrderComplete|orderMarkAsPaid|orderCreateManualPayment|storeCreditAccountCredit|giftCardCreate|giftCardCredit|appPurchaseOneTimeCreate|appSubscriptionCreate|appSubscriptionLineItemUpdate)\b/g;
+  /\b(refundCreate|returnRefund|returnProcess|orderCancel|orderCreate|draftOrderComplete|orderMarkAsPaid|orderCreateManualPayment|storeCreditAccountCredit|giftCardCreate|giftCardCredit|appPurchaseOneTimeCreate|appSubscriptionCreate|appSubscriptionLineItemUpdate|bulkOperationRunMutation)\b/g;
 
 export function moneyMutations(query: string): string[] {
   const code = graphqlCode(query);

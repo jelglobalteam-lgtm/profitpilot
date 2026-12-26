@@ -125,6 +125,19 @@ test("conector do Shopify: reconhece operações de dinheiro onde quer que estej
   assert.deepEqual(moneyMutations("query { orders(first: 1) { nodes { id } } } # refundCreate mutation"), []);
 });
 
+test("travão do conector: um «#» num texto, uma vírgula ou um pedido em massa não escondem a operação", () => {
+  assert.deepEqual(moneyMutations('mutation { a: tagsAdd(id: "x", tags: ["#1001"]) { node { id } } refundCreate(input: {}) { refund { id } } }'), ["refundCreate"]);
+  assert.deepEqual(moneyMutations('mutation { a: orderUpdate(input: { note: """uma "nota" #1001""" }) { order { id } } orderCancel(orderId: 1) { job { id } } }'), ["orderCancel"]);
+  assert.deepEqual(moneyMutations("mutation { refundCreate,(input: {}) { refund { id } } }"), ["refundCreate"]);
+  assert.deepEqual(moneyMutations('mutation { # "\n refundCreate(input: {}) { refund { id } } # "\n }'), ["refundCreate"]);
+  assert.deepEqual(moneyMutations('mutation($m: String!) { bulkOperationRunMutation(mutation: $m, stagedUploadPath: "x") { userErrors { message } } }'), ["bulkOperationRunMutation"]);
+});
+
+test("travão do conector: o nome de uma operação dentro de um texto ou comentário não trava", () => {
+  assert.deepEqual(moneyMutations('mutation { orderUpdate(input: { note: "refundCreate" }) { order { id } } }'), []);
+  assert.deepEqual(moneyMutations("mutation { orderUpdate(input: {}) { order { id } } } # orderCancel"), []);
+});
+
 test("pedido ao fornecedor: o que nos pode ser cobrado precisa das palavras dele; aceitar um custo, nunca", () => {
   const r = { category: "outro", description: "Please send the right jacket again.", quote: "", saidAt: "", messageId: "" };
   const ok = { quote: "Reenviem o casaco", saidAt: "2026-12-23T10:00:00Z", messageId: "cmsg_abcdefgh1" };
