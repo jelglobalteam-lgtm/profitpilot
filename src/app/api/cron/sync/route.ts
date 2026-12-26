@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { logCron } from "@/lib/automation-log";
 import { runDueSyncs } from "@/lib/auto-sync";
+import { closeShippingProtection } from "@/lib/protection-close";
 import { timingSafeStringEqual } from "@/lib/timing-safe";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +30,8 @@ export async function GET(request: Request) {
   }
 
   const result = await logCron("sync_vendas", runDueSyncs, (r) => ({ ok: r.synced, failed: r.failed }));
+  // Depois das vendas, para nunca lhes tirar tempo.
+  await closeShippingProtection();
   if (!result) return NextResponse.json({ ok: true, paused: true });
   return NextResponse.json(
     { ok: true, ...result },
