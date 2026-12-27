@@ -51,7 +51,7 @@ const DIFFERENT = new RegExp(
     "(?:recebeu|recebi|enviaram(?:-me)?|mandaram(?:-me)?|chegou(?:-me)?) (?:um |uma )?outr[oa]s? (?!(?:resposta|mensagem|email|encomenda|fatura|vez|parte|pacote|confirmacao|numero|reembolso|link|morada|rastreio)\\b)",
     `${GOODS} (?:errad|trocad)[oa]s?`,
     "nao (?:e|sao|era|eram) [oa]s? (?:mesm[oa]s?|anunciad[oa]s?|que (?:encomend|compr|pedi|esta|aparec|vi)|d[aeo]s? (?:foto|imag|site|anuncio))",
-    `(?:nao (?:e|sao|era|eram) (?:[oa]s? )?${GOODS} que|${GOODS} que nao) (?:encomend|compr|pedi|esta|aparec|vi)`,
+    `(?:nao (?:e|sao|era|eram) (?:[oa]s? )?${GOODS} que|${GOODS} que nao (?=encomend|compr|pedi)) ?(?:encomend|compr|pedi|esta|aparec|vi)`,
     "nao (?:e|sao|era|eram) (?:como|igua(?:l|is))",
     "nao se parec\\w* (?:com|a[os]?)\\b|nao parec\\w* (?:[oa]s? )?mesm[oa]",
     "nao (?:e|esta) (?:conforme|coerente)|nao conform|falta de conformidade",
@@ -71,7 +71,7 @@ const DIFFERENT = new RegExp(
 const EXPECTED = /\b(?:correspond|corrispond)\w*(?: \w+){1,3} (?:expe[ct]*ativ|aspettativ)\w*/g;
 
 /** Pedir uma troca por algo diferente não é dizer que veio outro. */
-const WANTS_OTHER = /\b(?:(?:troc|substitu|mud)\w*(?: \w+){0,4} (?:por|para)(?: \w+){0,3}|quer uma? \w+) diferentes?\b/g;
+const WANTS_OTHER = /\b(?:(?:troc|substitu|mud)\w*(?: \w+){0,4} (?:por|para) (?:um|uma|outro|outra) \w+|quer uma? \w+) diferentes?\b(?! d[aeo]s?\b)/g;
 
 /** O cliente diz que o que recebeu não é o que está anunciado. */
 export function saysDifferent(c: Pick<CsCaseView, "complaintReason" | "requests" | "lastCustomerEmailPt" | "lastCustomerEmailOriginal"> & { issueType: string }): boolean {

@@ -44,6 +44,9 @@ describe("o cliente diz que não é o artigo anunciado", () => {
       "Não é o casaco que encomendei",
       "Veio um artigo que não encomendei",
       "Quer devolver porque recebeu um casaco diferente",
+      "Quer trocar o casaco por ser diferente do anunciado",
+      "Quer trocar por vir um modelo diferente",
+      "Quer trocar porque é diferente",
     ]) assert.equal(says(t), true, t);
     assert.equal(says("", { requests: "Diz que recebeu outro artigo; pede o certo" }), true);
     assert.equal(says("", { lastCustomerEmailOriginal: "Il capo da me ricevuto non corrisponde a quello ordinato." }), true);
@@ -66,6 +69,7 @@ describe("o cliente diz que não é o artigo anunciado", () => {
       "Quer trocar por uma cor diferente",
       "Quer trocar o casaco por um modelo diferente",
       "Quer um casaco diferente",
+      "Cancelar o artigo que não aparece na conta",
     ]) assert.equal(says(t), false, t);
   });
 });
