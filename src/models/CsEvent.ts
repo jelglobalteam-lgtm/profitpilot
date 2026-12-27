@@ -11,6 +11,20 @@ const CsEventSchema = new Schema(
     caseId: { type: Schema.Types.ObjectId, ref: "CsCase", index: true },
     type: { type: String, required: true },
     note: { type: String, default: "" },
+    /** Texto rejeitado, ou antes e depois da edição (src/lib/cs-reply-edit.ts). Vazio nos outros eventos. */
+    reply: {
+      type: new Schema(
+        {
+          replyBefore: { type: String, default: "" },
+          replyPtBefore: { type: String, default: "" },
+          replyAfter: { type: String, default: "" },
+          removed: { type: [String], default: [] },
+          added: { type: [String], default: [] },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
     actorId: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: { createdAt: true, updatedAt: false }, collection: "cs_events" },
