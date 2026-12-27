@@ -7,7 +7,7 @@ import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { compareCase, disputeImages, loadComparison } from "@/lib/photo-check";
-import { PHOTO_VERDICTS, VERDICT_LABEL, messageContradicts, newReplyNote, orderOfPart } from "@/lib/photo-check-core";
+import { PHOTO_VERDICTS, VERDICT_LABEL, keepWrong, messageContradicts, newReplyNote, orderOfPart } from "@/lib/photo-check-core";
 import { wrongItemDispute } from "@/lib/primeflow";
 import { MAX_DISPUTE_PHOTOS } from "@/lib/primeflow/dispute-photo";
 import { photoToJpeg } from "@/lib/mail/photos";
@@ -47,7 +47,7 @@ export async function savePhotoCheckAction(input: z.infer<typeof verdictSchema>)
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const by = new mongoose.Types.ObjectId(user.id);
   const text = p.data.items.map((i) => `${i.title}: ${VERDICT_LABEL[i.verdict]}`).join("; ");
-  await note(c._id, wid, { photoCheck: { at: new Date(), by, photoCount: p.data.photoCount, items: p.data.items } }, `Fotografias do cliente comparadas com as do site ${who(user)}. ${text}.`);
+  await note(c._id, wid, { photoCheck: { at: new Date(), by, photoCount: p.data.photoCount, items: keepWrong(c.photoCheck?.items ?? [], p.data.items) } }, `Fotografias do cliente comparadas com as do site ${who(user)}. ${text}.`);
   await CsEvent.create({ workspaceId: wid, caseId: c._id, type: "fotografias", note: text, actorId: by });
   revalidatePath("/operacao/atendimento");
   return {};

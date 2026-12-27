@@ -48,9 +48,10 @@ const DIFFERENT = new RegExp(
     "(?<!tamanho |tamanhos )diferentes? (?:d[aeo]s?|ao|a|em relacao)\\b",
     `${GOODS} (?:muito |completamente |totalmente )?diferentes?\\b`,
     "(?:e|sao|era|eram|parecia|parece) (?:muito |completamente |totalmente |bem )?diferentes?\\b",
-    "(?:recebeu|recebi|enviaram(?:-me)?|mandaram(?:-me)?|chegou(?:-me)?) (?:um |uma )?outr[oa]s? (?!(?:resposta|mensagem|email|encomenda|fatura|vez|parte|pacote|confirmacao)\\b)",
+    "(?:recebeu|recebi|enviaram(?:-me)?|mandaram(?:-me)?|chegou(?:-me)?) (?:um |uma )?outr[oa]s? (?!(?:resposta|mensagem|email|encomenda|fatura|vez|parte|pacote|confirmacao|numero|reembolso|link|morada|rastreio)\\b)",
     `${GOODS} (?:errad|trocad)[oa]s?`,
     "nao (?:e|sao|era|eram) [oa]s? (?:mesm[oa]s?|anunciad[oa]s?|que (?:encomend|compr|pedi|esta|aparec|vi)|d[aeo]s? (?:foto|imag|site|anuncio))",
+    `(?:nao (?:e|sao|era|eram) (?:[oa]s? )?${GOODS} que|${GOODS} que nao) (?:encomend|compr|pedi|esta|aparec|vi)`,
     "nao (?:e|sao|era|eram) (?:como|igua(?:l|is))",
     "nao se parec\\w* (?:com|a[os]?)\\b|nao parec\\w* (?:[oa]s? )?mesm[oa]",
     "nao (?:e|esta) (?:conforme|coerente)|nao conform|falta de conformidade",
@@ -69,10 +70,22 @@ const DIFFERENT = new RegExp(
 /** «Não correspondeu às expectativas» é não ter gostado, não é outro artigo. */
 const EXPECTED = /\b(?:correspond|corrispond)\w*(?: \w+){1,3} (?:expe[ct]*ativ|aspettativ)\w*/g;
 
+/** Pedir uma troca por algo diferente não é dizer que veio outro. */
+const WANTS_OTHER = /\b(?:(?:troc|substitu|mud)\w*(?: \w+){0,4} (?:por|para)(?: \w+){0,3}|quer uma? \w+) diferentes?\b/g;
+
 /** O cliente diz que o que recebeu não é o que está anunciado. */
 export function saysDifferent(c: Pick<CsCaseView, "complaintReason" | "requests" | "lastCustomerEmailPt" | "lastCustomerEmailOriginal"> & { issueType: string }): boolean {
   if (c.issueType === "artigo_errado") return true;
-  return [c.complaintReason, c.requests, c.lastCustomerEmailPt || c.lastCustomerEmailOriginal].some((t) => DIFFERENT.test(norm(t).replace(EXPECTED, "").replace(NOT_GOODS, "")));
+  return [c.complaintReason, c.requests, c.lastCustomerEmailPt || c.lastCustomerEmailOriginal].some((t) => DIFFERENT.test(norm(t).replace(EXPECTED, "").replace(NOT_GOODS, "").replace(WANTS_OTHER, "")));
+}
+
+/** Chave da resposta dada pela encomenda inteira, quando não se conseguiu ler o artigo. */
+export const WHOLE_ORDER = "encomenda";
+
+/** Um «não é o mesmo» anterior fica até haver resposta nova para esse artigo: sem isso, perdia-se o aviso da disputa por abrir. */
+export function keepWrong(before: PhotoCheck["items"], now: PhotoCheck["items"]): PhotoCheck["items"] {
+  const old = before.filter((b) => b.verdict === "diferente" && b.key !== WHOLE_ORDER && !now.some((n) => n.key === b.key));
+  return [...old, ...now];
 }
 
 /** Fotografias que o caso diz ter. A rotina aumenta a contagem quando chegam novas. */

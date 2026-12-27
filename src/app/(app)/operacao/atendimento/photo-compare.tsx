@@ -10,6 +10,7 @@ import type { CsCaseView } from "@/lib/cs-types";
 import {
   MAX_DISPUTE_PHOTOS,
   VERDICT_LABEL,
+  WHOLE_ORDER,
   orderOfPart,
   photoCount,
   wrongItemMessage,
@@ -153,7 +154,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
   }, [c.id]);
 
   // Sem o artigo (Shopify em baixo, encomenda por encontrar), responde-se pela encomenda: «Aprovar» não pode ficar preso.
-  const whole: CompareItem = { key: "encomenda", order: "", title: c.items || c.orderNumber, variant: "", quantity: 1, url: "", images: [], parts: [] };
+  const whole: CompareItem = { key: WHOLE_ORDER, order: "", title: c.items || c.orderNumber, variant: "", quantity: 1, url: "", images: [], parts: [] };
   const items = !goods ? [] : goods.data?.items.length ? goods.data.items : [whole];
   const item = items.find((i) => i.key === itemKey) ?? items.find((i) => verdicts[i.key] === "diferente") ?? items[0];
   const saved: Photo[] = c.images.map((im, i) => ({ id: im.id, name: im.name || `Fotografia ${i + 1}`, src: `/api/cs-images/${im.id}` }));
@@ -203,7 +204,9 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
 
   const answer = (verdict: PhotoVerdict) => {
     if (!item) return;
-    const next = { ...verdicts, [item.key]: verdict };
+    // Um «não é o mesmo» de antes continua a contar (keepWrong, no servidor).
+    const before = Object.fromEntries((c.photoCheck?.items ?? []).filter((i) => i.verdict === "diferente").map((i) => [i.key, i.verdict]));
+    const next = { ...before, ...verdicts, [item.key]: verdict };
     setError("");
     start(async () => {
       const r = await savePhotoCheckAction({
@@ -500,6 +503,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                 <p className="text-sm text-muted-foreground">
                   A do nosso site vai à frente. Tire as que mostrem caras, moradas ou etiquetas de envio. Cabem {MAX_DISPUTE_PHOTOS} no total.
                   {current.length > 0 && current.length < photos.length && " As de outros emails só seguem se as marcar."}
+                  {!current.length && photos.length > 0 && " São todas de emails anteriores: veja se são desta encomenda."}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {siteItems.map((i) => (

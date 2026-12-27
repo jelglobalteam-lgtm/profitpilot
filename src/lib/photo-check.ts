@@ -6,21 +6,21 @@ import { SHOP_BY_STORE } from "@/lib/mail/case-send";
 import { senderOf } from "@/lib/mail/case-send-core";
 import { parsePhotosLink, readClientPhotos, type ClientPhotos } from "@/lib/mail/case-photos";
 import { photoToJpeg } from "@/lib/mail/photos";
-import { buildItems, ordersOf, type CompareItem, type ComparePart, type OrderLine } from "@/lib/photo-check-core";
+import { buildItems, ordersOf, type CompareItem, type ComparePart, type OrderLine, type PhotoCheck } from "@/lib/photo-check-core";
 import { disputableParts } from "@/lib/primeflow";
 import { isShippingProtection } from "@/lib/shipping-protection";
 import { loadStores, storeGql } from "@/lib/store-gql";
 import { CsCase } from "@/models/CsCase";
 import { CsCaseImage } from "@/models/CsCaseImage";
 
-export type CompareCase = { _id: mongoose.Types.ObjectId; store: string; orderNumber: string; customerEmail: string; photosLink?: { url?: string | null; count?: number | null } | null };
+export type CompareCase = { _id: mongoose.Types.ObjectId; store: string; orderNumber: string; customerEmail: string; photosLink?: { url?: string | null; count?: number | null } | null; photoCheck?: { items?: PhotoCheck["items"] } | null };
 
 export async function compareCase(id: string, workspaceId: string): Promise<CompareCase | null> {
   if (!mongoose.isValidObjectId(id)) return null;
   await connectToDatabase();
   return CsCase.findOne(
     { _id: id, workspaceId: new mongoose.Types.ObjectId(workspaceId), deletedAt: null },
-    { store: 1, orderNumber: 1, customerEmail: 1, photosLink: 1 },
+    { store: 1, orderNumber: 1, customerEmail: 1, photosLink: 1, photoCheck: 1 },
   ).lean<CompareCase>();
 }
 

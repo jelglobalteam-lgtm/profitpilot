@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { scanMiaCost } from "@/lib/cost-guard-core";
 import { uniquePhotos } from "@/lib/mail/case-photos";
-import { buildItems, messageContradicts, needsPhotoCheck, newReplyNote, orderOfPart, ordersOf, saysDifferent, wrongItemMessage, type ComparePart, type OrderLine } from "@/lib/photo-check-core";
+import { buildItems, keepWrong, messageContradicts, needsPhotoCheck, newReplyNote, orderOfPart, ordersOf, saysDifferent, wrongItemMessage, type ComparePart, type OrderLine } from "@/lib/photo-check-core";
 
 type Case = Parameters<typeof needsPhotoCheck>[0];
 const base = {
@@ -41,6 +41,9 @@ describe("o cliente diz que não é o artigo anunciado", () => {
       "O casaco não se parece com o da fotografia",
       "A cor não é a da fotografia",
       "O tecido não é o anunciado",
+      "Não é o casaco que encomendei",
+      "Veio um artigo que não encomendei",
+      "Quer devolver porque recebeu um casaco diferente",
     ]) assert.equal(says(t), true, t);
     assert.equal(says("", { requests: "Diz que recebeu outro artigo; pede o certo" }), true);
     assert.equal(says("", { lastCustomerEmailOriginal: "Il capo da me ricevuto non corrisponde a quello ordinato." }), true);
@@ -59,6 +62,10 @@ describe("o cliente diz que não é o artigo anunciado", () => {
       "O pagamento foi diferente do indicado",
       "Prazo de entrega diferente do anunciado",
       "Diz que recebeu outra resposta nossa",
+      "Recebeu outro número de rastreio",
+      "Quer trocar por uma cor diferente",
+      "Quer trocar o casaco por um modelo diferente",
+      "Quer um casaco diferente",
     ]) assert.equal(says(t), false, t);
   });
 });
@@ -78,6 +85,13 @@ describe("quando a janela abre sozinha", () => {
     assert.equal(needs({ photoCheck }), false);
     assert.equal(needs({ photoCheck, photosLink: { url: "x", count: 4 } }), true);
   });
+});
+
+it("um «não é o mesmo» anterior não se perde ao responder só pelos outros artigos", () => {
+  const v = (key: string, verdict: "igual" | "diferente") => ({ key, title: key, verdict });
+  assert.deepEqual(keepWrong([v("a", "diferente"), v("b", "igual")], [v("b", "igual")]), [v("a", "diferente"), v("b", "igual")]);
+  assert.deepEqual(keepWrong([v("a", "diferente")], [v("a", "igual")]), [v("a", "igual")]);
+  assert.deepEqual(keepWrong([v("encomenda", "diferente")], [v("a", "igual")]), [v("a", "igual")]);
 });
 
 const line = (title: string, variant: string, over: Partial<OrderLine> = {}): OrderLine => ({ order: "1001", title, variant, quantity: 1, url: "", images: [], ...over });
