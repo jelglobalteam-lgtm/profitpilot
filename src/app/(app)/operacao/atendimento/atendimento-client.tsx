@@ -1579,6 +1579,9 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
   // Com fotografias e a queixa de não ser o anunciado, a comparação abre com o caso e responde-se antes de aprovar.
   const needsCheck = canEdit && needsPhotoCheck(c);
   const [comparing, setComparing] = useState<"comparar" | "disputa" | null>(() => (needsCheck && !compareLater.has(c.id) ? "comparar" : null));
+  // Disse que não é o mesmo artigo e não abriu disputa: o texto por aprovar pode dizer ao cliente o contrário.
+  const wrongUnresolved = !c.pfDispute && !!c.photoCheck?.items.some((i) => i.verdict === "diferente");
+  const [askingWrong, setAskingWrong] = useState(false);
   const comp = c.compensation;
   const hold = comp?.hold ?? null;
   const needsConfirm = comp?.status === "proposta" || !!hold;
@@ -1608,6 +1611,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
   const mustNegotiate = !!comp && needsNegotiation(comp);
   // Um toque chega quando o valor está à vista. Só há janela para cancelar uma encomenda, sair do funil ou uma promessa sem valor no caso.
   const asksFirst = (promises.length > 0 && promiseCost === null) || (needsConfirm && !!comp && (comp.kind === "cancelamento" || mustNegotiate));
+  const goApprove = () => (asksFirst ? setConfirming(true) : approve(needsConfirm));
   const refundLocked = c.status === "reembolso" || c.classification === "vermelho";
   const canDecide = (c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar") && groupOf(c) !== "aprovado";
   // Reverter: aprovação ainda por enviar, ou "não responder"; nunca com a compensação já em execução ou executada.
@@ -1723,13 +1727,34 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
           <p className="text-sm font-medium">Custo indicado no caso: {promiseCost ? `até ${eur(promiseCost)}` : "nenhum"}. Ao aprovar, autoriza só isto.</p>
         </PromiseBox>
       )}
+      {askingWrong && wrongUnresolved && canEdit && canDecide && (
+        <div role="alert" className="space-y-2 rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">
+          <p>Respondeu que não é o mesmo artigo e ainda não há disputa. Este email pode dizer ao cliente que o artigo está certo.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setComparing("disputa")} className="min-h-11 rounded-lg border border-accent bg-surface px-3 font-medium text-accent hover:bg-muted">
+              Abrir disputa
+            </button>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                setAskingWrong(false);
+                goApprove();
+              }}
+              className="min-h-11 rounded-lg border border-border bg-surface px-3 font-medium hover:bg-muted disabled:opacity-50"
+            >
+              Aprovar mesmo assim
+            </button>
+          </div>
+        </div>
+      )}
       {canEdit && (canDecide || c.status === "escalar" || c.status === "reembolso") && (
         <div className="flex flex-wrap gap-2">
           {canDecide && (<>
           <button
             type="button"
             disabled={pending}
-            onClick={() => (needsCheck ? setComparing("comparar") : asksFirst ? setConfirming(true) : approve(needsConfirm))}
+            onClick={() => (needsCheck ? setComparing("comparar") : wrongUnresolved ? setAskingWrong(true) : goApprove())}
             className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
           >
             {approveLabel}

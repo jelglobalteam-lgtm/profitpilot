@@ -37,16 +37,22 @@ export type CompareItem = {
 
 const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 
+const GOODS = "(?:artigo|produto|casaco|blusao|modelo|cor|tecido|material|peca|roupa|calca|camisola|vestido|bota|sapato)(?:e?s)?";
+/** O que pode ser diferente sem ser o artigo: tira-se antes de procurar. */
+const NOT_GOODS = /\b(?:morada|endereco|prazo|data|pagamento|valor|preco|montante|nome|numero|email)s?\b(?: \w+){0,3} diferentes?\b/g;
+
 const DIFFERENT = new RegExp(
   [
     // PT, a língua em que a rotina escreve o motivo e a tradução
     "nao (?:me |lhe |nos )?(?:correspond|coincid)",
     "(?<!tamanho |tamanhos )diferentes? (?:d[aeo]s?|ao|a|em relacao)\\b",
+    `${GOODS} (?:muito |completamente |totalmente )?diferentes?\\b`,
     "(?:e|sao|era|eram|parecia|parece) (?:muito |completamente |totalmente |bem )?diferentes?\\b",
-    "(?:recebeu|recebi|enviaram(?:-me)?|mandaram(?:-me)?|chegou(?:-me)?) (?:um |uma )?outr[oa] ",
-    "(?:artigo|produto|casaco|modelo|cor) (?:errad|trocad)[oa]",
-    "nao e (?:o|a) (?:mesm[oa]|que (?:encomend|compr|pedi|esta|aparec|vi))",
-    "nao e (?:como|igual)",
+    "(?:recebeu|recebi|enviaram(?:-me)?|mandaram(?:-me)?|chegou(?:-me)?) (?:um |uma )?outr[oa]s? (?!(?:resposta|mensagem|email|encomenda|fatura|vez|parte|pacote|confirmacao)\\b)",
+    `${GOODS} (?:errad|trocad)[oa]s?`,
+    "nao (?:e|sao|era|eram) [oa]s? (?:mesm[oa]s?|anunciad[oa]s?|que (?:encomend|compr|pedi|esta|aparec|vi)|d[aeo]s? (?:foto|imag|site|anuncio))",
+    "nao (?:e|sao|era|eram) (?:como|igua(?:l|is))",
+    "nao se parec\\w* (?:com|a[os]?)\\b|nao parec\\w* (?:[oa]s? )?mesm[oa]",
     "nao (?:e|esta) (?:conforme|coerente)|nao conform|falta de conformidade",
     "nada a ver",
     // IT
@@ -66,7 +72,7 @@ const EXPECTED = /\b(?:correspond|corrispond)\w*(?: \w+){1,3} (?:expe[ct]*ativ|a
 /** O cliente diz que o que recebeu não é o que está anunciado. */
 export function saysDifferent(c: Pick<CsCaseView, "complaintReason" | "requests" | "lastCustomerEmailPt" | "lastCustomerEmailOriginal"> & { issueType: string }): boolean {
   if (c.issueType === "artigo_errado") return true;
-  return [c.complaintReason, c.requests, c.lastCustomerEmailPt || c.lastCustomerEmailOriginal].some((t) => DIFFERENT.test(norm(t).replace(EXPECTED, "")));
+  return [c.complaintReason, c.requests, c.lastCustomerEmailPt || c.lastCustomerEmailOriginal].some((t) => DIFFERENT.test(norm(t).replace(EXPECTED, "").replace(NOT_GOODS, "")));
 }
 
 /** Fotografias que o caso diz ter. A rotina aumenta a contagem quando chegam novas. */
@@ -103,8 +109,13 @@ export function buildItems(lines: OrderLine[], parts: ComparePart[]): { items: C
     else items.set(key, { ...l, key, parts: [] });
   }
   const others: ComparePart[] = [];
-  // Depois de um reenvio, a PrimeFlow mostra a mesma parte duas vezes.
-  for (const p of new Map(parts.map((x) => [x.number, x])).values()) {
+  // Depois de um reenvio, a PrimeFlow mostra a mesma parte duas vezes, e uma disputa apanha as duas linhas.
+  const merged = new Map<string, ComparePart>();
+  for (const p of parts) {
+    const seen = merged.get(p.number);
+    merged.set(p.number, seen ? { ...seen, quote: seen.quote + p.quote, blocked: seen.blocked || p.blocked } : p);
+  }
+  for (const p of merged.values()) {
     const it = [...items.values()].find((i) => i.order === orderOfPart(p.number) && norm(p.item) === norm([i.title, i.variant].filter(Boolean).join(" / ")));
     if (it) it.parts.push(p);
     else others.push(p);
@@ -142,11 +153,18 @@ export function wrongItemMessage(lines: DisputeLine[], solution: DisputeSolution
   return { en: en.join("\n"), pt: pt.join("\n") };
 }
 
+/** O texto pede o contrário da solução escolhida (editado à mão): a disputa não se cancela, por isso não segue. */
+export function messageContradicts(message: string, solution: DisputeSolution): boolean {
+  const refund = /\b(?:refund|reimburse|money back)/i.test(message);
+  const resend = /\b(?:re-?send|re-?ship|replacement|send (?:the|a) (?:correct|right|new))/i.test(message);
+  return solution === "reenviar" ? refund && !resend : resend && !refund;
+}
+
 /** Nota que acompanha a rejeição da proposta: a rotina escreve outra, com as regras das fotografias do ficheiro 22. */
 export function newReplyNote(parts: string[], solution: DisputeSolution): string {
   return (
     `Vi as fotografias: não é o mesmo artigo. Já abri a disputa na PrimeFlow (${parts.join(", ")}), a pedir ${solution === "reenviar" ? "o reenvio" : "o reembolso"}. Não abrir outra. ` +
-    "Escrever um texto novo ao cliente: agradecer as fotografias e dizer que estamos a avaliar a situação com o nosso fornecedor e que voltamos a escrever com a resposta. " +
-    "Não dizer que o artigo corresponde ao encomendado, não prometer reenvio nem reembolso e não oferecer 10% nem 50%."
+    "Escrever um texto novo ao cliente: agradecer as fotografias e dizer que estamos a avaliar a situação e que voltamos a escrever com a resposta. " +
+    "Não falar de fornecedores nem de disputas, não dizer que o artigo corresponde ao encomendado, não prometer reenvio nem reembolso e não oferecer 10% nem 50%."
   );
 }

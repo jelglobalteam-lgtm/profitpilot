@@ -77,7 +77,7 @@ const MAX_CLIENT_EMAILS = 6;
 const SEARCH_BUDGET_MS = 30_000;
 
 export type ClientPhotos = {
-  photos: CasePhoto[];
+  photos: (CasePhoto & { older?: boolean })[];
   /** Vieram (também) de outros emails do mesmo cliente. */
   fromOthers: boolean;
   /** PDF que o cliente juntou: a app não os mostra. */
@@ -86,9 +86,9 @@ export type ClientPhotos = {
 
 /**
  * Fotografias para comparar com o anúncio: as do email do caso e, se esse não tiver nenhuma (o último email traz muitas
- * vezes só um PDF ou texto) ou com all, as dos outros emails do mesmo cliente, dos mais recentes para os mais antigos.
+ * vezes só um PDF ou texto), se trouxer menos do que as que o caso diz ter (expected) ou com all, as dos outros emails do mesmo cliente, dos mais recentes para os mais antigos.
  */
-export async function readClientPhotos(cred: MailboxCred, link: { folder: string; uid: number } | null, from: string, opts: { all?: boolean; maxPx?: number } = {}): Promise<ClientPhotos> {
+export async function readClientPhotos(cred: MailboxCred, link: { folder: string; uid: number } | null, from: string, opts: { all?: boolean; maxPx?: number; expected?: number } = {}): Promise<ClientPhotos> {
   const maxPx = opts.maxPx ?? 1200;
   const sender = from.trim().toLowerCase();
   return withClient(cred, async (c) => {
@@ -102,9 +102,9 @@ export async function readClientPhotos(cred: MailboxCred, link: { folder: string
     };
     // O email pode ter mudado de pasta depois de a ligação ser gravada: procura-se pelo remetente.
     const own = link ? await inFolder(link.folder, () => photosAt(c, link.uid, maxPx)).catch(() => null) : null;
-    let photos = own?.photos ?? [];
+    let photos: ClientPhotos["photos"] = own?.photos ?? [];
     let pdfs = own?.files ?? 0;
-    if ((photos.length && !opts.all) || !sender.includes("@")) return { photos, fromOthers: false, pdfs };
+    if ((photos.length && photos.length >= (opts.expected ?? 0) && !opts.all) || !sender.includes("@")) return { photos, fromOthers: false, pdfs };
 
     const started = Date.now();
     const emails: { folder: string; uid: number; at: number }[] = [];
@@ -128,7 +128,7 @@ export async function readClientPhotos(cred: MailboxCred, link: { folder: string
       if (photos.length >= MAX_CASE_PHOTOS || Date.now() - started > SEARCH_BUDGET_MS) break;
       const found = await inFolder(e.folder, () => photosAt(c, e.uid, maxPx)).catch(() => null);
       if (!found) continue;
-      photos = [...photos, ...found.photos];
+      photos = [...photos, ...found.photos.map((p) => ({ ...p, older: true }))];
       if (!own) pdfs += found.files;
     }
     photos = uniquePhotos(photos).slice(0, MAX_CASE_PHOTOS);

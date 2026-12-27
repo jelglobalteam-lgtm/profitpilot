@@ -22,7 +22,7 @@ import {
 import { openDisputeAction, previewDisputeAction, savePhotoCheckAction, type DisputePreview, type DisputeRequest } from "./photo-check-actions";
 import { PhotoViewer, type ViewerPhoto } from "./photo-viewer";
 
-type Photo = { id: string; name: string; src: string };
+type Photo = { id: string; name: string; src: string; older?: boolean };
 type Goods = { items: CompareItem[]; others: ComparePart[]; partsError: string };
 type Mail = { photos: Photo[]; unreadable: number; fromOthers: boolean; pdfs: number };
 /** undefined: ainda a carregar. */
@@ -132,14 +132,15 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
   const [siteIndex, setSiteIndex] = useState(0);
   const [photoIndex, setPhotoIndex] = useState(0);
   const [zoom, setZoom] = useState<{ photos: ViewerPhoto[]; start: number } | null>(null);
-  const [verdicts, setVerdicts] = useState<Record<string, PhotoVerdict>>(() => Object.fromEntries((c.photoCheck?.items ?? []).map((i) => [i.key, i.verdict])));
+  const [verdicts, setVerdicts] = useState<Record<string, PhotoVerdict>>(() => Object.fromEntries((c.photoCheck?.photoCount === photoCount(c) ? c.photoCheck.items : []).map((i) => [i.key, i.verdict])));
   const [solution, setSolution] = useState<DisputeSolution | null>(null);
   /** null: o que a app sugere, enquanto ele não mexer. */
   const [pickedParts, setPickedParts] = useState<string[] | null>(null);
   const [pickedPhotos, setPickedPhotos] = useState<string[] | null>(null);
   const [text, setText] = useState<string | null>(null);
+  const [textBack, setTextBack] = useState(false);
   const [newReply, setNewReply] = useState(true);
-  const [preview, setPreview] = useState<{ request: DisputeRequest; view: DisputePreview } | null>(null);
+  const [preview, setPreview] = useState<{ request: DisputeRequest; view: DisputePreview; pt: string } | null>(null);
   const [warning, setWarning] = useState("");
 
   useEffect(() => {
@@ -238,12 +239,20 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
   const chosen = allParts.filter(({ p }) => parts.includes(p.number));
   const siteItems = [...new Map(chosen.flatMap(({ item: i }) => (i?.images.length ? [[i.key, i] as const] : []))).values()].slice(0, 3);
   const room = MAX_DISPUTE_PHOTOS - siteItems.length;
-  const picked = (pickedPhotos ?? photos.map((p) => p.id)).filter((id) => photos.some((p) => p.id === id)).slice(0, room);
+  // As de emails anteriores podem ser de outro assunto: só seguem se ele as marcar, salvo se não houver outras.
+  const current = photos.filter((p) => !p.older);
+  const picked = (pickedPhotos ?? (current.length ? current : photos).map((p) => p.id)).filter((id) => photos.some((p) => p.id === id)).slice(0, room);
   const lines: DisputeLine[] = chosen.map(({ p, item: i }) => ({ part: p.number, item: p.item, url: i?.url ?? "" }));
   const draft = wrongItemMessage(lines, solution ?? "reenviar", siteItems.length);
   const paid = chosen.reduce((s, { p }) => s + p.quote, 0);
 
+  // Um texto mudado à mão fala do pedido anterior: se o pedido muda, volta o da app.
+  const resetText = () => {
+    if (text !== null) setTextBack(true);
+    setText(null);
+  };
   const togglePart = (n: string) => {
+    resetText();
     if (parts.includes(n)) return setPickedParts(parts.filter((x) => x !== n));
     // Uma disputa é só de uma encomenda.
     setPickedParts([...parts.filter((x) => orderOfPart(x) === orderOfPart(n)), n]);
@@ -273,7 +282,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
       const r = await previewDisputeAction(request).catch(() => ({ error: "Não foi possível preparar a disputa. Tente outra vez." }));
       if (r.error !== undefined) return setError(r.error);
       // Abre-se exatamente o texto que se viu.
-      setPreview({ request: { ...request, message: r.preview.message }, view: r.preview });
+      setPreview({ request: { ...request, message: r.preview.message }, view: r.preview, pt: text === null ? draft.pt : "" });
       goTo("confirmar");
     });
   };
@@ -403,7 +412,8 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                 </p>
               )}
               <div className="space-y-1 text-sm text-muted-foreground">
-                {mail?.data?.fromOthers && !searched && <p>O último email não traz fotografias. Estas são de emails anteriores do mesmo cliente.</p>}
+                {mail?.data?.fromOthers && !searched && <p>{current.length ? "Há aqui também fotografias de outros emails do mesmo cliente." : "O último email não traz fotografias. Estas são de outros emails do mesmo cliente."}</p>}
+                {mail?.data && photos.length > 0 && photos.length + mail.data.unreadable < photoCount(c) && <p>O caso fala em {photoCount(c)} fotografias e só encontrei {photos.length}.</p>}
                 {!!mail?.data?.unreadable && <p>{mail.data.unreadable === 1 ? "Uma fotografia não abriu. Está" : `${mail.data.unreadable} fotografias não abriram. Estão`} no email original.</p>}
                 {!!mail?.data?.pdfs && (
                   <p>
@@ -448,7 +458,10 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                     ] as const
                   ).map(([key, Icon, label, hint]) => (
                     <label key={key} className={cn("flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 has-focus-visible:outline-2 has-focus-visible:outline-accent", solution === key ? "border-accent bg-accent/5 ring-1 ring-accent" : "border-border bg-surface hover:bg-muted")}>
-                      <input type="radio" name={`${titleId}-solution`} checked={solution === key} onChange={() => setSolution(key)} className="mt-1 size-4 accent-accent" />
+                      <input type="radio" name={`${titleId}-solution`} checked={solution === key} onChange={() => {
+                          setSolution(key);
+                          resetText();
+                        }} className="mt-1 size-4 accent-accent" />
                       <span className="min-w-0">
                         <span className="flex items-center gap-1.5 font-semibold">
                           <Icon aria-hidden className="size-4" /> {label}
@@ -486,6 +499,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                 <legend className="text-sm font-semibold">Fotografias que seguem</legend>
                 <p className="text-sm text-muted-foreground">
                   A do nosso site vai à frente. Tire as que mostrem caras, moradas ou etiquetas de envio. Cabem {MAX_DISPUTE_PHOTOS} no total.
+                  {current.length > 0 && current.length < photos.length && " As de outros emails só seguem se as marcar."}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {siteItems.map((i) => (
@@ -525,7 +539,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                   {text === null && <p className="mt-2 whitespace-pre-line break-words text-muted-foreground">{draft.pt}</p>}
                   <label className="mt-2 block">
                     <span className="text-xs text-muted-foreground">Em inglês, tal como segue</span>
-                    <textarea name="mensagem" lang="en" spellCheck={false} value={text ?? draft.en} onChange={(e) => setText(e.target.value)} rows={7} className="mt-1 w-full rounded-lg border border-border bg-background p-2 text-base sm:text-sm" />
+                    <textarea name="mensagem" lang="en" spellCheck={false} value={text ?? draft.en} onChange={(e) => (setText(e.target.value), setTextBack(false))} rows={7} className="mt-1 w-full rounded-lg border border-border bg-background p-2 text-base sm:text-sm" />
                   </label>
                   {text !== null && (
                     <button type="button" onClick={() => setText(null)} className="min-h-11 text-accent underline">
@@ -533,6 +547,12 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                     </button>
                   )}
                 </details>
+              )}
+
+              {textBack && (
+                <p role="status" className="text-sm text-warning">
+                  Mudou o pedido, por isso o texto para a Mia voltou ao da app.
+                </p>
               )}
 
               {canRewrite && (
@@ -573,6 +593,12 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
               <div className="rounded-lg border border-border bg-surface p-3 text-sm">
                 <p className="text-xs text-muted-foreground">Texto que segue, em inglês</p>
                 <p className="mt-1 whitespace-pre-line break-words">{preview.view.message}</p>
+                {preview.pt && (
+                  <>
+                    <p className="mt-3 text-xs text-muted-foreground">Em português</p>
+                    <p className="mt-1 whitespace-pre-line break-words text-muted-foreground">{preview.pt}</p>
+                  </>
+                )}
               </div>
               <p className="text-sm font-medium">Chega logo à Mia e não se cancela pela app.</p>
               {!isOwner && <p className="rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">Só o Emanuel pode abrir a disputa. A resposta às fotografias já ficou guardada no caso.</p>}
@@ -584,7 +610,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
               <p className="flex items-center gap-2 text-base font-semibold text-positive">
                 <PackageCheck aria-hidden className="size-5" /> {preview.view.parts.map((p) => p.number).join(", ")}
               </p>
-              <p>A Mia já tem o pedido de {preview.request.solution === "reenviar" ? "reenvio" : "reembolso"}. A resposta dela aparece neste caso.</p>
+              <p>A Mia já tem o pedido de {preview.request.solution === "reenviar" ? "reenvio" : "reembolso"}. A resposta dela vê-se em Disputas, no site da PrimeFlow.</p>
               {preview.request.newReply && !warning && <p>A rotina escreve um email novo para o cliente, que lhe volta para aprovar. Até lá, nada lhe é enviado.</p>}
               {warning && <p className="rounded-lg border border-warning/60 bg-warning/10 p-3">{warning}</p>}
             </div>

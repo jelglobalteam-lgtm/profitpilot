@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { scanMiaCost } from "@/lib/cost-guard-core";
 import { uniquePhotos } from "@/lib/mail/case-photos";
-import { buildItems, needsPhotoCheck, newReplyNote, orderOfPart, ordersOf, saysDifferent, wrongItemMessage, type ComparePart, type OrderLine } from "@/lib/photo-check-core";
+import { buildItems, messageContradicts, needsPhotoCheck, newReplyNote, orderOfPart, ordersOf, saysDifferent, wrongItemMessage, type ComparePart, type OrderLine } from "@/lib/photo-check-core";
 
 type Case = Parameters<typeof needsPhotoCheck>[0];
 const base = {
@@ -34,6 +34,13 @@ describe("o cliente diz que não é o artigo anunciado", () => {
       "Cor e tecido diferentes da imagem",
       "Recebeu outro casaco",
       "Veio o modelo errado",
+      "Recebi um casaco diferente",
+      "Enviaram um produto diferente",
+      "Recebeu artigos errados",
+      "Os artigos não são iguais às fotografias",
+      "O casaco não se parece com o da fotografia",
+      "A cor não é a da fotografia",
+      "O tecido não é o anunciado",
     ]) assert.equal(says(t), true, t);
     assert.equal(says("", { requests: "Diz que recebeu outro artigo; pede o certo" }), true);
     assert.equal(says("", { lastCustomerEmailOriginal: "Il capo da me ricevuto non corrisponde a quello ordinato." }), true);
@@ -48,6 +55,10 @@ describe("o cliente diz que não é o artigo anunciado", () => {
       "A qualidade não correspondeu às suas expectativas",
       "Rastreio parado, não sabe se vai chegar",
       "Viu dois débitos e só quer um artigo",
+      "Morada diferente da encomenda",
+      "O pagamento foi diferente do indicado",
+      "Prazo de entrega diferente do anunciado",
+      "Diz que recebeu outra resposta nossa",
     ]) assert.equal(says(t), false, t);
   });
 });
@@ -85,9 +96,10 @@ describe("artigos e partes", () => {
     assert.deepEqual(others.map((p) => p.number), ["1001-D-1"]);
   });
   it("artigo sem variante, parte repetida depois de um reenvio e o mesmo artigo noutra encomenda", () => {
-    const { items, others } = buildItems([line("Gorro", ""), line("Gorro", "", { order: "1002" })], [part("1001-A-1", "Gorro"), part("1001-A-1", "Gorro"), part("1002-A-1", "Gorro")]);
+    const { items, others } = buildItems([line("Gorro", ""), line("Gorro", "", { order: "1002" })], [part("1001-A-1", "Gorro"), { ...part("1001-A-1", "Gorro"), blocked: "Ainda não a pagámos à Mia" }, part("1002-A-1", "Gorro")]);
     assert.deepEqual(items.map((i) => i.parts.map((p) => p.number)), [["1001-A-1"], ["1002-A-1"]]);
     assert.equal(others.length, 0);
+    assert.deepEqual([items[0].parts[0].quote, items[0].parts[0].blocked], [20, "Ainda não a pagámos à Mia"]);
   });
   it("números de encomenda", () => {
     assert.deepEqual(ordersOf("#1001, #1002, #1001"), ["1001", "1002"]);
@@ -109,10 +121,18 @@ describe("texto da disputa", () => {
       assert.doesNotMatch(wrongItemMessage(one, s, 1).en, /cost|free|charge/i);
     }
   });
+  it("trava um texto que pede o contrário da escolha", () => {
+    for (const s of ["reenviar", "reembolso"] as const) {
+      const { en } = wrongItemMessage(one, s, 1);
+      assert.equal(messageContradicts(en, s), false);
+      assert.equal(messageContradicts(en, s === "reenviar" ? "reembolso" : "reenviar"), true);
+    }
+  });
   it("a nota à rotina diz o que se abriu e o que o email não pode dizer", () => {
     const n = newReplyNote(["1001-A-1"], "reembolso");
     assert.match(n, /1001-A-1.*o reembolso/);
     assert.match(n, /Não abrir outra/);
+    assert.doesNotMatch(n, /com o nosso fornecedor/);
     assert.match(n, /não prometer reenvio nem reembolso/);
   });
 });

@@ -7,7 +7,7 @@ import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { compareCase, disputeImages, loadComparison } from "@/lib/photo-check";
-import { PHOTO_VERDICTS, VERDICT_LABEL, newReplyNote, orderOfPart } from "@/lib/photo-check-core";
+import { PHOTO_VERDICTS, VERDICT_LABEL, messageContradicts, newReplyNote, orderOfPart } from "@/lib/photo-check-core";
 import { wrongItemDispute } from "@/lib/primeflow";
 import { MAX_DISPUTE_PHOTOS } from "@/lib/primeflow/dispute-photo";
 import { photoToJpeg } from "@/lib/mail/photos";
@@ -72,6 +72,9 @@ async function prepare(input: DisputeRequest, user: Editor) {
   if (!p.success) return { error: "Dados inválidos." } as const;
   const d = p.data;
   if (d.siteKeys.length + d.photoIds.length > MAX_DISPUTE_PHOTOS) return { error: `Cabem ${MAX_DISPUTE_PHOTOS} fotografias, a contar com as do nosso site.` } as const;
+  if (messageContradicts(d.message, d.solution)) {
+    return { error: d.solution === "reenviar" ? "O texto pede um reembolso, mas escolheu reenvio. Acerte o texto ou a escolha." : "O texto pede um reenvio, mas escolheu reembolso. Acerte o texto ou a escolha." } as const;
+  }
   const orders = [...new Set(d.parts.map(orderOfPart))];
   if (orders.length !== 1) return { error: "Uma disputa é só de uma encomenda. Abra uma para cada." } as const;
   const c = await compareCase(d.caseId, user.workspaceId);
@@ -157,7 +160,7 @@ export async function openDisputeAction(input: DisputeRequest): Promise<{ error?
   try {
     const by = new mongoose.Types.ObjectId(user.id);
     const what = `Disputa aberta na PrimeFlow ${who(user)}, na app: ${numbers.join(", ")}, artigo errado, a pedir ${d.solution === "reenviar" ? "o reenvio" : "o reembolso"}.`;
-    await note(c._id, wid, { disputeLockAt: null, pfDispute: { status: "aberta", openedAt: now, lastCheckedAt: null, supplierReply: "", inOurInterest: null } }, `${what} Texto enviado: ${r.message}`);
+    await note(c._id, wid, { ...(r.seen ? { disputeLockAt: null } : {}), pfDispute: { status: "aberta", openedAt: now, lastCheckedAt: null, supplierReply: "", inOurInterest: null } }, `${what} Texto enviado: ${r.message}`);
     await CsEvent.create({ workspaceId: wid, caseId: c._id, type: "disputa:aberta", note: what, actorId: by });
     const fresh = await CsCase.findOne({ _id: c._id, workspaceId: wid }, { decision: 1, status: 1 }).lean<{ decision?: string | null; status: string }>();
     if (d.newReply && fresh && !fresh.decision && ["para_aprovar", "escalar", "reembolso"].includes(fresh.status)) {

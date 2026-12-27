@@ -19,7 +19,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     try {
       if (q.get("parte") === "fotos") {
         const r = await loadClientPhotos(c, { all: q.get("todas") === "1" });
-        const photos = r.photos.flatMap((p) => (p.dataUrl ? [{ id: p.hash, name: p.name, src: p.dataUrl }] : []));
+        const photos = r.photos.flatMap((p) => (p.dataUrl ? [{ id: p.hash, name: p.name, src: p.dataUrl, older: !!p.older }] : []));
         return NextResponse.json({ photos, unreadable: r.photos.length - photos.length, fromOthers: r.fromOthers, pdfs: r.pdfs }, { headers: { "Cache-Control": "private, no-store" } });
       }
       const { items, others, partsError } = await loadComparison(c);

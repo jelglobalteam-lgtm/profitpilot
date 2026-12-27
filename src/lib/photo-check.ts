@@ -13,7 +13,7 @@ import { loadStores, storeGql } from "@/lib/store-gql";
 import { CsCase } from "@/models/CsCase";
 import { CsCaseImage } from "@/models/CsCaseImage";
 
-export type CompareCase = { _id: mongoose.Types.ObjectId; store: string; orderNumber: string; customerEmail: string; photosLink?: { url?: string | null } | null };
+export type CompareCase = { _id: mongoose.Types.ObjectId; store: string; orderNumber: string; customerEmail: string; photosLink?: { url?: string | null; count?: number | null } | null };
 
 export async function compareCase(id: string, workspaceId: string): Promise<CompareCase | null> {
   if (!mongoose.isValidObjectId(id)) return null;
@@ -90,7 +90,7 @@ export async function loadComparison(c: CompareCase): Promise<Comparison> {
 export async function loadClientPhotos(c: CompareCase, opts: { all?: boolean; maxPx?: number } = {}): Promise<ClientPhotos> {
   const sender = senderOf(c.store);
   if (!sender) throw new Error("Loja sem caixa de email conhecida.");
-  return readClientPhotos(await resolveMailbox(sender.mailbox), parsePhotosLink(c.photosLink?.url), c.customerEmail, opts);
+  return readClientPhotos(await resolveMailbox(sender.mailbox), parsePhotosLink(c.photosLink?.url), c.customerEmail, { expected: c.photosLink?.count ?? 0, ...opts });
 }
 
 async function siteImage(url: string): Promise<Buffer> {
