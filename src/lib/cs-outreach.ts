@@ -135,3 +135,16 @@ export function outreachOf(c: OutreachInput): Outreach | null {
     reopenedAt: archived ? (reason?.at ?? null) : null,
   };
 }
+
+/**
+ * Desde quando a proposta de um caso «Escrevemos nós» espera decisão: a primeira nota de proposta depois do nosso último
+ * email. O "at" do caso é o da nota mais recente, que avança sempre que a rotina escreve no caso.
+ */
+export function outreachSince(timeline: Entry[], o: Pick<Outreach, "at" | "answeredAt">): string | null {
+  const sent = o.answeredAt ? Date.parse(o.answeredAt) : -Infinity;
+  const proposed = timeline
+    .filter((t) => t.at && Date.parse(t.at) > sent && !customerWroteIn(t) && /propost|para aprovar/i.test(t.summary))
+    .map((t) => Date.parse(t.at!));
+  if (o.at) proposed.push(Date.parse(o.at));
+  return proposed.length ? new Date(Math.min(...proposed)).toISOString() : null;
+}

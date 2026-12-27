@@ -49,6 +49,7 @@ import {
   CS_STATUS_LABEL,
   CS_STORES,
   CS_STORE_LABEL,
+  ageLabel,
   ageTone,
   sinceLabel,
   type CsCaseView,
@@ -126,7 +127,6 @@ function AgeSummary({
   const byDay = new Map<number, number>();
   for (const d of days) byDay.set(d, (byDay.get(d) ?? 0) + 1);
   const rows = [...byDay.entries()].sort((a, b) => b[0] - a[0]);
-  const dayLabel = (d: number) => (d === 0 ? "hoje" : d === 1 ? "há 1 dia" : `há ${d} dias`);
   return (
     <div className="-mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-1 text-sm text-muted-foreground [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
       <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-foreground sm:text-sm">
@@ -139,7 +139,7 @@ function AgeSummary({
           key={d}
           type="button"
           onClick={() => onPick(active === d ? null : d)}
-          title={active === d ? "Mostrar todos" : `Mostrar só os emails cujo cliente escreveu ${dayLabel(d)}`}
+          title={active === d ? "Mostrar todos" : `Mostrar só os emails cujo cliente escreveu ${ageLabel(d)}`}
           aria-pressed={active === d}
           className={cn(
             "shrink-0 whitespace-nowrap rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
@@ -148,7 +148,7 @@ function AgeSummary({
           )}
         >
           <Pill tone={ageTone(d)}>
-            {n} {dayLabel(d)}
+            {n} {ageLabel(d)}
           </Pill>
         </button>
       ))}

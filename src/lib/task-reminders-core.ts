@@ -7,6 +7,8 @@
  * (a partir das 09:00 de Lisboa), uma mensagem por pessoa com todas as tarefas dela, e um limite de mensagens por dia.
  */
 
+import { ageLabel } from "@/lib/cs-types";
+
 /** Hora de Lisboa a partir da qual saem os lembretes do dia. */
 export const REMINDER_HOUR = 9;
 /** Mensagens de lembrete por dia, no total (uma por pessoa). */
@@ -239,22 +241,37 @@ export function collectionCountdown(stores: StoreCollectionInfo[], now: Date): s
   return `Cada loja leva uma coleção nova de 7 em 7 dias:\n\n${lines.map((l) => l.text).join("\n")}\n\nA contagem recomeça quando a coleção for importada na app.`;
 }
 
+/** Caso por decidir: quando o cliente escreveu pela última vez e, se somos nós a escrever sem email novo dele, desde quando. */
+export type PendingCaseInfo = { lastCustomerAt: Date; outreachAt: Date | null; fromUs: boolean; createdAt: Date };
+
 /**
- * Lembrete dos casos por decidir (Emanuel, 21/12/2026 00:13): só casos que chegaram antes de hoje,
- * agrupados por antiguidade em dias, dos mais antigos para os mais recentes. Nada antigo = null (não sai mensagem).
+ * Lembrete dos casos por decidir, agrupado como no ecrã Casos (Emanuel, 27/12/2026): os clientes à espera contam-se
+ * pelo dia do último email deles, dos mais antigos para os mais recentes, e os casos em que somos nós a escrever vão à parte.
+ * Só entra o que é de dias anteriores (Emanuel, 21/12/2026 00:13). Nada antigo = null (não sai mensagem).
  */
-export function pendingCasesDigest(createdAt: Date[], now: Date, link: string): string | null {
+export function pendingCasesDigest(cases: PendingCaseInfo[], now: Date, link: string): string | null {
   const today = dayNumber(lisbonDay(now));
   const byAge = new Map<number, number>();
-  for (const d of createdAt) {
-    const age = today - dayNumber(lisbonDay(d));
+  let waiting = 0;
+  let fromUs = 0;
+  for (const c of cases) {
+    const age = today - dayNumber(lisbonDay(c.fromUs ? (c.outreachAt ?? c.createdAt) : c.lastCustomerAt));
     if (age < 1) continue;
+    if (c.fromUs) {
+      fromUs++;
+      continue;
+    }
+    waiting++;
     byAge.set(age, (byAge.get(age) ?? 0) + 1);
   }
-  if (!byAge.size) return null;
-  const total = [...byAge.values()].reduce((a, b) => a + b, 0);
-  const lines = [...byAge.entries()]
-    .sort((a, b) => b[0] - a[0])
-    .map(([age, n]) => `• ${n} ${n === 1 ? "caso" : "casos"} ${age === 1 ? "de ontem" : `há ${age} dias`}`);
-  return `${total === 1 ? "Há 1 caso" : `Há ${total} casos`} por decidir no Atendimento, de dias anteriores:\n\n${lines.join("\n")}\n\nVer e decidir: ${link}`;
+  const total = waiting + fromUs;
+  if (!total) return null;
+  const blocks = [`${total === 1 ? "Há 1 caso" : `Há ${total} casos`} por decidir no Atendimento, de dias anteriores.`];
+  if (waiting) {
+    const lines = [...byAge.entries()].sort((a, b) => b[0] - a[0]).map(([age, n]) => `• ${n} ${ageLabel(age)}`);
+    blocks.push(`Cliente à espera (${waiting}), pelo último email dele:\n${lines.join("\n")}`);
+  }
+  if (fromUs) blocks.push(`Escrevemos nós, sem email novo do cliente: ${fromUs}`);
+  blocks.push(`Ver e decidir: ${link}`);
+  return blocks.join("\n\n");
 }
