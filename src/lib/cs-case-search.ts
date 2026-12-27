@@ -55,6 +55,16 @@ export function plainText(raw: unknown): string {
   return String(raw);
 }
 
+const CASE_TEXTS = [
+  "customerName", "customerEmail", "orderNumber", "items", "complaintReason", "trackingStatus",
+  "offered", "requests", "templateLabel", "managerNote", "decisionQuestion",
+] as const;
+
+/** Os textos do cartão de um caso, sempre como texto: uma lista vazia gravada por uma rotina rebentava o ecrã ao abrir o caso. */
+export function caseTexts(d: Partial<Record<(typeof CASE_TEXTS)[number], unknown>>): Record<(typeof CASE_TEXTS)[number], string> {
+  return Object.fromEntries(CASE_TEXTS.map((k) => [k, plainText(d[k])])) as Record<(typeof CASE_TEXTS)[number], string>;
+}
+
 /** Palavras a procurar; "#1002" e "1002" são o mesmo. */
 export function searchWords(query: string): string[] {
   return fold(query.normalize("NFC"))

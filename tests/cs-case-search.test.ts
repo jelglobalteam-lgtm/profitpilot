@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCaseSearch, searchCases } from "@/lib/cs-case-search";
+import { buildCaseSearch, caseTexts, searchCases } from "@/lib/cs-case-search";
 
 type Case = Parameters<typeof buildCaseSearch>[0][number];
 const make = (id: string, over: Partial<Case>): Case => ({
@@ -102,4 +102,14 @@ test("o número completo não traz encomendas maiores que o contêm", () => {
   assert.deepEqual(searchCases(two, "900", { ownOrder: true }).map((h) => h.c.id), ["certa"]);
   const bigger = buildCaseSearch([make("maior", { orderNumber: "#19001" })]);
   assert.deepEqual(searchCases(bigger, "9001", { ownOrder: true }), []);
+});
+
+test("os textos do cartão são sempre texto, mesmo gravados como lista, vazios ou em falta", () => {
+  const t = caseTexts({ offered: [], requests: ["Devolver", "Trocar"], complaintReason: null, items: "1x Casaco", orderNumber: "#1001" });
+  assert.equal(t.offered, "");
+  assert.equal(t.requests, "Devolver Trocar");
+  assert.equal(t.complaintReason, "");
+  assert.equal(t.items, "1x Casaco");
+  assert.equal(t.orderNumber, "#1001");
+  assert.ok(Object.values(t).every((v) => typeof v === "string"));
 });

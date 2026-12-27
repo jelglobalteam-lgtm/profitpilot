@@ -9,7 +9,7 @@ import { CsCaseImage } from "@/models/CsCaseImage";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { normalizeCompensationKind, type CompensationStatus } from "@/lib/cs-compensation";
 import { compensationHold } from "@/lib/compensation-hold";
-import { plainText } from "@/lib/cs-case-search";
+import { caseTexts, plainText } from "@/lib/cs-case-search";
 import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 import { addressNoticeWindow } from "@/lib/cs-address";
 import { customerWroteIn, lastCustomerAt, lastSentAt } from "@/lib/cs-contact";
@@ -76,7 +76,7 @@ function lastCustomerEmail(
 
 /** Ameaça de chargeback ou de contestar o pagamento no banco ou no PayPal, gravada pela rotina (threatAt). */
 function threatOf(d: CsCaseDoc): CsCaseView["threat"] {
-  return d.threatAt ? { at: new Date(d.threatAt).toISOString(), text: d.threatText ?? "" } : null;
+  return d.threatAt ? { at: new Date(d.threatAt).toISOString(), text: plainText(d.threatText) } : null;
 }
 
 /** Quando a rotina propôs o seguimento prometido ao cliente (campo followUp, só das rotinas e fora do modelo: a app lê e nunca grava). */
@@ -90,7 +90,7 @@ function followUpProposedAt(d: CsCaseDoc): string | null {
 function promisedNews(d: CsCaseDoc): string | null {
   const f = (d as { followUp?: { reason?: string; theme?: string; doneAt?: Date | null } | null }).followUp;
   if (!f || typeof f !== "object" || f.doneAt) return null;
-  return `Prometemos notícias ao cliente: ${(f.reason || f.theme || "falta o resultado").trim()}`;
+  return `Prometemos notícias ao cliente: ${(plainText(f.reason) || plainText(f.theme) || "falta o resultado").trim()}`;
 }
 
 export function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): CsCaseView {
@@ -106,24 +106,14 @@ export function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] 
     status: d.status as CsStatus,
     classification: d.classification as CsClass,
     issueType: d.issueType as CsIssueType,
-    customerName: d.customerName ?? "",
-    customerEmail: d.customerEmail ?? "",
+    ...caseTexts(d),
     language: d.language ?? "PT",
-    orderNumber: d.orderNumber ?? "",
-    items: d.items ?? "",
-    complaintReason: d.complaintReason ?? "",
     orderValue: d.orderValue ?? "",
-    trackingStatus: d.trackingStatus ?? "",
     timeline,
-    offered: d.offered ?? "",
-    requests: d.requests ?? "",
     ...lastCustomerEmail(timeline, d),
     templateId: d.templateId ?? "",
-    templateLabel: d.templateLabel ?? "",
     proposedReply: d.proposedReply ?? "",
     proposedReplyPt: d.proposedReplyPt ?? "",
-    managerNote: d.managerNote ?? "",
-    decisionQuestion: d.decisionQuestion ?? "",
     decision: (d.decision as CsDecision | null) ?? null,
     compensation: d.compensation
       ? {
