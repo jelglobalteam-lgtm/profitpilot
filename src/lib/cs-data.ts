@@ -93,7 +93,7 @@ function promisedNews(d: CsCaseDoc): string | null {
   return `Prometemos notícias ao cliente: ${(f.reason || f.theme || "falta o resultado").trim()}`;
 }
 
-function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): CsCaseView {
+export function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): CsCaseView {
   const now = Date.now();
   const ageDays = Math.floor((now - new Date(d.openedAt).getTime()) / DAY_MS);
   const timeline = toTimeline(d);

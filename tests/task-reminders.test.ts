@@ -174,26 +174,40 @@ describe("previewParts", () => {
 
 describe("pendingCasesDigest", () => {
   const L = "https://app.test/operacao/atendimento?tab=casos";
-  it("só casos de dias anteriores, dos mais antigos para os mais recentes, com o link", () => {
+  const at = (iso: string) => new Date(iso);
+  const OLD = at("2026-11-10T12:00:00Z");
+  const client = (iso: string) => ({ lastCustomerAt: at(iso), fromUs: false, outreachAt: null, createdAt: OLD });
+  const us = (iso: string | null) => ({ lastCustomerAt: OLD, fromUs: true, outreachAt: iso ? at(iso) : null, createdAt: OLD });
+
+  it("agrupa pelo último email do cliente e põe à parte os casos em que escrevemos nós", () => {
     const t = pendingCasesDigest(
       [
-        new Date("2026-12-06T12:00:00Z"), // 15 dias
-        new Date("2026-12-16T12:00:00Z"), // 5 dias
-        new Date("2026-12-16T20:00:00Z"),
-        new Date("2026-12-20T23:30:00Z"), // ontem em Lisboa
-        new Date("2026-12-21T00:30:00Z"), // hoje: fica de fora
+        client("2026-12-19T12:00:00Z"), // 2 dias, num caso aberto há 41
+        client("2026-12-06T12:00:00Z"), // 15 dias
+        client("2026-12-19T20:00:00Z"),
+        client("2026-12-20T23:30:00Z"), // ontem em Lisboa
+        client("2026-12-21T00:30:00Z"), // hoje: fica de fora
+        us("2026-12-18T09:00:00Z"),
+        us(null), // sem data da proposta: conta a criação do caso
+        us("2026-12-21T08:00:00Z"), // preparado hoje: fica de fora
       ],
       NOW,
       L,
     );
-    assert.ok(t);
-    assert.match(t, /^Há 4 casos por decidir/);
-    assert.ok(t.indexOf("1 caso há 15 dias") < t.indexOf("2 casos há 5 dias"));
-    assert.match(t, /1 caso de ontem/);
-    assert.ok(t.endsWith(L));
+    assert.equal(
+      t,
+      `Há 6 casos por decidir no Atendimento, de dias anteriores.\n\nCliente à espera (4), pelo último email dele:\n• 1 há 15 dias\n• 2 há 2 dias\n• 1 há 1 dia\n\nEscrevemos nós, sem email novo do cliente: 2\n\nVer e decidir: ${L}`,
+    );
+  });
+  it("só mostra a parte que tem casos", () => {
+    const a = pendingCasesDigest([client("2026-12-20T12:00:00Z")], NOW, L);
+    assert.match(a ?? "", /^Há 1 caso por decidir/);
+    assert.doesNotMatch(a ?? "", /Escrevemos nós/);
+    const b = pendingCasesDigest([us("2026-12-20T12:00:00Z")], NOW, L);
+    assert.doesNotMatch(b ?? "", /Cliente à espera/);
   });
   it("sem casos antigos não sai mensagem", () => {
-    assert.equal(pendingCasesDigest([new Date("2026-12-21T08:00:00Z")], NOW, L), null);
+    assert.equal(pendingCasesDigest([client("2026-12-21T08:00:00Z")], NOW, L), null);
     assert.equal(pendingCasesDigest([], NOW, L), null);
   });
 });

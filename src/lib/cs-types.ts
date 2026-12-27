@@ -93,6 +93,11 @@ export function sinceLabel(hours: number): string {
   return `há ${Math.floor(hours / 24)} d`;
 }
 
+/** Dias desde o último email do cliente, por palavras: igual no ecrã Casos e no lembrete do WhatsApp. */
+export function ageLabel(days: number): string {
+  return days === 0 ? "hoje" : days === 1 ? "há 1 dia" : `há ${days} dias`;
+}
+
 export function ageTone(days: number): "verde" | "amarelo" | "vermelho" {
   if (days <= 3) return "verde";
   if (days <= 7) return "amarelo";
