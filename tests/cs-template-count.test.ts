@@ -69,7 +69,7 @@ describe("templateCountField", () => {
   it("o Chefe conferir sem mudar o texto conta como limpo", () => {
     for (const summary of [
       "Proposta conferida pelo chefe",
-      "Proposta conferida pelo chefe: R10, pede motivo e fotografias.",
+      "Proposta conferida pelo chefe: texto igual; acrescentada à pergunta a ligação.",
       "Conferido pelo chefe, com a conversa lida: o texto não mudou.",
       "Compensação conferida pelo chefe: 10,00 (10% de 100,00 €)",
       "Pergunta de decisão refeita pelo chefe, sem opções. O texto ao cliente não mudou.",
@@ -93,6 +93,9 @@ describe("templateCountField", () => {
       "Proposta conferida pelo chefe: corrigi a saudação.",
       "Proposta conferida pelo chefe e texto corrigido: faltava o nome.",
       "Proposta corrigida pelo chefe na assinatura; no resto, o texto não mudou.",
+      "Proposta conferida pelo chefe: R10, pede motivo e fotografias.",
+      "Proposta conferida pelo chefe: adicionei uma frase.",
+      "Nota do chefe: o texto não mudou; adicionei só uma frase.",
       "Nota do chefe: removi a última frase.",
       "Nota do chefe: texto novo, mais curto.",
       "Proposta conferida pelo chefe: apaguei a última frase.",

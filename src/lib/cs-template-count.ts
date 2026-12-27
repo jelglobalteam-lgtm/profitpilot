@@ -23,15 +23,18 @@ export type TemplateCountField = "approvedClean" | "approvedEdited";
 const time = (d: Date | string | null | undefined) => (d ? new Date(d).getTime() : NaN);
 
 /**
- * Entradas do Chefe que não mexem no texto ao cliente: conferiu a proposta, a compensação ou uma alteração na
- * encomenda, ou só refez a pergunta de decisão. Qualquer outra conta como revisão do texto: na dúvida
- * é editada, porque uma aprovação limpa a mais aproxima o template do envio sem aprovação.
+ * Notas do Chefe que não são sobre o texto ao cliente: conferiu a compensação ou uma alteração na encomenda, ou só refez
+ * a pergunta de decisão. Qualquer outra conta como revisão do texto: na dúvida é editada, porque uma aprovação limpa a
+ * mais aproxima o template do envio sem aprovação.
  */
-const CHEFE_KEPT_TEXT =
-  /^(?:(?:proposta |compensa[cç][aã]o )?conferid[ao] pelo chefe|altera[cç](?:[aã]o|[oõ]es) validadas? pelo chefe|pergunta de decis[aã]o refeita pelo chefe|data no futuro corrigida pelo chefe)\b/i;
+const OTHER_CHECK =
+  /^(?:compensa[cç][aã]o conferida pelo chefe|altera[cç](?:[aã]o|[oõ]es) validadas? pelo chefe|pergunta de decis[aã]o refeita pelo chefe|data no futuro corrigida pelo chefe)\b/i;
 
-/** «Nota do chefe» só conta como conferência quando diz que o texto ficou igual. */
-const NOTE_KEPT_TEXT = /^nota do chefe\b[\s\S]*\b(?:texto n[aã]o alterado|o texto (?:ao cliente )?n[aã]o mudou)\b/i;
+/** A proposta conferida, sem mais nada escrito. Uma lista de verbos («corrigi», «tirei»…) fura-se sempre. */
+const BARE_CHECK = /^(?:proposta )?conferid[ao] pelo chefe\.?$/i;
+
+/** Conferida, ou com uma nota, e a dizer por palavras que o texto ficou igual. */
+const SAID_KEPT = /^(?:(?:proposta )?conferid[ao] pelo chefe|nota do chefe)\b[\s\S]*\b(?:texto n[aã]o alterado|texto igual|o texto (?:ao cliente )?n[aã]o mudou)\b/i;
 
 /** Partes dessas notas que falam de mudar e não são sobre o texto ao cliente. */
 const NOT_THE_TEXT =
@@ -39,14 +42,15 @@ const NOT_THE_TEXT =
 
 /** Uma nota de conferência que também diz que se mudou alguma coisa conta como revisão. */
 const CHANGED =
-  /\b(?:corrig|reescr|revist|refeit|refiz|refaz|ajust(?:ei|ad)|troquei|trocad|atualiz(?:ei|ou|ad)|acrescent|retir(?:ei|ou|ad)|tir(?:ei|ou|ad)|mud(?:ei|ou|ad)|alter(?:ei|ou|ad)|substitu|encurt|simplif|melhor(?:ei|ou|ad)|junt(?:ei|ou|ad)|remov|apag|elimin|cort(?:ei|ou|ad)|pus\b|posto\b|passou a|texto novo|nova vers[aã]o)/i;
+  /\b(?:corrig|reescr|revist|refeit|refiz|refaz|ajust(?:ei|ad)|troquei|trocad|atualiz(?:ei|ou|ad)|acrescent|adicion|coloquei|escrevi|inclu[ií]|inseri|reduzi|retir(?:ei|ou|ad)|tir(?:ei|ou|ad)|mud(?:ei|ou|ad)|alter(?:ei|ou|ad)|substitu|encurt|simplif|melhor(?:ei|ou|ad)|junt(?:ei|ou|ad)|remov|apag|elimin|cort(?:ei|ou|ad)|pus\b|posto\b|passou a|texto novo|nova vers[aã]o)/i;
 
 /** O Chefe mudou o texto que ia para o cliente? */
 export function revisedText(entry: { role?: string | null; summary?: string | null }): boolean {
   const summary = (entry.summary ?? "").trim();
   // Uma nota do Chefe pode falar também do Emanuel ou de um envio retido: conta na mesma. O que o cliente escreveu e o que se enviou, não.
   if (entry.role === "cliente" || entry.role === "nos" || !/\bchefe\b/i.test(summary)) return false;
-  return !(CHEFE_KEPT_TEXT.test(summary) || NOTE_KEPT_TEXT.test(summary)) || CHANGED.test(summary.replace(NOT_THE_TEXT, " "));
+  if (BARE_CHECK.test(summary)) return false;
+  return !(OTHER_CHECK.test(summary) || SAID_KEPT.test(summary)) || CHANGED.test(summary.replace(NOT_THE_TEXT, " "));
 }
 
 /**
