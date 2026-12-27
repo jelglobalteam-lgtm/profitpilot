@@ -2,6 +2,7 @@
 
 import { Check, ChevronLeft, ChevronRight, CircleHelp, ExternalLink, ImageOff, PackageCheck, Search, Undo2, X, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { createPortal } from "react-dom";
 import { useEffect, useEffectEvent, useId, useRef, useState, useTransition, type ReactNode } from "react";
 import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
@@ -184,14 +185,16 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
   });
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    const scroll = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    // No <html> e não no <body>: com o <body> preso, a barra do topo deixa de ficar fixa e a página continua a deslizar.
+    const root = document.documentElement;
+    const scroll = root.style.overflow;
+    root.style.overflow = "hidden";
     box.current?.focus();
     const handler = (e: KeyboardEvent) => onKey(e);
     window.addEventListener("keydown", handler);
     return () => {
       window.removeEventListener("keydown", handler);
-      document.body.style.overflow = scroll;
+      root.style.overflow = scroll;
       before?.focus?.();
     };
   }, []);
@@ -304,391 +307,403 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
   const said = c.complaintReason || c.requests;
   const heading = { comparar: "É o mesmo artigo?", disputa: "Abrir disputa à Mia", confirmar: "É isto que a Mia recebe", feito: "Disputa aberta" }[step];
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && (step === "comparar" || step === "feito") && close()}>
-      <div
-        ref={box}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        className="flex h-dvh w-full flex-col bg-background outline-none sm:h-auto sm:max-h-[94dvh] sm:max-w-4xl sm:rounded-xl sm:border sm:border-border"
-      >
-        <header className="flex items-start justify-between gap-3 border-b border-border px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-          <div className="min-w-0">
-            <h2 id={titleId} className="text-lg font-semibold">
-              {heading}
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {c.customerName || c.customerEmail} · {c.orderNumber}
-            </p>
-          </div>
-          <button type="button" onClick={close} disabled={busy} aria-label={step === "comparar" ? "Fechar e decidir depois" : "Fechar"} className={cn("flex size-11 shrink-0 items-center justify-center rounded-lg hover:bg-muted disabled:opacity-50", TAP_PRESS)}>
-            <X aria-hidden className="size-5" />
-          </button>
-        </header>
+  if (typeof document === "undefined") return null;
+  // Fora da página, para nada do que a rodeia a deslocar. No telemóvel conta-se a partir do topo: no Safari, «inset-0»
+  // vai até debaixo da barra de endereço, e uma janela encostada ao fundo ficava com os botões tapados.
+  return createPortal(
+    <div className="fixed inset-0 z-[60] bg-background sm:bg-black/50">
+      <div className="flex h-dvh justify-center sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && (step === "comparar" || step === "feito") && close()}>
+        <div
+          ref={box}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          tabIndex={-1}
+          className="flex h-full w-full flex-col bg-background outline-none sm:h-auto sm:max-h-[94dvh] sm:max-w-4xl sm:rounded-xl sm:border sm:border-border"
+        >
+          <header className="flex items-start justify-between gap-3 border-b border-border px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+            <div className="min-w-0">
+              <h2 id={titleId} className="text-lg font-semibold">
+                {heading}
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                {c.customerName || c.customerEmail} · {c.orderNumber}
+              </p>
+            </div>
+            <button type="button" onClick={close} disabled={busy} aria-label={step === "comparar" ? "Fechar e decidir depois" : "Fechar"} className={cn("flex size-11 shrink-0 items-center justify-center rounded-lg hover:bg-muted disabled:opacity-50", TAP_PRESS)}>
+              <X aria-hidden className="size-5" />
+            </button>
+          </header>
 
-        <div data-scroll className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
-          {step === "comparar" && (
-            <>
-              {said && (
-                <p className="line-clamp-2 text-sm" title={said}>
-                  <span className="font-medium">O cliente diz: </span>
-                  {said}
-                </p>
-              )}
-              {several && (
-                <div className="space-y-2">
-                  <p className="text-sm">
-                    A encomenda tem <span className="font-semibold">{items.length} artigos</span>. Escolha o que está nas fotografias do cliente.
+          <div data-scroll className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
+            {step === "comparar" && (
+              <>
+                {said && (
+                  <p className="line-clamp-2 text-sm" title={said}>
+                    <span className="font-medium">O cliente diz: </span>
+                    {said}
                   </p>
-                  <div role="group" aria-label="Artigos da encomenda" className="flex gap-2 overflow-x-auto pb-1">
-                    {items.map((i) => {
-                      const v = verdicts[i.key];
-                      const M = v ? MARK[v] : null;
+                )}
+                {several && (
+                  <div className="space-y-2">
+                    <p className="text-sm">
+                      A encomenda tem <span className="font-semibold">{items.length} artigos</span>. Escolha o que está nas fotografias do cliente.
+                    </p>
+                    <div role="group" aria-label="Artigos da encomenda" className="flex gap-2 overflow-x-auto pb-1">
+                      {items.map((i) => {
+                        const v = verdicts[i.key];
+                        const M = v ? MARK[v] : null;
+                        return (
+                          <button
+                            key={i.key}
+                            type="button"
+                            aria-pressed={i.key === item?.key}
+                            onClick={() => {
+                              setItemKey(i.key);
+                              setSiteIndex(0);
+                            }}
+                            className={cn("flex w-52 shrink-0 items-center gap-2 rounded-lg border p-2 text-left text-xs", TAP_PRESS, i.key === item?.key ? "border-accent bg-accent/5 ring-1 ring-accent" : "border-border bg-surface hover:bg-muted")}
+                          >
+                            {i.images[0] ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={i.images[0]} alt="" className="size-12 shrink-0 rounded-md object-cover" />
+                            ) : (
+                              <ImageOff aria-hidden className="size-6 shrink-0 text-muted-foreground" />
+                            )}
+                            <span className="min-w-0">
+                              <span className="line-clamp-2 font-medium">{i.title}</span>
+                              <span className="block truncate text-muted-foreground">
+                                {i.quantity > 1 ? `${i.quantity}x · ` : ""}
+                                {i.variant}
+                              </span>
+                              {M && (
+                                <span className={cn("mt-0.5 flex items-center gap-1 font-medium", M.tone)}>
+                                  <M.icon aria-hidden className="size-3.5" />
+                                  {M.label}
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-3">
+                  <Side
+                    title="No nosso site"
+                    short={several}
+                    photos={sitePhotos}
+                    index={siteIndex}
+                    onIndex={setSiteIndex}
+                    onZoom={() => setZoom({ photos: sitePhotos, start: siteIndex })}
+                    empty={!goods ? <Loading>A carregar o artigo…</Loading> : (goods.error ?? "Este artigo não tem imagem no site.")}
+                  />
+                  <Side
+                    title="Enviada pelo cliente"
+                    short={several}
+                    photos={photos}
+                    index={photoIndex}
+                    onIndex={setPhotoIndex}
+                    onZoom={() => setZoom({ photos, start: photoIndex })}
+                    empty={!mail ? <Loading>A abrir as fotografias do email…</Loading> : (mail.error ?? "Não encontrei fotografias nos emails deste cliente.")}
+                  />
+                </div>
+                {item && (
+                  <p className="text-sm">
+                    <span className="font-medium">{item.title}</span>
+                    {item.variant && `, ${item.variant}`}
+                    {item.quantity > 1 && ` (${item.quantity} unidades)`}
+                    {item.url && (
+                      <a href={item.url} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 text-accent underline">
+                        Ver no site <ExternalLink aria-hidden className="size-3.5" />
+                      </a>
+                    )}
+                  </p>
+                )}
+                <div className="space-y-1 text-sm text-muted-foreground">
+                  {mail?.data?.fromOthers && !searched && <p>{current.length ? "Há aqui também fotografias de outros emails do mesmo cliente." : "O último email não traz fotografias. Estas são de outros emails do mesmo cliente."}</p>}
+                  {mail?.data && photos.length > 0 && photos.length + mail.data.unreadable < photoCount(c) && <p>O caso fala em {photoCount(c)} fotografias e só encontrei {photos.length}.</p>}
+                  {!!mail?.data?.unreadable && <p>{mail.data.unreadable === 1 ? "Uma fotografia não abriu. Está" : `${mail.data.unreadable} fotografias não abriram. Estão`} no email original.</p>}
+                  {!!mail?.data?.pdfs && (
+                    <p>
+                      O cliente também mandou {mail.data.pdfs === 1 ? "um PDF, que não se vê aqui" : `${mail.data.pdfs} PDF, que não se veem aqui`}.{" "}
+                      {c.photosLink && (
+                        <a href={c.photosLink.url} target="_blank" rel="noreferrer" className="text-accent underline">
+                          Abrir o email original
+                        </a>
+                      )}
+                    </p>
+                  )}
+                  {mail && !searched && !mail.data?.fromOthers && (
+                    <button type="button" onClick={() => void searchOthers()} disabled={searching} className="inline-flex min-h-11 items-center gap-1.5 font-medium text-accent disabled:opacity-60">
+                      <Search aria-hidden className="size-4" />
+                      {searching ? "A procurar nos outros emails…" : "Procurar fotografias noutros emails do cliente"}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+
+            {step === "disputa" && (
+              <>
+                {c.requests && (
+                  <p className="line-clamp-3 text-sm" title={c.requests}>
+                    <span className="font-medium">O cliente pede: </span>
+                    {c.requests}
+                  </p>
+                )}
+                {goods?.data?.partsError || goods?.error ? (
+                  <p role="alert" className="rounded-lg border border-negative/50 bg-negative/10 p-3 text-sm">
+                    Agora não dá para abrir a disputa: {goods.data?.partsError || goods.error} A sua resposta ficou guardada.
+                  </p>
+                ) : null}
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-semibold">O que pedimos à Mia?</legend>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {(
+                      [
+                        ["reenviar", PackageCheck, "Reenvio", "A Mia manda ao cliente o artigo certo."],
+                        ["reembolso", Undo2, "Reembolso", `A Mia devolve-nos o que lhe pagámos${paid ? ` (${eur(paid).replace(" ", "\u00a0")})` : ""}. Não reembolsa o cliente.`],
+                      ] as const
+                    ).map(([key, Icon, label, hint]) => (
+                      <label key={key} className={cn("flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 has-focus-visible:outline-2 has-focus-visible:outline-accent", solution === key ? "border-accent bg-accent/5 ring-1 ring-accent" : "border-border bg-surface hover:bg-muted")}>
+                        <input type="radio" name={`${titleId}-solution`} checked={solution === key} onChange={() => {
+                            setSolution(key);
+                            resetText();
+                          }} className="mt-1 size-4 accent-accent" />
+                        <span className="min-w-0">
+                          <span className="flex items-center gap-1.5 font-semibold">
+                            <Icon aria-hidden className="size-4" /> {label}
+                          </span>
+                          <span className="block text-sm text-muted-foreground">{hint}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-semibold">Que artigo veio errado?</legend>
+                  {!goods && <Loading>A carregar os artigos…</Loading>}
+                  {wrong.some((i) => i.parts.length > 1) && <p className="text-sm text-muted-foreground">Há mais do que um igual. Marque só os que vieram errados.</p>}
+                  {allParts.map(({ p, item: i }) => (
+                    <label key={p.number} className={cn("flex min-h-11 items-center gap-3 rounded-lg border border-border bg-surface p-2 text-sm", p.blocked ? "opacity-70" : "cursor-pointer hover:bg-muted")}>
+                      <input type="checkbox" checked={parts.includes(p.number)} disabled={!!p.blocked} onChange={() => togglePart(p.number)} className="size-5 shrink-0 accent-accent" />
+                      {i?.images[0] && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={i.images[0]} alt="" className="size-10 shrink-0 rounded-md object-cover" />
+                      )}
+                      <span className="min-w-0">
+                        <span className="line-clamp-2">{p.item}</span>
+                        <span className="block text-xs text-muted-foreground">
+                          {p.number}
+                          {p.blocked && <span className="font-medium text-warning"> · {p.blocked}</span>}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-semibold">Fotografias que seguem</legend>
+                  <p className="text-sm text-muted-foreground">
+                    A do nosso site vai à frente. Tire as que mostrem caras, moradas ou etiquetas de envio. Cabem {MAX_DISPUTE_PHOTOS} no total.
+                    {current.length > 0 && current.length < photos.length && " As de outros emails só seguem se as marcar."}
+                    {!current.length && photos.length > 0 && " São todas de emails anteriores: veja se são desta encomenda."}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {siteItems.map((i) => (
+                      <div key={i.key} className="relative size-24 overflow-hidden rounded-lg border border-border">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={i.images[0]} alt={`${i.title}, imagem do site`} className="size-full object-cover" />
+                        <span className="absolute inset-x-0 bottom-0 bg-black/70 px-1 py-0.5 text-center text-[11px] text-white">Do site</span>
+                      </div>
+                    ))}
+                    {!mail && <Loading>A abrir as fotografias…</Loading>}
+                    {photos.map((p, i) => {
+                      const on = picked.includes(p.id);
                       return (
                         <button
-                          key={i.key}
+                          key={p.id}
                           type="button"
-                          aria-pressed={i.key === item?.key}
-                          onClick={() => {
-                            setItemKey(i.key);
-                            setSiteIndex(0);
-                          }}
-                          className={cn("flex w-52 shrink-0 items-center gap-2 rounded-lg border p-2 text-left text-xs", TAP_PRESS, i.key === item?.key ? "border-accent bg-accent/5 ring-1 ring-accent" : "border-border bg-surface hover:bg-muted")}
+                          aria-pressed={on}
+                          aria-label={`Fotografia ${i + 1} do cliente`}
+                          disabled={!on && picked.length >= room}
+                          onClick={() => togglePhoto(p.id)}
+                          className={cn("relative size-24 overflow-hidden rounded-lg border-2 disabled:opacity-40", TAP_PRESS, on ? "border-accent" : "border-border")}
                         >
-                          {i.images[0] ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={i.images[0]} alt="" className="size-12 shrink-0 rounded-md object-cover" />
-                          ) : (
-                            <ImageOff aria-hidden className="size-6 shrink-0 text-muted-foreground" />
-                          )}
-                          <span className="min-w-0">
-                            <span className="line-clamp-2 font-medium">{i.title}</span>
-                            <span className="block truncate text-muted-foreground">
-                              {i.quantity > 1 ? `${i.quantity}x · ` : ""}
-                              {i.variant}
-                            </span>
-                            {M && (
-                              <span className={cn("mt-0.5 flex items-center gap-1 font-medium", M.tone)}>
-                                <M.icon aria-hidden className="size-3.5" />
-                                {M.label}
-                              </span>
-                            )}
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={p.src} alt="" className={cn("size-full object-cover", !on && "opacity-40")} />
+                          <span className={cn("absolute right-1 top-1 flex size-6 items-center justify-center rounded-full border", on ? "border-accent bg-accent text-accent-foreground" : "border-border bg-surface")}>
+                            {on && <Check aria-hidden className="size-4" />}
                           </span>
                         </button>
                       );
                     })}
                   </div>
-                </div>
-              )}
-              <div className="grid grid-cols-2 gap-3">
-                <Side
-                  title="No nosso site"
-                  short={several}
-                  photos={sitePhotos}
-                  index={siteIndex}
-                  onIndex={setSiteIndex}
-                  onZoom={() => setZoom({ photos: sitePhotos, start: siteIndex })}
-                  empty={!goods ? <Loading>A carregar o artigo…</Loading> : (goods.error ?? "Este artigo não tem imagem no site.")}
-                />
-                <Side
-                  title="Enviada pelo cliente"
-                  short={several}
-                  photos={photos}
-                  index={photoIndex}
-                  onIndex={setPhotoIndex}
-                  onZoom={() => setZoom({ photos, start: photoIndex })}
-                  empty={!mail ? <Loading>A abrir as fotografias do email…</Loading> : (mail.error ?? "Não encontrei fotografias nos emails deste cliente.")}
-                />
-              </div>
-              {item && (
-                <p className="text-sm">
-                  <span className="font-medium">{item.title}</span>
-                  {item.variant && `, ${item.variant}`}
-                  {item.quantity > 1 && ` (${item.quantity} unidades)`}
-                  {item.url && (
-                    <a href={item.url} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 text-accent underline">
-                      Ver no site <ExternalLink aria-hidden className="size-3.5" />
-                    </a>
-                  )}
-                </p>
-              )}
-              <div className="space-y-1 text-sm text-muted-foreground">
-                {mail?.data?.fromOthers && !searched && <p>{current.length ? "Há aqui também fotografias de outros emails do mesmo cliente." : "O último email não traz fotografias. Estas são de outros emails do mesmo cliente."}</p>}
-                {mail?.data && photos.length > 0 && photos.length + mail.data.unreadable < photoCount(c) && <p>O caso fala em {photoCount(c)} fotografias e só encontrei {photos.length}.</p>}
-                {!!mail?.data?.unreadable && <p>{mail.data.unreadable === 1 ? "Uma fotografia não abriu. Está" : `${mail.data.unreadable} fotografias não abriram. Estão`} no email original.</p>}
-                {!!mail?.data?.pdfs && (
-                  <p>
-                    O cliente também mandou {mail.data.pdfs === 1 ? "um PDF, que não se vê aqui" : `${mail.data.pdfs} PDF, que não se veem aqui`}.{" "}
-                    {c.photosLink && (
-                      <a href={c.photosLink.url} target="_blank" rel="noreferrer" className="text-accent underline">
-                        Abrir o email original
-                      </a>
+                </fieldset>
+
+                {chosen.length > 0 && solution && (
+                  <details className="rounded-lg border border-border bg-surface p-3 text-sm">
+                    <summary className="cursor-pointer font-medium">Ver ou mudar o texto para a Mia</summary>
+                    {text === null && <p className="mt-2 whitespace-pre-line break-words text-muted-foreground">{draft.pt}</p>}
+                    <label className="mt-2 block">
+                      <span className="text-xs text-muted-foreground">Em inglês, tal como segue</span>
+                      <textarea name="mensagem" lang="en" spellCheck={false} value={text ?? draft.en} onChange={(e) => (setText(e.target.value), setTextBack(false))} rows={7} className="mt-1 w-full rounded-lg border border-border bg-background p-2 text-base sm:text-sm" />
+                    </label>
+                    {text !== null && (
+                      <button type="button" onClick={() => setText(null)} className="min-h-11 text-accent underline">
+                        Repor o texto da app
+                      </button>
                     )}
+                  </details>
+                )}
+
+                {textBack && (
+                  <p role="status" className="text-sm text-warning">
+                    Mudou o pedido, por isso o texto para a Mia voltou ao da app.
                   </p>
                 )}
-                {mail && !searched && !mail.data?.fromOthers && (
-                  <button type="button" onClick={() => void searchOthers()} disabled={searching} className="inline-flex min-h-11 items-center gap-1.5 font-medium text-accent disabled:opacity-60">
-                    <Search aria-hidden className="size-4" />
-                    {searching ? "A procurar nos outros emails…" : "Procurar fotografias noutros emails do cliente"}
-                  </button>
-                )}
-              </div>
-            </>
-          )}
 
-          {step === "disputa" && (
-            <>
-              {c.requests && (
-                <p className="line-clamp-3 text-sm" title={c.requests}>
-                  <span className="font-medium">O cliente pede: </span>
-                  {c.requests}
-                </p>
-              )}
-              {goods?.data?.partsError || goods?.error ? (
-                <p role="alert" className="rounded-lg border border-negative/50 bg-negative/10 p-3 text-sm">
-                  Agora não dá para abrir a disputa: {goods.data?.partsError || goods.error} A sua resposta ficou guardada.
-                </p>
-              ) : null}
-              <fieldset className="space-y-2">
-                <legend className="text-sm font-semibold">O que pedimos à Mia?</legend>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {(
-                    [
-                      ["reenviar", PackageCheck, "Reenvio", "A Mia manda ao cliente o artigo certo."],
-                      ["reembolso", Undo2, "Reembolso", `A Mia devolve-nos o que lhe pagámos${paid ? ` (${eur(paid).replace(" ", "\u00a0")})` : ""}. Não reembolsa o cliente.`],
-                    ] as const
-                  ).map(([key, Icon, label, hint]) => (
-                    <label key={key} className={cn("flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 has-focus-visible:outline-2 has-focus-visible:outline-accent", solution === key ? "border-accent bg-accent/5 ring-1 ring-accent" : "border-border bg-surface hover:bg-muted")}>
-                      <input type="radio" name={`${titleId}-solution`} checked={solution === key} onChange={() => {
-                          setSolution(key);
-                          resetText();
-                        }} className="mt-1 size-4 accent-accent" />
-                      <span className="min-w-0">
-                        <span className="flex items-center gap-1.5 font-semibold">
-                          <Icon aria-hidden className="size-4" /> {label}
-                        </span>
-                        <span className="block text-sm text-muted-foreground">{hint}</span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-
-              <fieldset className="space-y-2">
-                <legend className="text-sm font-semibold">Que artigo veio errado?</legend>
-                {!goods && <Loading>A carregar os artigos…</Loading>}
-                {wrong.some((i) => i.parts.length > 1) && <p className="text-sm text-muted-foreground">Há mais do que um igual. Marque só os que vieram errados.</p>}
-                {allParts.map(({ p, item: i }) => (
-                  <label key={p.number} className={cn("flex min-h-11 items-center gap-3 rounded-lg border border-border bg-surface p-2 text-sm", p.blocked ? "opacity-70" : "cursor-pointer hover:bg-muted")}>
-                    <input type="checkbox" checked={parts.includes(p.number)} disabled={!!p.blocked} onChange={() => togglePart(p.number)} className="size-5 shrink-0 accent-accent" />
-                    {i?.images[0] && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={i.images[0]} alt="" className="size-10 shrink-0 rounded-md object-cover" />
-                    )}
-                    <span className="min-w-0">
-                      <span className="line-clamp-2">{p.item}</span>
-                      <span className="block text-xs text-muted-foreground">
-                        {p.number}
-                        {p.blocked && <span className="font-medium text-warning"> · {p.blocked}</span>}
+                {canRewrite && (
+                  <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-surface p-3 text-sm">
+                    <input type="checkbox" checked={newReply} onChange={(e) => setNewReply(e.target.checked)} className="mt-0.5 size-5 shrink-0 accent-accent" />
+                    <span>
+                      <span className="font-medium">Pedir um email novo para o cliente</span>
+                      <span className="block text-muted-foreground">
+                        O que está por aprovar foi escrito antes desta resposta e pode dizer que o artigo está certo. A rotina escreve outro, que lhe volta para aprovar. Se desmarcar, fica o atual por aprovar.
                       </span>
                     </span>
                   </label>
-                ))}
-              </fieldset>
+                )}
+                {approvedWaiting && <p className="rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">O email deste caso já está aprovado e vai seguir. Se não concorda com o texto, feche e carregue em «Reverter aprovação».</p>}
+              </>
+            )}
 
-              <fieldset className="space-y-2">
-                <legend className="text-sm font-semibold">Fotografias que seguem</legend>
-                <p className="text-sm text-muted-foreground">
-                  A do nosso site vai à frente. Tire as que mostrem caras, moradas ou etiquetas de envio. Cabem {MAX_DISPUTE_PHOTOS} no total.
-                  {current.length > 0 && current.length < photos.length && " As de outros emails só seguem se as marcar."}
-                  {!current.length && photos.length > 0 && " São todas de emails anteriores: veja se são desta encomenda."}
+            {step === "confirmar" && preview && (
+              <>
+                <p className="text-sm">
+                  Disputa por <span className="font-semibold">artigo errado</span>, a pedir <span className="font-semibold">{preview.request.solution === "reenviar" ? "o reenvio do artigo certo" : "o reembolso do que pagámos à Mia"}</span>:
                 </p>
-                <div className="flex flex-wrap gap-2">
-                  {siteItems.map((i) => (
-                    <div key={i.key} className="relative size-24 overflow-hidden rounded-lg border border-border">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={i.images[0]} alt={`${i.title}, imagem do site`} className="size-full object-cover" />
-                      <span className="absolute inset-x-0 bottom-0 bg-black/70 px-1 py-0.5 text-center text-[11px] text-white">Do site</span>
-                    </div>
+                <ul className="space-y-1 text-sm">
+                  {preview.view.parts.map((p, i) => (
+                    <li key={i}>
+                      <span className="font-semibold">{p.number}</span> · {p.item}
+                    </li>
                   ))}
-                  {!mail && <Loading>A abrir as fotografias…</Loading>}
-                  {photos.map((p, i) => {
-                    const on = picked.includes(p.id);
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        aria-pressed={on}
-                        aria-label={`Fotografia ${i + 1} do cliente`}
-                        disabled={!on && picked.length >= room}
-                        onClick={() => togglePhoto(p.id)}
-                        className={cn("relative size-24 overflow-hidden rounded-lg border-2 disabled:opacity-40", TAP_PRESS, on ? "border-accent" : "border-border")}
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={p.src} alt="" className={cn("size-full object-cover", !on && "opacity-40")} />
-                        <span className={cn("absolute right-1 top-1 flex size-6 items-center justify-center rounded-full border", on ? "border-accent bg-accent text-accent-foreground" : "border-border bg-surface")}>
-                          {on && <Check aria-hidden className="size-4" />}
-                        </span>
-                      </button>
-                    );
-                  })}
+                </ul>
+                {preview.view.past && <p className="rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">Atenção, este artigo já teve uma disputa: {preview.view.past}.</p>}
+                {preview.view.notes.map((n) => (
+                  <p key={n} className="rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">
+                    {n}
+                  </p>
+                ))}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={preview.view.image} alt="As fotografias que seguem, juntas numa só imagem" className="max-h-[45dvh] w-full rounded-lg border border-border bg-white object-contain" />
+                <div className="rounded-lg border border-border bg-surface p-3 text-sm">
+                  <p className="text-xs text-muted-foreground">Texto que segue, em inglês</p>
+                  <p className="mt-1 whitespace-pre-line break-words">{preview.view.message}</p>
+                  {preview.pt && (
+                    <>
+                      <p className="mt-3 text-xs text-muted-foreground">Em português</p>
+                      <p className="mt-1 whitespace-pre-line break-words text-muted-foreground">{preview.pt}</p>
+                    </>
+                  )}
                 </div>
-              </fieldset>
+                <p className="text-sm font-medium">Chega logo à Mia e não se cancela pela app.</p>
+                {!isOwner && <p className="rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">Só o Emanuel pode abrir a disputa. A resposta às fotografias já ficou guardada no caso.</p>}
+              </>
+            )}
 
-              {chosen.length > 0 && solution && (
-                <details className="rounded-lg border border-border bg-surface p-3 text-sm">
-                  <summary className="cursor-pointer font-medium">Ver ou mudar o texto para a Mia</summary>
-                  {text === null && <p className="mt-2 whitespace-pre-line break-words text-muted-foreground">{draft.pt}</p>}
-                  <label className="mt-2 block">
-                    <span className="text-xs text-muted-foreground">Em inglês, tal como segue</span>
-                    <textarea name="mensagem" lang="en" spellCheck={false} value={text ?? draft.en} onChange={(e) => (setText(e.target.value), setTextBack(false))} rows={7} className="mt-1 w-full rounded-lg border border-border bg-background p-2 text-base sm:text-sm" />
-                  </label>
-                  {text !== null && (
-                    <button type="button" onClick={() => setText(null)} className="min-h-11 text-accent underline">
-                      Repor o texto da app
+            {step === "feito" && preview && (
+              <div role="status" className="space-y-2 text-sm">
+                <p className="flex items-center gap-2 text-base font-semibold text-positive">
+                  <PackageCheck aria-hidden className="size-5" /> {preview.view.parts.map((p) => p.number).join(", ")}
+                </p>
+                <p>A Mia já tem o pedido de {preview.request.solution === "reenviar" ? "reenvio" : "reembolso"}. A resposta dela vê-se em Disputas, no site da PrimeFlow.</p>
+                {preview.request.newReply && !warning && <p>A rotina escreve um email novo para o cliente, que lhe volta para aprovar. Até lá, nada lhe é enviado.</p>}
+                {warning && <p className="rounded-lg border border-warning/60 bg-warning/10 p-3">{warning}</p>}
+              </div>
+            )}
+          </div>
+
+          <footer className="space-y-2 border-t border-border px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 sm:pb-3">
+            {error && (
+              <p role="alert" className="text-sm text-negative">
+                {error}
+              </p>
+            )}
+            {step === "comparar" && (
+              <>
+                {/* Enquanto os botões estão desligados, diz porquê. */}
+                {(busy || !item) && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {busy ? "A guardar a resposta…" : "A carregar o artigo…"}
+                  </p>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" disabled={busy || !item} onClick={() => answer("igual")} className={cn(BTN, "border border-positive/60 bg-positive/10 px-2 text-positive hover:bg-positive/20")}>
+                    <Check aria-hidden className="size-4 shrink-0" /> É o mesmo artigo
+                  </button>
+                  <button type="button" disabled={busy || !item} onClick={() => answer("diferente")} className={cn(BTN, "border border-negative/60 bg-negative/10 px-2 text-negative hover:bg-negative/20")}>
+                    <X aria-hidden className="size-4 shrink-0" /> Não é o mesmo
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button type="button" disabled={busy || !item} onClick={() => answer("duvida")} className="min-h-11 text-sm text-muted-foreground underline hover:text-foreground disabled:opacity-50">
+                    Não dá para dizer pelas fotografias
+                  </button>
+                  {wrong.length > 0 ? (
+                    <button type="button" disabled={busy} onClick={() => goTo("disputa")} className={PRIMARY}>
+                      Continuar para a disputa
+                    </button>
+                  ) : (
+                    <button type="button" disabled={busy} onClick={close} className="min-h-11 text-sm font-medium underline hover:text-accent disabled:opacity-50">
+                      {items.some((i) => verdicts[i.key]) ? "Concluir" : "Decidir depois"}
                     </button>
                   )}
-                </details>
-              )}
-
-              {textBack && (
-                <p role="status" className="text-sm text-warning">
-                  Mudou o pedido, por isso o texto para a Mia voltou ao da app.
-                </p>
-              )}
-
-              {canRewrite && (
-                <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-surface p-3 text-sm">
-                  <input type="checkbox" checked={newReply} onChange={(e) => setNewReply(e.target.checked)} className="mt-0.5 size-5 shrink-0 accent-accent" />
-                  <span>
-                    <span className="font-medium">Pedir um email novo para o cliente</span>
-                    <span className="block text-muted-foreground">
-                      O que está por aprovar foi escrito antes desta resposta e pode dizer que o artigo está certo. A rotina escreve outro, que lhe volta para aprovar. Se desmarcar, fica o atual por aprovar.
-                    </span>
-                  </span>
-                </label>
-              )}
-              {approvedWaiting && <p className="rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">O email deste caso já está aprovado e vai seguir. Se não concorda com o texto, feche e carregue em «Reverter aprovação».</p>}
-            </>
-          )}
-
-          {step === "confirmar" && preview && (
-            <>
-              <p className="text-sm">
-                Disputa por <span className="font-semibold">artigo errado</span>, a pedir <span className="font-semibold">{preview.request.solution === "reenviar" ? "o reenvio do artigo certo" : "o reembolso do que pagámos à Mia"}</span>:
-              </p>
-              <ul className="space-y-1 text-sm">
-                {preview.view.parts.map((p, i) => (
-                  <li key={i}>
-                    <span className="font-semibold">{p.number}</span> · {p.item}
-                  </li>
-                ))}
-              </ul>
-              {preview.view.past && <p className="rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">Atenção, este artigo já teve uma disputa: {preview.view.past}.</p>}
-              {preview.view.notes.map((n) => (
-                <p key={n} className="rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">
-                  {n}
-                </p>
-              ))}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={preview.view.image} alt="As fotografias que seguem, juntas numa só imagem" className="max-h-[45dvh] w-full rounded-lg border border-border bg-white object-contain" />
-              <div className="rounded-lg border border-border bg-surface p-3 text-sm">
-                <p className="text-xs text-muted-foreground">Texto que segue, em inglês</p>
-                <p className="mt-1 whitespace-pre-line break-words">{preview.view.message}</p>
-                {preview.pt && (
-                  <>
-                    <p className="mt-3 text-xs text-muted-foreground">Em português</p>
-                    <p className="mt-1 whitespace-pre-line break-words text-muted-foreground">{preview.pt}</p>
-                  </>
-                )}
-              </div>
-              <p className="text-sm font-medium">Chega logo à Mia e não se cancela pela app.</p>
-              {!isOwner && <p className="rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">Só o Emanuel pode abrir a disputa. A resposta às fotografias já ficou guardada no caso.</p>}
-            </>
-          )}
-
-          {step === "feito" && preview && (
-            <div role="status" className="space-y-2 text-sm">
-              <p className="flex items-center gap-2 text-base font-semibold text-positive">
-                <PackageCheck aria-hidden className="size-5" /> {preview.view.parts.map((p) => p.number).join(", ")}
-              </p>
-              <p>A Mia já tem o pedido de {preview.request.solution === "reenviar" ? "reenvio" : "reembolso"}. A resposta dela vê-se em Disputas, no site da PrimeFlow.</p>
-              {preview.request.newReply && !warning && <p>A rotina escreve um email novo para o cliente, que lhe volta para aprovar. Até lá, nada lhe é enviado.</p>}
-              {warning && <p className="rounded-lg border border-warning/60 bg-warning/10 p-3">{warning}</p>}
-            </div>
-          )}
-        </div>
-
-        <footer className="space-y-2 border-t border-border px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
-          {error && (
-            <p role="alert" className="text-sm text-negative">
-              {error}
-            </p>
-          )}
-          {step === "comparar" && (
-            <>
-              <div className="grid grid-cols-2 gap-2">
-                <button type="button" disabled={busy || !item} onClick={() => answer("igual")} className={cn(BTN, "border border-positive/60 bg-positive/10 px-2 text-positive hover:bg-positive/20")}>
-                  <Check aria-hidden className="size-4 shrink-0" /> É o mesmo artigo
-                </button>
-                <button type="button" disabled={busy || !item} onClick={() => answer("diferente")} className={cn(BTN, "border border-negative/60 bg-negative/10 px-2 text-negative hover:bg-negative/20")}>
-                  <X aria-hidden className="size-4 shrink-0" /> Não é o mesmo
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button type="button" disabled={busy || !item} onClick={() => answer("duvida")} className="min-h-11 text-sm text-muted-foreground underline hover:text-foreground disabled:opacity-50">
-                  Não dá para dizer pelas fotografias
-                </button>
-                {wrong.length > 0 ? (
-                  <button type="button" disabled={busy} onClick={() => goTo("disputa")} className={PRIMARY}>
-                    Continuar para a disputa
+                </div>
+              </>
+            )}
+            {step === "disputa" && (
+              <>
+                {missing && goods?.data && !goods.data.partsError && <p className="text-sm text-muted-foreground">{missing}</p>}
+                <div className="flex justify-between gap-2">
+                  <button type="button" disabled={busy} onClick={() => goTo("comparar")} className={SECONDARY}>
+                    Voltar
                   </button>
-                ) : (
-                  <button type="button" disabled={busy} onClick={close} className="min-h-11 text-sm font-medium underline hover:text-accent disabled:opacity-50">
-                    {items.some((i) => verdicts[i.key]) ? "Concluir" : "Decidir depois"}
+                  <button type="button" disabled={busy || !!missing || !goods?.data || !!goods.data.partsError} onClick={showPreview} className={PRIMARY}>
+                    {busy ? "A preparar…" : "Rever antes de abrir"}
                   </button>
-                )}
-              </div>
-            </>
-          )}
-          {step === "disputa" && (
-            <>
-              {missing && goods?.data && !goods.data.partsError && <p className="text-sm text-muted-foreground">{missing}</p>}
+                </div>
+              </>
+            )}
+            {step === "confirmar" && (
               <div className="flex justify-between gap-2">
-                <button type="button" disabled={busy} onClick={() => goTo("comparar")} className={SECONDARY}>
+                <button type="button" disabled={busy} onClick={() => goTo("disputa")} className={SECONDARY}>
                   Voltar
                 </button>
-                <button type="button" disabled={busy || !!missing || !goods?.data || !!goods.data.partsError} onClick={showPreview} className={PRIMARY}>
-                  {busy ? "A preparar…" : "Rever antes de abrir"}
+                <button type="button" disabled={busy || !isOwner} onClick={openIt} className={PRIMARY}>
+                  {busy ? "A abrir…" : "Abrir disputa"}
                 </button>
               </div>
-            </>
-          )}
-          {step === "confirmar" && (
-            <div className="flex justify-between gap-2">
-              <button type="button" disabled={busy} onClick={() => goTo("disputa")} className={SECONDARY}>
-                Voltar
+            )}
+            {step === "feito" && (
+              <button type="button" onClick={onClose} className={cn(PRIMARY, "w-full")}>
+                Fechar
               </button>
-              <button type="button" disabled={busy || !isOwner} onClick={openIt} className={PRIMARY}>
-                {busy ? "A abrir…" : "Abrir disputa"}
-              </button>
-            </div>
-          )}
-          {step === "feito" && (
-            <button type="button" onClick={onClose} className={cn(PRIMARY, "w-full")}>
-              Fechar
-            </button>
-          )}
-        </footer>
-      </div>
-      {zoom && (
-        <div onMouseDown={(e) => e.stopPropagation()}>
-          <PhotoViewer photos={zoom.photos} start={zoom.start} onClose={() => setZoom(null)} />
+            )}
+          </footer>
         </div>
-      )}
-    </div>
+        {zoom && (
+          <div onMouseDown={(e) => e.stopPropagation()}>
+            <PhotoViewer photos={zoom.photos} start={zoom.start} onClose={() => setZoom(null)} />
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body,
   );
 }
 

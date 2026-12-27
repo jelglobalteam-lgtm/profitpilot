@@ -10,6 +10,14 @@ const HOLD_MS = 450;
 const MAX_PULL_PX = 110;
 const LG_MQ = "(min-width: 1024px)";
 
+/** Numa janela aberta por cima da página, o gesto é dela. */
+function inOverlay(target: EventTarget | null): boolean {
+  for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
+    if (getComputedStyle(el).position === "fixed") return true;
+  }
+  return false;
+}
+
 type Phase = "idle" | "pulling" | "holding" | "refreshing";
 
 /**
@@ -81,7 +89,8 @@ export function PullToRefresh({ children }: { children: React.ReactNode }) {
 
     const onTouchStart = (e: TouchEvent) => {
       if (phaseRef.current === "refreshing") return;
-      if (!atTop()) return;
+      // Sem isto, um toque que tremesse uns pixéis deslocava a página, e a janela saltava debaixo do dedo antes do clique.
+      if (!atTop() || inOverlay(e.target)) return;
       trackingRef.current = true;
       startYRef.current = e.touches[0]?.clientY ?? 0;
       clearHoldTimer();
