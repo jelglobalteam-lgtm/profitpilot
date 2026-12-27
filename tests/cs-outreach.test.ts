@@ -96,3 +96,20 @@ test("outreachSince: conta da primeira proposta depois do nosso email, e não da
   assert.equal(outreachSince([], { at: t[3].at, answeredAt: null }), t[3].at);
   assert.equal(outreachSince([], { at: null, answeredAt: null }), null);
 });
+
+test("o título é o do email por aprovar, e não o da 2.ª resposta que a nota diz já ter saído", () => {
+  const timeline = [client, answer, note("Aviso na morada. A 2.ª resposta de cancelamento saiu primeiro (10/12 11:36); agora vai o pedido de morada. Para aprovar.")];
+  assert.equal(outreachOf({ ...base, timeline, templateLabel: "Morada por confirmar (cliente já escreveu)" })?.kind, "morada");
+  assert.notEqual(outreachOf({ ...base, timeline })?.kind, "cancelamento");
+});
+
+test("2.ª resposta de cancelamento por aprovar mantém o título", () => {
+  const timeline = [client, answer, note("É a 2.ª resposta de cancelamento (atrasada). Para aprovar.")];
+  assert.equal(outreachOf({ ...base, timeline, templateLabel: "Cancelamento: 2.ª resposta (já não é possível cancelar)" })?.kind, "cancelamento");
+  assert.equal(outreachOf({ ...base, timeline })?.kind, "cancelamento");
+});
+
+test("devolução sem notícias do cliente não é uma novidade do envio, mesmo com a entrega na nota", () => {
+  const timeline = [client, answer, note("10 dias sem resposta do cliente. Seguimento proposto. PrimeFlow: entregue a 10/12. Para aprovar.")];
+  assert.equal(outreachOf({ ...base, timeline, templateLabel: "Devolução autorizada sem notícias do cliente: pedir o rastreio" })?.kind, "sem_resposta");
+});
