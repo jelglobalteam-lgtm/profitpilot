@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { trialResult, trialViews, type TrialRow } from "../src/lib/cs-auto-trial-core.ts";
+import { caseStep, trialResult, trialViews, type TrialRow } from "../src/lib/cs-auto-trial-core.ts";
 
 const row = (x: Partial<TrialRow>): TrialRow => ({
   templateNumber: 7,
@@ -21,6 +21,14 @@ describe("ensaio do envio automático", () => {
     assert.equal(trialResult("rejeitado", null), "rejeitou");
     assert.equal(trialResult("nao_responder", null), "sem_resposta");
     assert.equal(trialResult("escalado", null), "sem_resposta");
+  });
+
+  it("um motivo sobre o que o cliente escreveu conta no passo do cliente", () => {
+    assert.equal(caseStep("o último email do cliente fala também de outro assunto."), "cliente");
+    assert.equal(caseStep("o cliente ameaçou, contestou ou fez uma queixa."), "cliente");
+    assert.equal(caseStep("não é claro que o último email peça uma devolução."), "cliente");
+    assert.equal(caseStep("não se sabe a data do último email do cliente."), "caso");
+    assert.equal(caseStep("o caso tem uma compensação."), "caso");
   });
 
   it("separa os erros do automático dos travões que fizeram falta e dos excessivos", () => {

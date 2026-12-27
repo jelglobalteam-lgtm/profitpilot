@@ -90,10 +90,22 @@ describe("templateCountField", () => {
       "Saudação trocada pelo chefe.",
       "Chefe 23/12: proposta ajustada a pedido do Emanuel.",
       "Chefe: visto.",
+      "Proposta conferida pelo chefe: corrigi a saudação.",
+      "Proposta conferida pelo chefe e texto corrigido: faltava o nome.",
+      "Proposta corrigida pelo chefe na assinatura; no resto, o texto não mudou.",
+      "Nota do chefe: reescrevi a segunda frase.",
+      "Alteração validada pelo chefe; proposta reescrita com a data nova.",
+      "Proposta reescrita pelo chefe, como pedido pelo Emanuel.",
+      "Envio retido; texto corrigido pelo chefe.",
     ]) {
       const timeline = [sent, { at: "2026-12-16T19:08:00Z", summary }];
       assert.equal(templateCountField({ decision: "aprovado", timeline }), "approvedEdited", summary);
     }
+  });
+
+  it("o que o cliente escreveu sobre um chefe não é uma revisão", () => {
+    const timeline = [sent, { at: "2026-12-16T19:08:00Z", role: "cliente", summary: "Quer falar com o chefe; mudou de ideias." }];
+    assert.equal(templateCountField({ decision: "aprovado", timeline }), "approvedClean");
   });
 
   it("conferida depois de revista continua editada", () => {

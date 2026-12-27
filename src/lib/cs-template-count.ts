@@ -28,12 +28,22 @@ const time = (d: Date | string | null | undefined) => (d ? new Date(d).getTime()
  * é editada, porque uma aprovação limpa a mais aproxima o template do envio sem aprovação.
  */
 const CHEFE_KEPT_TEXT =
-  /^(?:proposta |compensa[cç][aã]o )?conferid[ao] pelo chefe\b|^altera[cç](?:[aã]o|[oõ]es) validadas? pelo chefe\b|^nota do chefe\b|^pergunta de decis[aã]o refeita pelo chefe\b|^data no futuro corrigida pelo chefe\b|\bo texto (?:ao cliente )?n[aã]o mudou\b/i;
+  /^(?:(?:proposta |compensa[cç][aã]o )?conferid[ao] pelo chefe|altera[cç](?:[aã]o|[oõ]es) validadas? pelo chefe|nota do chefe|pergunta de decis[aã]o refeita pelo chefe|data no futuro corrigida pelo chefe)\b/i;
+
+/** Partes dessas notas que falam de mudar e não são sobre o texto ao cliente. */
+const NOT_THE_TEXT =
+  /\bo texto (?:ao cliente )?n[aã]o mudou\b|\btexto n[aã]o alterado\b|\bshopify n[aã]o alterado\b|^pergunta de decis[aã]o refeita\b|^data no futuro corrigida\b|\bn[aã]o foi acrescentad[ao]\b|\bacrescentad[ao] [aà] pergunta\b/gi;
+
+/** Uma nota de conferência que também diz que se mudou alguma coisa conta como revisão. */
+const CHANGED =
+  /\b(?:corrig|reescr|revist|refeit|refiz|refaz|ajust(?:ei|ad)|troquei|trocad|atualiz(?:ei|ou|ad)|acrescent|retir(?:ei|ou|ad)|tir(?:ei|ou|ad)|mud(?:ei|ou|ad)|alter(?:ei|ou|ad)|substitu|encurt|junt(?:ei|ou|ad))/i;
 
 /** O Chefe mudou o texto que ia para o cliente? */
 export function revisedText(entry: { role?: string | null; summary?: string | null }): boolean {
-  const summary = entry.summary ?? "";
-  return historyKind({ role: entry.role ?? undefined, summary }) === "chefe" && !CHEFE_KEPT_TEXT.test(summary.trim());
+  const summary = (entry.summary ?? "").trim();
+  // Uma nota do Chefe pode falar também do Emanuel ou de um envio retido: conta na mesma. O que o cliente escreveu e o que se enviou, não.
+  if (entry.role === "cliente" || entry.role === "nos" || !/\bchefe\b/i.test(summary)) return false;
+  return !CHEFE_KEPT_TEXT.test(summary) || CHANGED.test(summary.replace(NOT_THE_TEXT, " "));
 }
 
 /**

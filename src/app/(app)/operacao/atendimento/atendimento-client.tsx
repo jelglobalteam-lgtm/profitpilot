@@ -1977,7 +1977,7 @@ function TrialLine({ trial }: { trial: NonNullable<CsTemplateView["trial"]> }) {
         </span>
         <HelpTip label="Ensaio">
           A cada decisão, a app faz as verificações do envio automático como se este template estivesse ligado, e compara com
-          o que decidiu. Não envia nada. «Erros» são respostas que teriam saído sozinhas e que mudou ou rejeitou.
+          o que decidiu. Não envia nada. «Erros» são respostas que teriam saído sozinhas e que mudou, rejeitou ou não quis enviar.
         </HelpTip>
       </p>
       {sent > 0 && (
@@ -1989,7 +1989,7 @@ function TrialLine({ trial }: { trial: NonNullable<CsTemplateView["trial"]> }) {
       )}
       {trial.heldRight > 0 && (
         <p className="text-muted-foreground">
-          {trial.heldRight} {trial.heldRight === 1 ? "ficava retida e foi mudada ou rejeitada" : "ficavam retidas e foram mudadas ou rejeitadas"}.
+          {trial.heldRight} {trial.heldRight === 1 ? "ficava retida e foi mudada, rejeitada ou ficou sem resposta" : "ficavam retidas e foram mudadas, rejeitadas ou ficaram sem resposta"}.
         </p>
       )}
       {trial.onlyBlock.length > 0 && (

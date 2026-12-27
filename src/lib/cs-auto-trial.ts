@@ -6,13 +6,14 @@ import { connectToDatabase } from "@/lib/db";
 import { trialCase } from "@/lib/mail/case-send";
 import { loadStores, storeGql } from "@/lib/store-gql";
 import { CsAutoTrial } from "@/models/CsAutoTrial";
+import { CsEvent } from "@/models/CsEvent";
 
 /** O caso tal como está na base, antes de a decisão se gravar. */
 export const caseSnapshot = (id: mongoose.Types.ObjectId) =>
   mongoose.connection.db!.collection("cs_cases").findOne({ _id: id });
 
 /**
- * Regista o ensaio de uma decisão. Corre depois da resposta ao ecrã e nunca lança: se alguma leitura falhar, não fica
+ * Regista o ensaio de uma decisão. Corre depois da resposta ao ecrã e nunca lança: se uma ligação falhar, não fica
  * registo, porque um motivo inventado estragava a conta.
  */
 export async function recordTrial(
@@ -38,6 +39,9 @@ export async function recordTrial(
       },
       { upsert: true },
     );
+    // As leituras demoram: se entretanto a decisão foi revertida, o registo sai (a reversão grava o evento antes de apagar).
+    const reverted = await CsEvent.exists({ caseId: key.caseId, type: "decisao:revertida", createdAt: { $gt: d.at } });
+    if (reverted) await dropTrial(key.caseId, d.at);
   } catch (e) {
     console.error("[ensaio do envio automático]", e instanceof Error ? e.message : e);
   }

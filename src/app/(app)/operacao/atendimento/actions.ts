@@ -154,8 +154,8 @@ export async function decideCsCaseAction(
   const push = entries.length ? { $push: { timeline: { $each: entries.map((summary, i) => ({ at: now, n: count + 1 + i, summary })) } } } : {};
   // O valor entra no filtro: se a rotina mudar a compensação entre a leitura e a gravação, nada fica confirmado.
   const guard = check ? { "compensation.status": comp!.status, "compensation.amount": comp!.amount, "compensation.kind": comp!.kind, "compensation.percent": comp!.percent } : {};
-  // Para o ensaio do envio automático: o caso como estava antes desta decisão. Reaprovar um caso já aprovado não conta.
-  const before = wasApproved ? null : await caseSnapshot(c._id).catch(() => null);
+  // Para o ensaio do envio automático: o caso como estava antes desta decisão. Decidir outra vez a mesma proposta não conta.
+  const before = c.decision ? null : await caseSnapshot(c._id).catch(() => null);
   const saved = await CsCase.updateOne({ _id: c._id, workspaceId: wid, ...guard }, { $set: set, ...push });
   if (!saved.matchedCount) return { error: "A compensação mudou entretanto e nada foi aprovado. Atualize a página." };
 
@@ -247,7 +247,6 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
     { $set: set, $push: { timeline: { at: new Date(), n: nextN, summary } } },
   );
   if (r.modifiedCount === 0) return { error: "O caso mudou entretanto (a rotina pode já ter enviado). Atualize a página." };
-  await dropTrial(c._id, c.decidedAt).catch(() => undefined);
 
   // A aprovação tinha somado um ao template; ao reverter, desconta-se.
   if (approved && c.templateId && oid(c.templateId)) {
@@ -267,6 +266,8 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
     note: String(c.decision),
     actorId: new mongoose.Types.ObjectId(user.id),
   });
+  // Depois do evento: um ensaio que ainda esteja a correr vê-o e não fica gravado.
+  await dropTrial(c._id, c.decidedAt).catch(() => undefined);
   revalidatePath("/operacao/atendimento");
   return { ok: true };
 }

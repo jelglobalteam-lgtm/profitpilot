@@ -17,6 +17,10 @@ export const TRIAL_STEP_LABEL: Record<TrialStep, string> = {
   caixa: "Caixa de email",
 };
 
+/** Um motivo visto na base de dados: é sobre o que o cliente escreveu ou sobre o caso? */
+export const caseStep = (why: string): TrialStep =>
+  /^o último email do cliente fala|^o cliente (?!já escreveu)|^não é claro que o/.test(why) ? "cliente" : "caso";
+
 /** O que ele fez: aprovou o texto como estava, o texto foi mudado (por ele, pelo Chefe ou depois de uma rejeição), rejeitou, ou não quis responder. */
 export type TrialResult = "igual" | "mudou" | "rejeitou" | "sem_resposta";
 
@@ -51,7 +55,7 @@ export type TrialView = {
   sentWrong: { orderNumber: string; result: TrialResult }[];
   /** Ficavam para aprovação e ele aprovou sem mudar. */
   heldSame: number;
-  /** Ficavam para aprovação e ele mudou ou rejeitou: aqui o travão fez falta. */
+  /** Ficavam para aprovação e ele mudou, rejeitou ou não quis responder: aqui o travão fez falta. */
   heldRight: number;
   /** Aprovadas sem mudar e retidas por um só passo, contadas por passo: os travões que podem ser excessivos. */
   onlyBlock: { step: TrialStep; count: number }[];

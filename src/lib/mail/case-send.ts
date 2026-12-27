@@ -18,7 +18,7 @@ import {
   type FileAttachment,
 } from "@/lib/mail/case-mail";
 import { AUTO_TEMPLATE_NUMBERS } from "@/lib/cs-auto-templates";
-import type { TrialBlock, TrialStep } from "@/lib/cs-auto-trial-core";
+import { caseStep, type TrialBlock, type TrialStep } from "@/lib/cs-auto-trial-core";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
   SECOND_REPLY_WAIT,
@@ -196,8 +196,8 @@ const AUTO_ORDER_QUERY = `query($q: String!, $address: Boolean!) { orders(first:
   events(first: 100, reverse: true) @include(if: $address) { nodes { message } }
 } } }`;
 
-/** A encomenda para o envio sem aprovação; null se algo falhar, e então nada sai. */
-async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string, address = false): Promise<AutoOrder | null> {
+/** A encomenda para o envio sem aprovação; null se algo falhar, e então nada sai. `strict` (ensaio): uma ligação falhada lança. */
+async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string, address = false, strict = false): Promise<AutoOrder | null> {
   const n = /\d{3,}/.exec(orderNumber)?.[0];
   if (!n || !SHOP_BY_STORE[store]) return null;
   try {
@@ -221,6 +221,7 @@ async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string, 
         };
       };
     };
+    if (strict && res.errors?.length) throw new Error("o Shopify devolveu um erro");
     const o = res.errors?.length ? null : res.data?.orders?.nodes?.find((x) => x.name === `#${n}`);
     if (!o) return null;
     return {
@@ -246,13 +247,14 @@ async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string, 
             }
           : undefined,
     };
-  } catch {
+  } catch (e) {
+    if (strict) throw e;
     return null;
   }
 }
 
-/** Estado da entrega de cada parte na PrimeFlow; null se não se conseguiu ler tudo. */
-async function readAutoParts(gql: StoreGql, store: string, orderNumber: string): Promise<AutoPart[] | null> {
+/** Estado da entrega de cada parte na PrimeFlow; null se não se conseguiu ler tudo. `strict` (ensaio): uma ligação falhada lança. */
+async function readAutoParts(gql: StoreGql, store: string, orderNumber: string, strict = false): Promise<AutoPart[] | null> {
   try {
     // Só aqui: o módulo da PrimeFlow já importa este.
     const { orderParts } = await import("@/lib/primeflow");
@@ -273,7 +275,8 @@ async function readAutoParts(gql: StoreGql, store: string, orderNumber: string):
           day: local ? { day: Number(local[1]), month: Number(local[2]) } : null,
         };
       });
-  } catch {
+  } catch (e) {
+    if (strict) throw e;
     return null;
   }
 }
@@ -501,7 +504,7 @@ const TRIAL_WAIT_MS = 4 * 3_600_000;
 /**
  * Ensaio: esta proposta teria saído sozinha, com o envio automático do template ligado? Faz as mesmas verificações do
  * envio, sem parar na primeira que retém, e nunca envia nem grava. `d` é o caso como estava antes da decisão.
- * null: o template não tem verificações preparadas. Lança se não conseguir ler a encomenda ou a caixa.
+ * null: o template não tem verificações preparadas. Lança se uma ligação falhar.
  */
 export async function trialCase(d: Json, gql: StoreGql, now: Date): Promise<{ templateNumber: number; blocks: TrialBlock[] } | null> {
   await connectToDatabase();
@@ -521,20 +524,20 @@ export async function trialCase(d: Json, gql: StoreGql, now: Date): Promise<{ te
 
   const topic = n !== 49 && !ctx.followUpOpen && ctx.lastOriginal.trim() ? offTopic(ctx.lastOriginal, topicOf(n), c) : null;
   add("cliente", topic);
-  add("caso", databaseBlocker(c, ctx, later));
+  const why = databaseBlocker(c, ctx, later);
+  if (why) add(caseStep(why), why);
 
   const hasOrder = /\d{3,}/.test(c.orderNumber);
-  const order = hasOrder ? await readAutoOrder(gql, c.store, c.orderNumber, n === 49) : null;
-  if (hasOrder && !order) throw new Error("não foi possível ler a encomenda no Shopify");
-  const parts = order?.fulfillments.length ? await readAutoParts(gql, c.store, c.orderNumber) : null;
-  if (order?.fulfillments.length && !parts) throw new Error("não foi possível ler a PrimeFlow");
+  const order = hasOrder ? await readAutoOrder(gql, c.store, c.orderNumber, n === 49, true) : null;
+  // O n.º 49 só sai com a encomenda por expedir: não precisa da entrega.
+  const parts = order?.fulfillments.length && n !== 49 ? await readAutoParts(gql, c.store, c.orderNumber, true) : null;
   if (isReply) {
     add("encomenda", replyOrderBlocker(c, n, order, parts, later));
     add("texto", replyTextBlocker(c, n));
   } else {
     add("encomenda", autoOrderBlocker(c, order, now, n));
     if (order) {
-      add("encomenda", autoTransitBlocker(order, parts, now));
+      if (order.fulfillments.length) add("encomenda", autoTransitBlocker(order, parts, now));
       add("texto", autoTextBlocker(c, order, n === 13 ? { parts: parts ?? [], discountGiven: ctx.discountGiven, now } : undefined));
     }
   }
@@ -549,7 +552,6 @@ export async function trialCase(d: Json, gql: StoreGql, now: Date): Promise<{ te
     const thread = await readThread(cred, email);
     add("caixa", threadBlocker(sending, thread, checked));
     const mail = await readCustomerMail(cred, email);
-    if (!mail.complete) throw new Error("não foi possível ler todos os emails do cliente");
     if (isReply) add("caixa", replyMailBlocker(c, n, thread, mail, later));
     else if (order) add("caixa", autoMailBlocker(c, ctx, thread, mail, order));
   }
