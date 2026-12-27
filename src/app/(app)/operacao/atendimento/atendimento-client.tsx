@@ -1727,12 +1727,16 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
           <p className="text-sm font-medium">Custo indicado no caso: {promiseCost ? `até ${eur(promiseCost)}` : "nenhum"}. Ao aprovar, autoriza só isto.</p>
         </PromiseBox>
       )}
-      {askingWrong && wrongUnresolved && canEdit && canDecide && (
+      {askingWrong && (needsCheck || wrongUnresolved) && canEdit && canDecide && (
         <div role="alert" className="space-y-2 rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">
-          <p>Respondeu que não é o mesmo artigo e ainda não há disputa. Este email pode dizer ao cliente que o artigo está certo.</p>
+          <p>
+            {needsCheck
+              ? "Ainda não respondeu se é o mesmo artigo. Este email pode dizer ao cliente que o artigo está certo."
+              : "Respondeu que não é o mesmo artigo e ainda não há disputa. Este email pode dizer ao cliente que o artigo está certo."}
+          </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => setComparing("disputa")} className="min-h-11 rounded-lg border border-accent bg-surface px-3 font-medium text-accent hover:bg-muted">
-              Abrir disputa
+            <button type="button" onClick={() => setComparing(needsCheck ? "comparar" : "disputa")} className="min-h-11 rounded-lg border border-accent bg-surface px-3 font-medium text-accent hover:bg-muted">
+              {needsCheck ? "Comparar fotografias" : "Abrir disputa"}
             </button>
             <button
               type="button"
@@ -1743,7 +1747,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
               }}
               className="min-h-11 rounded-lg border border-border bg-surface px-3 font-medium hover:bg-muted disabled:opacity-50"
             >
-              Aprovar mesmo assim
+              {needsCheck ? "Aprovar sem comparar" : "Aprovar mesmo assim"}
             </button>
           </div>
         </div>
@@ -1754,7 +1758,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
           <button
             type="button"
             disabled={pending}
-            onClick={() => (needsCheck ? setComparing("comparar") : wrongUnresolved ? setAskingWrong(true) : goApprove())}
+            onClick={() => (needsCheck && !compareLater.has(c.id) ? setComparing("comparar") : needsCheck || wrongUnresolved ? setAskingWrong(true) : goApprove())}
             className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
           >
             {approveLabel}
