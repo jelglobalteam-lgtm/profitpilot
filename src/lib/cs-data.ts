@@ -176,6 +176,7 @@ export function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] 
       customerWrote,
       lastCustomerAt: customerAt,
       followUpProposedAt: followUpProposedAt(d),
+      templateLabel: plainText(d.templateLabel),
     }),
     promisedNews: promisedNews(d),
     addressNotice: noticeView(addressNoticeWindow(timeline)),

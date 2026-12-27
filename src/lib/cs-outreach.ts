@@ -51,6 +51,8 @@ export type OutreachInput = {
   customerWrote: boolean;
   lastCustomerAt: string;
   followUpProposedAt?: string | null;
+  /** Template da proposta por aprovar: diz de que trata o email, mesmo quando a nota fala também do que já saiu. */
+  templateLabel?: string;
 };
 
 /** Notas que não explicam a proposta: revisões do chefe, pedidos à Mia e respostas dela. */
@@ -77,9 +79,20 @@ const TITLE: Record<OutreachKind, string> = {
   seguimento: "Seguimento do nosso último email",
 };
 
-function kindOf(note: string, reply: string, customerWrote: boolean): OutreachKind {
+/** Templates que só servem para um motivo. Os outros não decidem o título: fala a nota da rotina. */
+const TEMPLATE_KIND: [RegExp, OutreachKind][] = [
+  [/^morada (por confirmar|com erro)/i, "morada"],
+  [/^entrega falhada/i, "entrega_falhada"],
+  [/^devolu[cç][aã]o autorizada sem not[ií]cias do cliente/i, "sem_resposta"],
+];
+/** A nota conta que a 2.ª resposta já seguiu: o email por aprovar é outro. */
+const SECOND_REPLY_SENT = /2\.ª resposta[^.;]{0,60}\b(saiu|seguiu|enviada)\b/i;
+
+function kindOf(note: string, reply: string, customerWrote: boolean, template: string): OutreachKind {
+  const byTemplate = TEMPLATE_KIND.find(([re]) => re.test(template.trim()));
+  if (byTemplate) return byTemplate[1];
   if (/entrega falhad|falhou a entrega|tentativa de entrega/i.test(note)) return "entrega_falhada";
-  if (/2\.ª resposta/i.test(note) && /cancelamento/i.test(note)) return "cancelamento";
+  if (/2\.ª resposta/i.test(note) && /cancelamento/i.test(note) && !SECOND_REPLY_SENT.test(note)) return "cancelamento";
   if (!customerWrote && /sem stock|esgotad/i.test(note)) return "sem_stock";
   if (!customerWrote && /morada/i.test(note)) return "morada";
   if (/(reembolso|compensa[cç][aã]o|cr[eé]dito)[^.;]{0,40}\b(executad|emitid)/i.test(note)) return "compensacao";
@@ -118,7 +131,7 @@ export function outreachOf(c: OutreachInput): Outreach | null {
   const notes = after.filter((t) => t.role !== "nos" && !customerWroteIn(t) && t.summary.trim() && !NOT_A_REASON.test(t.summary.trim()) && !ARCHIVED.test(t.summary.trim()));
   const reason = [...notes].reverse().find((t) => PROPOSAL.test(t.summary)) ?? notes[notes.length - 1];
   const summary = reason?.summary ?? "";
-  const kind = kindOf(summary, `${c.proposedReply}\n${c.proposedReplyPt}`, c.customerWrote);
+  const kind = kindOf(summary, `${c.proposedReply}\n${c.proposedReplyPt}`, c.customerWrote, c.templateLabel ?? "");
 
   const archived = after.some((t) => ARCHIVED.test(t.summary.trim()));
   const s = sent === -1 ? null : c.timeline[sent];
