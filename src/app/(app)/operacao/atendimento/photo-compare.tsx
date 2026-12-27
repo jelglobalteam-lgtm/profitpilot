@@ -636,6 +636,12 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
             )}
             {step === "comparar" && (
               <>
+                {/* Enquanto os botões estão desligados, diz porquê. */}
+                {(busy || !item) && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {busy ? "A guardar a resposta…" : "A carregar o artigo…"}
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <button type="button" disabled={busy || !item} onClick={() => answer("igual")} className={cn(BTN, "border border-positive/60 bg-positive/10 px-2 text-positive hover:bg-positive/20")}>
                     <Check aria-hidden className="size-4 shrink-0" /> É o mesmo artigo
