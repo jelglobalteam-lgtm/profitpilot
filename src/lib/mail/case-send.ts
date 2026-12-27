@@ -18,6 +18,8 @@ import {
   type FileAttachment,
 } from "@/lib/mail/case-mail";
 import { AUTO_TEMPLATE_NUMBERS } from "@/lib/cs-auto-templates";
+import type { TrialBlock, TrialStep } from "@/lib/cs-auto-trial-core";
+import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
   SECOND_REPLY_WAIT,
   isReplyTemplate,
@@ -37,6 +39,7 @@ import {
   type AutoOrder,
   type AutoPart,
 } from "@/lib/mail/case-auto-core";
+import { offTopic, topicOf } from "@/lib/mail/case-auto-topic";
 import {
   AFTER_SEND,
   SENDABLE_STATUSES,
@@ -45,6 +48,7 @@ import {
   sendCaseReply,
   senderOf,
   storesOfMailbox,
+  threadBlocker,
   type SendCase,
   type SendDeps,
 } from "@/lib/mail/case-send-core";
@@ -128,9 +132,9 @@ const databaseBlocker = (c: SendCase, ctx: AutoContext, now: Date) =>
   isReplyTemplate(ctx.template?.number ?? 0) ? replyCaseBlocker(c, ctx, now) : autoCaseBlocker(c, ctx);
 
 /** Este caso, o template e todos os outros casos do mesmo email ou da mesma encomenda, também apagados. */
-async function loadAutoContext(id: string): Promise<AutoContext | null> {
+async function loadAutoContext(id: string, snapshot?: Json): Promise<AutoContext | null> {
   const col = await cases();
-  const d = (await col.findOne({ _id: new mongoose.Types.ObjectId(id) })) as Json | null;
+  const d = snapshot ?? ((await col.findOne({ _id: new mongoose.Types.ObjectId(id) })) as Json | null);
   if (!d) return null;
   const templateId = str(d.templateId);
   const t = mongoose.isValidObjectId(templateId)
@@ -489,6 +493,67 @@ function liveDeps(gql: StoreGql): SendDeps {
       return notes;
     },
   };
+}
+
+/** Os cancelamentos esperam 4 h e 2 h 30 antes de sair: no ensaio conta o que sairia passada essa espera. */
+const TRIAL_WAIT_MS = 4 * 3_600_000;
+
+/**
+ * Ensaio: esta proposta teria saído sozinha, com o envio automático do template ligado? Faz as mesmas verificações do
+ * envio, sem parar na primeira que retém, e nunca envia nem grava. `d` é o caso como estava antes da decisão.
+ * null: o template não tem verificações preparadas. Lança se não conseguir ler a encomenda ou a caixa.
+ */
+export async function trialCase(d: Json, gql: StoreGql, now: Date): Promise<{ templateNumber: number; blocks: TrialBlock[] } | null> {
+  await connectToDatabase();
+  const id = String(d._id);
+  const loaded = await loadAutoContext(id, d);
+  const template = loaded?.template;
+  if (!loaded || !template || template.deleted || template.alwaysManual || !AUTO_TEMPLATE_NUMBERS.includes(template.number)) return null;
+  const n = template.number;
+  const ctx: AutoContext = { ...loaded, template: { ...template, autoSend: true, approvedClean: Math.max(template.approvedClean, AUTONOMY_THRESHOLD) } };
+  const c = toSendCase({ ...d, decision: null }, null);
+  const blocks: TrialBlock[] = [];
+  const add = (step: TrialStep, why: string | null) => {
+    if (why && !blocks.some((b) => b.why === why)) blocks.push({ step, why });
+  };
+  const isReply = isReplyTemplate(n);
+  const later = isReply ? new Date(now.getTime() + TRIAL_WAIT_MS) : now;
+
+  const topic = n !== 49 && !ctx.followUpOpen && ctx.lastOriginal.trim() ? offTopic(ctx.lastOriginal, topicOf(n), c) : null;
+  add("cliente", topic);
+  add("caso", databaseBlocker(c, ctx, later));
+
+  const hasOrder = /\d{3,}/.test(c.orderNumber);
+  const order = hasOrder ? await readAutoOrder(gql, c.store, c.orderNumber, n === 49) : null;
+  if (hasOrder && !order) throw new Error("não foi possível ler a encomenda no Shopify");
+  const parts = order?.fulfillments.length ? await readAutoParts(gql, c.store, c.orderNumber) : null;
+  if (order?.fulfillments.length && !parts) throw new Error("não foi possível ler a PrimeFlow");
+  if (isReply) {
+    add("encomenda", replyOrderBlocker(c, n, order, parts, later));
+    add("texto", replyTextBlocker(c, n));
+  } else {
+    add("encomenda", autoOrderBlocker(c, order, now, n));
+    if (order) {
+      add("encomenda", autoTransitBlocker(order, parts, now));
+      add("texto", autoTextBlocker(c, order, n === 13 ? { parts: parts ?? [], discountGiven: ctx.discountGiven, now } : undefined));
+    }
+  }
+
+  const sending: SendCase = { ...c, auto: true, decision: "aprovado", decidedAt: c.updatedAt ?? null };
+  const checked = new Set(["shopify"]);
+  add("caso", caseBlocker(sending, later, checked));
+  const sender = senderOf(c.store);
+  if (sender) {
+    const cred = await resolveMailbox(sender.mailbox);
+    const email = c.customerEmail.trim();
+    const thread = await readThread(cred, email);
+    add("caixa", threadBlocker(sending, thread, checked));
+    const mail = await readCustomerMail(cred, email);
+    if (!mail.complete) throw new Error("não foi possível ler todos os emails do cliente");
+    if (isReply) add("caixa", replyMailBlocker(c, n, thread, mail, later));
+    else if (order) add("caixa", autoMailBlocker(c, ctx, thread, mail, order));
+  }
+  return { templateNumber: n, blocks };
 }
 
 /** Propostas por aprovar de um template com envio automático ligado, mais antigas primeiro. */
