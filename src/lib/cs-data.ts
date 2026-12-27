@@ -14,6 +14,7 @@ import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 import { addressNoticeWindow } from "@/lib/cs-address";
 import { customerWroteIn, lastCustomerAt, lastSentAt } from "@/lib/cs-contact";
 import { outreachOf } from "@/lib/cs-outreach";
+import type { PhotoVerdict } from "@/lib/photo-check-core";
 
 function noticeView(w: { sentAt: Date; deadline: Date } | null): { sentAt: string; deadline: string } | null {
   return w ? { sentAt: w.sentAt.toISOString(), deadline: w.deadline.toISOString() } : null;
@@ -137,6 +138,13 @@ export function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] 
           openedAt: d.pfDispute.openedAt ? new Date(d.pfDispute.openedAt).toISOString() : null,
           supplierReply: d.pfDispute.supplierReply ?? "",
           inOurInterest: d.pfDispute.inOurInterest ?? null,
+        }
+      : null,
+    photoCheck: d.photoCheck
+      ? {
+          at: d.photoCheck.at ? new Date(d.photoCheck.at).toISOString() : "",
+          photoCount: d.photoCheck.photoCount ?? 0,
+          items: (d.photoCheck.items ?? []).map((i) => ({ key: i.key ?? "", title: i.title ?? "", verdict: i.verdict as PhotoVerdict })),
         }
       : null,
     addressAdjusted: d.addressAdjusted

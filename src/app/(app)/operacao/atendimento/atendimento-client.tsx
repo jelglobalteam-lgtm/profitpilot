@@ -72,6 +72,8 @@ import { ChangesTab, CaseChanges } from "./changes-tab";
 import type { ChangeView } from "@/lib/cs-change-data";
 import { HelpFunnels } from "./help-funnels";
 import { PhotoViewer } from "./photo-viewer";
+import { PhotoCheckLine, PhotoCompare } from "./photo-compare";
+import { needsPhotoCheck, photoCount } from "@/lib/photo-check-core";
 import { ProductsTab } from "./products-tab";
 import { ReplyText, TablePreview } from "./reply-text";
 import { addressProven } from "@/lib/cs-address";
@@ -249,7 +251,7 @@ function useRun() {
 
 const TABS = ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"];
 
-export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, pendingLists, canEdit, miaCoverage, miaCount, mailReads }: { /** Os casos de cada linha do «Para decidir» (nas que não são de casos, só a contagem). */ pendingLists: Record<string, string[]>; productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; miaCoverage: MiaCoverageView }) {
+export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, pendingLists, canEdit, miaCoverage, miaCount, mailReads, isOwner }: { isOwner: boolean; /** Os casos de cada linha do «Para decidir» (nas que não são de casos, só a contagem). */ pendingLists: Record<string, string[]>; productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; miaCoverage: MiaCoverageView }) {
   const router = useRouter();
   // O separador aberto é o do endereço (?tab=): assim o endereço nunca diz um separador diferente do que se vê.
   const address = useSearchParams();
@@ -336,7 +338,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
       />
       </div>
       <div ref={contentRef}>
-      {tab === "casos" && <CasesTab key={`${reopened}-${openedCase ?? "lista"}`} initialCase={openedCase} only={isPendingCaseList(only) ? { label: PENDING_CASE_LISTS[only], ids: pendingLists[only] ?? [] } : null} onLeaveOnly={() => setTab("casos")} cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} />}
+      {tab === "casos" && <CasesTab key={`${reopened}-${openedCase ?? "lista"}`} initialCase={openedCase} only={isPendingCaseList(only) ? { label: PENDING_CASE_LISTS[only], ids: pendingLists[only] ?? [] } : null} onLeaveOnly={() => setTab("casos")} cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} isOwner={isOwner} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
       {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
       {tab === "precos" && <PricesTab key={reopened} initialFilter={only === "contrapropostas" ? "a_negociar" : undefined} products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
@@ -535,7 +537,7 @@ function inGroup(c: CsCaseView, group: CaseGroup): boolean {
   return groupOf(c) === group;
 }
 
-function CasesTab({ cases, mia, changes, canEdit, initialCase, only, onLeaveOnly }: { /** Lista aberta por uma linha do «Para decidir»: só estes casos. */ only: { label: string; ids: string[] } | null; onLeaveOnly: () => void; initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
+function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, onLeaveOnly }: { isOwner: boolean; /** Lista aberta por uma linha do «Para decidir»: só estes casos. */ only: { label: string; ids: string[] } | null; onLeaveOnly: () => void; initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const [status, setStatus] = useState<CaseGroup>(() => {
     const c = cases.find((x) => x.id === initialCase);
     return c && !isPending(c) ? groupOf(c) : "pendente";
@@ -872,7 +874,7 @@ function CasesTab({ cases, mia, changes, canEdit, initialCase, only, onLeaveOnly
             </div>
           )}
           {current ? (
-            <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} />
+            <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} isOwner={isOwner} />
           ) : (
             <p className="hidden rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground lg:block">
               Selecione um caso para ver o resumo e a resposta proposta.
@@ -1553,7 +1555,10 @@ function MoreDetails({ c }: { c: CsCaseView }) {
   );
 }
 
-function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
+/** Casos em que ele fechou a comparação sem responder: não volta a abrir sozinha até recarregar a página. */
+const compareLater = new Set<string>();
+
+function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: CsCaseView; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const { run, pending, error } = useRun();
   const [dialog, setDialog] = useState<"rejeitado" | "escalado" | null>(null);
   const [reason, setReason] = useState("");
@@ -1571,6 +1576,9 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
   const [negotiated, setNegotiated] = useState(false);
   const [promiseMax, setPromiseMax] = useState("");
   const [skipping, setSkipping] = useState(false);
+  // Com fotografias e a queixa de não ser o anunciado, a comparação abre com o caso e responde-se antes de aprovar.
+  const needsCheck = canEdit && needsPhotoCheck(c);
+  const [comparing, setComparing] = useState<"comparar" | "disputa" | null>(() => (needsCheck && !compareLater.has(c.id) ? "comparar" : null));
   const comp = c.compensation;
   const hold = comp?.hold ?? null;
   const needsConfirm = comp?.status === "proposta" || !!hold;
@@ -1644,7 +1652,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       )}
       {c.pfDispute && c.pfDispute.status !== "resolvida" && (
         <div className="rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">
-          <p className="font-medium">Disputa pendente do nosso lado no PrimeFlow ({c.pfDispute.status.replace(/_/g, " ")})</p>
+          <p className="font-medium">{c.pfDispute.status === "aberta" && !c.pfDispute.supplierReply ? "Disputa aberta na PrimeFlow, à espera da resposta da Mia" : `Disputa pendente do nosso lado no PrimeFlow (${c.pfDispute.status.replace(/_/g, " ")})`}</p>
           {c.pfDispute.supplierReply && (
             <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
               Resposta do fornecedor ({c.pfDispute.inOurInterest === false ? "não nos serve" : c.pfDispute.inOurInterest ? "serve-nos" : "por avaliar"}): {c.pfDispute.supplierReply}
@@ -1683,6 +1691,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
       {c.issueType === "alteracao_morada" && <AddressStatus c={c} mia={mia} />}
       <CaseChanges changes={changes} />
       <Latest c={c} reply={reply} setReply={setReply} canEdit={canEdit} />
+      {photoCount(c) > 0 && /\d{3,}/.test(c.orderNumber) && <PhotoCheckLine c={c} needed={needsCheck} canEdit={canEdit} onOpen={setComparing} />}
       {c.decisionQuestion && (
         <DecisionBox question={c.decisionQuestion} news={c.miaNews} value={decisionText} onChange={setDecisionText} disabled={!canEdit} />
       )}
@@ -1720,7 +1729,7 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
           <button
             type="button"
             disabled={pending}
-            onClick={() => (asksFirst ? setConfirming(true) : approve(needsConfirm))}
+            onClick={() => (needsCheck ? setComparing("comparar") : asksFirst ? setConfirming(true) : approve(needsConfirm))}
             className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
           >
             {approveLabel}
@@ -1783,6 +1792,19 @@ function CaseCard({ c, mia, changes, canEdit }: { c: CsCaseView; mia: CsMiaMessa
         </div>
       )}
       <MoreDetails c={c} />
+      {comparing && (
+        <PhotoCompare
+          c={c}
+          isOwner={isOwner}
+          canRewrite={canDecide && !c.decision && !!c.proposedReply.trim()}
+          approvedWaiting={groupOf(c) === "aprovado"}
+          startAtDispute={comparing === "disputa"}
+          onClose={() => {
+            compareLater.add(c.id);
+            setComparing(null);
+          }}
+        />
+      )}
       {skipping && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface p-4">

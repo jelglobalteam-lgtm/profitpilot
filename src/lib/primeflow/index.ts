@@ -1,5 +1,5 @@
 import "server-only";
-import { disputeCostBlocker, specialRequestCostBlocker } from "@/lib/cost-guard-core";
+import { disputeCostBlocker, scanMiaCost, specialRequestCostBlocker } from "@/lib/cost-guard-core";
 import { connectToDatabase } from "@/lib/db";
 import { assertNotPaused } from "@/lib/automation-pause";
 import { decrypt } from "@/lib/crypto";
@@ -65,8 +65,10 @@ import {
   openSpecials,
   pastDisputes,
   planDispute,
+  REPLACES_SPECIAL,
   siblingDisputes,
   waitingDisputes,
+  type DisputeInput,
   type WaitingDispute,
 } from "@/lib/primeflow/disputes";
 import { conversationImages, imagesContent, readLimited, type ImageLoader } from "@/lib/primeflow/conversation-images";
@@ -317,51 +319,125 @@ async function disputePhotos(mailbox: string, wanted: Json[]): Promise<Buffer[]>
   return out;
 }
 
+type DisputeRun =
+  /** uncertain: o pedido chegou a sair, por isso a disputa pode ter ficado aberta. */
+  | { error: string; uncertain?: boolean }
+  | { error: null; what: string; message: string; parts: Part[]; notes: string[]; past: string; photos: number; image: Buffer | null; opened: boolean; seen: boolean };
+
+/**
+ * Prepara a disputa com todos os travões e, só com confirm, abre-a. Serve o conector e o ecrã de comparar fotografias.
+ * replaceSpecials: junta a frase que diz que substitui a solicitação especial aberta, em vez de recusar.
+ */
+async function runDispute(
+  call: PfCall,
+  writer: () => Promise<PfCall>,
+  orderId: number,
+  input: DisputeInput,
+  opts: { confirm: boolean; replaceSpecials?: boolean; blocker: () => string | null; loadPhotos: () => Promise<Buffer[]> },
+): Promise<DisputeRun> {
+  const { parts } = await fetchParts(call, { shopify_order_id: orderId }, wait);
+  let plan = planDispute(parts, input);
+  if (!plan.body) return { error: plan.error };
+  const blocked = opts.blocker();
+  if (blocked) return { error: blocked };
+
+  const openDisputes = async () => mergeDisputes([await fetchThreads(call, "disputes", "open", wait), await fetchThreads(call, "disputes", "action-required", wait)]);
+  const open = await openDisputes();
+  const already = openDisputeBlocker(plan.chosen, open);
+  if (already) return { error: already };
+  const specials = await fetchThreads(call, "special_requests", "open", wait);
+  let special = openSpecials(plan.chosen, specials, input.message);
+  if (special.error && opts.replaceSpecials) {
+    const message = `${input.message.trim()}\n${REPLACES_SPECIAL}`;
+    plan = planDispute(parts, { ...input, message });
+    if (!plan.body) return { error: plan.error };
+    special = openSpecials(plan.chosen, specials, message);
+  }
+  if (special.error) return { error: special.error };
+
+  const photos = await opts.loadPhotos();
+  const image = photos.length ? await joinPhotos(photos) : null;
+  const notes = [special.note, siblingDisputes(plan.chosen, open)].filter(Boolean);
+  const message = str(plan.body.dispute_conversion);
+  const what =
+    `Disputa «${input.issue}», solução «${input.solution}», para ${plan.chosen.map((p) => `${p.number} (${p.status}, ${p.item})`).join("; ")}:\n${message}` +
+    `${plan.body.others_reason ? `\nMotivo escrito: ${str(plan.body.others_reason)}` : ""}\n${photos.length ? `Fotografias: ${photos.length}, numa só imagem.` : "Sem fotografias."}${notes.map((n) => `\n${n}`).join("")}`;
+  const done = { error: null, what, message, parts: plan.chosen, notes, photos: photos.length, image };
+
+  if (!opts.confirm) {
+    const past = pastDisputes(plan.chosen, [...(await fetchThreads(call, "disputes", "declined", wait)), ...(await fetchThreads(call, "disputes", "approved", wait))]);
+    return { ...done, past, opened: false, seen: false };
+  }
+
+  if (image) plan.body.attachment = { name: `${plan.chosen[0].number.replace(/[^\w-]/g, "")}.jpg`, data: image.toString("base64") };
+  const write = await writer();
+  try {
+    await send(write, "create-dispute", plan.body, wait);
+  } catch (e) {
+    return { error: `A disputa pode não ter ficado aberta: ${e instanceof Error ? e.message : "erro"}`, uncertain: true };
+  }
+  // A disputa já foi: uma falha a conferir não pode parecer uma falha a abrir.
+  const seen = await openDisputes().then((rows) => Boolean(openDisputeBlocker(plan.chosen, rows)), () => false);
+  return { ...done, past: "", opened: true, seen };
+}
+
 async function createDispute(call: PfCall, writer: () => Promise<PfCall>, gql: StoreGql, args: Json): Promise<McpResult> {
   const id = await shopifyId(gql, str(args.store), str(args.order));
-  const { parts } = await fetchParts(call, { shopify_order_id: id }, wait);
   const wanted = Array.isArray(args.photos) ? (args.photos as Json[]) : [];
-  const plan = planDispute(parts, {
+  const input: DisputeInput = {
     parts: Array.isArray(args.parts) ? args.parts.map(str) : [],
     issue: str(args.issue),
     solution: str(args.solution),
     message: str(args.message),
     otherReason: str(args.other_reason),
     photos: wanted.length,
+  };
+  const texts = [input.message, input.otherReason].filter(Boolean).join("\n");
+  const r = await runDispute(call, writer, id, input, {
+    confirm: args.confirm === true,
+    blocker: () => disputeCostBlocker({ message: texts, order: str(args.order), quote: str(args.quote), saidAt: str(args.said_at), messageId: str(args.message_id) }, new Date()),
+    loadPhotos: () => disputePhotos(str(args.mailbox), wanted),
   });
-  if (!plan.body) return fail(plan.error);
-  const texts = [str(args.message), str(args.other_reason)].filter(Boolean).join("\n");
-  const blocked = disputeCostBlocker({ message: texts, order: str(args.order), quote: str(args.quote), saidAt: str(args.said_at), messageId: str(args.message_id) }, new Date());
-  if (blocked) return fail(blocked);
-
-  const openDisputes = async () => mergeDisputes([await fetchThreads(call, "disputes", "open", wait), await fetchThreads(call, "disputes", "action-required", wait)]);
-  const open = await openDisputes();
-  const already = openDisputeBlocker(plan.chosen, open);
-  if (already) return fail(already);
-  const special = openSpecials(plan.chosen, await fetchThreads(call, "special_requests", "open", wait), str(args.message));
-  if (special.error) return fail(special.error);
-
-  const photos = await disputePhotos(str(args.mailbox), wanted);
-  const image = photos.length ? await joinPhotos(photos) : null;
-  const what =
-    `Disputa «${str(args.issue)}», solução «${str(args.solution)}», para ${plan.chosen.map((p) => `${p.number} (${p.status}, ${p.item})`).join("; ")}:\n${str(plan.body.dispute_conversion)}` +
-    `${plan.body.others_reason ? `\nMotivo escrito: ${str(plan.body.others_reason)}` : ""}\n${photos.length ? `Fotografias: ${photos.length}, numa só imagem.` : "Sem fotografias."}${[special.note, siblingDisputes(plan.chosen, open)].filter(Boolean).map((n) => `\n${n}`).join("")}`;
-
-  if (args.confirm !== true) {
-    const past = pastDisputes(plan.chosen, [...(await fetchThreads(call, "disputes", "declined", wait)), ...(await fetchThreads(call, "disputes", "approved", wait))]);
-    const preview = ok(`PRÉ-VISUALIZAÇÃO (nada aberto). ${what}${past ? `\nATENÇÃO, já houve disputa: ${past}.` : ""}\nVeja a imagem e repita com confirm=true.`);
-    return image ? { ...preview, content: [...preview.content, { type: "image", data: image.toString("base64"), mimeType: "image/jpeg" }] } : preview;
+  if (r.error !== null) return fail(r.uncertain ? `${r.error}\nAntes de repetir, veja em primeflow_disputes se já lá está.` : r.error);
+  if (!r.opened) {
+    const preview = ok(`PRÉ-VISUALIZAÇÃO (nada aberto). ${r.what}${r.past ? `\nATENÇÃO, já houve disputa: ${r.past}.` : ""}\nVeja a imagem e repita com confirm=true.`);
+    return r.image ? { ...preview, content: [...preview.content, { type: "image", data: r.image.toString("base64"), mimeType: "image/jpeg" }] } : preview;
   }
+  return ok(`Aberta na PrimeFlow. ${r.what}\n${r.seen ? "Conferido: já aparece nas disputas abertas." : "Ainda não aparece nas disputas abertas: confirmar em primeflow_disputes e não voltar a abrir."}`);
+}
 
-  if (image) plan.body.attachment = { name: `${plan.chosen[0].number.replace(/[^\w-]/g, "")}.jpg`, data: image.toString("base64") };
-  try {
-    await send(await writer(), "create-dispute", plan.body, wait);
-  } catch (e) {
-    return fail(`A disputa pode não ter ficado aberta: ${e instanceof Error ? e.message : "erro"}\nAntes de repetir, veja em primeflow_disputes se já lá está.`);
-  }
-  // A disputa já foi: uma falha a conferir não pode parecer uma falha a abrir.
-  const seen = await openDisputes().then((rows) => Boolean(openDisputeBlocker(plan.chosen, rows)), () => false);
-  return ok(`Aberta na PrimeFlow. ${what}\n${seen ? "Conferido: já aparece nas disputas abertas." : "Ainda não aparece nas disputas abertas: confirmar em primeflow_disputes e não voltar a abrir."}`);
+const liveWriter = async () => {
+  await assertNotPaused("primeflow_escrita");
+  return liveCall(await apiKey(true));
+};
+
+/** As partes de uma encomenda e porque é que cada uma não se pode disputar ("" se pode). Só leitura, para o ecrã de comparar fotografias. */
+export async function disputableParts(orderIds: number[]): Promise<{ part: Part; blocked: string }[]> {
+  const call = await readCall();
+  const [open, action, ...orders] = await Promise.all([
+    fetchThreads(call, "disputes", "open", wait),
+    fetchThreads(call, "disputes", "action-required", wait),
+    ...orderIds.map((id) => fetchParts(call, { shopify_order_id: id }, wait).then((r) => r.parts)),
+  ]);
+  const disputes = mergeDisputes([open, action]);
+  return goodsParts(orders.flat()).map((part) => ({
+    part,
+    blocked: openDisputeBlocker([part], disputes) ? "Já tem uma disputa aberta" : !part.paid ? "Ainda não a pagámos à Mia" : /cancel|refund/i.test(part.status) ? "Já cancelada ou reembolsada" : "",
+  }));
+}
+
+/** Disputa por artigo errado, pedida no ecrã de comparar fotografias. Quem chama confirma antes que é o Emanuel. */
+export async function wrongItemDispute(
+  orderId: number,
+  input: { parts: string[]; solution: "reembolso" | "reenviar"; message: string; photos: number },
+  opts: { confirm: boolean; loadPhotos: () => Promise<Buffer[]> },
+): Promise<DisputeRun> {
+  const accepts = scanMiaCost(input.message).accepts;
+  return runDispute(await readCall(), liveWriter, orderId, { ...input, issue: "produto_errado", otherReason: "" }, {
+    ...opts,
+    replaceSpecials: true,
+    blocker: () => (accepts.length ? `O texto aceita um custo («${accepts[0].slice(0, 160)}»): numa disputa nunca se aceitam custos.` : null),
+  });
 }
 
 export const PRIMEFLOW_TOOLS = [
@@ -624,10 +700,7 @@ export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql)
 async function runPrimeFlowTool(name: string, args: Json, gql: StoreGql, onFallback: () => void): Promise<McpResult> {
   try {
     const call = await readCall(onFallback);
-    const writer = async () => {
-      await assertNotPaused("primeflow_escrita");
-      return liveCall(await apiKey(true));
-    };
+    const writer = liveWriter;
     const productIds = (max: number) => {
       const ids = [...new Set((Array.isArray(args.product_ids) ? args.product_ids : []).map((v) => Math.floor(Number(v))).filter((n) => n > 0))];
       if (!ids.length) throw new PrimeFlowError("Indique 'product_ids' (vêm de primeflow_products).");
