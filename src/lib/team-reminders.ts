@@ -1,6 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
+import { toCaseView } from "@/lib/cs-data";
 import { listWorkspaceMembers } from "@/lib/members";
 import { nextTaskNumber } from "@/lib/operation-tasks";
 import { appPublicBaseUrl } from "@/lib/shopify-webhook";
@@ -24,7 +25,7 @@ import { CollectionBuild } from "@/models/CollectionBuild";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
-import { CsCase } from "@/models/CsCase";
+import { CsCase, type CsCaseDoc } from "@/models/CsCase";
 
 /**
  * Tarefas pedidas no WhatsApp e lembretes da equipa no grupo "Chefe JEL" (pedidos do Emanuel, 20/12/2026 23:22 e 23:24):
@@ -101,9 +102,13 @@ async function queuePendingCases(wid: Wid, now: Date, today: string) {
     decision: null,
     proposedReply: { $not: /^\s*\[Sem resposta proposta/i },
   })
-    .select("createdAt")
-    .lean<{ createdAt: Date }[]>();
-  const text = pendingCasesDigest(rows.map((r) => r.createdAt), now, `${appPublicBaseUrl() ?? DEFAULT_APP_URL}/operacao/atendimento?tab=casos`);
+    .lean<CsCaseDoc[]>();
+  // As mesmas datas e a mesma separação do ecrã Casos.
+  const cases = rows.map((r) => {
+    const v = toCaseView(r);
+    return { lastCustomerAt: new Date(v.lastCustomerAt), fromUs: !!v.outreach, outreachAt: v.outreach?.at ? new Date(v.outreach.at) : null, createdAt: new Date(v.createdAt) };
+  });
+  const text = pendingCasesDigest(cases, now, `${appPublicBaseUrl() ?? DEFAULT_APP_URL}/operacao/atendimento?tab=casos`);
   if (!text) return;
   await requestOutbox({ workspaceId: wid, destino: "equipa", text, requestedBy: "lembretes", reason: "Casos por decidir de dias anteriores", kind: "casos", ref });
 }
