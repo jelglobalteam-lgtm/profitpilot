@@ -1,6 +1,8 @@
+import { MAX_DISPUTE_PHOTOS } from "@/lib/photo-check-core";
+
 /** A PrimeFlow aceita uma só imagem por disputa: várias fotografias juntam-se numa grelha, sem cortar nenhuma. */
 
-export const MAX_DISPUTE_PHOTOS = 6;
+export { MAX_DISPUTE_PHOTOS };
 const CELL = 1000;
 const GAP = 16;
 

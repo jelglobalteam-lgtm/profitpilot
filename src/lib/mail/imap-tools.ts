@@ -226,7 +226,7 @@ function parsedAddr(a?: AddressObject | AddressObject[]) {
   return list.map((x) => x.text).filter(Boolean).join(", ");
 }
 
-function structureSummary(node?: MessageStructureObject) {
+export function structureSummary(node?: MessageStructureObject) {
   let files = 0;
   let images = 0;
   let forwarded = 0;

@@ -7,6 +7,7 @@ import {
   CS_STATUSES,
   CS_STORES,
 } from "@/lib/cs-types";
+import { PHOTO_VERDICTS } from "@/lib/photo-check-core";
 
 const TimelineSchema = new Schema(
   {
@@ -106,6 +107,21 @@ const CsCaseSchema = new Schema(
     decision: { type: String, enum: [...CS_DECISIONS, null], default: null },
     compensation: { type: CompensationSchema, default: null },
     pfDispute: { type: PfDisputeSchema, default: null },
+    /** Resposta à comparação das fotografias do cliente com as do site (src/lib/photo-check-core.ts), com as fotografias que havia. */
+    photoCheck: {
+      type: new Schema(
+        {
+          at: Date,
+          by: { type: Schema.Types.ObjectId, ref: "User" },
+          photoCount: Number,
+          items: { type: [new Schema({ key: String, title: String, verdict: { type: String, enum: PHOTO_VERDICTS } }, { _id: false })], default: [] },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    /** Uma disputa está a ser aberta agora: impede que dois toques abram duas. */
+    disputeLockAt: { type: Date, default: null },
     /** Morada ajustada na PrimeFlow (pela rotina ou pelo Emanuel). */
     addressAdjusted: {
       type: new Schema({ done: Boolean, at: Date, orderName: String, address: String, customerNotifiedAt: Date }, { _id: false }),
