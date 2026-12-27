@@ -2,6 +2,7 @@ import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { toCaseView } from "@/lib/cs-data";
+import { outreachSince } from "@/lib/cs-outreach";
 import { listWorkspaceMembers } from "@/lib/members";
 import { nextTaskNumber } from "@/lib/operation-tasks";
 import { appPublicBaseUrl } from "@/lib/shopify-webhook";
@@ -106,7 +107,8 @@ async function queuePendingCases(wid: Wid, now: Date, today: string) {
   // As mesmas datas e a mesma separação do ecrã Casos.
   const cases = rows.map((r) => {
     const v = toCaseView(r);
-    return { lastCustomerAt: new Date(v.lastCustomerAt), fromUs: !!v.outreach, outreachAt: v.outreach?.at ? new Date(v.outreach.at) : null, createdAt: new Date(v.createdAt) };
+    const since = v.outreach && outreachSince(v.timeline, v.outreach);
+    return { lastCustomerAt: new Date(v.lastCustomerAt), fromUs: !!v.outreach, outreachAt: since ? new Date(since) : null, createdAt: new Date(v.createdAt) };
   });
   const text = pendingCasesDigest(cases, now, `${appPublicBaseUrl() ?? DEFAULT_APP_URL}/operacao/atendimento?tab=casos`);
   if (!text) return;

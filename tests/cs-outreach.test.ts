@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { outreachOf, type OutreachInput } from "@/lib/cs-outreach";
+import { outreachSince, outreachOf, type OutreachInput } from "@/lib/cs-outreach";
 
 const client = { at: "2026-12-01T09:00:00Z", role: "cliente", summary: "1.º email: pergunta quando chega.", emailPt: "Quando chega?" };
 const answer = { at: "2026-12-02T10:00:00Z", role: "nos", summary: "Resposta aprovada enviada pela ligação de email.", emailPt: "Enviamos o rastreio quando houver." };
@@ -83,4 +83,16 @@ test("primeiro contacto nosso, sem nenhum email do cliente: morada com erro", ()
 test("sem proposta ou caso fechado: nada a mostrar", () => {
   assert.equal(outreachOf({ ...base, status: "respondido" }), null);
   assert.equal(outreachOf({ ...base, proposedReply: "[Sem resposta proposta: falta a morada]" }), null);
+});
+
+test("outreachSince: conta da primeira proposta depois do nosso email, e não da nota mais recente", () => {
+  const t = [
+    { at: "2026-12-10T10:00:00.000Z", summary: "Resposta proposta. Para aprovar." },
+    { at: "2026-12-11T10:00:00.000Z", summary: "Resposta aprovada enviada." },
+    { at: "2026-12-20T10:00:00.000Z", summary: "Seguimento proposto." },
+    { at: "2026-12-21T08:00:00.000Z", summary: "Pergunta de decisão refeita." },
+  ];
+  assert.equal(outreachSince(t, { at: t[3].at, answeredAt: t[1].at }), t[2].at);
+  assert.equal(outreachSince([], { at: t[3].at, answeredAt: null }), t[3].at);
+  assert.equal(outreachSince([], { at: null, answeredAt: null }), null);
 });
