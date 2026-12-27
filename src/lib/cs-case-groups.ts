@@ -3,7 +3,7 @@ import type { CsCaseView, CsStatus } from "@/lib/cs-types";
 /**
  * Filtros do ecrã Casos (Atendimento). Separado do componente para se poder testar.
  * Regra de 20/12/2026 (Emanuel): um caso já aprovado não fica pendente. Os filtros por tema
- * (Moradas, Ameaças de chargeback) mostram só o que ainda espera uma decisão dele.
+ * (Moradas, Cancelamentos, Ameaças de chargeback) mostram só o que ainda espera uma decisão dele.
  */
 
 export type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "pendente" | "moradas" | "cancelamentos" | "ameaca";
@@ -50,9 +50,13 @@ export function isAddress(c: GroupCase): boolean {
   return c.issueType === "alteracao_morada" && isPending(c);
 }
 
-/** Pedidos de cancelamento em aberto e ainda sem decisão do Emanuel (1.ª e 2.ª resposta do 3b). */
+/**
+ * Pedidos de cancelamento que esperam o Emanuel (1.ª e 2.ª resposta do 3b).
+ * Já respondidos e à espera do cliente, do fornecedor ou da equipa não entram (27/12/2026): ficam no filtro
+ * «Com a rotina ou à espera» e em «Prazos e alertas» se passarem do prazo.
+ */
 export function isCancellation(c: GroupCase): boolean {
-  return c.issueType === "cancelamento" && c.status !== "resolvido" && c.status !== "respondido" && !c.decision;
+  return c.issueType === "cancelamento" && isPending(c);
 }
 
 /**
