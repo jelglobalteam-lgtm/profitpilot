@@ -240,11 +240,20 @@ export function costInCase(question: string): number | null {
 
 /* ---------------------------------------------------------------- Shopify pelo conector */
 
-/** Operações do Shopify que devolvem, dão ou gastam dinheiro. Pelo conector ninguém escreve o valor nem confirma. */
+/**
+ * Operações do Shopify que devolvem, dão ou gastam dinheiro. Pelo conector ninguém escreve o valor nem confirma.
+ * A bulkOperationRunMutation também: leva a operação verdadeira nas variáveis, onde não se vê.
+ */
 const MONEY_MUTATIONS =
-  /\b(refundCreate|returnRefund|returnProcess|orderCancel|orderCreate|draftOrderComplete|orderMarkAsPaid|orderCreateManualPayment|storeCreditAccountCredit|giftCardCreate|giftCardCredit|appPurchaseOneTimeCreate|appSubscriptionCreate|appSubscriptionLineItemUpdate)\b/g;
+  /\b(refundCreate|returnRefund|returnProcess|orderCancel|orderCreate|draftOrderComplete|orderMarkAsPaid|orderCreateManualPayment|storeCreditAccountCredit|giftCardCreate|giftCardCredit|appPurchaseOneTimeCreate|appSubscriptionCreate|appSubscriptionLineItemUpdate|bulkOperationRunMutation)\b/g;
+
+/**
+ * Procura-se no pedido inteiro, com textos e comentários. Retirá-los antes abria portas: cada leitor de GraphQL
+ * fecha um texto ou um comentário num sítio diferente, e a operação escondia-se aí. O nome tem sempre de estar
+ * escrito no pedido para correr; o preço é recusar também um texto que só o mencione.
+ */
+export const isMutationText = (query: string): boolean => /\bmutation\b/i.test(query);
 
 export function moneyMutations(query: string): string[] {
-  const code = query.replace(/#.*$/gm, "");
-  return /\bmutation\b/i.test(code) ? [...new Set(code.match(MONEY_MUTATIONS) ?? [])] : [];
+  return isMutationText(query) ? [...new Set(query.match(MONEY_MUTATIONS) ?? [])] : [];
 }

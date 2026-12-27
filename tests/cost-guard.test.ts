@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { amountConfirmed, checkCostAuthorization, costInCase, miaApprovalBlocker, moneyMutations, quoteGaps, scanMiaCost, scanReplyPromises, specialRequestCostBlocker, spokenAmount, type CostAuthorization } from "../src/lib/cost-guard-core.ts";
+import { amountConfirmed, checkCostAuthorization, costInCase, isMutationText, miaApprovalBlocker, moneyMutations, quoteGaps, scanMiaCost, scanReplyPromises, specialRequestCostBlocker, spokenAmount, type CostAuthorization } from "../src/lib/cost-guard-core.ts";
 
 const accepts = (en: string, pt = "") => scanMiaCost(en, pt).accepts.length > 0;
 const maybe = (en: string, pt = "") => scanMiaCost(en, pt).maybe.length > 0;
@@ -122,7 +122,26 @@ test("conector do Shopify: reconhece operações de dinheiro onde quer que estej
   assert.deepEqual(moneyMutations("mutation { refundCreate(input: {}) { refund { id } } }"), ["refundCreate"]);
   assert.deepEqual(moneyMutations("fragment F on Order { id }\nmutation M { a: orderCancel(orderId: 1) { job { id } } }"), ["orderCancel"]);
   assert.deepEqual(moneyMutations("mutation { draftOrderCreate(input: {}) { draftOrder { id } } }"), []);
-  assert.deepEqual(moneyMutations("query { orders(first: 1) { nodes { id } } } # refundCreate mutation"), []);
+  assert.deepEqual(moneyMutations("query { orders(first: 1) { nodes { id refunds { id } } } }"), []);
+});
+
+test("travão do conector: textos, comentários e pedidos em massa não escondem a operação", () => {
+  const refund = 'refundCreate(input: { note: "z" }) { refund { id } }';
+  for (const q of [
+    `mutation { a: tagsAdd(id: "x", tags: ["#1001"]) { node { id } } ${refund} }`,
+    `mutation { tagsAdd(id: "x", tags: ["\n"]) { node { id } } ${refund} }`,
+    String.raw`mutation { tagsAdd(id: "x", tags: ["""a\""""b"]) { node { id } } refundCreate(input: { note: """z""" }) { refund { id } } }`,
+    'mutation { tagsAdd(tags: ["""a""""]) { id } refundCreate(note: ["", """b""""]) { id } }',
+    'mutation { # \r """\n refundCreate(id: 1) { id } # \r """\n }',
+    String.raw`mutation { tagsAdd(id: "x", tags: ["a\\", "]) { id } refundCreate(input: { note: "b\\" "}) { id } }`,
+  ]) assert.deepEqual(moneyMutations(q), ["refundCreate"], q);
+  assert.deepEqual(moneyMutations('mutation($m: String!) { bulkOperationRunMutation(mutation: $m, stagedUploadPath: "x") { userErrors { message } } }'), ["bulkOperationRunMutation"]);
+});
+
+test("travão do conector: a palavra que pede o confirm também não se esconde, e uma leitura normal passa", () => {
+  assert.ok(isMutationText('fragment F on P { m(k: ["""a""""]) } mutation { tagsAdd(tags: ["", """b""""]) { id } }'));
+  assert.ok(!isMutationText('{ orders(first: 5, query: "name:#1001") { nodes { id refunds { id } } } }'));
+  assert.deepEqual(moneyMutations('mutation { orderUpdate(input: { note: "ok" }) { order { id } } }'), []);
 });
 
 test("pedido ao fornecedor: o que nos pode ser cobrado precisa das palavras dele; aceitar um custo, nunca", () => {
