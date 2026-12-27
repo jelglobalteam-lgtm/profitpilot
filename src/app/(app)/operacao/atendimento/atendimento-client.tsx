@@ -4,6 +4,7 @@ import { CostBox, PromiseBox, TypedAmount } from "@/components/cost-confirm";
 import { costInCase, eur, scanReplyPromises } from "@/lib/cost-guard-core";
 import { parseLocaleNumber } from "@/lib/parse-number";
 import { HelpTip } from "@/components/help-tip";
+import { TRIAL_RESULT_LABEL, TRIAL_STEP_LABEL } from "@/lib/cs-auto-trial-core";
 import { MailReadLine } from "./mail-read-line";
 import type { MailboxReadSummary } from "@/lib/mailbox-read-summary";
 import { approvalLabel, compensationKey, compensationLabel, confirmationText, needsNegotiation, outOfFunnel } from "@/lib/cs-compensation";
@@ -1949,8 +1950,8 @@ function TemplatesTab({ templates, canEdit }: { templates: CsTemplateView[]; can
               Por defeito, todos os templates exigem a sua aprovação. Com {AUTONOMY_THRESHOLD} aprovações sem edição, o
               template fica pronto para seguir sozinho e o botão pisca; só passa a seguir sozinho quando o ativar. Os que
               seguem sozinhos mostram o aviso «Envio automático ativo». Mesmo nesses, ficam para si os casos com ameaça,
-              disputa, compensação, pergunta ou texto diferente do template. Uma resposta que rejeitou ou que o Chefe reviu antes
-              de a aprovar conta como editada.
+              disputa, compensação, pergunta ou texto diferente do template. Uma resposta que rejeitou, ou cujo texto o Chefe mudou
+              antes de a aprovar, conta como editada.
             </HelpTip>
           </p>
         );
@@ -1958,6 +1959,44 @@ function TemplatesTab({ templates, canEdit }: { templates: CsTemplateView[]; can
       {templates.map((t) => (
         <TemplateRow key={t.id} t={t} canEdit={canEdit} />
       ))}
+    </div>
+  );
+}
+
+/** Ensaio do envio automático: o que teria saído sozinho, comparado com o que se decidiu. Não envia nada. */
+function TrialLine({ trial }: { trial: NonNullable<CsTemplateView["trial"]> }) {
+  const sent = trial.sentSame + trial.sentWrong.length;
+  const wrong = trial.sentWrong.length;
+  return (
+    <div className="space-y-1 rounded-md bg-muted px-2.5 py-2 text-sm">
+      <p className="flex flex-wrap items-center gap-x-1.5">
+        <span className="font-medium">Ensaio</span>
+        <HelpTip label="Ensaio">
+          A cada decisão, a app faz as verificações do envio automático como se este template estivesse ligado, e compara com
+          o que decidiu. Não envia nada. «Erros» são respostas que teriam saído sozinhas e que mudou, rejeitou ou não quis enviar.
+        </HelpTip>
+        <span className="text-muted-foreground">
+          {trial.total} {trial.total === 1 ? "decisão" : "decisões"}: {sent} {sent === 1 ? "teria saído sozinha" : "teriam saído sozinhas"},{" "}
+          {trial.heldSame + trial.heldRight} {trial.heldSame + trial.heldRight === 1 ? "ficava" : "ficavam"} para aprovação.
+        </span>
+      </p>
+      {sent > 0 && (
+        <p className={wrong ? "text-negative" : "text-positive"}>
+          {wrong
+            ? `${wrong} ${wrong === 1 ? "erro" : "erros"}: ${trial.sentWrong.slice(0, 5).map((x) => `${x.orderNumber || "sem encomenda"} (${TRIAL_RESULT_LABEL[x.result]})`).join(", ")}${wrong > 5 ? "…" : ""}`
+            : `Sem erros: ${sent === 1 ? "a que teria saído foi aprovada" : "as que teriam saído foram aprovadas"} sem mudar.`}
+        </p>
+      )}
+      {trial.heldRight > 0 && (
+        <p className="text-muted-foreground">
+          {trial.heldRight} {trial.heldRight === 1 ? "ficava retida e foi mudada, rejeitada ou ficou sem resposta" : "ficavam retidas e foram mudadas, rejeitadas ou ficaram sem resposta"}.
+        </p>
+      )}
+      {trial.onlyBlock.length > 0 && (
+        <p className="text-muted-foreground">
+          Aprovadas sem mudar, mas retidas só por um motivo: {trial.onlyBlock.map((b) => `${TRIAL_STEP_LABEL[b.step].toLowerCase()} (${b.count})`).join(", ")}.
+        </p>
+      )}
     </div>
   );
 }
@@ -2010,6 +2049,7 @@ function TemplateRow({ t, canEdit }: { t: CsTemplateView; canEdit: boolean }) {
           {AUTO_LABEL[t.autoState]}
         </label>
       </div>
+      {t.trial && <TrialLine trial={t.trial} />}
       <textarea
         value={body}
         onChange={(e) => setBody(e.target.value)}

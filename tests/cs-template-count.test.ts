@@ -65,4 +65,63 @@ describe("templateCountField", () => {
       "approvedEdited",
     );
   });
+
+  it("o Chefe conferir sem mudar o texto conta como limpo", () => {
+    for (const summary of [
+      "Proposta conferida pelo chefe",
+      "Proposta conferida pelo chefe: texto igual; acrescentada à pergunta a ligação.",
+      "Conferido pelo chefe, com a conversa lida: o texto não mudou.",
+      "Compensação conferida pelo chefe: 10,00 (10% de 100,00 €)",
+      "Pergunta de decisão refeita pelo chefe, sem opções. O texto ao cliente não mudou.",
+      "Nota do chefe (resposta aprovada, texto não alterado): falta o rastreio.",
+      "Alterações validadas pelo chefe: morada igual no Shopify.",
+      "Data no futuro corrigida pelo chefe: 20/12 10:00 para 09:56.",
+    ]) {
+      const timeline = [sent, { at: "2026-12-16T19:08:00Z", summary }];
+      assert.equal(templateCountField({ decision: "aprovado", timeline }), "approvedClean", summary);
+    }
+  });
+
+  it("qualquer mudança do texto pelo Chefe, ou uma nota que não se conhece, conta como editado", () => {
+    for (const summary of [
+      "Proposta revista pelo chefe: só a saudação.",
+      "Proposta refeita pelo chefe, pela observação do Emanuel.",
+      "Proposta atualizada pelo chefe: a data mudou.",
+      "Saudação trocada pelo chefe.",
+      "Chefe 23/12: proposta ajustada a pedido do Emanuel.",
+      "Chefe: visto.",
+      "Proposta conferida pelo chefe: corrigi a saudação.",
+      "Proposta conferida pelo chefe e texto corrigido: faltava o nome.",
+      "Proposta corrigida pelo chefe na assinatura; no resto, o texto não mudou.",
+      "Proposta conferida pelo chefe: R10, pede motivo e fotografias.",
+      "Proposta conferida pelo chefe: adicionei uma frase.",
+      "Nota do chefe: o texto não mudou; adicionei só uma frase.",
+      "Proposta conferida pelo chefe: o texto não mudou, só a saudação.",
+      "Proposta conferida pelo chefe: o texto não mudou, exceto a assinatura.",
+      "Proposta conferida pelo chefe: texto igual, menos a última frase.",
+      "Proposta conferida pelo chefe: texto igual ao do template.",
+      "Nota do chefe: o texto não mudou no essencial.",
+      "Nota do chefe: removi a última frase.",
+      "Nota do chefe: texto novo, mais curto.",
+      "Proposta conferida pelo chefe: apaguei a última frase.",
+      "Proposta conferida pelo chefe: passou a dizer 5 dias.",
+      "Nota do chefe: reescrevi a segunda frase.",
+      "Alteração validada pelo chefe; proposta reescrita com a data nova.",
+      "Proposta reescrita pelo chefe, como pedido pelo Emanuel.",
+      "Envio retido; texto corrigido pelo chefe.",
+    ]) {
+      const timeline = [sent, { at: "2026-12-16T19:08:00Z", summary }];
+      assert.equal(templateCountField({ decision: "aprovado", timeline }), "approvedEdited", summary);
+    }
+  });
+
+  it("o que o cliente escreveu sobre um chefe não é uma revisão", () => {
+    const timeline = [sent, { at: "2026-12-16T19:08:00Z", role: "cliente", summary: "Quer falar com o chefe; mudou de ideias." }];
+    assert.equal(templateCountField({ decision: "aprovado", timeline }), "approvedClean");
+  });
+
+  it("conferida depois de revista continua editada", () => {
+    const timeline = [sent, chefe("2026-12-16T18:00:00Z"), { at: "2026-12-16T19:00:00Z", summary: "Proposta conferida pelo chefe" }];
+    assert.equal(templateCountField({ decision: "aprovado", timeline }), "approvedEdited");
+  });
 });

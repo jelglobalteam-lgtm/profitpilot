@@ -30,6 +30,8 @@ import type {
   CsDecision,
 } from "@/lib/cs-types";
 import { templateAutoState } from "@/lib/cs-auto-templates";
+import { loadTrials } from "@/lib/cs-auto-trial";
+import type { TrialView } from "@/lib/cs-auto-trial-core";
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -193,7 +195,7 @@ export function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] 
   };
 }
 
-function toTemplateView(d: CsTemplateDoc): CsTemplateView {
+function toTemplateView(d: CsTemplateDoc, trial: TrialView | null): CsTemplateView {
   return {
     id: String(d._id),
     number: d.number,
@@ -212,6 +214,7 @@ function toTemplateView(d: CsTemplateDoc): CsTemplateView {
       alwaysManual: !!d.alwaysManual,
       approvedClean: d.approvedClean ?? 0,
     }),
+    trial,
   };
 }
 
@@ -273,6 +276,11 @@ export async function loadCsData(workspaceId: string) {
     console.error("[atendimento] mensagens da Mia por cruzar com as perguntas:", e);
     return new Map();
   });
+  // O ensaio é só informação: se não se conseguir ler, a página abre na mesma.
+  const trials = await loadTrials(wid).catch((e): Map<number, TrialView> => {
+    console.error("[atendimento] ensaio do envio automático:", e);
+    return new Map();
+  });
   const imgs = await CsCaseImage.find(
     // Os anexos da nossa resposta mostram-se à parte, não nas fotografias do cliente.
     { workspaceId: wid, caseId: { $in: cases.map((c) => c._id) }, purpose: { $ne: "resposta" } },
@@ -287,7 +295,7 @@ export async function loadCsData(workspaceId: string) {
   }
   return {
     cases: cases.map((c) => ({ ...toCaseView(c, byCase.get(String(c._id)) ?? []), miaNews: news.get(String(c._id)) ?? null })),
-    templates: templates.map(toTemplateView),
+    templates: templates.map((t) => toTemplateView(t, trials.get(t.number) ?? null)),
     mia: mia.map(toMiaView),
   };
 }

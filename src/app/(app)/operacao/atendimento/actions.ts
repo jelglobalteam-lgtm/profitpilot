@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
@@ -16,6 +17,7 @@ import { CsTemplate } from "@/models/CsTemplate";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { CsEvent } from "@/models/CsEvent";
 import { templateAutoState } from "@/lib/cs-auto-templates";
+import { caseSnapshot, dropTrial, recordTrial } from "@/lib/cs-auto-trial";
 import { CS_QUICK_ACTIONS, type CsStoreKey } from "@/lib/cs-types";
 import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { approvalCheck } from "@/lib/cs-compensation";
@@ -152,14 +154,16 @@ export async function decideCsCaseAction(
   const push = entries.length ? { $push: { timeline: { $each: entries.map((summary, i) => ({ at: now, n: count + 1 + i, summary })) } } } : {};
   // O valor entra no filtro: se a rotina mudar a compensação entre a leitura e a gravação, nada fica confirmado.
   const guard = check ? { "compensation.status": comp!.status, "compensation.amount": comp!.amount, "compensation.kind": comp!.kind, "compensation.percent": comp!.percent } : {};
+  // Para o ensaio do envio automático: o caso como estava antes desta decisão. Decidir outra vez a mesma proposta não conta.
+  const before = c.decision ? null : await caseSnapshot(c._id).catch(() => null);
   const saved = await CsCase.updateOne({ _id: c._id, workspaceId: wid, ...guard }, { $set: set, ...push });
   if (!saved.matchedCount) return { error: "A compensação mudou entretanto e nada foi aprovado. Atualize a página." };
 
   // Contadores do template: só aprovações contam. "Sem edição" só quando a proposta não foi rejeitada
   // pelo Emanuel nem revista pelo Chefe desde o último envio (decisão de 19/12/2026); senão conta como editada.
   // Confirmar de novo uma aprovação já contada não conta outra vez.
+  let field: TemplateCountField | null = null;
   if (c.templateId && oid(c.templateId) && !(held && wasApproved)) {
-    let field: TemplateCountField | null = null;
     if (decision === "aprovado") {
       const rejections = await CsEvent.find({ workspaceId: wid, caseId: c._id, type: "decisao:rejeitado" }, { createdAt: 1 }).lean();
       field = templateCountField({
@@ -175,6 +179,7 @@ export async function decideCsCaseAction(
       await CsCase.updateOne({ _id: c._id, workspaceId: wid }, { $set: { templateCountedAs: field } });
     }
   }
+  if (before) after(() => recordTrial(before, { decision, counted: field, at: now }));
 
   // Fica registado quando o Emanuel confirma uma compensação negociada fora do funil.
   await CsEvent.create({
@@ -261,6 +266,8 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
     note: String(c.decision),
     actorId: new mongoose.Types.ObjectId(user.id),
   });
+  // Depois do evento: um ensaio que ainda esteja a correr vê-o e não fica gravado.
+  await dropTrial(c._id, c.decidedAt).catch(() => undefined);
   revalidatePath("/operacao/atendimento");
   return { ok: true };
 }

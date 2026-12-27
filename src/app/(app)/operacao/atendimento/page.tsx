@@ -16,6 +16,9 @@ import { MIA_APPROVAL_HREF } from "@/lib/cs-pending-items";
 import { loadMailboxReads } from "@/lib/mailbox-reads";
 import { AtendimentoClient } from "./atendimento-client";
 
+/** O ensaio do envio automático lê o Shopify, a PrimeFlow e a caixa depois de cada decisão (after()). */
+export const maxDuration = 120;
+
 export const metadata: Metadata = { title: "Atendimento · Operação" };
 
 export default async function AtendimentoPage({

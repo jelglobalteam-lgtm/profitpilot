@@ -18,6 +18,8 @@ import {
   type FileAttachment,
 } from "@/lib/mail/case-mail";
 import { AUTO_TEMPLATE_NUMBERS } from "@/lib/cs-auto-templates";
+import { caseStep, type TrialBlock, type TrialStep } from "@/lib/cs-auto-trial-core";
+import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
   SECOND_REPLY_WAIT,
   isReplyTemplate,
@@ -37,6 +39,7 @@ import {
   type AutoOrder,
   type AutoPart,
 } from "@/lib/mail/case-auto-core";
+import { offTopic, topicOf } from "@/lib/mail/case-auto-topic";
 import {
   AFTER_SEND,
   SENDABLE_STATUSES,
@@ -45,6 +48,7 @@ import {
   sendCaseReply,
   senderOf,
   storesOfMailbox,
+  threadBlocker,
   type SendCase,
   type SendDeps,
 } from "@/lib/mail/case-send-core";
@@ -128,9 +132,9 @@ const databaseBlocker = (c: SendCase, ctx: AutoContext, now: Date) =>
   isReplyTemplate(ctx.template?.number ?? 0) ? replyCaseBlocker(c, ctx, now) : autoCaseBlocker(c, ctx);
 
 /** Este caso, o template e todos os outros casos do mesmo email ou da mesma encomenda, também apagados. */
-async function loadAutoContext(id: string): Promise<AutoContext | null> {
+async function loadAutoContext(id: string, snapshot?: Json): Promise<AutoContext | null> {
   const col = await cases();
-  const d = (await col.findOne({ _id: new mongoose.Types.ObjectId(id) })) as Json | null;
+  const d = snapshot ?? ((await col.findOne({ _id: new mongoose.Types.ObjectId(id) })) as Json | null);
   if (!d) return null;
   const templateId = str(d.templateId);
   const t = mongoose.isValidObjectId(templateId)
@@ -192,8 +196,8 @@ const AUTO_ORDER_QUERY = `query($q: String!, $address: Boolean!) { orders(first:
   events(first: 100, reverse: true) @include(if: $address) { nodes { message } }
 } } }`;
 
-/** A encomenda para o envio sem aprovação; null se algo falhar, e então nada sai. */
-async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string, address = false): Promise<AutoOrder | null> {
+/** A encomenda para o envio sem aprovação; null se algo falhar, e então nada sai. `strict` (ensaio): uma ligação falhada lança. */
+async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string, address = false, strict = false): Promise<AutoOrder | null> {
   const n = /\d{3,}/.exec(orderNumber)?.[0];
   if (!n || !SHOP_BY_STORE[store]) return null;
   try {
@@ -217,6 +221,7 @@ async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string, 
         };
       };
     };
+    if (strict && res.errors?.length) throw new Error("o Shopify devolveu um erro");
     const o = res.errors?.length ? null : res.data?.orders?.nodes?.find((x) => x.name === `#${n}`);
     if (!o) return null;
     return {
@@ -242,13 +247,14 @@ async function readAutoOrder(gql: StoreGql, store: string, orderNumber: string, 
             }
           : undefined,
     };
-  } catch {
+  } catch (e) {
+    if (strict) throw e;
     return null;
   }
 }
 
-/** Estado da entrega de cada parte na PrimeFlow; null se não se conseguiu ler tudo. */
-async function readAutoParts(gql: StoreGql, store: string, orderNumber: string): Promise<AutoPart[] | null> {
+/** Estado da entrega de cada parte na PrimeFlow; null se não se conseguiu ler tudo. `strict` (ensaio): uma ligação falhada lança. */
+async function readAutoParts(gql: StoreGql, store: string, orderNumber: string, strict = false): Promise<AutoPart[] | null> {
   try {
     // Só aqui: o módulo da PrimeFlow já importa este.
     const { orderParts } = await import("@/lib/primeflow");
@@ -269,7 +275,8 @@ async function readAutoParts(gql: StoreGql, store: string, orderNumber: string):
           day: local ? { day: Number(local[1]), month: Number(local[2]) } : null,
         };
       });
-  } catch {
+  } catch (e) {
+    if (strict) throw e;
     return null;
   }
 }
@@ -489,6 +496,66 @@ function liveDeps(gql: StoreGql): SendDeps {
       return notes;
     },
   };
+}
+
+/** Os cancelamentos esperam 4 h e 2 h 30 antes de sair: no ensaio conta o que sairia passada essa espera. */
+const TRIAL_WAIT_MS = 4 * 3_600_000;
+
+/**
+ * Ensaio: esta proposta teria saído sozinha, com o envio automático do template ligado? Faz as mesmas verificações do
+ * envio, sem parar na primeira que retém, e nunca envia nem grava. `d` é o caso como estava antes da decisão.
+ * null: o template não tem verificações preparadas. Lança se uma ligação falhar.
+ */
+export async function trialCase(d: Json, gql: StoreGql, now: Date): Promise<{ templateNumber: number; blocks: TrialBlock[] } | null> {
+  await connectToDatabase();
+  const id = String(d._id);
+  const loaded = await loadAutoContext(id, d);
+  const template = loaded?.template;
+  if (!loaded || !template || template.deleted || template.alwaysManual || !AUTO_TEMPLATE_NUMBERS.includes(template.number)) return null;
+  const n = template.number;
+  const ctx: AutoContext = { ...loaded, template: { ...template, autoSend: true, approvedClean: Math.max(template.approvedClean, AUTONOMY_THRESHOLD) } };
+  const c = toSendCase({ ...d, decision: null }, null);
+  const blocks: TrialBlock[] = [];
+  const add = (step: TrialStep, why: string | null) => {
+    if (why && !blocks.some((b) => b.why === why)) blocks.push({ step, why });
+  };
+  const isReply = isReplyTemplate(n);
+  const later = isReply ? new Date(now.getTime() + TRIAL_WAIT_MS) : now;
+
+  const topic = n !== 49 && (isReply || !ctx.followUpOpen) && ctx.lastOriginal.trim() ? offTopic(ctx.lastOriginal, topicOf(n), c) : null;
+  add("cliente", topic);
+  const why = databaseBlocker(c, ctx, later);
+  if (why) add(caseStep(why), why);
+
+  const hasOrder = /\d{3,}/.test(c.orderNumber);
+  const order = hasOrder ? await readAutoOrder(gql, c.store, c.orderNumber, n === 49, true) : null;
+  // O n.º 49 só sai com a encomenda por expedir: não precisa da entrega.
+  const parts = order?.fulfillments.length && n !== 49 ? await readAutoParts(gql, c.store, c.orderNumber, true) : null;
+  if (isReply) {
+    add("encomenda", replyOrderBlocker(c, n, order, parts, later));
+    add("texto", replyTextBlocker(c, n));
+  } else {
+    add("encomenda", autoOrderBlocker(c, order, now, n));
+    if (order) {
+      if (order.fulfillments.length) add("encomenda", autoTransitBlocker(order, parts, now));
+      add("texto", autoTextBlocker(c, order, n === 13 ? { parts: parts ?? [], discountGiven: ctx.discountGiven, now } : undefined));
+    }
+  }
+
+  const sending: SendCase = { ...c, auto: true, decision: "aprovado", decidedAt: c.updatedAt ?? null };
+  const checked = new Set(["shopify"]);
+  add("caso", caseBlocker(sending, later, checked));
+  const sender = senderOf(c.store);
+  if (sender) {
+    const cred = await resolveMailbox(sender.mailbox);
+    const email = c.customerEmail.trim();
+    const thread = await readThread(cred, email);
+    add("caixa", threadBlocker(sending, thread, checked));
+    const mail = await readCustomerMail(cred, email);
+    if (isReply) add("caixa", replyMailBlocker(c, n, thread, mail, later));
+    else if (order) add("caixa", autoMailBlocker(c, ctx, thread, mail, order));
+  }
+  return { templateNumber: n, blocks };
 }
 
 /** Propostas por aprovar de um template com envio automático ligado, mais antigas primeiro. */
