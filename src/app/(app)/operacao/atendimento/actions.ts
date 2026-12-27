@@ -19,6 +19,7 @@ import { templateAutoState } from "@/lib/cs-auto-templates";
 import { CS_QUICK_ACTIONS, type CsStoreKey } from "@/lib/cs-types";
 import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { approvalCheck } from "@/lib/cs-compensation";
+import { ptAfterEdit, replyRecord } from "@/lib/cs-reply-edit";
 import { templateCountField, type TemplateCountField } from "@/lib/cs-template-count";
 
 type Result = { ok?: boolean; error?: string };
@@ -109,7 +110,11 @@ export async function decideCsCaseAction(
     decidedAt: now,
     decidedBy: new mongoose.Types.ObjectId(user.id),
   };
-  if (decision === "aprovado_com_edicao" && editedReply) set.proposedReply = editedReply;
+  if (decision === "aprovado_com_edicao" && editedReply) {
+    set.proposedReply = editedReply;
+    // A tradução continua a ser a do texto anterior: leva um aviso, para ninguém a ler como o que foi enviado.
+    set.proposedReplyPt = ptAfterEdit(c.proposedReplyPt ?? "", c.proposedReply ?? "", editedReply);
+  }
   // Só a confirmação na app torna a compensação executável pela rotina; rejeitar ou escalar não a confirma.
   const negotiatedEntry =
     check && check.error === null && check.negotiated && comp
@@ -177,6 +182,7 @@ export async function decideCsCaseAction(
     caseId: c._id,
     type: `decisao:${decision}`,
     note: negotiatedEntry ? `${note}${note ? " " : ""}[${negotiatedEntry}]` : note,
+    reply: replyRecord(decision, c.proposedReply ?? "", c.proposedReplyPt ?? "", editedReply),
     actorId: new mongoose.Types.ObjectId(user.id),
   });
   revalidatePath("/operacao/atendimento");
