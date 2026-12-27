@@ -10,12 +10,25 @@ import { Store } from "@/models/Store";
 const DAYS = 90;
 /** O que não couber fica para a noite seguinte. */
 const MAX_MS = 60_000;
+/**
+ * O pedido da noite morre aos 300 s, já com as vendas lá dentro. Depois da última verificação ainda cabem dois
+ * pedidos à Shopify e o registo: sem esta folga, perdia-se a conta do que se fechou.
+ */
+const STOP_MS = 240_000;
 const REQUEST_MS = 15_000;
+
+const inTime = <T>(work: Promise<T>): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, no) => {
+    timer = setTimeout(() => no(new Error("a Shopify não respondeu a tempo.")), REQUEST_MS);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+};
 
 async function connect(store: { shopDomain?: string | null }): Promise<CloseGql> {
   const domain = normalizeShopDomain(store.shopDomain ?? "");
   const { clientId, clientSecret } = getStoreCredentials(store as never);
-  const { accessToken } = await getClientCredentialsToken(domain, clientId, clientSecret);
+  const { accessToken } = await inTime(getClientCredentialsToken(domain, clientId, clientSecret));
   return async <T>(query: string, variables?: Record<string, unknown>) => {
     const res = await fetch(`https://${domain}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
       method: "POST",
@@ -30,19 +43,21 @@ async function connect(store: { shopDomain?: string | null }): Promise<CloseGql>
   };
 }
 
-/** Todas as noites, depois da sincronização das vendas. Nunca lança. */
-export async function closeShippingProtection(): Promise<{ closed: number; failed: number }> {
+/** Todas as noites, depois da sincronização das vendas. `requestAt` é a hora a que o pedido da noite começou. Nunca lança. */
+export async function closeShippingProtection(requestAt: Date): Promise<{ closed: number; failed: number }> {
   const at = new Date();
-  const mayWrite = async () => Date.now() - at.getTime() < MAX_MS && !(await loadPause("shopify_escrita")).paused;
+  const until = Math.min(at.getTime() + MAX_MS, requestAt.getTime() + STOP_MS);
+  // Sem se saber se alguém carregou em parar, pára-se, e o que já se fechou fica contado.
+  const goOn = async () => Date.now() < until && !(await loadPause("shopify_escrita").catch(() => ({ paused: true }))).paused;
   let closed = 0;
   const errors: string[] = [];
   try {
     await connectToDatabase();
     const stores = await Store.find({ deletedAt: null, status: "active", autoSync: true, platform: "shopify" }).lean();
     for (const s of stores) {
-      if (!(await mayWrite())) break;
+      if (!(await goOn())) break;
       try {
-        const r = await closeInStore(await connect(s), new Date(at.getTime() - DAYS * 86_400_000), mayWrite);
+        const r = await closeInStore(await connect(s), new Date(at.getTime() - DAYS * 86_400_000), goOn);
         closed += r.closed;
         errors.push(...r.errors);
       } catch (e) {

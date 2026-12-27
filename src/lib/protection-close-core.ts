@@ -84,16 +84,17 @@ type OrdersPage = { orders: { pageInfo: { hasNextPage: boolean; endCursor: strin
 type Closed = { fulfillmentCreate: { fulfillment: { status: string } | null; userErrors: { message: string }[] } };
 
 /**
- * Fecha a proteção nas encomendas de uma loja cujos artigos já saíram. `mayWrite` corre antes de cada escrita e diz se
- * ainda se pode continuar. Uma encomenda que falhe fica nos erros e não trava as outras; a noite seguinte volta a tentar.
+ * Fecha a proteção nas encomendas de uma loja cujos artigos já saíram. `goOn` corre antes de cada leitura e de cada escrita
+ * e diz se ainda há tempo e se ninguém carregou em parar. Uma encomenda que falhe fica nos erros e não trava as outras; a noite seguinte volta a tentar.
  */
-export async function closeInStore(gql: CloseGql, since: Date, mayWrite: () => Promise<boolean>): Promise<{ closed: number; errors: string[] }> {
+export async function closeInStore(gql: CloseGql, since: Date, goOn: () => Promise<boolean>): Promise<{ closed: number; errors: string[] }> {
   const out = { closed: 0, errors: [] as string[] };
   const { currentAppInstallation: app } = await gql<{ currentAppInstallation: { accessScopes: { handle: string }[] } }>(SCOPES);
   if (!canClose(app.accessScopes.map((s) => s.handle))) return out;
   const q = `fulfillment_status:partial created_at:>='${since.toISOString()}'`;
   let after: string | null = null;
   for (let page = 0; page < PAGES; page++) {
+    if (!(await goOn())) return out;
     let orders: OrdersPage["orders"];
     try {
       ({ orders } = await gql<OrdersPage>(ORDERS, { q, after }));
@@ -103,13 +104,14 @@ export async function closeInStore(gql: CloseGql, since: Date, mayWrite: () => P
       break;
     }
     for (const o of orders.nodes.filter(onlyProtectionLeft)) {
+      if (!(await goOn())) return out;
       try {
         const { order } = await gql<{ order: { fulfillmentOrders: { nodes: FulfillmentOrderRow[] } } | null }>(WAITING, { id: o.id });
         const asks = protectionFulfillments(order?.fulfillmentOrders.nodes ?? []);
         // Também quando não vem nenhuma: a proteção pode estar num armazém que esta permissão não deixa ver.
         if (!asks.length) out.errors.push(`${o.name}: a Shopify não deixa fechar a proteção.`);
         for (const fulfillment of asks) {
-          if (!(await mayWrite())) return out;
+          if (!(await goOn())) return out;
           const { fulfillmentCreate: r } = await gql<Closed>(CLOSE, { fulfillment });
           if (r.userErrors.length || !r.fulfillment) throw new Error(r.userErrors[0]?.message ?? "a Shopify não confirmou.");
           out.closed++;
@@ -128,7 +130,7 @@ export async function closeInStore(gql: CloseGql, since: Date, mayWrite: () => P
  * Operações que dão artigos como enviados ou mexem num envio: só a app as faz, e só para a proteção.
  * Procura-se no pedido inteiro, como no travão do dinheiro, que já recusa as alterações em massa.
  */
-const FULFILLMENT_MUTATIONS = /\b(?:fulfillment(?:Create|Cancel|EventCreate|TrackingInfoUpdate)\w*|fulfillmentOrder(?!s?\b)\w+|reverse(?:Delivery|Fulfillment)\w+)\b/g;
+const FULFILLMENT_MUTATIONS = /\b(?:fulfillment(?:Create|Cancel|EventCreate|TrackingInfoUpdate)\w*|fulfillment(?:Service|ConstraintRule)(?:Create|Update|Delete)|fulfillmentOrder(?!s?\b)\w+|reverse(?:Delivery|Fulfillment)\w+)\b/g;
 
 export function fulfillmentMutations(query: string): string[] {
   return isMutationText(query) ? [...new Set(query.match(FULFILLMENT_MUTATIONS) ?? [])] : [];

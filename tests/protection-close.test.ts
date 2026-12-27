@@ -99,6 +99,20 @@ describe("a volta da noite", () => {
     assert.deepEqual(await closeInStore(cut, new Date(), yes), { closed: 1, errors: ["Leitura das encomendas: sem resposta"] });
   });
 
+  it("quando o tempo acaba, pára também as leituras e guarda a conta", async () => {
+    const s = shop(SCOPES, [ready("1001"), ready("1002"), ready("1003")]);
+    let reads = 0;
+    const gql = (async (query: string, v: Record<string, never>) => {
+      if (!query.includes("fulfillmentOrders")) return s.gql(query, v);
+      if (reads++) throw new Error("sem resposta");
+      return s.gql(query, v);
+    }) as unknown as CloseGql;
+    // Página, 1.ª encomenda, escrita, 2.ª encomenda; na 3.ª já não há tempo.
+    let left = 4;
+    assert.deepEqual(await closeInStore(gql, new Date(), async () => left-- > 0), { closed: 1, errors: ["#1002: sem resposta"] });
+    assert.equal(reads, 2);
+  });
+
   it("sem permissão, parada ou com roupa por sair, não escreve nada", async () => {
     const off = shop(["write_orders"], [ready("1001")]);
     assert.deepEqual(await closeInStore(off.gql, new Date(), yes), { closed: 0, errors: [] });
@@ -113,7 +127,7 @@ describe("a volta da noite", () => {
 describe("conector: envios", () => {
   it("recusa tudo o que dê artigos como enviados ou mexa num envio", () => {
     assert.deepEqual(fulfillmentMutations("mutation { a: fulfillmentCreate(fulfillment: {}) { userErrors { message } } }"), ["fulfillmentCreate"]);
-    for (const m of ["fulfillmentCreateV2", "fulfillmentCancel", "fulfillmentEventCreate", "fulfillmentTrackingInfoUpdate", "fulfillmentTrackingInfoUpdateV2", "fulfillmentOrderMove", "fulfillmentOrdersSetFulfillmentDeadline"])
+    for (const m of ["fulfillmentCreateV2", "fulfillmentCancel", "fulfillmentEventCreate", "fulfillmentTrackingInfoUpdate", "fulfillmentTrackingInfoUpdateV2", "fulfillmentOrderMove", "fulfillmentOrdersSetFulfillmentDeadline", "fulfillmentServiceDelete"])
       assert.deepEqual(fulfillmentMutations(`mutation M($i: ID!) { ${m} (id: $i) { userErrors { message } } }`), [m]);
   });
   it("não se contorna com vírgulas, textos ou comentários", () => {

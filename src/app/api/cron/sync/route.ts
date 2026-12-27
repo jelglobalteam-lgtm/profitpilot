@@ -29,9 +29,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
   }
 
+  const startedAt = new Date();
   const result = await logCron("sync_vendas", runDueSyncs, (r) => ({ ok: r.synced, failed: r.failed }));
   // Depois das vendas, para nunca lhes tirar tempo.
-  await closeShippingProtection();
+  await closeShippingProtection(startedAt);
   if (!result) return NextResponse.json({ ok: true, paused: true });
   return NextResponse.json(
     { ok: true, ...result },
