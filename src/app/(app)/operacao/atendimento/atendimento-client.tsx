@@ -1971,14 +1971,14 @@ function TrialLine({ trial }: { trial: NonNullable<CsTemplateView["trial"]> }) {
     <div className="space-y-1 rounded-md bg-muted px-2.5 py-2 text-sm">
       <p className="flex flex-wrap items-center gap-x-1.5">
         <span className="font-medium">Ensaio</span>
-        <span className="text-muted-foreground">
-          {trial.total} {trial.total === 1 ? "decisão" : "decisões"}: {sent} {sent === 1 ? "teria saído sozinha" : "teriam saído sozinhas"},{" "}
-          {trial.heldSame + trial.heldRight} {trial.heldSame + trial.heldRight === 1 ? "ficava" : "ficavam"} para aprovação.
-        </span>
         <HelpTip label="Ensaio">
           A cada decisão, a app faz as verificações do envio automático como se este template estivesse ligado, e compara com
           o que decidiu. Não envia nada. «Erros» são respostas que teriam saído sozinhas e que mudou, rejeitou ou não quis enviar.
         </HelpTip>
+        <span className="text-muted-foreground">
+          {trial.total} {trial.total === 1 ? "decisão" : "decisões"}: {sent} {sent === 1 ? "teria saído sozinha" : "teriam saído sozinhas"},{" "}
+          {trial.heldSame + trial.heldRight} {trial.heldSame + trial.heldRight === 1 ? "ficava" : "ficavam"} para aprovação.
+        </span>
       </p>
       {sent > 0 && (
         <p className={wrong ? "text-negative" : "text-positive"}>

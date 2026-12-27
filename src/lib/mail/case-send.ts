@@ -522,7 +522,7 @@ export async function trialCase(d: Json, gql: StoreGql, now: Date): Promise<{ te
   const isReply = isReplyTemplate(n);
   const later = isReply ? new Date(now.getTime() + TRIAL_WAIT_MS) : now;
 
-  const topic = n !== 49 && !ctx.followUpOpen && ctx.lastOriginal.trim() ? offTopic(ctx.lastOriginal, topicOf(n), c) : null;
+  const topic = n !== 49 && (isReply || !ctx.followUpOpen) && ctx.lastOriginal.trim() ? offTopic(ctx.lastOriginal, topicOf(n), c) : null;
   add("cliente", topic);
   const why = databaseBlocker(c, ctx, later);
   if (why) add(caseStep(why), why);
