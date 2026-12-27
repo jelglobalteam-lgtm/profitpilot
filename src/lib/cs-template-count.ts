@@ -33,8 +33,8 @@ const OTHER_CHECK =
 /** A proposta conferida, sem mais nada escrito. Uma lista de verbos («corrigi», «tirei»…) fura-se sempre. */
 const BARE_CHECK = /^(?:proposta )?conferid[ao] pelo chefe\.?$/i;
 
-/** Conferida, ou com uma nota, e a dizer por palavras que o texto ficou igual. */
-const SAID_KEPT = /^(?:(?:proposta )?conferid[ao] pelo chefe|nota do chefe)\b[\s\S]*\b(?:texto n[aã]o alterado|texto igual|o texto (?:ao cliente )?n[aã]o mudou)\b/i;
+/** Conferida, ou com uma nota, e a dizer por palavras que o texto ficou igual, sem ressalvas («…, só a saudação»). */
+const SAID_KEPT = /^(?:(?:proposta )?conferid[ao] pelo chefe|nota do chefe)\b[\s\S]*\b(?:texto n[aã]o alterado|texto igual|o texto (?:ao cliente )?n[aã]o mudou)\s*(?:$|[.;:)])/i;
 
 /** Partes dessas notas que falam de mudar e não são sobre o texto ao cliente. */
 const NOT_THE_TEXT =
@@ -42,7 +42,7 @@ const NOT_THE_TEXT =
 
 /** Uma nota de conferência que também diz que se mudou alguma coisa conta como revisão. */
 const CHANGED =
-  /\b(?:corrig|reescr|revist|refeit|refiz|refaz|ajust(?:ei|ad)|troquei|trocad|atualiz(?:ei|ou|ad)|acrescent|adicion|coloquei|escrevi|inclu[ií]|inseri|reduzi|retir(?:ei|ou|ad)|tir(?:ei|ou|ad)|mud(?:ei|ou|ad)|alter(?:ei|ou|ad)|substitu|encurt|simplif|melhor(?:ei|ou|ad)|junt(?:ei|ou|ad)|remov|apag|elimin|cort(?:ei|ou|ad)|pus\b|posto\b|passou a|texto novo|nova vers[aã]o)/i;
+  /\b(?:exceto|salvo|corrig|reescr|revist|refeit|refiz|refaz|ajust(?:ei|ad)|troquei|trocad|atualiz(?:ei|ou|ad)|acrescent|adicion|coloquei|escrevi|inclu[ií]|inseri|reduzi|retir(?:ei|ou|ad)|tir(?:ei|ou|ad)|mud(?:ei|ou|ad)|alter(?:ei|ou|ad)|substitu|encurt|simplif|melhor(?:ei|ou|ad)|junt(?:ei|ou|ad)|remov|apag|elimin|cort(?:ei|ou|ad)|pus\b|posto\b|passou a|texto novo|nova vers[aã]o)/i;
 
 /** O Chefe mudou o texto que ia para o cliente? */
 export function revisedText(entry: { role?: string | null; summary?: string | null }): boolean {
