@@ -87,13 +87,13 @@ describe("texto das horas", () => {
 });
 
 describe("não correu à hora", () => {
-  const box = routineOf("caixa_essenza-vera")!; // 9:20 e 17:20
+  const box = routineOf("caixa_essenza-vera")!; // 9:50 e 17:50
   it("só depois da folga, e contra a última hora marcada", () => {
-    const morning = at("2026-12-23T09:21:00Z");
+    const morning = at("2026-12-23T09:51:00Z");
     assert.equal(isLate(box, morning, at("2026-12-23T17:00:00Z")), false);
     assert.equal(isLate(box, morning, at("2026-12-23T18:00:00Z")), false);
-    assert.equal(isLate(box, morning, at("2026-12-23T19:00:00Z")), true);
-    assert.equal(isLate(box, at("2026-12-23T17:20:30Z"), at("2026-12-24T08:00:00Z")), false);
+    assert.equal(isLate(box, morning, at("2026-12-23T19:30:00Z")), true);
+    assert.equal(isLate(box, at("2026-12-23T17:50:30Z"), at("2026-12-24T08:00:00Z")), false);
   });
   it("RivaSylt às 8:05, 10:05, 14:05, 18:05 e 22:05: os intervalos do dia e da noite não são atraso", () => {
     const riva = routineOf("caixa_rivasylt")!;

@@ -17,21 +17,29 @@ describe("mensagens da Mia por comparar", () => {
     assert.equal(uncheckedMessages([msg("a", 1, { kind: "imagem", text: "" })], []).length, 1);
   });
 
-  it("só é atraso ao fim de 4 h, contadas de quando a app recebeu", () => {
+  it("só é atraso ao fim de 5 h, contadas de quando a app recebeu", () => {
     const rows = [msg("a", 9), msg("b", 9, { seenAt: at(13) }), msg("c", 10, { seenAt: null })];
-    assert.deepEqual(lateMessages(rows, at(13)).map((m) => m.msgId), []);
-    assert.deepEqual(lateMessages(rows, at(14.5)).map((m) => m.msgId), ["a", "c"]);
+    assert.deepEqual(lateMessages(rows, at(14)).map((m) => m.msgId), []);
+    assert.deepEqual(lateMessages(rows, at(15.5)).map((m) => m.msgId), ["a", "c"]);
   });
 
   it("a noite não conta, porque ninguém compara das 22:00 às 8:00 de Lisboa", () => {
-    // Escrita às 2:00, às 7:59 e às 21:00: só passam as 4 h depois das 12:00 (a das 21:00, depois das 11:00 do dia seguinte).
-    assert.deepEqual(lateMessages([msg("a", 2)], at(12)), []);
-    assert.equal(lateMessages([msg("a", 2)], at(12.1)).length, 1);
-    assert.deepEqual(lateMessages([msg("b", 21)], at(24 + 11)), []);
-    assert.equal(lateMessages([msg("b", 21)], at(24 + 11.1)).length, 1);
+    // Escrita às 2:00, às 7:59 e às 21:00: só passam as 5 h depois das 13:00 (a das 21:00, depois das 12:00 do dia seguinte).
+    assert.deepEqual(lateMessages([msg("a", 2)], at(13)), []);
+    assert.equal(lateMessages([msg("a", 2)], at(13.1)).length, 1);
+    assert.deepEqual(lateMessages([msg("b", 21)], at(24 + 12)), []);
+    assert.equal(lateMessages([msg("b", 21)], at(24 + 12.1)).length, 1);
     // No verão são 8:00 em Lisboa às 7:00 UTC.
     const july = (h: number) => new Date(Date.UTC(2026, 6, 10, 0) + h * 3_600_000);
-    assert.equal(lateMessages([msg("c", 0, { at: july(2), seenAt: july(2) })], july(11.1)).length, 1);
+    assert.equal(lateMessages([msg("c", 0, { at: july(2), seenAt: july(2) })], july(12.1)).length, 1);
+  });
+
+  it("entre duas leituras da RivaSylt, e de noite, uma mensagem não chega a atrasada", () => {
+    // Chega logo depois de uma leitura e só é comparada na seguinte, que pode demorar 45 minutos.
+    for (const [seen, compared] of [[8.2, 10.8], [10.2, 14.8], [14.2, 18.8], [18.2, 22.8], [22.2, 24 + 8.8]])
+      assert.deepEqual(lateMessages([msg("a", seen)], at(compared)), [], `${seen}`);
+    // Se a leitura das 14:05 falhar, passa a atrasada.
+    assert.equal(lateMessages([msg("a", 10.2)], at(15.5)).length, 1);
   });
 
   it("uma mensagem aprovada nunca espera mais de 2 h", () => {

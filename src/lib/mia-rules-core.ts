@@ -8,8 +8,11 @@ const HOUR = 3_600_000;
 const STEP = HOUR / 4;
 /** Horas de Lisboa em que há quem compare: a primeira e a última leitura da conversa são às 8:05 e às 22:05. */
 const DAY = { from: 8, to: 22 };
-/** Uma mensagem por comparar há mais do que isto, contado nessas horas, é uma falha e segura o que está para seguir para a Mia. */
-export const RULES_LATE_MS = 4 * HOUR;
+/**
+ * Uma mensagem por comparar há mais do que isto, contado nessas horas, é uma falha e segura o que está para seguir para a Mia.
+ * As leituras têm até 4 horas entre si (10:05, 14:05, 18:05, 22:05): a quinta é para a leitura acabar.
+ */
+export const RULES_LATE_MS = 5 * HOUR;
 /** O travão nunca prende uma mensagem aprovada mais do que isto: se ninguém comparar, ela segue e a falha continua no controlo. */
 export const RULES_HOLD_MS = 2 * HOUR;
 /** As mensagens escritas e recebidas antes foram comparadas à mão, uma a uma, a 23/12/2026. */
