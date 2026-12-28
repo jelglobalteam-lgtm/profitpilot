@@ -30,6 +30,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { AppViewMode } from "@/lib/app-view-mode";
+import { agencyMobileNavItems, agencyNavItems } from "@/lib/nav-agency";
 
 export type NavItem = {
   label: string;
@@ -109,6 +110,7 @@ export function navItemsForStoreScope(
   storeId: string | null,
   viewMode: AppViewMode = "financial",
 ): NavItem[] {
+  if (viewMode === "agency") return agencyNavItems;
   if (viewMode === "operations") return operationsNavItems;
   return storeId ? storeNavItems : workspaceNavItems;
 }
@@ -118,6 +120,7 @@ export function navGroupsForStoreScope(
   storeId: string | null,
   viewMode: AppViewMode = "financial",
 ): NavGroup[] {
+  if (viewMode === "agency") return [{ label: "", items: agencyNavItems }];
   if (viewMode === "operations") {
     return [{ label: "", items: operationsNavItems }];
   }
@@ -171,6 +174,7 @@ export function pathAllowedForStoreScope(
   storeId: string | null,
   viewMode: AppViewMode = "financial",
 ): boolean {
+  if (viewMode === "agency") return pathname === "/agencia" || pathname.startsWith("/agencia/");
   if (viewMode === "operations") {
     return operationsNavItems.some(
       (i) => pathname === i.href || pathname.startsWith(`${i.href}/`),
@@ -201,6 +205,7 @@ export function mobilePrimaryNavItems(
   storeId: string | null,
   viewMode: AppViewMode = "financial",
 ): NavItem[] {
+  if (viewMode === "agency") return [...agencyMobileNavItems, mobileMoreNavItem];
   if (viewMode === "operations") {
     return [
       { label: "Hoje", href: "/operacao", icon: Kanban },

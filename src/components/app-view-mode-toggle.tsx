@@ -4,6 +4,7 @@ import { useTransition } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
+  APP_VIEW_MODES,
   APP_VIEW_MODE_LABEL,
   APP_VIEW_MODE_LABEL_SHORT,
   targetPathAfterModeSwitch,
@@ -51,7 +52,7 @@ export function AppViewModeToggle({
       aria-label="Modo da aplicação"
       aria-busy={pending}
     >
-      {(["financial", "operations"] as const).map((key) => (
+      {APP_VIEW_MODES.map((key) => (
         <button
           key={key}
           type="button"

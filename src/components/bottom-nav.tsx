@@ -13,6 +13,7 @@ import {
 } from "@/lib/nav";
 import { MobileNavMoreMenu } from "@/components/mobile-nav-more-menu";
 import { useAppViewModeContext } from "@/components/app-view-mode-provider";
+import { homePathForMode } from "@/lib/app-view-mode";
 import { cn } from "@/lib/utils";
 import { hrefWithScope } from "@/lib/scope-query";
 import { TAP_PRESS } from "@/lib/ui-press";
@@ -81,7 +82,7 @@ function BottomNavLinks() {
       router.prefetch(hrefWithScope(item.href, searchParams));
     }
     router.prefetch(hrefWithScope(
-      mode === "operations" ? "/operacao" : "/dashboard",
+      homePathForMode(mode),
       searchParams,
     ));
   }, [hrefs, overflowItems, mode, router, searchParams]);

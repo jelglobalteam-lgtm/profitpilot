@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense } from "react";
+import { usePathname } from "next/navigation";
 import { PeriodSelector } from "@/components/period-selector";
 import { useAppViewModeContext } from "@/components/app-view-mode-provider";
 
@@ -12,7 +13,9 @@ export function TopbarPeriodSelector({
   fullWidth?: boolean;
 }) {
   const { mode } = useAppViewModeContext();
-  if (mode === "operations") return null;
+  const pathname = usePathname();
+  // Na Agência o período só muda os números da página Performance.
+  if (mode === "operations" || (mode === "agency" && pathname !== "/agencia")) return null;
   return (
     <Suspense
       fallback={

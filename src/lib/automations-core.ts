@@ -367,6 +367,18 @@ export const ROUTINES: Routine[] = [
     stop: { withAll: false, resume: NEXT_TIME, stops: "A atualização dos gastos durante a noite. O lucro fica por acertar até se atualizar.", keeps: "Os anúncios continuam a correr e a gastar: isto só para a leitura dos números." },
   },
   {
+    key: "agencia",
+    group: G.lojas,
+    label: "Agência",
+    does: "Nas lojas ligadas na Agência, lê as campanhas do Google, decide o que subir, cortar ou pausar e lança as entregas aprovadas.",
+    unit: "lojas vistas",
+    every: "Todos os dias às 6:00 (7:00 no verão)",
+    schedule: { kind: "horas", times: ["06:00"], tz: "UTC" },
+    source: "registo",
+    graceMin: 90,
+    stop: { withAll: true, resume: NEXT_TIME, stops: "As decisões, as alterações nas campanhas e os lançamentos feitos pela Agência.", keeps: "As campanhas ficam no Google como estão, a correr e a gastar." },
+  },
+  {
     key: "controlo_falhas",
     group: G.lojas,
     label: "Procura de falhas",

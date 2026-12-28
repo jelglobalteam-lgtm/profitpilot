@@ -10,6 +10,10 @@
       "schedule": "0 1 * * *"
     },
     {
+      "path": "/api/cron/agencia",
+      "schedule": "0 6 * * *"
+    },
+    {
       "path": "/api/cron/aviso-ber",
       "schedule": "30 8 * * *"
     },
