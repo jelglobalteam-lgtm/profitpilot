@@ -131,7 +131,7 @@ const lauraNotice = (key: string, label: string, time: string, stops: string): R
   ifWork: { inClaude: null },
 });
 
-/** As horas das tarefas do Claude são as marcadas a 25/12/2026 (a RivaSylt, a 29/12/2026): a app não as consegue ler. */
+/** As horas das tarefas do Claude são as marcadas a 25/12/2026 (a Essenza Vera e a Monique, a 26/12; a RivaSylt, a 29/12): a app não as consegue ler. */
 export const ROUTINES: Routine[] = [
   {
     key: "emails_envio",
@@ -155,8 +155,8 @@ export const ROUTINES: Routine[] = [
     },
   },
   mailbox("rivasylt", "RivaSylt", ["08:05", "10:05", "14:05", "18:05", "22:05"], "Todos os dias às 8:05, 10:05, 14:05, 18:05 e 22:05"),
-  mailbox("essenza-vera", "Essenza Vera", ["09:20", "17:20"], "Todos os dias às 9:20 e às 17:20"),
-  mailbox("monique-amsterdam", "Monique Amsterdam", ["09:35", "17:35"], "Todos os dias às 9:35 e às 17:35"),
+  mailbox("essenza-vera", "Essenza Vera", ["09:50", "17:50"], "Todos os dias às 9:50 e às 17:50"),
+  mailbox("monique-amsterdam", "Monique Amsterdam", ["09:50", "17:50"], "Todos os dias às 9:50 e às 17:50"),
   mailbox("marlow-and-co", "Marlow & Co", ["09:50", "17:50"], "Todos os dias às 9:50 e às 17:50"),
   {
     key: "compensacoes",
