@@ -230,6 +230,10 @@ export async function loadStoreCampaignsLive(
       const msg = e instanceof Error ? e.message : "Falha no sync.";
       errors.push(msg);
     }
+    const { refreshGoogleConversionsForStore } = await import("@/lib/ad-conversion-refresh");
+    if ((await refreshGoogleConversionsForStore(store)).failed) {
+      errors.push("Google Ads: não foi possível reler as vendas dos últimos 30 dias. Ficam as que já estavam gravadas.");
+    }
 
     accounts = await loadSyncAdAccountsForStore(store._id);
 
