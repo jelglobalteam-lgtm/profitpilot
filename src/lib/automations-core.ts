@@ -358,7 +358,7 @@ export const ROUTINES: Routine[] = [
     key: "sync_anuncios",
     group: G.lojas,
     label: "Gastos dos anúncios",
-    does: "Vai buscar ao Google e à Meta o que se gastou em anúncios.",
+    does: "Vai buscar ao Google e à Meta o que se gastou em anúncios e relê as vendas por campanha dos últimos 30 dias, que o Google vai acertando.",
     unit: "lojas atualizadas",
     every: "Todos os dias à 1:00 (2:00 no verão)",
     schedule: { kind: "horas", times: ["01:00"], tz: "UTC" },

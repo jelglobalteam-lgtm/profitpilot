@@ -6,6 +6,7 @@ import { AdCampaignDay } from "@/models/AdCampaignDay";
 import { loadSyncAdAccountsForStore } from "@/lib/ad-accounts";
 import { isStoreAdApiQuotaPaused } from "@/lib/ad-api-quota";
 import { syncAdAccountsSpendForStore } from "@/lib/ad-api-sync";
+import { refreshGoogleConversionsForStore } from "@/lib/ad-conversion-refresh";
 import {
   dateKeyInTimezone,
   dayKeysBetweenInTimezone,
@@ -13,7 +14,6 @@ import {
 } from "@/lib/store-timezone";
 import {
   buildAdMetricsCursor,
-  googleConversionRefreshDateKeys,
   resolveIncrementalAdDateKeys,
 } from "@/lib/ad-metrics-cursor";
 import {
@@ -25,6 +25,8 @@ export type AdMetricsBackfillResult = {
   checked: number;
   synced: number;
   spendDays: number;
+  /** As vendas por campanha dos últimos dias não puderam ser relidas. */
+  conversionsFailed?: boolean;
   cursor: {
     lastSpendDateKey: string | null;
     lastCampaignDateKey: string | null;
@@ -36,6 +38,7 @@ export type AdMetricsBackfillResult = {
  * Preenche dias em falta de gasto API e campanhas (incremental, como sessões/taxas Shopify).
  * - Só pede à API dias em lacuna ou **hoje** (substitui totais — nunca soma em cima).
  * - Dias passados completos na BD ficam fechados (sem novo pedido Google/Meta).
+ * - No fim relê só as vendas por campanha do Google, que chegam com dias de atraso.
  */
 export async function syncMissingAdMetricsForStore(
   storeId: string,
@@ -46,7 +49,7 @@ export async function syncMissingAdMetricsForStore(
   const force = Boolean(options?.force);
 
   const store = await Store.findById(storeId)
-    .select("importStartDate createdAt ianaTimezone")
+    .select("workspaceId importStartDate createdAt ianaTimezone")
     .lean();
   const emptyCursor = {
     lastSpendDateKey: null,
@@ -162,31 +165,18 @@ export async function syncMissingAdMetricsForStore(
     cursor.lastCampaignDateKey = lastCampaignDoc.dateKey;
   }
 
-  const toSyncIncremental = resolveIncrementalAdDateKeys({
+  const toSync = resolveIncrementalAdDateKeys({
     allKeys,
     today,
     maxDays,
     completeSpendDays,
     completeCampaignDays,
   });
-  const hasGoogle = accounts.some((a) => a.platform === "google");
-  // Refresh 7d de conversões Google só no manual — no cron gasta demasiados refresh_token.
-  const googleRefreshOnly =
-    force && hasGoogle
-      ? googleConversionRefreshDateKeys(allKeys, today).filter(
-          (dateKey) =>
-            dateKey !== today && !toSyncIncremental.includes(dateKey),
-        )
-      : [];
-  const toSync = [...new Set([...toSyncIncremental, ...googleRefreshOnly])]
-    .sort()
-    .slice(-Math.max(1, maxDays));
 
   let synced = 0;
   let spendDays = 0;
 
   for (const dateKey of toSync) {
-    const googleOnlyRefresh = googleRefreshOnly.includes(dateKey);
     const spendClosed = completeSpendDays.has(dateKey);
     const forceOverwrite =
       force || (dateKey !== today && hasSpend.has(dateKey) && !spendClosed);
@@ -195,9 +185,7 @@ export async function syncMissingAdMetricsForStore(
         dateKey,
         campaignDateKeys: [dateKey],
         skipDailyNote: dateKey !== today,
-        skipSpendSync:
-          googleOnlyRefresh || (dateKey !== today && spendClosed && !force),
-        campaignPlatforms: googleOnlyRefresh ? ["google"] : undefined,
+        skipSpendSync: dateKey !== today && spendClosed && !force,
         forceOverwrite,
         force,
       });
@@ -208,10 +196,13 @@ export async function syncMissingAdMetricsForStore(
     }
   }
 
+  const conversions = await refreshGoogleConversionsForStore(store);
+
   return {
     checked: toSync.length,
     synced,
     spendDays,
+    conversionsFailed: conversions.failed,
     cursor,
   };
 }
