@@ -6,6 +6,7 @@ import { Folder, ImageOff, Plus, Search } from "lucide-react";
 import { removeDeliveryAction, resolveDeliveryAction, saveDeliveryAction, scheduleDeliveryAction, unscheduleDeliveryAction, type DeliveryForm } from "@/app/(app)/agencia/actions";
 import { Badge, Field, PageTitle, PickStore, Result, SidePanel, card, dayText, field, moneyText, pill, primary, secondary, useAction } from "@/app/(app)/agencia/ui";
 import { Sensitive } from "@/components/privacy-mode";
+import { useUnsavedText } from "@/components/unsaved-text";
 import { COUNTRIES, DELIVERY, IMAGE_FORMATS } from "@/lib/agency/launch-core";
 import type { AgencyAccess, AgencyStoreView, BuildOption, DeliveryView } from "@/lib/agency/views";
 import { STATE_INFO, modeWrites } from "@/lib/agency/states";
@@ -40,18 +41,24 @@ function Thumbs({ ids }: { ids: string[] }) {
     <div className="grid h-28 grid-cols-3 gap-1 overflow-hidden rounded-xl">
       {ids.slice(0, 3).map((id) => (
         // eslint-disable-next-line @next/next/no-img-element -- servida pela rota da Montagem, com sessão
-        <img key={id} src={`/api/collection-builds/assets/${id}?w=300`} alt="" loading="lazy" className="h-28 w-full bg-muted object-cover" />
+        <img key={id} src={`/api/collection-builds/assets/${id}?w=300`} alt="" width={300} height={300} loading="lazy" className="h-28 w-full bg-muted object-cover" />
       ))}
     </div>
   );
 }
 
 function DeliveryPanel({ store, delivery, builds, earliest, onClose }: { store: AgencyStoreView; delivery: DeliveryView | null; builds: BuildOption[]; earliest: string; onClose: () => void }) {
-  const [f, setF] = useState<DeliveryForm>(() =>
+  const [first] = useState<DeliveryForm>(() =>
     delivery
       ? { name: delivery.name, buildId: delivery.buildId, url: delivery.url, countries: delivery.countries, headlines: delivery.headlines, descriptions: delivery.descriptions, publishOn: delivery.publishOn > earliest ? delivery.publishOn : earliest }
       : { name: "", buildId: "", url: "", countries: store.countries, headlines: [], descriptions: [], publishOn: earliest },
   );
+  const [f, setF] = useState(first);
+  const [leaving, setLeaving] = useState(false);
+  const dirty = JSON.stringify(f) !== JSON.stringify(first);
+  useUnsavedText(dirty);
+  // A pergunta comum da app ficaria por baixo deste painel: aqui faz-se no rodapé.
+  const askClose = () => (dirty ? setLeaving(true) : onClose());
   const { pending, result, run } = useAction();
   const set = (o: Partial<DeliveryForm>) => setF((v) => ({ ...v, ...o }));
   const build = builds.find((b) => b.id === f.buildId);
@@ -62,7 +69,7 @@ function DeliveryPanel({ store, delivery, builds, earliest, onClose }: { store: 
     const bad = long(f[key], limit);
     return (
       <Field label={label} hint={`Um por linha. ${n} de ${max}, com ${limit} caracteres no máximo.${bad ? ` ${bad === 1 ? "Uma linha passa" : `${bad} linhas passam`} o limite.` : ""}`}>
-        {(id) => <textarea id={id} rows={max} value={f[key].join("\n")} aria-invalid={bad > 0 || n > max} onChange={(e) => set({ [key]: e.target.value.split("\n") })} className={cn(field, "py-2 aria-invalid:border-negative")} />}
+        {(id) => <textarea id={id} name={key} autoComplete="off" rows={max} value={f[key].join("\n")} aria-invalid={bad > 0 || n > max} onChange={(e) => set({ [key]: e.target.value.split("\n") })} className={cn(field, "py-2 aria-invalid:border-negative")} />}
       </Field>
     );
   };
@@ -70,17 +77,28 @@ function DeliveryPanel({ store, delivery, builds, earliest, onClose }: { store: 
     <SidePanel
       title={delivery ? "Editar entrega" : "Nova entrega"}
       sub="Uma coleção dá uma campanha."
-      onClose={onClose}
+      onClose={askClose}
+      onClosed={onClose}
       footer={
+        leaving ? (
+        <div role="alert" className="space-y-2">
+          <p className="text-sm">Se sair agora, perde o que escreveu.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={onClose} className={secondary}>Sair sem guardar</button>
+            <button type="button" autoFocus onClick={() => setLeaving(false)} className={cn(primary, "flex-1")}>Continuar a escrever</button>
+          </div>
+        </div>
+        ) : (
         <div className="space-y-2">
           <Result result={result} />
           <div className="flex gap-2">
-            <button type="button" onClick={onClose} className={secondary}>Cancelar</button>
+            <button type="button" onClick={askClose} className={secondary}>Cancelar</button>
             <button type="button" disabled={pending} onClick={() => run(() => saveDeliveryAction(store.id, delivery?.id ?? null, f), onClose)} className={cn(primary, "flex-1")}>
               {pending ? "A guardar…" : delivery ? "Guardar" : "Criar entrega"}
             </button>
           </div>
         </div>
+        )
       }
     >
       {!info.launch ? (
@@ -92,6 +110,7 @@ function DeliveryPanel({ store, delivery, builds, earliest, onClose }: { store: 
         {(id) => (
           <select
             id={id}
+            name="buildId"
             value={f.buildId}
             onChange={(e) => {
               const b = builds.find((x) => x.id === e.target.value);
@@ -106,8 +125,8 @@ function DeliveryPanel({ store, delivery, builds, earliest, onClose }: { store: 
           </select>
         )}
       </Field>
-      <Field label="Nome">{(id) => <input id={id} value={f.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} className={field} />}</Field>
-      <Field label="Endereço da coleção">{(id) => <input id={id} type="url" inputMode="url" placeholder="https://" value={f.url} onChange={(e) => set({ url: e.target.value })} className={field} />}</Field>
+      <Field label="Nome">{(id) => <input id={id} name="name" autoComplete="off" value={f.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} className={field} />}</Field>
+      <Field label="Endereço da coleção">{(id) => <input id={id} name="url" type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://exemplo.com/collections/…" value={f.url} onChange={(e) => set({ url: e.target.value })} className={field} />}</Field>
       <fieldset>
         <legend className="text-sm font-medium">Países</legend>
         <div className="mt-2 flex flex-wrap gap-2">
@@ -124,7 +143,7 @@ function DeliveryPanel({ store, delivery, builds, earliest, onClose }: { store: 
       {area("Títulos", "headlines", DELIVERY.headlines, DELIVERY.headline)}
       {area("Textos", "descriptions", DELIVERY.descriptions, DELIVERY.description)}
       <Field label="Publicar a" hint="Sai na passagem da manhã desse dia, depois do sim do proprietário.">
-        {(id) => <input id={id} type="date" min={earliest} value={f.publishOn} onChange={(e) => set({ publishOn: e.target.value })} className={field} />}
+        {(id) => <input id={id} name="publishOn" type="date" autoComplete="off" min={earliest} value={f.publishOn} onChange={(e) => set({ publishOn: e.target.value })} className={field} />}
       </Field>
     </SidePanel>
   );
@@ -212,7 +231,7 @@ export function DeliveriesClient({ stores, store, deliveries, builds, earliest, 
       <div className="flex flex-wrap gap-2">
         <div className="relative min-w-52 flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <input type="search" aria-label="Procurar entregas" placeholder="Procurar entregas" value={q} onChange={(e) => setQ(e.target.value)} className={cn(field, "rounded-full pl-10")} />
+          <input type="search" name="q" autoComplete="off" aria-label="Procurar entregas" placeholder="Procurar entregas…" value={q} onChange={(e) => setQ(e.target.value)} className={cn(field, "rounded-full pl-10")} />
         </div>
         {store && access.canEdit && (
           <button type="button" onClick={() => setPanel({ delivery: null })} className={cn(primary, "min-h-11")}>

@@ -6,6 +6,7 @@ import { StateMenu } from "@/app/(app)/agencia/state-menu";
 import { SuspendedBanner } from "@/app/(app)/agencia/suspended-banner";
 import { Badge, Field, PageTitle, PickStore, Result, card, field, primary, secondary, useAction, whenText } from "@/app/(app)/agencia/ui";
 import { Sensitive } from "@/components/privacy-mode";
+import { useUnsavedText } from "@/components/unsaved-text";
 import { COUNTRIES, DELIVERY } from "@/lib/agency/launch-core";
 import type { AgencyAccess, AgencyStoreView } from "@/lib/agency/views";
 import { AGENCY_MODES, MODE_INFO, modeWrites, type AgencyMode } from "@/lib/agency/states";
@@ -22,8 +23,12 @@ function RulesForm({ store, access }: { store: AgencyStoreView; access: AgencyAc
   const [storeCap, setStoreCap] = useState(asText(store.storeCap));
   const { pending, result, run } = useAction();
   const off = !access.isOwner || pending;
-  const num = (label: string, value: string, set: (v: string) => void, hint: string) => (
-    <Field label={label} hint={hint}>{(id) => <input id={id} inputMode="decimal" autoComplete="off" data-sensitive disabled={off} value={value} onChange={(e) => set(e.target.value)} className={cn(field, "tabular-nums")} />}</Field>
+  useUnsavedText(
+    access.isOwner &&
+      (mode !== store.mode || asNumber(breakeven) !== store.breakeven || asNumber(start) !== store.startBudget || asNumber(cap) !== store.campaignCap || asNumber(storeCap) !== store.storeCap),
+  );
+  const num = (name: string, label: string, value: string, set: (v: string) => void, hint: string) => (
+    <Field label={label} hint={hint}>{(id) => <input id={id} name={name} inputMode="decimal" autoComplete="off" data-sensitive disabled={off} value={value} onChange={(e) => set(e.target.value)} className={cn(field, "tabular-nums")} />}</Field>
   );
   return (
     <form
@@ -51,10 +56,10 @@ function RulesForm({ store, access }: { store: AgencyStoreView; access: AgencyAc
       </fieldset>
       {modeWrites(mode) && !access.writesOn && <p className="rounded-xl border border-warning/50 bg-warning/10 p-3 text-sm">As alterações no Google estão desligadas na app. Neste modo haverá propostas, mas nenhuma será feita.</p>}
       <div className="grid gap-4 sm:grid-cols-2">
-        {num("ROAS mínimo", breakeven, setBreakeven, "Abaixo disto a loja perde dinheiro.")}
-        {num(`Orçamento inicial por dia (${store.currency})`, start, setStart, "Com que começa cada campanha nova.")}
-        {num(`Teto por campanha e por dia (${store.currency})`, cap, setCap, "Nenhuma campanha sobe acima disto.")}
-        {num(`Teto da loja por dia (${store.currency})`, storeCap, setStoreCap, "Soma das campanhas ligadas.")}
+        {num("breakeven", "ROAS mínimo", breakeven, setBreakeven, "Abaixo disto a loja perde dinheiro.")}
+        {num("startBudget", `Orçamento inicial por dia (${store.currency})`, start, setStart, "Com que começa cada campanha nova.")}
+        {num("campaignCap", `Teto por campanha e por dia (${store.currency})`, cap, setCap, "Nenhuma campanha sobe acima disto.")}
+        {num("storeCap", `Teto da loja por dia (${store.currency})`, storeCap, setStoreCap, "Soma das campanhas ligadas.")}
       </div>
       <div className="flex flex-wrap items-center gap-3">
         {access.isOwner && <button type="submit" disabled={pending} className={primary}>{pending ? "A guardar…" : "Guardar"}</button>}
@@ -70,6 +75,7 @@ function ProfileForm({ store, access }: { store: AgencyStoreView; access: Agency
   const [countries, setCountries] = useState(store.countries);
   const { pending, result, run } = useAction();
   const off = !access.canEdit || pending;
+  useUnsavedText(access.canEdit && (businessName.trim() !== store.businessName || logoUrl.trim() !== store.logoUrl || [...countries].sort().join() !== [...store.countries].sort().join()));
   return (
     <form
       className={cn(card, "space-y-5")}
@@ -80,10 +86,10 @@ function ProfileForm({ store, access }: { store: AgencyStoreView; access: Agency
     >
       <h2 className="font-semibold">Dados dos anúncios</h2>
       <Field label="Nome da marca" hint={`Aparece em cada anúncio. Até ${DELIVERY.businessName} caracteres.`}>
-        {(id) => <input id={id} disabled={off} value={businessName} maxLength={DELIVERY.businessName} onChange={(e) => setName(e.target.value)} className={field} />}
+        {(id) => <input id={id} name="businessName" autoComplete="off" disabled={off} value={businessName} maxLength={DELIVERY.businessName} onChange={(e) => setName(e.target.value)} className={field} />}
       </Field>
       <Field label="Endereço do logótipo" hint="Imagem quadrada, com 128 × 128 ou mais, nos Ficheiros da Shopify.">
-        {(id) => <input id={id} type="url" inputMode="url" placeholder="https://cdn.shopify.com/…" disabled={off} value={logoUrl} onChange={(e) => setLogo(e.target.value)} className={field} />}
+        {(id) => <input id={id} name="logoUrl" type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://cdn.shopify.com/…" disabled={off} value={logoUrl} onChange={(e) => setLogo(e.target.value)} className={field} />}
       </Field>
       <fieldset disabled={off}>
         <legend className="text-sm font-medium">Países das campanhas novas</legend>

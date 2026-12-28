@@ -5,6 +5,7 @@ import { ExternalLink, Plus, Trash2 } from "lucide-react";
 import { saveCompetitorsAction } from "@/app/(app)/agencia/actions";
 import { Field, PageTitle, PickStore, Result, card, field, primary, useAction } from "@/app/(app)/agencia/ui";
 import { Sensitive } from "@/components/privacy-mode";
+import { useUnsavedText } from "@/components/unsaved-text";
 import type { AgencyAccess, AgencyStoreView } from "@/lib/agency/views";
 import { cn } from "@/lib/utils";
 
@@ -13,6 +14,7 @@ const MAX = 10;
 export function CompetitorsClient({ stores, store, access }: { stores: AgencyStoreView[]; store: AgencyStoreView | null; access: AgencyAccess }) {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
+  useUnsavedText(!!name.trim() || !!url.trim());
   const { pending, result, run } = useAction();
   const list = store?.competitors ?? [];
   return (
@@ -56,8 +58,8 @@ export function CompetitorsClient({ stores, store, access }: { stores: AgencySto
               }}
             >
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Nome">{(id) => <input id={id} required value={name} maxLength={80} onChange={(e) => setName(e.target.value)} className={field} />}</Field>
-                <Field label="Site">{(id) => <input id={id} required inputMode="url" value={url} maxLength={300} onChange={(e) => setUrl(e.target.value)} className={field} />}</Field>
+                <Field label="Nome">{(id) => <input id={id} name="name" autoComplete="off" required value={name} maxLength={80} onChange={(e) => setName(e.target.value)} className={field} />}</Field>
+                <Field label="Site">{(id) => <input id={id} name="site" autoComplete="off" spellCheck={false} required inputMode="url" placeholder="exemplo.com…" value={url} maxLength={300} onChange={(e) => setUrl(e.target.value)} className={field} />}</Field>
               </div>
               <button type="submit" disabled={pending} className={primary}><Plus className="h-4 w-4" aria-hidden /> Juntar concorrente</button>
             </form>

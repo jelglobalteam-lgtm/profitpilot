@@ -116,7 +116,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 }
 
 /** Painel lateral, como o «New delivery» do painel anterior. No telemóvel ocupa o ecrã todo. */
-export function SidePanel({ title, sub, onClose, footer, children }: { title: string; sub?: string; onClose: () => void; footer: ReactNode; children: ReactNode }) {
+export function SidePanel({ title, sub, onClose, onClosed, footer, children }: { title: string; sub?: string; /** Pedido para fechar: pode ser recusado. */ onClose: () => void; /** O navegador já fechou. */ onClosed: () => void; footer: ReactNode; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -131,6 +131,7 @@ export function SidePanel({ title, sub, onClose, footer, children }: { title: st
         e.preventDefault();
         onClose();
       }}
+      onClose={onClosed}
       className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-none border-l border-border bg-surface p-0 text-foreground backdrop:bg-black/50 sm:w-[28rem]"
     >
       <div className="flex h-full flex-col">
@@ -142,7 +143,7 @@ export function SidePanel({ title, sub, onClose, footer, children }: { title: st
             {sub && <p className="mt-1 text-sm text-muted-foreground">{sub}</p>}
           </div>
           <button type="button" onClick={onClose} aria-label="Fechar" className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-border hover:bg-muted">
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden />
           </button>
         </div>
         <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 pb-5">{children}</div>

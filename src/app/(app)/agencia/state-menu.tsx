@@ -88,7 +88,7 @@ export function StateMenu({ store, canEdit, isOwner }: { store: AgencyStoreView;
               <label htmlFor={noteId} className="block text-sm font-medium">
                 Porquê? (opcional)
               </label>
-              <input id={noteId} value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} className={field} />
+              <input id={noteId} name="note" autoComplete="off" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} className={field} />
               <button type="button" disabled={pending} className={cn(primary, "w-full")} onClick={() => run(() => setStateAction(store.id, pick, note), () => setOpen(false))}>
                 {pending ? "A guardar…" : `Passar a ${STATE_INFO[pick].label}`}
               </button>
