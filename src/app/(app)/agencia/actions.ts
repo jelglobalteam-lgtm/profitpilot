@@ -22,12 +22,12 @@ import { AgencyDelivery, type AgencyDeliveryDoc } from "@/models/AgencyDelivery"
 import { AgencyStore, type AgencyStoreDoc } from "@/models/AgencyStore";
 import { CollectionBuild } from "@/models/CollectionBuild";
 
-export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
+export type ActionResult = { ok: true; message?: string; warn?: boolean } | { ok: false; error: string };
 
 const OWNER_ONLY = "Só o proprietário pode fazer isto.";
 const id = z.string().regex(/^[a-f0-9]{24}$/i, "Pedido inválido.");
 
-async function act(role: "editor" | "owner", run: (user: CurrentUser) => Promise<string | void>): Promise<ActionResult> {
+async function act(role: "editor" | "owner", run: (user: CurrentUser) => Promise<string | { warn: string } | void>): Promise<ActionResult> {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   try {
@@ -35,7 +35,7 @@ async function act(role: "editor" | "owner", run: (user: CurrentUser) => Promise
     if (role === "owner" && user.role !== "owner") throw new Error(OWNER_ONLY);
     await connectToDatabase();
     const message = await run(user);
-    return { ok: true, message: message ?? undefined };
+    return typeof message === "object" ? { ok: true, message: message.warn, warn: true } : { ok: true, message: message ?? undefined };
   } catch (e) {
     if (e instanceof z.ZodError) return { ok: false, error: e.issues[0]?.message ?? "Dados inválidos." };
     return { ok: false, error: e instanceof Error ? e.message : "Erro inesperado." };
@@ -82,11 +82,11 @@ export async function setStateAction(storeId: string, state: string, note: strin
       const left = await AgencyDecision.find({ storeId: s.storeId, status: { $in: ["proposed", "failed", "unconfirmed"] }, updatedAt: { $gte: started } }).select("status").lean();
       const bad = left.filter((d) => d.status !== "proposed").length;
       const count = (n: number) => (n === 1 ? "1 mudança" : `${n} mudanças`);
-      if (bad) return `Estado guardado, mas ${count(bad)} ${bad === 1 ? "não ficou confirmada" : "não ficaram confirmadas"} no Google. Veja em Decisões.`;
-      if (left.length) return `Estado guardado. No Google ainda não mudou nada: ${count(left.length)} à espera do sim do proprietário, em Decisões.`;
+      if (bad) return { warn: `Estado guardado, mas ${count(bad)} ${bad === 1 ? "não ficou confirmada" : "não ficaram confirmadas"} no Google. Veja em Decisões.` };
+      if (left.length) return { warn: `Estado guardado. No Google ainda não mudou nada: ${count(left.length)} à espera do sim do proprietário, em Decisões.` };
       return `Estado guardado: ${STATE_INFO[next].label}.`;
     } catch (e) {
-      return `Estado guardado, mas as campanhas ainda não foram vistas: ${e instanceof Error ? e.message : "erro"}`;
+      return { warn: `Estado guardado, mas as campanhas ainda não foram vistas: ${e instanceof Error ? e.message : "erro"}` };
     }
   });
 }

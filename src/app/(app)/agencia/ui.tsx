@@ -96,7 +96,7 @@ export function useAction() {
 
 export function Result({ result }: { result: ActionResult | null }) {
   return (
-    <p role="status" className={cn("text-sm empty:hidden", result?.ok === false ? "text-negative" : "text-positive")}>
+    <p role="status" className={cn("text-sm empty:hidden", result?.ok === false ? "text-negative" : result?.warn ? "text-warning" : "text-positive")}>
       {result ? (result.ok ? result.message : result.error) : null}
     </p>
   );

@@ -195,7 +195,7 @@ export function PeriodSelector({
         type="button"
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          "flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm text-foreground hover:bg-muted",
+          "flex max-w-full items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm text-foreground hover:bg-muted",
           fullWidth && "w-full min-w-0",
         )}
       >
