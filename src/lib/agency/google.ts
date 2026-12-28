@@ -1,6 +1,7 @@
 import "server-only";
 import type { Types } from "mongoose";
 import { credentialTokenForPlatform, decryptAdCredentials, googleLoginCustomerIdFromCreds, loadSyncAdAccountsForStore, type AdAccountCredentials } from "@/lib/ad-accounts";
+import { accountChanges, type AccountChange, type ChangeEventRow } from "@/lib/agency/compare-core";
 import { fromMicros, type MutateOperation, type MutateResponse } from "@/lib/agency/google-core";
 import type { AgencyDay } from "@/lib/agency/rules-core";
 import {
@@ -81,6 +82,17 @@ export async function readCampaignDays(a: AgencyAccount, from: string, to: strin
     by.set(id, [...(by.get(id) ?? []), { dateKey: r.segments.date, spend: fromMicros(r.metrics?.costMicros) ?? 0, conversions: Number(r.metrics?.conversions ?? 0), value: Number(r.metrics?.conversionsValue ?? 0) }]);
   }
   return by;
+}
+
+/** Orçamentos, pausas e lançamentos feitos na conta, por quem quer que seja. O Google só os guarda 30 dias e exige um limite de linhas. */
+export async function readChanges(a: AgencyAccount, from: string, to: string, campaigns: LiveCampaign[]): Promise<AccountChange[]> {
+  const rows = await search<ChangeEventRow>(
+    a,
+    "SELECT change_event.resource_name, change_event.change_date_time, change_event.change_resource_type, change_event.change_resource_name, change_event.resource_change_operation, change_event.user_email, change_event.campaign, change_event.old_resource, change_event.new_resource " +
+      `FROM change_event WHERE change_event.change_date_time >= '${from} 00:00:00' AND change_event.change_date_time <= '${to} 23:59:59' AND change_event.change_resource_type IN ('CAMPAIGN', 'CAMPAIGN_BUDGET') ORDER BY change_event.change_date_time DESC LIMIT 10000`,
+  );
+  // Um orçamento partilhado não é de uma campanha só: essas alterações ficam de fora.
+  return accountChanges(rows, new Map(campaigns.filter((c) => c.budgetResource && !c.sharedBudget).map((c) => [c.budgetResource, c.id])));
 }
 
 /** Envia alterações, todas ou nenhuma. Com validateOnly o Google só confere e não altera nada. */
