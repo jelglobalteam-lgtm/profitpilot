@@ -6,13 +6,16 @@ test("lastReadSummary dá a leitura mais recente e põe a caixa mais atrasada pr
   const s = lastReadSummary([
     { address: "a@x.test", storeName: "A", readAt: "2026-01-01T10:00:00.000Z" },
     { address: "b@x.test", storeName: "B", readAt: "2026-01-01T08:00:00.000Z" },
-  ]);
+  ], "b@x.test", (last) => last.toISOString() === "2026-01-01T08:00:00.000Z");
+  assert.equal(s.late, true);
   assert.equal(s.latest, "2026-01-01T10:00:00.000Z");
   assert.equal(s.boxes[0].address, "b@x.test");
 });
 
 test("lastReadSummary sem registos devolve latest null", () => {
-  assert.equal(lastReadSummary([]).latest, null);
+  const s = lastReadSummary([], "b@x.test", () => true);
+  assert.equal(s.latest, null);
+  assert.equal(s.late, false);
 });
 
 test("agoLabel em minutos, horas e dias", () => {

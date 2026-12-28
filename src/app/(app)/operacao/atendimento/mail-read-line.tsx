@@ -5,9 +5,6 @@ import { HelpTip } from "@/components/help-tip";
 import { agoLabel, type MailboxReadSummary } from "@/lib/mailbox-read-summary";
 import { cn } from "@/lib/utils";
 
-/** Passadas 3 h sem nenhuma leitura, a linha fica a laranja (a rotina horária é a mais frequente). */
-const LATE_MS = 3 * 60 * 60 * 1000;
-
 const fmt = (iso: string) =>
   new Date(iso).toLocaleString("pt-PT", {
     timeZone: "Europe/Lisbon",
@@ -39,7 +36,7 @@ export function MailReadLine({ reads }: { reads: MailboxReadSummary }) {
       </p>
     );
   }
-  const late = now !== null && now - new Date(reads.latest).getTime() > LATE_MS;
+  const { late } = reads;
   return (
     <p className={cn("flex items-center gap-1 text-xs", late ? "text-warning" : "text-muted-foreground")}>
       Emails lidos {now === null ? `a ${fmt(reads.latest)}` : agoLabel(reads.latest, now)}
@@ -50,7 +47,7 @@ export function MailReadLine({ reads }: { reads: MailboxReadSummary }) {
             {b.storeName || b.address}: {fmt(b.readAt)}
           </span>
         ))}
-        {late && <span className="mt-1 block">Há mais de 3 horas sem leitura: vale a pena ver se a rotina parou.</span>}
+        {late && <span className="mt-1 block">A caixa da RivaSylt não foi lida na última hora marcada: vale a pena ver se a rotina parou.</span>}
       </HelpTip>
     </p>
   );

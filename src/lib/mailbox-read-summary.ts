@@ -7,11 +7,15 @@ export type MailboxReadSummary = {
   latest: string | null;
   /** Caixas da mais antiga para a mais recente: a mais atrasada aparece primeiro. */
   boxes: MailboxReadView[];
+  /** Passou a hora marcada da RivaSylt, a que lê mais vezes, e a caixa dela não foi lida desde então. */
+  late: boolean;
 };
 
-export function lastReadSummary(rows: MailboxReadView[]): MailboxReadSummary {
+export function lastReadSummary(rows: MailboxReadView[], watched: string, isLate: (last: Date) => boolean): MailboxReadSummary {
   const boxes = [...rows].sort((a, b) => a.readAt.localeCompare(b.readAt));
-  return { latest: boxes.length ? boxes[boxes.length - 1].readAt : null, boxes };
+  // Só conta a caixa vigiada: a leitura de outra loja esconderia a falha desta.
+  const last = boxes.find((b) => b.address === watched)?.readAt;
+  return { latest: boxes.at(-1)?.readAt ?? null, boxes, late: last !== undefined && isLate(new Date(last)) };
 }
 
 /** "há 12 min", "há 3 h", "há 2 dias". */

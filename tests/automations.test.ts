@@ -95,6 +95,18 @@ describe("não correu à hora", () => {
     assert.equal(isLate(box, morning, at("2026-12-23T19:00:00Z")), true);
     assert.equal(isLate(box, at("2026-12-23T17:20:30Z"), at("2026-12-24T08:00:00Z")), false);
   });
+  it("RivaSylt às 8:05, 10:05, 14:05, 18:05 e 22:05: os intervalos do dia e da noite não são atraso", () => {
+    const riva = routineOf("caixa_rivasylt")!;
+    const late = (last: string, now: string) => isLate(riva, at(last), at(now));
+    assert.equal(late("2026-12-29T10:06:00Z", "2026-12-29T14:20:00Z"), false);
+    assert.equal(late("2026-12-29T14:06:00Z", "2026-12-29T18:04:00Z"), false);
+    assert.equal(late("2026-12-29T22:06:00Z", "2026-12-30T08:20:00Z"), false);
+    // No verão, 22:05 e 8:05 de Lisboa são 21:05 e 7:05 UTC.
+    assert.equal(late("2026-07-01T21:06:00Z", "2026-07-02T07:20:00Z"), false);
+    // Falhou uma leitura: avisa hora e meia depois da hora marcada.
+    assert.equal(late("2026-12-29T10:06:00Z", "2026-12-29T15:40:00Z"), true);
+    assert.equal(late("2026-12-29T22:06:00Z", "2026-12-30T09:40:00Z"), true);
+  });
   it("sem última vez conhecida não afirma nada", () => assert.equal(isLate(box, null, at("2026-12-23T19:00:00Z")), false));
   it("leitura do WhatsApp parada há mais de 45 minutos", () => {
     const r = routineOf("ponte")!;
