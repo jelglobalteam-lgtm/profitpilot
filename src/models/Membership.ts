@@ -31,7 +31,7 @@ const MembershipSchema = new Schema(
     /** Vista principal: financeira (métricas) ou operacional (pipeline). */
     appViewMode: {
       type: String,
-      enum: ["financial", "operations"],
+      enum: ["financial", "operations", "agency"],
       default: "financial",
     },
     expiresAt: { type: Date },

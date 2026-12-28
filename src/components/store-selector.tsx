@@ -65,7 +65,7 @@ export function StoreSelector({
   const period = periodFromSearchParams(params);
 
   const visibleStores = stores.filter((s) => {
-    if (appViewMode === "operations") return true;
+    if (appViewMode !== "financial") return true;
     return storeActiveInFinancialPeriod(
       {
         operationStatus: s.operationStatus ?? undefined,

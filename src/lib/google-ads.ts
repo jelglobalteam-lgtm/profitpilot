@@ -18,7 +18,7 @@ import {
 
 /** Versão REST da Google Ads API — v17 está obsoleta; usar v23+ (2026). */
 const API_VERSION = process.env.GOOGLE_ADS_API_VERSION?.trim() || "v23";
-const GOOGLE_ADS_BASE = `https://googleads.googleapis.com/${API_VERSION}`;
+export const GOOGLE_ADS_BASE = `https://googleads.googleapis.com/${API_VERSION}`;
 
 export type GoogleAdAccountOption = {
   id: string;
@@ -324,7 +324,7 @@ type GoogleApiErrorBody = {
 };
 
 /** Junta a mensagem principal com os detalhes (errorCode e mensagens) da Google Ads API. */
-function describeGoogleApiError(httpStatus: number, err: GoogleApiErrorBody | undefined, text: string): string {
+export function describeGoogleApiError(httpStatus: number, err: GoogleApiErrorBody | undefined, text: string): string {
   const parts: string[] = [];
   for (const d of err?.details ?? []) {
     for (const e of d.errors ?? []) {
@@ -401,7 +401,7 @@ export function humanizeGoogleAdsError(
   return raw;
 }
 
-function googleAdsAuthHeaders(
+export function googleAdsAuthHeaders(
   accessToken: string,
   loginCustomerId?: string,
 ): Record<string, string> {
@@ -472,7 +472,7 @@ async function googleAdsSearchOnce<T>(
   return all;
 }
 
-async function googleAdsSearch<T>(
+export async function googleAdsSearch<T>(
   accessToken: string,
   customerId: string,
   query: string,

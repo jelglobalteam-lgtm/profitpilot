@@ -4,12 +4,13 @@ import { z } from "zod";
 import { connectToDatabase } from "@/lib/db";
 import { Membership } from "@/models/Membership";
 import {
+  APP_VIEW_MODES,
   DEFAULT_APP_VIEW_MODE,
   normalizeAppViewMode,
   type AppViewMode,
 } from "@/lib/app-view-mode";
 
-const modeSchema = z.enum(["financial", "operations"]);
+const modeSchema = z.enum(APP_VIEW_MODES);
 
 export async function getAppViewModeForUser(
   userId: string,

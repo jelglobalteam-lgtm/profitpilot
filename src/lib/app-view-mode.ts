@@ -1,23 +1,26 @@
-/** Vista principal da app — financeira (métricas/lucro) ou operacional (pipeline de testes). */
+/** Vista principal da app — financeira (métricas/lucro), operacional (pipeline de testes) ou agência (anúncios). */
 
-export type AppViewMode = "financial" | "operations";
+export const APP_VIEW_MODES = ["financial", "operations", "agency"] as const;
+export type AppViewMode = (typeof APP_VIEW_MODES)[number];
 
 export const DEFAULT_APP_VIEW_MODE: AppViewMode = "financial";
 
 export const APP_VIEW_MODE_LABEL: Record<AppViewMode, string> = {
   financial: "Financeiro",
   operations: "Operação",
+  agency: "Agência",
 };
 
 export const APP_VIEW_MODE_LABEL_SHORT: Record<AppViewMode, string> = {
   financial: "Fin.",
   operations: "Op.",
+  agency: "Ag.",
 };
 
 export function normalizeAppViewMode(
   raw: string | null | undefined,
 ): AppViewMode {
-  return raw === "operations" ? "operations" : "financial";
+  return APP_VIEW_MODES.find((m) => m === raw) ?? "financial";
 }
 
 export function storageKeyForAppViewMode(workspaceId: string): string {
@@ -37,6 +40,13 @@ export function isOperationsPath(pathname: string): boolean {
   );
 }
 
+/** Rotas do modo agência (campanhas, criativos e decisões). */
+export const agencyPathPrefix = "/agencia";
+
+export function isAgencyPath(pathname: string): boolean {
+  return pathname === agencyPathPrefix || pathname.startsWith(`${agencyPathPrefix}/`);
+}
+
 export function isSharedAppPath(pathname: string): boolean {
   if (sharedAppPaths.has(pathname)) return true;
   return pathname.startsWith("/definicoes/");
@@ -44,10 +54,11 @@ export function isSharedAppPath(pathname: string): boolean {
 
 /** Páginas só do modo financeiro (métricas, lucro, etc.). */
 export function isFinancialOnlyPath(pathname: string): boolean {
-  return !isOperationsPath(pathname) && !isSharedAppPath(pathname);
+  return !isOperationsPath(pathname) && !isAgencyPath(pathname) && !isSharedAppPath(pathname);
 }
 
 export function homePathForMode(mode: AppViewMode): string {
+  if (mode === "agency") return agencyPathPrefix;
   return mode === "operations" ? operationsPathPrefix : "/dashboard";
 }
 
@@ -58,17 +69,18 @@ export function targetPathAfterModeSwitch(
   pathname: string,
   next: AppViewMode,
 ): string | null {
+  // A Agência não usa as páginas partilhadas: entra sempre na sua página inicial.
+  if (next === "agency") return isAgencyPath(pathname) ? null : homePathForMode("agency");
   if (next === "operations") {
-    if (isFinancialOnlyPath(pathname)) return homePathForMode("operations");
-    return null;
+    return isFinancialOnlyPath(pathname) || isAgencyPath(pathname) ? homePathForMode("operations") : null;
   }
-  if (isOperationsPath(pathname)) return homePathForMode("financial");
-  return null;
+  return isOperationsPath(pathname) || isAgencyPath(pathname) ? homePathForMode("financial") : null;
 }
 
 /** Modo inferido pela rota actual (null = rota partilhada, não altera preferência). */
 export function modeInferredFromPath(pathname: string): AppViewMode | null {
   if (isOperationsPath(pathname)) return "operations";
+  if (isAgencyPath(pathname)) return "agency";
   if (isFinancialOnlyPath(pathname)) return "financial";
   return null;
 }
