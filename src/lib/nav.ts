@@ -15,6 +15,7 @@ import {
   Boxes,
   Bell,
   ClipboardList,
+  BadgeEuro,
   BarChart3,
   Kanban,
   Layers,
@@ -42,12 +43,16 @@ export type NavGroup = {
   items: NavItem[];
 };
 
+/** Os preços por BER ou margem: no menu com ou sem loja escolhida. Sem loja, a página pergunta qual. */
+const pricesNavItem: NavItem = { label: "Preços e BER", href: "/produtos/ber/precos", icon: BadgeEuro };
+
 /** Visão consolidada (todas as lojas). */
 export const workspaceNavItems: NavItem[] = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { label: "Lojas", href: "/lojas", icon: Store },
   { label: "Pesquisa PR", href: "/pesquisa", icon: Search },
   { label: "Lucro & Finanças", href: "/financas", icon: LineChart },
+  pricesNavItem,
   { label: "Payouts", href: "/payouts", icon: Banknote },
   { label: "Notas", href: "/notas", icon: NotebookPen },
   { label: "Anúncios", href: "/anuncios", icon: Megaphone },
@@ -62,6 +67,7 @@ export const storeNavItems: NavItem[] = [
   { label: "Decisão", href: "/decisao", icon: Scale },
   { label: "Pesquisa PR", href: "/pesquisa", icon: Search },
   { label: "Produtos", href: "/produtos", icon: Package },
+  pricesNavItem,
   { label: "Vendas por coleção", href: "/colecoes-vendas", icon: Tags },
   { label: "ROAS por coleção", href: "/colecoes-roas", icon: Target },
   { label: "Pedidos", href: "/pedidos", icon: ShoppingBag },
@@ -141,6 +147,7 @@ export function navGroupsForStoreScope(
       items: pick(
         "/metricas",
         "/produtos",
+        pricesNavItem.href,
         "/colecoes-vendas",
         "/colecoes-roas",
         "/pesquisa",
