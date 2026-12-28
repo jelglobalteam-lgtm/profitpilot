@@ -47,7 +47,7 @@ export function MailReadLine({ reads }: { reads: MailboxReadSummary }) {
             {b.storeName || b.address}: {fmt(b.readAt)}
           </span>
         ))}
-        {late && <span className="mt-1 block">Nenhuma caixa foi lida desde a última hora marcada: vale a pena ver se a rotina parou.</span>}
+        {late && <span className="mt-1 block">A caixa da RivaSylt não foi lida na última hora marcada: vale a pena ver se a rotina parou.</span>}
       </HelpTip>
     </p>
   );

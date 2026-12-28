@@ -1,6 +1,7 @@
 import "server-only";
 import { connectToDatabase } from "@/lib/db";
 import { isLate, routineOf } from "@/lib/automations-core";
+import { senderOf } from "@/lib/mail/case-send-core";
 import { MailboxRead } from "@/models/MailboxRead";
 import { lastReadSummary, type MailboxReadView } from "@/lib/mailbox-read-summary";
 
@@ -36,5 +37,5 @@ export async function loadMailboxReads(workspaceId: string, now = new Date()) {
     storeName: r.storeName ?? "",
     readAt: r.readAt.toISOString(),
   }));
-  return lastReadSummary(views, (latest) => isLate(routineOf("caixa_rivasylt")!, latest, now));
+  return lastReadSummary(views, senderOf("rivasylt-it")!.mailbox, (last) => isLate(routineOf("caixa_rivasylt")!, last, now));
 }

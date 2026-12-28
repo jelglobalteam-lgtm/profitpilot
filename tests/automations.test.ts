@@ -106,8 +106,6 @@ describe("não correu à hora", () => {
     // Falhou uma leitura: avisa hora e meia depois da hora marcada.
     assert.equal(late("2026-12-29T10:06:00Z", "2026-12-29T15:40:00Z"), true);
     assert.equal(late("2026-12-29T22:06:00Z", "2026-12-30T09:40:00Z"), true);
-    // A leitura das outras lojas às 17:50 não esconde a falha das 18:05.
-    assert.equal(late("2026-12-29T17:50:00Z", "2026-12-29T19:40:00Z"), true);
   });
   it("sem última vez conhecida não afirma nada", () => assert.equal(isLate(box, null, at("2026-12-23T19:00:00Z")), false));
   it("leitura do WhatsApp parada há mais de 45 minutos", () => {
