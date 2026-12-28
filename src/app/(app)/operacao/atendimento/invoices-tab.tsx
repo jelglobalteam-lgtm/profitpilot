@@ -252,7 +252,7 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
                     </span>
                   </span>
                   {canEdit && (
-                    <span className="flex items-center gap-2">
+                    <span className="ml-auto flex items-center gap-2">
                       {/* «Anular» fica à esquerda: um segundo toque no sítio do botão não desfaz o primeiro. */}
                       {paid && (
                         <button type="button" disabled={saving} onClick={() => setPaid(i.id, false, "lista", unproven)} className={cn(TAP_PRESS, PAID_BUTTON)}>
