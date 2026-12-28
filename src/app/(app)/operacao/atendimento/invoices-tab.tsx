@@ -3,12 +3,15 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AttentionBang } from "@/components/attention-bang";
-import { X } from "lucide-react";
+import { Check, Loader2, X } from "lucide-react";
 import { HelpTip } from "@/components/help-tip";
 import { DoubleTaxList, MiaStatusLine, MiaWeekly } from "./mia-weekly";
 import type { InvoiceFinding } from "@/lib/cs-invoice-check";
 import { INVOICE_KIND_LABEL, invoiceActions, isPayIssue, type InvoiceKind } from "@/lib/cs-invoices";
 import type { InvoiceData } from "@/lib/cs-invoice-data";
+import { saveOrError, shownAsPaid, type PaidMark } from "@/lib/invoice-paid-mark";
+import { TAP_PRESS } from "@/lib/ui-press";
+import { cn } from "@/lib/utils";
 import { isAwaitingProof, isPaymentIssue } from "@/lib/cs-pending-items";
 import { useConfirmMiaSend } from "./mia-send-guard";
 import { addCsInvoiceAction, importInvoicePdfAction, checkMiaInvoiceAction, setCsInvoicePaidAction } from "./invoice-actions";
@@ -53,7 +56,10 @@ function LineChecker({ canEdit }: { canEdit: boolean }) {
           type="button"
           disabled={pending || !text.trim()}
           className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
-          onClick={() => start(async () => setResult(await checkMiaInvoiceAction(text, Number(fee.replace(",", ".")))))}
+          onClick={() => start(async () => {
+            const r = await saveOrError(() => checkMiaInvoiceAction(text, Number(fee.replace(",", "."))), "Não foi possível conferir. Verifique a ligação e tente outra vez.");
+            setResult(r.result ?? { error: r.error });
+          })}
         >
           {pending ? "A conferir…" : "Conferir fatura"}
         </button>
@@ -101,10 +107,44 @@ const day = (iso: string | null) =>
 const money = (n: number, c: string) =>
   new Intl.NumberFormat("pt-PT", { style: "currency", currency: c }).format(n);
 
+const PAID_BUTTON =
+  "inline-flex min-h-10 items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium hover:bg-muted active:border-accent active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-70";
+
+function Saving({ children }: { children: string }) {
+  return (
+    <>
+      <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+      {children}
+    </>
+  );
+}
+
+/** Visto «Paga» da tabela: mostra logo o que se escolheu e diz se ficou gravado. */
+function PaidCheckbox({ number, saved, mark, disabled, onChange }: { number: string; saved: boolean; mark?: PaidMark; disabled: boolean; onChange: (paid: boolean) => void }) {
+  const saving = mark?.status === "saving";
+  return (
+    <div className="space-y-1">
+      <input
+        type="checkbox"
+        aria-label={`${number} paga`}
+        checked={saving ? mark.target : shownAsPaid(mark, saved)}
+        disabled={disabled || saving}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <p role="status" className="whitespace-nowrap text-xs text-muted-foreground">
+        {saving ? "A gravar…" : mark?.status === "done" ? "Gravado" : ""}
+      </p>
+      {mark?.status === "error" && <p role="alert" className="text-xs text-negative">{mark.error}</p>}
+    </div>
+  );
+}
+
 export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do «Para decidir» que abriu o separador: mostra só o que ela conta. */ only: "confirmar" | "pagamentos" | null; onLeaveOnly: () => void; data: InvoiceData; canEdit: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [marks, setMarks] = useState<Record<string, PaidMark>>({});
   const [kind, setKind] = useState<InvoiceKind>("mia_imposto");
   const [f, setF] = useState<Record<string, string>>({});
   const [pdf, setPdf] = useState<File | null>(null);
@@ -118,9 +158,25 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
     return issue ? [{ invoice: i, unproven: isAwaitingProof(issue.message) }] : [];
   });
   const agencyDue = only ? allDue.filter((d) => d.unproven === (only === "confirmar")) : allDue;
+  // Uma fatura acabada de marcar já não está por pagar, mas a linha fica até se sair do separador: confirma o toque e deixa anular.
+  const agencyRows = data.invoices.flatMap((i) => {
+    const due = agencyDue.find((d) => d.invoice.id === i.id);
+    const mark = marks[i.id];
+    if (due) return [{ ...due, mark }];
+    return mark?.from === "lista" ? [{ invoice: i, unproven: mark.unproven, mark }] : [];
+  });
   // Pagamentos por fazer que não são uma fatura da agência (saldo da Mia negativo).
   const otherPay = only === "pagamentos" ? data.issues.filter((x) => isPaymentIssue(x.message) && !allDue.some((d) => d.invoice.id === x.invoiceId)) : [];
   const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+  async function setPaid(id: string, target: boolean, from: PaidMark["from"], unproven = false) {
+    const put = (m: Pick<PaidMark, "status" | "error">) => setMarks((x) => ({ ...x, [id]: { target, from, unproven, ...m } }));
+    put({ status: "saving" });
+    const r = await saveOrError(() => setCsInvoicePaidAction({ id, paid: target }));
+    if (r.error) return put({ status: "error", error: r.error });
+    put({ status: "done" });
+    router.refresh();
+  }
 
   function parseLines(text: string) {
     return text
@@ -132,10 +188,11 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
 
   function save() {
     setError(null);
+    setNotice(null);
     const amount = num(f.amount ?? "");
     if (!f.number || !f.issueDate || amount == null) return setError("Preencha número, data e valor.");
     start(async () => {
-      const r = await addCsInvoiceAction({
+      const r = await saveOrError(() => addCsInvoiceAction({
         kind,
         number: f.number,
         issueDate: f.issueDate,
@@ -150,10 +207,11 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
         periodTo: f.periodTo || null,
         lines: kind === "agencia_google" ? parseLines(f.lines ?? "") : [],
         paid: kind === "mia_recarga",
-      });
+      }));
       if (r.error) setError(r.error);
       else {
         setF({});
+        setNotice(kind === "mia_recarga" ? "Recarga guardada." : "Fatura guardada.");
         router.refresh();
       }
     });
@@ -175,33 +233,53 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
       {otherPay.map((x) => (
         <p key={x.message} className="rounded-2xl border border-border bg-surface p-4 text-sm">{x.message}</p>
       ))}
-      {agencyDue.length > 0 && (
+      {agencyRows.length > 0 && (
         <section className="rounded-2xl border border-border bg-surface p-4">
           <h2 className="text-base font-semibold">
             Faturas da agência vencidas
             <HelpTip>{"«Por confirmar»: o extrato do banco que a app recebeu ainda não chega às datas do pagamento, por isso a fatura pode já estar paga. «Por pagar»: o extrato já cobre essas datas e não mostra o pagamento. O extrato enviado ao grupo «Chefe JEL» marca-as sozinho."}</HelpTip>
           </h2>
           <ul className="mt-2 divide-y divide-border">
-            {agencyDue.map(({ invoice: i, unproven }) => (
-              <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <span className="min-w-0">
-                  <span className="font-medium">{i.number}</span> <span className="tabular-nums">{money(i.amount, i.currency)}</span>
-                  <span className="block text-xs text-muted-foreground">
-                    <span className={unproven ? "text-warning" : "text-negative"}>{unproven ? "Por confirmar" : "Por pagar"}</span> · venceu a {day(i.dueDate)}
+            {agencyRows.map(({ invoice: i, unproven, mark }) => {
+              const paid = shownAsPaid(mark, i.paid);
+              const saving = mark?.status === "saving";
+              return (
+                <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <span className="min-w-0">
+                    <span className="font-medium">{i.number}</span> <span className="tabular-nums">{money(i.amount, i.currency)}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      <span className={paid ? "text-positive" : unproven ? "text-warning" : "text-negative"}>{paid ? "Paga" : unproven ? "Por confirmar" : "Por pagar"}</span> · venceu a {day(i.dueDate)}
+                    </span>
                   </span>
-                </span>
-                {canEdit && (
-                  <button
-                    type="button"
-                    disabled={pending}
-                    className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
-                    onClick={() => start(async () => { await setCsInvoicePaidAction({ id: i.id, paid: true }); router.refresh(); })}
-                  >
-                    Já está paga
-                  </button>
-                )}
-              </li>
-            ))}
+                  {canEdit && (
+                    <span className="ml-auto flex items-center gap-2">
+                      {/* «Anular» fica à esquerda: um segundo toque no sítio do botão não desfaz o primeiro. */}
+                      {paid && (
+                        <button type="button" disabled={saving} onClick={() => setPaid(i.id, false, "lista", unproven)} className={cn(TAP_PRESS, PAID_BUTTON)}>
+                          {saving ? <Saving>A anular…</Saving> : "Anular"}
+                        </button>
+                      )}
+                      {paid ? (
+                        !saving && (
+                          <span className="inline-flex min-h-10 items-center gap-1.5 px-1 font-medium text-positive">
+                            <Check aria-hidden className="h-4 w-4" />
+                            Marcada como paga
+                          </span>
+                        )
+                      ) : (
+                        <button type="button" disabled={saving} onClick={() => setPaid(i.id, true, "lista", unproven)} className={cn(TAP_PRESS, PAID_BUTTON)}>
+                          {saving ? <Saving>A gravar…</Saving> : "Já está paga"}
+                        </button>
+                      )}
+                    </span>
+                  )}
+                  {mark?.status === "error" && <p role="alert" className="w-full text-sm text-negative">{mark.error}</p>}
+                  <span role="status" className="sr-only">
+                    {saving ? "A gravar" : mark?.status === "done" ? (mark.target ? `${i.number} marcada como paga` : `${i.number} já não está marcada como paga`) : ""}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -295,12 +373,7 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
                   </td>
                   <td className="p-3">
                     {i.kind === "mia_recarga" ? "—" : i.kind === "mia_imposto" ? "Do saldo" : (
-                      <input
-                        type="checkbox"
-                        checked={i.paid}
-                        disabled={!canEdit || pending}
-                        onChange={(e) => start(async () => { await setCsInvoicePaidAction({ id: i.id, paid: e.target.checked }); router.refresh(); })}
-                      />
+                      <PaidCheckbox number={i.number} saved={i.paid} mark={marks[i.id]} disabled={!canEdit} onChange={(v) => setPaid(i.id, v, "tabela")} />
                     )}
                   </td>
                 </tr>
@@ -313,7 +386,7 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
       {canEdit && (
         <details className="space-y-2 rounded-lg border border-border bg-surface p-3">
           <summary className="cursor-pointer text-sm font-medium">Registar fatura à mão (só se a ponte do WhatsApp parar)</summary>
-          <select className={input} aria-label="Tipo de fatura" value={kind} onChange={(e) => { setKind(e.target.value as InvoiceKind); setF({}); }}>
+          <select className={input} aria-label="Tipo de fatura" value={kind} onChange={(e) => { setKind(e.target.value as InvoiceKind); setF({}); setError(null); setNotice(null); }}>
             {(Object.keys(INVOICE_KIND_LABEL) as InvoiceKind[]).map((k) => (
               <option key={k} value={k}>{INVOICE_KIND_LABEL[k]}</option>
             ))}
@@ -333,13 +406,14 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
                   onClick={() => {
                     if (!pdf) return;
                     setError(null);
+                    setNotice(null);
                     const fd = new FormData();
                     fd.append("file", pdf);
                     start(async () => {
-                      const r = await importInvoicePdfAction(fd);
+                      const r = await saveOrError(() => importInvoicePdfAction(fd), "Não foi possível ler o ficheiro. Verifique a ligação e tente outra vez.");
                       if (r.error) setError(r.error);
                       else {
-                        setError(r.saved ?? r.info ?? null);
+                        setNotice(r.result?.saved ?? r.result?.info ?? null);
                         setPdf(null);
                         router.refresh();
                       }
@@ -377,11 +451,12 @@ export function InvoicesTab({ data, canEdit, only, onLeaveOnly }: { /** Linha do
             />
           )}
           <button type="button" disabled={pending} onClick={save} className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50">
-            Guardar fatura
+            {pending ? "A guardar…" : "Guardar fatura"}
           </button>
             </>
           )}
-          {error && <p className={error.startsWith("Fatura") ? "text-sm text-muted-foreground" : "text-sm text-negative"}>{error}</p>}
+          {error && <p role="alert" className="text-sm text-negative">{error}</p>}
+          {notice && <p role="status" className="text-sm text-positive">{notice}</p>}
         </details>
       )}
 

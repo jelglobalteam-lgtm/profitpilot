@@ -105,10 +105,11 @@ export async function setCsInvoicePaidAction(input: { id: string; paid: boolean 
   if (error) return { error };
   if (!mongoose.isValidObjectId(input.id)) return { error: "Dados inválidos." };
   await connectToDatabase();
-  await CsInvoice.updateOne(
+  const saved = await CsInvoice.updateOne(
     { _id: input.id, workspaceId: new mongoose.Types.ObjectId(user.workspaceId) },
     { $set: { paid: !!input.paid } },
   );
+  if (!saved.matchedCount) return { error: "Esta fatura já não existe. Atualize a página." };
   revalidatePath("/operacao/atendimento");
   return { ok: true };
 }

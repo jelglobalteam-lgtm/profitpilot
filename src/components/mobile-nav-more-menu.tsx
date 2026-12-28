@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { X } from "lucide-react";
 import {
+  activeNavHref,
   mobileOverflowNavGroups,
   mobileOverflowNavItems,
   type NavGroup,
@@ -15,22 +16,18 @@ import { hrefWithScope } from "@/lib/scope-query";
 import { useAppViewModeContext } from "@/components/app-view-mode-provider";
 import { TAP_PRESS } from "@/lib/ui-press";
 
-function isActive(pathname: string, href: string) {
-  return pathname === href || pathname.startsWith(href + "/");
-}
-
 function NavRow({
   item,
-  pathname,
+  activeHref,
   searchParams,
   onClose,
 }: {
   item: NavItem;
-  pathname: string;
+  activeHref: string | null;
   searchParams: URLSearchParams;
   onClose: () => void;
 }) {
-  const active = isActive(pathname, item.href);
+  const active = activeHref === item.href;
   const Icon = item.icon;
   const href = hrefWithScope(item.href, searchParams);
 
@@ -58,12 +55,12 @@ function NavRow({
 
 function GroupBlock({
   group,
-  pathname,
+  activeHref,
   searchParams,
   onClose,
 }: {
   group: NavGroup;
-  pathname: string;
+  activeHref: string | null;
   searchParams: URLSearchParams;
   onClose: () => void;
 }) {
@@ -79,7 +76,7 @@ function GroupBlock({
           <NavRow
             key={item.href}
             item={item}
-            pathname={pathname}
+            activeHref={activeHref}
             searchParams={searchParams}
             onClose={onClose}
           />
@@ -105,6 +102,8 @@ export function MobileNavMoreMenu({
   const storeId = searchParams.get("store");
   const { mode } = useAppViewModeContext();
   const groups = mobileOverflowNavGroups(storeId, mode);
+  // Só o item mais específico: «Produtos» não acende com «Preços e BER» aberto.
+  const activeHref = activeNavHref(pathname, mobileOverflowNavItems(storeId, mode).map((i) => i.href));
   const useGroups = groups.some((g) => g.label.length > 0);
 
   useEffect(() => {
@@ -155,7 +154,7 @@ export function MobileNavMoreMenu({
               <GroupBlock
                 key={group.label || "all"}
                 group={group}
-                pathname={pathname}
+                activeHref={activeHref}
                 searchParams={searchParams}
                 onClose={onClose}
               />
@@ -166,7 +165,7 @@ export function MobileNavMoreMenu({
                 <NavRow
                   key={item.href}
                   item={item}
-                  pathname={pathname}
+                  activeHref={activeHref}
                   searchParams={searchParams}
                   onClose={onClose}
                 />
