@@ -1,5 +1,6 @@
 import "server-only";
 import { connectToDatabase } from "@/lib/db";
+import { isLate, routineOf } from "@/lib/automations-core";
 import { MailboxRead } from "@/models/MailboxRead";
 import { lastReadSummary, type MailboxReadView } from "@/lib/mailbox-read-summary";
 
@@ -26,7 +27,8 @@ export async function recordMailboxRead(
   }
 }
 
-export async function loadMailboxReads(workspaceId: string) {
+/** O aviso segue as horas marcadas, por isso não aparece de noite nem nos intervalos normais do dia. */
+export async function loadMailboxReads(workspaceId: string, now = new Date()) {
   await connectToDatabase();
   const rows = await MailboxRead.find({ workspaceId }).lean();
   const views: MailboxReadView[] = rows.map((r) => ({
@@ -34,5 +36,5 @@ export async function loadMailboxReads(workspaceId: string) {
     storeName: r.storeName ?? "",
     readAt: r.readAt.toISOString(),
   }));
-  return lastReadSummary(views);
+  return lastReadSummary(views, (latest) => isLate(routineOf("caixa_rivasylt")!, latest, now));
 }
