@@ -1,15 +1,16 @@
 import "server-only";
 import type { Types } from "mongoose";
 import { gate, type GateAction } from "@/lib/agency/gate-core";
-import { UnconfirmedError, agencyAccount, googleWritesOn, mutate, readAccount, readCampaignDays, readCampaigns, type AgencyAccount, type LiveCampaign } from "@/lib/agency/google";
+import { UnconfirmedError, agencyAccount, googleWritesOn, mutate, readAccount, readCampaignDays, readCampaigns, readChanges, type AgencyAccount, type LiveCampaign } from "@/lib/agency/google";
 import { budgetOperation, campaignResource, demandGenOperations, imageOperation, resultResource, statusOperation } from "@/lib/agency/google-core";
 import { DELIVERY, campaignName, deliveryProblems, type CountryCode } from "@/lib/agency/launch-core";
-import { decide, shiftDay, trackChange, type AgencyCampaign } from "@/lib/agency/rules-core";
+import { decide, shiftDay, trackChange, type AgencyCampaign, type AgencyDay } from "@/lib/agency/rules-core";
 import { decisionSeal, deliverySeal, sealOk, settingsSeal } from "@/lib/agency/seal";
 import { modeWrites } from "@/lib/agency/states";
 import { assertNotPaused } from "@/lib/automation-pause";
 import { connectToDatabase } from "@/lib/db";
 import { dateKeyInTimezone } from "@/lib/store-timezone";
+import { AgencyAccountLog } from "@/models/AgencyAccountLog";
 import { AgencyDecision, type AgencyDecisionDoc } from "@/models/AgencyDecision";
 import { AgencyDelivery, type AgencyDeliveryDoc } from "@/models/AgencyDelivery";
 import { AgencyStore, type AgencyStoreDoc } from "@/models/AgencyStore";
@@ -19,7 +20,9 @@ import { Store } from "@/models/Store";
 /** Chave na página Automações: o «Parar» desta rotina e o «Parar tudo» travam tudo o que está aqui. */
 export const AGENCY_ROUTINE = "agencia";
 const LOCK_MS = 6 * 60_000;
-const HISTORY_DAYS = 30;
+const HISTORY_DAYS = 40;
+/** O Google só mostra alterações dos últimos 30 dias, contando com hoje. */
+const COMPARE_DAYS = 29;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : "Erro inesperado.").slice(0, 400);
 
@@ -123,6 +126,20 @@ async function executeAll(storeId: Types.ObjectId, ids?: Types.ObjectId[]) {
   for (const d of list) await executeDecision(d._id, account);
 }
 
+/** Guarda o histórico da conta para a página Comparação. Se falhar, as decisões do dia seguem na mesma. */
+async function saveAccountLog(s: AgencyStoreDoc, account: AgencyAccount, today: string, live: LiveCampaign[], days: Map<string, AgencyDay[]>): Promise<void> {
+  const from = shiftDay(today, -COMPARE_DAYS);
+  let set: object;
+  try {
+    const changes = await readChanges(account, from, today, live);
+    const campaigns = live.map((c) => ({ id: c.id, name: c.name, status: c.status, budget: c.budget, sharedBudget: c.sharedBudget, days: days.get(c.id) ?? [] }));
+    set = { from, today, changes, campaigns, readAt: new Date(), error: "" };
+  } catch (e) {
+    set = { error: message(e) };
+  }
+  await AgencyAccountLog.updateOne({ storeId: s.storeId }, { $set: { ...set, workspaceId: s.workspaceId } }, { upsert: true });
+}
+
 /** Lê a conta, decide e guarda. Em Aprovar fica à espera do sim; em Automática executa logo. */
 export async function evaluateStore(storeId: Types.ObjectId): Promise<{ decisions: number }> {
   await connectToDatabase();
@@ -140,7 +157,7 @@ export async function evaluateStore(storeId: Types.ObjectId): Promise<{ decision
       const today = dateKeyInTimezone(new Date(), info.timeZone);
       // Marcada à mão ou vista no Google, só o proprietário a tira, em Definições.
       const suspended = info.suspended || s.suspended;
-      const [live, days] = suspended ? [[], new Map()] : await Promise.all([readCampaigns(account), readCampaignDays(account, shiftDay(today, -HISTORY_DAYS), shiftDay(today, -1))]);
+      const [live, days]: [LiveCampaign[], Map<string, AgencyDay[]>] = suspended ? [[], new Map()] : await Promise.all([readCampaigns(account), readCampaignDays(account, shiftDay(today, -HISTORY_DAYS), shiftDay(today, -1))]);
 
       const previous = new Map(s.campaigns.map((c) => [c.id, c]));
       const campaigns: AgencyCampaign[] = live.map((c) => {
@@ -201,6 +218,7 @@ export async function evaluateStore(storeId: Types.ObjectId): Promise<{ decision
         },
       );
       if (s.mode === "auto") await executeAll(storeId);
+      if (!suspended) await saveAccountLog(s, account, today, live, days);
       return { decisions: moves.length };
     } catch (e) {
       await AgencyStore.updateOne({ storeId }, { $set: { checkError: message(e), checkedAt: new Date() } });

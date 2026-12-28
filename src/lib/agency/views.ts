@@ -1,6 +1,7 @@
 import "server-only";
 import { Types } from "mongoose";
 import { resolvePeriodForStore } from "@/lib/ad-campaign-period";
+import { compareWithAccount, type CompareRow } from "@/lib/agency/compare-core";
 import { googleWritesOn } from "@/lib/agency/google";
 import { deliveryProblems, earliestPublish } from "@/lib/agency/launch-core";
 import { adTotals, campaignLines, change, dailySeries, type AdRow, type AdTotals, type CampaignLine, type SeriesPoint } from "@/lib/agency/performance-core";
@@ -16,6 +17,7 @@ import { roleRank } from "@/lib/rbac";
 import { activeStoreQueryForUser } from "@/lib/store-scope";
 import { dateKeyInTimezone, normalizeStoreTimezone } from "@/lib/store-timezone";
 import { AdCampaignDay } from "@/models/AdCampaignDay";
+import { AgencyAccountLog, type AgencyAccountLogDoc } from "@/models/AgencyAccountLog";
 import { AgencyDecision, type AgencyDecisionDoc, type DecisionStatus } from "@/models/AgencyDecision";
 import { AgencyDelivery, type AgencyDeliveryDoc, type DeliveryStatus } from "@/models/AgencyDelivery";
 import { AgencyStore, type AgencyStoreDoc } from "@/models/AgencyStore";
@@ -241,6 +243,27 @@ export async function loadDecisions(user: CurrentUser, storeId: string | null): 
       status: d.status, decidedBy: d.decidedBy ?? "", error: d.error ?? "", toCheck: d.status === "unconfirmed" && d.dateKey >= recent,
     })),
   };
+}
+
+export type ComparisonView = { store: AgencyStoreView | null; rows: CompareRow[]; from: string; readAt: string | null; error: string; currency: string; breakeven: number | null };
+
+/** O que se fez na conta e o que as regras diriam. Só lê o que já está guardado: não faz nenhum pedido ao Google. */
+export async function loadComparison(user: CurrentUser, storeId: string | null): Promise<ComparisonView & { stores: AgencyStoreView[] }> {
+  const { stores, store } = await loadAgencyStores(user, storeId);
+  const out = { stores, store, rows: [], from: "", readAt: null, error: "", currency: store?.currency ?? "USD", breakeven: store?.breakeven ?? null };
+  const log = store ? await AgencyAccountLog.findOne({ storeId: store.id, workspaceId: user.workspaceId }).lean<AgencyAccountLogDoc>() : null;
+  if (!store || !log) return out;
+  // O que a própria app fez no Google não é uma decisão da agência.
+  const done = await AgencyDecision.find({ storeId: store.id, status: "done", dateKey: { $gte: log.from || "9999" } }).select("campaignId dateKey").lean();
+  const own = new Set(done.map((d) => `${d.campaignId} ${d.dateKey}`));
+  const rows =
+    log.readAt && store.breakeven
+      ? compareWithAccount({
+          campaigns: log.campaigns, changes: log.changes, from: log.from, today: log.today,
+          rules: { breakeven: store.breakeven, startBudget: store.startBudget, campaignCap: store.campaignCap, storeCap: store.storeCap },
+        }).filter((r) => !r.agency || !own.has(`${r.campaignId} ${r.dateKey}`))
+      : [];
+  return { ...out, rows, from: log.from, readAt: iso(log.readAt), error: log.error ?? "" };
 }
 
 export type DeliveryView = {
