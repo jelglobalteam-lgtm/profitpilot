@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { storeActiveInFinancialPeriod } from "@/lib/operation-filters";
-import { periodFromSearchParams, type PeriodInput } from "@/lib/period";
+import { periodFromSearchParams } from "@/lib/period";
 import { scopeQueryFromInput } from "@/lib/scope-query";
 import { canAccessStore } from "@/lib/store-access";
 import { activeStoreQueryForUser } from "@/lib/store-scope";
@@ -14,11 +14,14 @@ import { PriceStoreChooser } from "./price-store-chooser";
 
 export const metadata: Metadata = { title: "Preços pela regra · Produtos" };
 
-export default async function PriceRulePage({ searchParams }: { searchParams: Promise<PeriodInput & { store?: string }> }) {
+export default async function PriceRulePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
 
-  const { store: storeId, ...period } = await searchParams;
+  const query = await searchParams;
+  // Um parâmetro repetido na ligação chega como lista: vale o primeiro.
+  const first = (key: string) => [query[key]].flat()[0];
+  const storeId = first("store");
   if (storeId) {
     if (!canAccessStore(user.storeAccess, storeId)) redirect("/dashboard");
     return (
@@ -34,6 +37,7 @@ export default async function PriceRulePage({ searchParams }: { searchParams: Pr
     .select("name operationStatus operationKilledAt")
     .sort({ name: 1 })
     .lean();
+  const period = { period: first("period"), from: first("from"), to: first("to"), dates: first("dates") };
   const { start, end, specificDates } = periodFromSearchParams(period);
   const stores = docs
     .filter((s) => storeActiveInFinancialPeriod(s, { start, end, specificDates }))
