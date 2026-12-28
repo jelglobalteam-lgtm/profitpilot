@@ -72,7 +72,7 @@ export async function runDueAdSyncs(): Promise<AdBackgroundSyncResult> {
         });
         result.backfillDays += backfill.synced;
         // Uma conta que não respondeu não lança erro: fica escrito na conta.
-        if (await AdAccount.exists({ storeId: store._id, deletedAt: null, status: { $ne: "disconnected" }, lastSyncError: { $nin: [null, ""] } })) result.failed++;
+        if (backfill.conversionsFailed || (await AdAccount.exists({ storeId: store._id, deletedAt: null, status: { $ne: "disconnected" }, lastSyncError: { $nin: [null, ""] } }))) result.failed++;
       } catch (e) {
         console.error("[anúncios]", storeId, e instanceof Error ? e.message : e);
         result.failed++;

@@ -1075,6 +1075,37 @@ export async function fetchGoogleCampaignInsightsForDay(
   return buildGoogleCampaignInsightRows(statusRows, metricsRows);
 }
 
+/**
+ * Vendas por campanha e por dia de um intervalo, num só pedido. O Google só manda as linhas com vendas.
+ * Uma falha ou resposta ilegível dá erro, para nunca passar por «sem vendas».
+ */
+export async function fetchGoogleCampaignConversions(
+  refreshToken: string,
+  customerId: string,
+  from: string,
+  to: string,
+  loginCustomerId?: string,
+): Promise<{ campaignId: string; dateKey: string; conversions: number; conversionValue: number }[]> {
+  const accessToken = await refreshGoogleAccessToken(refreshToken);
+  const rows = await googleAdsSearch<{
+    campaign?: { id?: string };
+    segments?: { date?: string };
+    metrics?: Record<string, unknown>;
+  }>(
+    accessToken,
+    customerId,
+    `SELECT campaign.id, segments.date, metrics.conversions, metrics.conversions_value FROM campaign WHERE segments.date BETWEEN '${from}' AND '${to}'`,
+    loginCustomerId,
+    true,
+  );
+  return rows.map((row) => {
+    const campaignId = String(row.campaign?.id ?? "").trim();
+    const dateKey = String(row.segments?.date ?? "").trim();
+    if (!campaignId || !dateKey) throw new GoogleAdsApiError("O Google mandou vendas sem campanha ou sem dia.");
+    return { campaignId, dateKey, ...googleConversionsFromMetrics(row.metrics) };
+  });
+}
+
 /** Campanhas activas/pausadas com métricas de hoje. */
 export async function fetchGoogleLiveCampaigns(
   refreshToken: string,
