@@ -284,6 +284,17 @@ export const ROUTINES: Routine[] = [
     stop: { withAll: true, resume: DROPPED, stops: "O aviso dos produtos com BER acima de 2 no grupo da equipa.", keeps: "A tabela de preços e a Análise BER continuam iguais. Os outros avisos do grupo têm o seu botão." },
   },
   {
+    key: "equipa_estornos",
+    group: G.equipa,
+    label: "Aviso de alertas de estorno",
+    does: "Quando o Chargeback.io recebe um alerta na RivaSylt, procura a encomenda e diz ao grupo da equipa o valor, a encomenda e o prazo. Não reembolsa.",
+    unit: "avisos",
+    every: "Quando chega um alerta",
+    schedule: { kind: "quando", when: "Quando chegar um alerta" },
+    source: "registo",
+    stop: { withAll: true, resume: "Os alertas que chegaram durante a paragem não se avisam: ver no painel do Chargeback.io.", stops: "O aviso dos alertas de estorno no grupo da equipa.", keeps: "O Chargeback.io continua a receber os alertas e a enviar os seus emails." },
+  },
+  {
     key: "equipa_respostas",
     group: G.equipa,
     label: "Respostas a quem escreve no grupo",
@@ -467,6 +478,7 @@ export function outboxRoutine(destino: "mia" | "equipa" | "primeflow", kind: str
   if (destino === "mia") return kind === "lista_diaria" ? "mia_lista" : "mia";
   if (kind === "resposta") return "equipa_respostas";
   if (kind === "ber") return "equipa_ber";
+  if (kind === "estorno") return "equipa_estornos";
   return ["lembrete", "colecao", "casos"].includes(kind ?? "") ? "equipa_lembretes" : "equipa_avisos";
 }
 

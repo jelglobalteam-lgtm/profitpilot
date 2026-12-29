@@ -89,7 +89,7 @@ export async function requestOutbox(input: {
   category?: string | null;
   miaMessageIds?: string[];
   /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
-  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta" | "ber" | "por_aprovar";
+  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta" | "ber" | "por_aprovar" | "estorno";
   /** Só com kind "resposta": o tipo, até onde o grupo foi lido e a mensagem a citar. */
   reply?: { type: ReplyType; seenAt: Date; quote: { msgId: string; participant: string; text: string } };
   /**
