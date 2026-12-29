@@ -135,12 +135,16 @@ const list = (xs: string[], word: string) => (xs.length < 2 ? xs.join("") : `${x
 
 const allBack = (o: AlertOrder) => o.charges.length > 0 && o.refunded >= paidOf(o) - 0.005;
 
+/** O Shopify diz o estorno por encomenda, não por cobrança: com várias, não se sabe qual o banco levou. */
+const lostAll = (o: AlertOrder) => o.dispute === "perdido" && o.charges.length === 1;
+
 /** O que já aconteceu ao dinheiro desta encomenda, para não se devolver duas vezes. */
 function moneyState(o: AlertOrder): string[] {
   const out: string[] = [];
   if (allBack(o)) out.push("já está toda devolvida no Shopify");
   else if (o.refunded > 0) out.push(`já tem ${money(o.refunded, o.currency)} devolvidos`);
-  if (o.dispute === "perdido") out.push("já teve um estorno perdido: o banco já levou o dinheiro, não reembolsar");
+  if (lostAll(o)) out.push("já teve um estorno perdido: o banco já levou o dinheiro, não reembolsar");
+  else if (o.dispute === "perdido") out.push("já teve um estorno perdido, que pode ser de outra cobrança: ver qual foi antes de reembolsar");
   if (o.dispute === "aberto") out.push("já tem um estorno no Shopify: não reembolsar sem o ver primeiro");
   return out;
 }
@@ -156,7 +160,7 @@ function orderLines(match: AlertMatch | null | "falhou"): string[] {
       ? `É a encomenda ${o.name}.`
       : match.sure === "provavel"
         ? `Deve ser a encomenda ${o.name}: o valor, a data e os dois últimos algarismos do cartão batem certo.`
-        : `Pode ser a encomenda ${o.name}: o valor e a data batem certo, mas falta a prova do cartão. Confirmar antes de reembolsar.`,
+        : `Pode ser a encomenda ${o.name}: o valor e a data batem certo, mas o cartão não a confirma. Confirmar antes de reembolsar.`,
   ];
   if (o.charges.length > 1) lines.push(`Foi paga em ${o.charges.length} cobranças: ${list(o.charges.map((c) => money(c.amount, o.currency)), "e")}.`);
   return [...lines, ...states];
@@ -168,8 +172,8 @@ export function alertText(a: ChargebackAlert, match: AlertMatch | null | "falhou
   const head = `Alerta de estorno na RivaSylt (Chargeback.io): ${m ? money(m.amount, m.currency) : "sem valor indicado"}${a.boughtAt ? `, compra de ${dayMonth(a.boughtAt, "UTC")}` : ""}.`;
   const lines = [head, ...orderLines(match)];
 
-  // Só se fala em prazo se ainda houver o que devolver.
-  const settled = match && match !== "falhou" && match.orders.every((o) => allBack(o) || o.dispute === "perdido");
+  // Sem prazo só quando a encomenda é quase certa e já não há o que devolver.
+  const settled = match && match !== "falhou" && match.sure !== "possivel" && match.orders.every((o) => allBack(o) || lostAll(o));
   if (!settled) {
     const hours = WINDOW_HOURS[a.service];
     const until = hours && a.alertedAt ? new Date(a.alertedAt.getTime() + hours * HOUR) : null;

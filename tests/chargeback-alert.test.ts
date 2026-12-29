@@ -108,6 +108,10 @@ describe("mensagem para o grupo", () => {
     const lost = text(alert(), [order("#1001", [charge(80)], { dispute: "perdido" })]);
     assert.match(lost, /o banco já levou o dinheiro/);
     assert.doesNotMatch(lost, /Prazo/);
+    // Com duas cobranças, o estorno perdido pode ser da outra: o prazo mantém-se.
+    assert.match(text(alert({ amount: "55.50" }), [order("#1001", [charge(55.5), charge(24.5)], { dispute: "perdido" })]), /pode ser de outra cobrança.*\nPrazo/);
+    // Encomenda por confirmar, já devolvida: a certa pode ser outra, e o prazo mantém-se.
+    assert.match(text(alert(), [order("#1001", [charge(80, "1111")], { refunded: 80 })]), /já está toda devolvida.*\nPrazo/);
     assert.deepEqual([[], ["WON"], ["LOST"], ["ACCEPTED"], ["WON", "UNDER_REVIEW"], ["NOVO"]].map(disputeOf), ["", "", "perdido", "perdido", "aberto", "aberto"]);
   });
   it("com várias possíveis, diz o estado de cada uma", () => {
@@ -118,7 +122,7 @@ describe("mensagem para o grupo", () => {
     assert.match(text(alert(), [order("#1001", [charge(80)]), order("#1002", [charge(80, "")])]), /Pode ser a #1001 ou a #1002/));
   it("com dúvida, pede para confirmar; sem encomenda ou sem Shopify, avisa na mesma", () => {
     assert.match(text(alert({ card_last4: "" }), [order("#1001", [charge(80)]), order("#1002", [charge(80)]), order("#1003", [charge(80)])]), /Pode ser a #1001, #1002 ou a #1003/);
-    assert.match(text(alert(), [order("#1001", [charge(80, "1111")])]), /falta a prova do cartão/);
+    assert.match(text(alert(), [order("#1001", [charge(80, "1111")])]), /o cartão não a confirma/);
     assert.match(text(), /Não encontrei/);
     assert.match(alertText(alert(), "falhou", now), /Não consegui procurar/);
   });
