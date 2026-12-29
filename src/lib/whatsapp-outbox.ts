@@ -89,7 +89,7 @@ export async function requestOutbox(input: {
   category?: string | null;
   miaMessageIds?: string[];
   /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
-  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta" | "ber" | "por_aprovar";
+  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta" | "ber" | "por_aprovar" | "estorno";
   /** Só com kind "resposta": o tipo, até onde o grupo foi lido e a mensagem a citar. */
   reply?: { type: ReplyType; seenAt: Date; quote: { msgId: string; participant: string; text: string } };
   /**
@@ -175,7 +175,8 @@ export async function requestOutbox(input: {
     // Grupo da equipa: sem aprovação (Emanuel, 20/12/2026 23:47), com travão diário.
     const day = lisbonDay(now);
     const sentToday = await WhatsAppOutbox.countDocuments({ workspaceId: input.workspaceId, chatJid, autoDay: day });
-    const auto = canAutoSendTeam({ destino, sentToday });
+    // Um alerta de estorno tem prazo de horas e só entra na fila uma vez: o travão diário não o segura.
+    const auto = canAutoSendTeam({ destino, sentToday: input.kind === "estorno" ? 0 : sentToday });
     why = auto.why;
     if (auto.ok) {
       status = "aprovada";
