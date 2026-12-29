@@ -11,7 +11,8 @@ export const metadata: Metadata = { title: "Emails" };
 export const dynamic = "force-dynamic";
 
 const int = (n: number) => new Intl.NumberFormat("pt-PT").format(n);
-const day = (k: string) => k.split("-").reverse().join("/");
+const dayFormat = new Intl.DateTimeFormat("pt-PT", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
+const day = (k: string) => dayFormat.format(new Date(`${k}T00:00:00Z`));
 const when = (iso: string) => new Intl.DateTimeFormat("pt-PT", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Lisbon" }).format(new Date(iso));
 
 type Search = Partial<Record<"store" | "period" | "from" | "to" | "dates", string | string[]>>;
@@ -26,7 +27,7 @@ export default async function EmailsPage({ searchParams }: { searchParams: Promi
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <h1 className="text-2xl font-semibold tracking-tight">
+      <h1 className="break-words text-2xl font-semibold tracking-tight">
         Emails
         {storeId && stores[0] && (
           <>
@@ -49,7 +50,7 @@ function StoreBoard({ store: s, currency, showName }: { store: StoreEmails; curr
   return (
     <section className="space-y-3" aria-label={showName ? s.name : "Resultados dos emails"}>
       {showName && (
-        <h2 className="text-lg font-semibold" data-sensitive>
+        <h2 className="break-words text-lg font-semibold" data-sensitive>
           {s.name}
         </h2>
       )}
@@ -57,7 +58,7 @@ function StoreBoard({ store: s, currency, showName }: { store: StoreEmails; curr
       {s.warnings.map((w) => (
         <div key={w.id} className="flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/5 p-4">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-          <div className="min-w-0">
+          <div className="min-w-0 break-words">
             <p className="font-medium">{w.title}</p>
             <p className="mt-1 text-sm text-muted-foreground">{w.text}</p>
           </div>
@@ -127,7 +128,7 @@ function FlowTable({ flows, money }: { flows: FlowRow[]; money: (n: number) => s
         <tbody>
           {flows.map((f) => (
             <tr key={f.campaign} className="border-b border-border last:border-0">
-              <th scope="row" className="min-w-48 px-4 py-3 text-left font-medium">
+              <th scope="row" className="min-w-48 px-4 py-3 text-left font-medium [overflow-wrap:anywhere]">
                 {f.name}
                 <span className="block text-xs font-normal text-muted-foreground">{FLOW_KIND_LABEL[f.kind]}</span>
               </th>
