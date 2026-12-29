@@ -15,6 +15,7 @@ import { DailyMetric } from "@/models/DailyMetric";
 import { Payout } from "@/models/Payout";
 import { BalanceTransaction } from "@/models/BalanceTransaction";
 import { SessionMetricsMonth } from "@/models/SessionMetricsMonth";
+import { EmailStoreStats } from "@/models/EmailStoreStats";
 import { ProductCost } from "@/models/ProductCost";
 import { CogsHistory } from "@/models/CogsHistory";
 import { PriceHistory } from "@/models/PriceHistory";
@@ -86,6 +87,7 @@ export async function purgeStoreCompletely(
     AdAccount.deleteMany({ storeId: storeOid }),
     AdCampaignDay.deleteMany({ storeId: storeOid }),
     DailyMetric.deleteMany({ storeId: storeOid }),
+    EmailStoreStats.deleteMany({ storeId: storeOid }),
   ]);
 
   await Membership.updateMany(

@@ -34,11 +34,9 @@ import {
 } from "@/lib/session-metrics-codec";
 import { sessionRowsToWrite } from "@/lib/session-rows-to-write";
 import { sessionDayIsClosed } from "@/lib/session-day-closed";
+import { SESSION_FILTER_VERSION, SESSION_METRICS_QUERY_VERSION, sessionDaysToAsk } from "@/lib/session-days-to-ask";
 import { SessionMetricsMonth } from "@/models/SessionMetricsMonth";
 import { Store } from "@/models/Store";
-
-/** Incrementar quando o filtro ShopifyQL de sessões mudar — força re-sync histórico. */
-export const SESSION_METRICS_QUERY_VERSION = 2;
 
 export type SessionFunnelMetrics = {
   sessions: number;
@@ -275,7 +273,7 @@ async function ensureSessionMetricsQueryVersion(
     sessionMetricsQueryVersion?: number | null;
   },
 ): Promise<void> {
-  if ((store.sessionMetricsQueryVersion ?? 1) >= SESSION_METRICS_QUERY_VERSION) {
+  if ((store.sessionMetricsQueryVersion ?? 1) >= SESSION_FILTER_VERSION) {
     return;
   }
   await SessionMetricsMonth.deleteMany({ storeId: store._id });
@@ -283,7 +281,7 @@ async function ensureSessionMetricsQueryVersion(
     { _id: store._id },
     {
       $set: {
-        sessionMetricsQueryVersion: SESSION_METRICS_QUERY_VERSION,
+        sessionMetricsQueryVersion: SESSION_FILTER_VERSION,
         lastSessionMetricsAt: null,
         lastSessionMetricsError: null,
       },
@@ -363,6 +361,7 @@ async function buildSessionSyncWork(
     createdAt?: Date | null;
     ianaTimezone?: string | null;
     lastSessionMetricsError?: string | null;
+    sessionMetricsQueryVersion?: number | null;
   },
 ): Promise<{ keysToSync: string[]; work: SyncCountryWork[]; tz: string }> {
   const tz = normalizeStoreTimezone(store.ianaTimezone);
@@ -380,6 +379,7 @@ async function buildSessionSyncWork(
   }
 
   const hadError = Boolean(store.lastSessionMetricsError);
+  const askAll = (store.sessionMetricsQueryVersion ?? 1) < SESSION_METRICS_QUERY_VERSION;
   const work: SyncCountryWork[] = [];
 
   for (const countryKey of activeCountryKeysForSync(store)) {
@@ -389,13 +389,7 @@ async function buildSessionSyncWork(
       [...new Set(keysToSync.map(monthKeyFromDateKey))],
     );
 
-    const missing = keysToSync.filter((k) => {
-      const existing = stored.get(k);
-      if (!existing) return true;
-      if (!isHistoricalDay(k, tz)) return true;
-      if (hadError && isAllZero(existing)) return true;
-      return false;
-    });
+    const missing = sessionDaysToAsk(keysToSync, stored, { askAll, hadError, isClosed: (k) => isHistoricalDay(k, tz) });
 
     // Blobs corrompidos
     const corruptedMonths = new Set<string>();
@@ -482,7 +476,7 @@ export async function syncSessionMetricsForStore(
   if (!work.length) {
     await Store.updateOne(
       { _id: store._id },
-      { lastSessionMetricsAt: new Date(), lastSessionMetricsError: null },
+      { lastSessionMetricsAt: new Date(), lastSessionMetricsError: null, sessionMetricsQueryVersion: SESSION_METRICS_QUERY_VERSION },
     );
     return { synced: 0, skipped: keysToSync.length };
   }
@@ -494,7 +488,7 @@ export async function syncSessionMetricsForStore(
 
   await Store.updateOne(
     { _id: store._id },
-    { lastSessionMetricsAt: new Date(), lastSessionMetricsError: null },
+    { lastSessionMetricsAt: new Date(), lastSessionMetricsError: null, sessionMetricsQueryVersion: SESSION_METRICS_QUERY_VERSION },
   );
 
   return { synced, skipped: Math.max(0, keysToSync.length * activeCountryKeysForSync(store).length - synced) };
@@ -525,7 +519,7 @@ export async function syncSessionMetricsChunk(
   if (!work.length) {
     await Store.updateOne(
       { _id: store._id },
-      { lastSessionMetricsAt: new Date(), lastSessionMetricsError: null },
+      { lastSessionMetricsAt: new Date(), lastSessionMetricsError: null, sessionMetricsQueryVersion: SESSION_METRICS_QUERY_VERSION },
     );
     return { synced: 0, done: true, nextRangeIndex: 0, totalRanges: 0 };
   }
@@ -533,7 +527,7 @@ export async function syncSessionMetricsChunk(
   if (rangeIndex >= work.length) {
     await Store.updateOne(
       { _id: store._id },
-      { lastSessionMetricsAt: new Date(), lastSessionMetricsError: null },
+      { lastSessionMetricsAt: new Date(), lastSessionMetricsError: null, sessionMetricsQueryVersion: SESSION_METRICS_QUERY_VERSION },
     );
     return {
       synced: 0,
@@ -551,7 +545,7 @@ export async function syncSessionMetricsChunk(
   if (done) {
     await Store.updateOne(
       { _id: store._id },
-      { lastSessionMetricsAt: new Date(), lastSessionMetricsError: null },
+      { lastSessionMetricsAt: new Date(), lastSessionMetricsError: null, sessionMetricsQueryVersion: SESSION_METRICS_QUERY_VERSION },
     );
   }
 

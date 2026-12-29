@@ -15,6 +15,7 @@ import {
 } from "@/lib/store-orders-resync";
 import { enhancePayoutsError } from "@/lib/shopify-scopes";
 import { syncSessionMetricsChunk } from "@/lib/session-metrics";
+import { syncEmailStats } from "@/lib/email/stats";
 import { enforceDayCogsIfSecondarySessionOrders } from "@/lib/session-cogs-policy";
 import { Store } from "@/models/Store";
 import { applyOrderFeesFromShopify } from "@/lib/order-fees-from-shopify";
@@ -910,6 +911,7 @@ export async function runChunkedSyncStep(
           e instanceof Error ? e.message : "Falha a obter sessões Shopify.";
         freshStore.lastSessionMetricsError = sessionError;
       }
+      await syncEmailStats(storeId);
 
       await patchSyncState(storeId, {
         phase: "ad_landings",

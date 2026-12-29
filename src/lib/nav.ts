@@ -21,6 +21,7 @@ import {
   Layers,
   FlaskConical,
   ListTodo,
+  Mail,
   Tags,
   Target,
   Search,
@@ -57,6 +58,7 @@ export const workspaceNavItems: NavItem[] = [
   { label: "Payouts", href: "/payouts", icon: Banknote },
   { label: "Notas", href: "/notas", icon: NotebookPen },
   { label: "Anúncios", href: "/anuncios", icon: Megaphone },
+  { label: "Emails", href: "/emails", icon: Mail },
   { label: "Definições", href: "/definicoes", icon: Settings },
 ];
 
@@ -73,6 +75,7 @@ export const storeNavItems: NavItem[] = [
   { label: "ROAS por coleção", href: "/colecoes-roas", icon: Target },
   { label: "Pedidos", href: "/pedidos", icon: ShoppingBag },
   { label: "Anúncios", href: "/anuncios", icon: Megaphone },
+  { label: "Emails", href: "/emails", icon: Mail },
   { label: "Payouts", href: "/payouts", icon: Banknote },
   { label: "Reembolsos", href: "/reembolsos", icon: RotateCcw },
   { label: "Chargebacks", href: "/chargebacks", icon: ShieldAlert },
@@ -139,7 +142,7 @@ export function navGroupsForStoreScope(
   return [
     {
       label: "Resumo",
-      items: pick("/dashboard", "/anuncios", "/financas", "/decisao"),
+      items: pick("/dashboard", "/anuncios", "/emails", "/financas", "/decisao"),
     },
     {
       label: "Vendas e dinheiro",
