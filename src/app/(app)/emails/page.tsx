@@ -1,14 +1,19 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
+import { EmailApprovalPanel } from "@/app/(app)/emails/approval-client";
 import { HelpTip } from "@/components/help-tip";
 import { getCurrentUser } from "@/lib/auth";
+import { emailSendsOn, loadApprovals, type StoreApproval } from "@/lib/email/approvals";
 import { FLOW_KIND_LABEL, type FlowRow } from "@/lib/email/flows-core";
 import { loadEmailBoards, type StoreEmails } from "@/lib/email/stats";
+import { roleRank } from "@/lib/rbac";
 import { formatCurrency } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Emails" };
 export const dynamic = "force-dynamic";
+/** Também limita as ações da página. Tem de ficar abaixo do tempo ao fim do qual um envio conta como parado. */
+export const maxDuration = 120;
 
 const int = (n: number) => new Intl.NumberFormat("pt-PT").format(n);
 const dayFormat = new Intl.DateTimeFormat("pt-PT", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
@@ -24,6 +29,8 @@ export default async function EmailsPage({ searchParams }: { searchParams: Promi
   const one = (k: keyof Search) => (typeof params[k] === "string" ? params[k] : undefined);
   const storeId = one("store") || null;
   const { currency, stores } = await loadEmailBoards(user, storeId, { period: one("period"), from: one("from"), to: one("to"), dates: one("dates") });
+  const approvals = await loadApprovals(stores);
+  const access = { isOwner: user.role === "owner", canPrepare: Boolean(storeId) && roleRank(user.role) >= roleRank("editor"), sendsOn: emailSendsOn() };
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -38,13 +45,15 @@ export default async function EmailsPage({ searchParams }: { searchParams: Promi
       </h1>
       {stores.length === 0 && <p className="text-sm text-muted-foreground">Não há lojas Shopify para mostrar.</p>}
       {stores.map((s) => (
-        <StoreBoard key={s.id} store={s} currency={currency} showName={!storeId} />
+        <StoreBoard key={s.id} store={s} currency={currency} showName={!storeId} approval={approvals[s.id]} access={access} />
       ))}
     </div>
   );
 }
 
-function StoreBoard({ store: s, currency, showName }: { store: StoreEmails; currency: string; showName: boolean }) {
+type Access = { isOwner: boolean; canPrepare: boolean; sendsOn: boolean };
+
+function StoreBoard({ store: s, currency, showName, approval, access }: { store: StoreEmails; currency: string; showName: boolean; approval: StoreApproval; access: Access }) {
   const { board } = s;
   const money = (n: number) => formatCurrency(n, currency);
   return (
@@ -64,6 +73,7 @@ function StoreBoard({ store: s, currency, showName }: { store: StoreEmails; curr
           </div>
         </div>
       ))}
+      {(approval.open || access.canPrepare) && <EmailApprovalPanel storeId={s.id} a={approval} {...access} />}
       {s.error && <p className="text-sm text-negative">A última leitura na Shopify falhou: {s.error}</p>}
       {!s.readAt && !s.error && <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground">Ainda sem dados. Aparecem na próxima atualização da loja.</p>}
 
@@ -72,7 +82,7 @@ function StoreBoard({ store: s, currency, showName }: { store: StoreEmails; curr
       )}
       {s.readAt && board.flows.length > 0 && (
         <>
-          {s.warnings.length === 0 && (
+          {s.warnings.length === 0 && !approval.open && (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">
               <CheckCircle2 className="h-4 w-4 text-positive" aria-hidden />
               Nada para fazer.
