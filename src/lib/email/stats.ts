@@ -5,6 +5,7 @@ import { connectToDatabase } from "@/lib/db";
 import {
   buildBoard,
   CHECKOUTS_QUERY,
+  EMAIL_DAYS,
   EMAIL_ORDERS_QUERY,
   EMAIL_VISITS_QUERY,
   emailWarnings,
@@ -19,7 +20,8 @@ import {
 import { runShopifyQL } from "@/lib/shopify-analytics";
 import { canAccessStore } from "@/lib/store-access";
 import { activeStoreQueryForUser } from "@/lib/store-scope";
-import { addDaysToDateKey, dateKeyInTimezone, normalizeStoreTimezone } from "@/lib/store-timezone";
+import type { PeriodInput } from "@/lib/period";
+import { addDaysToDateKey, dateKeyInTimezone, dayKeysBetweenInTimezone, normalizeStoreTimezone, resolvePeriodForStore } from "@/lib/store-timezone";
 import { EmailStoreStats } from "@/models/EmailStoreStats";
 import { Order } from "@/models/Order";
 import { Store } from "@/models/Store";
@@ -63,9 +65,9 @@ export async function emailWarningsByStore<S extends StoreLike>(stores: readonly
   });
 }
 
-export type StoreEmails = { id: string; name: string; readAt: string | null; error: string; board: EmailBoard; warnings: EmailWarning[]; dailyCost: boolean };
+export type StoreEmails = { id: string; name: string; readAt: string | null; error: string; board: EmailBoard; warnings: EmailWarning[]; dailyCost: boolean; /** Primeiro dia guardado, se o período pedido começa antes. */ startsAt: string | null };
 
-export async function loadEmailBoards(user: CurrentUser, storeId: string | null, days: number): Promise<{ currency: string; stores: StoreEmails[] }> {
+export async function loadEmailBoards(user: CurrentUser, storeId: string | null, input: PeriodInput): Promise<{ currency: string; stores: StoreEmails[] }> {
   await connectToDatabase();
   const query = activeStoreQueryForUser(user, { platform: "shopify" });
   if (storeId) {
@@ -81,8 +83,12 @@ export async function loadEmailBoards(user: CurrentUser, storeId: string | null,
     stores.map(async (store): Promise<StoreEmails> => {
       const s = stats.find((x) => String(x.storeId) === String(store._id));
       const today = s?.readAt ? readDay(s.readAt, store) : null;
-      const from = today ? addDaysToDateKey(today, -(days - 1), "UTC") : "";
-      const ids = (s?.orders ?? []).filter((o) => o.day >= from).map((o) => o.orderId);
+      const tz = normalizeStoreTimezone(store.ianaTimezone);
+      const period = resolvePeriodForStore(input, tz);
+      const wanted = new Set(period.specificDates?.length ? period.specificDates : dayKeysBetweenInTimezone(period.start, period.end, tz));
+      const inPeriod = (day: string) => wanted.has(day);
+      const first = today ? addDaysToDateKey(today, -EMAIL_DAYS, "UTC") : null;
+      const ids = (s?.orders ?? []).filter((o) => inPeriod(o.day)).map((o) => o.orderId);
       const docs = ids.length
         ? await Order.find({ storeId: store._id, shopifyId: { $in: ids.flatMap((id) => [id, `gid://shopify/Order/${id}`]) } })
             .select("shopifyId netRevenue cogs fees manualCogs amountsBase")
@@ -94,9 +100,10 @@ export async function loadEmailBoards(user: CurrentUser, storeId: string | null,
         name: store.name,
         readAt: s?.readAt ? new Date(s.readAt).toISOString() : null,
         error: s?.error ?? "",
-        board: buildBoard(s?.visits ?? [], s?.orders ?? [], money, from),
+        board: buildBoard(s?.visits ?? [], s?.orders ?? [], money, inPeriod),
         warnings: today && s ? emailWarnings(s.visits, s.checkouts, today) : [],
         dailyCost: store.cogsMode === "day",
+        startsAt: first && [...wanted].some((d) => d < first) ? first : null,
       };
     }),
   );

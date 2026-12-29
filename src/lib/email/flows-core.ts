@@ -110,7 +110,8 @@ export type FlowRow = {
   kind: FlowKind;
   visits: number;
   orders: number;
-  revenue: number;
+  /** `null` quando a app ainda não tem nenhuma das encomendas deste email. */
+  revenue: number | null;
   /** Só com o custo de todas as encomendas conhecido. */
   margin: number | null;
   lastVisit: string | null;
@@ -118,35 +119,36 @@ export type FlowRow = {
 
 export type EmailBoard = { flows: FlowRow[]; visits: number; orders: number; revenue: number; margin: number | null; /** Encomendas que a app ainda não tem: contam no número, não nas vendas. */ unknownOrders: number };
 
-export function buildBoard(visits: readonly EmailVisitDay[], orders: readonly EmailOrder[], money: ReadonlyMap<string, OrderMoney>, fromDay: string): EmailBoard {
+export function buildBoard(visits: readonly EmailVisitDay[], orders: readonly EmailOrder[], money: ReadonlyMap<string, OrderMoney>, inPeriod: (day: string) => boolean): EmailBoard {
   const flows = new Map<string, FlowRow>();
   const flow = (campaign: string) => {
     let f = flows.get(campaign);
-    if (!f) flows.set(campaign, (f = { campaign, name: campaignName(campaign), kind: flowKind(campaign), visits: 0, orders: 0, revenue: 0, margin: 0, lastVisit: null }));
+    if (!f) flows.set(campaign, (f = { campaign, name: campaignName(campaign), kind: flowKind(campaign), visits: 0, orders: 0, revenue: null, margin: 0, lastVisit: null }));
     return f;
   };
   for (const v of visits) {
-    if (v.day < fromDay || v.visits <= 0) continue;
+    if (!inPeriod(v.day) || v.visits <= 0) continue;
     const f = flow(v.campaign);
     f.visits += v.visits;
     if (!f.lastVisit || v.day > f.lastVisit) f.lastVisit = v.day;
   }
   let unknownOrders = 0;
   for (const o of orders) {
-    if (o.day < fromDay) continue;
+    if (!inPeriod(o.day)) continue;
     const f = flow(o.campaign);
     f.orders += 1;
     const m = money.get(o.orderId);
     if (!m) unknownOrders += 1;
-    f.revenue += m?.revenue ?? 0;
+    if (m) f.revenue = (f.revenue ?? 0) + m.revenue;
     f.margin = f.margin === null || !m || m.margin === null ? null : f.margin + m.margin;
   }
-  const list = [...flows.values()].sort((a, b) => b.revenue - a.revenue || b.orders - a.orders || b.visits - a.visits);
+  for (const f of flows.values()) if (f.orders === 0) f.revenue = 0;
+  const list = [...flows.values()].sort((a, b) => (b.revenue ?? 0) - (a.revenue ?? 0) || b.orders - a.orders || b.visits - a.visits);
   return {
     flows: list,
     visits: list.reduce((s, f) => s + f.visits, 0),
     orders: list.reduce((s, f) => s + f.orders, 0),
-    revenue: list.reduce((s, f) => s + f.revenue, 0),
+    revenue: list.reduce((s, f) => s + (f.revenue ?? 0), 0),
     margin: list.some((f) => f.margin === null) ? null : list.reduce((s, f) => s + (f.margin ?? 0), 0),
     unknownOrders,
   };

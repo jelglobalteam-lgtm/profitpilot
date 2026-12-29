@@ -54,14 +54,15 @@ test("o quadro soma por email e só no período", () => {
     { day: back(60), campaign: "A", orderId: "1003", netSales: 90 },
   ];
   const money = new Map([["1001", { revenue: 50, margin: 20 }], ["1002", { revenue: 40, margin: 10 }]]);
-  const b = buildBoard([visit(1, "A", 5), visit(4, "B", 2), visit(60, "A", 9)], orders, money, back(30));
+  const b = buildBoard([visit(1, "A", 5), visit(4, "B", 2), visit(60, "A", 9)], orders, money, (d) => d >= back(30));
   assert.deepEqual(b.flows.map((f) => [f.name, f.visits, f.orders, f.revenue, f.margin, f.lastVisit]), [["A", 5, 2, 90, 30, back(1)], ["B", 2, 0, 0, 0, back(4)]]);
   assert.deepEqual([b.visits, b.orders, b.revenue, b.margin, b.unknownOrders], [7, 2, 90, 30, 0]);
 });
 
 test("sem custo ou sem a encomenda na app, a margem não se inventa", () => {
   const orders = [{ day: back(2), campaign: "A", orderId: "1001", netSales: 50 }, { day: back(2), campaign: "B", orderId: "1002", netSales: 50 }];
-  const b = buildBoard([], orders, new Map([["1001", { revenue: 50, margin: null }]]), back(30));
+  const b = buildBoard([], orders, new Map([["1001", { revenue: 50, margin: null }]]), (d) => d >= back(30));
+  assert.deepEqual(b.flows.map((f) => f.revenue), [50, null]);
   assert.deepEqual([b.orders, b.revenue, b.margin, b.unknownOrders], [2, 50, null, 1]);
 });
 

@@ -1,64 +1,49 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { HelpTip } from "@/components/help-tip";
 import { getCurrentUser } from "@/lib/auth";
 import { FLOW_KIND_LABEL, type FlowRow } from "@/lib/email/flows-core";
 import { loadEmailBoards, type StoreEmails } from "@/lib/email/stats";
-import { cn, formatCurrency } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Emails" };
 export const dynamic = "force-dynamic";
 
-const PERIODS = [7, 30, 90] as const;
 const int = (n: number) => new Intl.NumberFormat("pt-PT").format(n);
 const day = (k: string) => k.split("-").reverse().join("/");
 const when = (iso: string) => new Intl.DateTimeFormat("pt-PT", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Lisbon" }).format(new Date(iso));
 
-export default async function EmailsPage({ searchParams }: { searchParams: Promise<{ store?: string | string[]; dias?: string | string[] }> }) {
+type Search = Partial<Record<"store" | "period" | "from" | "to" | "dates", string | string[]>>;
+
+export default async function EmailsPage({ searchParams }: { searchParams: Promise<Search> }) {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  const { store, dias } = await searchParams;
-  const storeId = typeof store === "string" && store ? store : null;
-  const days = PERIODS.find((p) => String(p) === dias) ?? 30;
-  const { currency, stores } = await loadEmailBoards(user, storeId, days);
-  const href = (d: number) => `/emails?${new URLSearchParams({ ...(storeId ? { store: storeId } : {}), dias: String(d) })}`;
+  const params = await searchParams;
+  const one = (k: keyof Search) => (typeof params[k] === "string" ? params[k] : undefined);
+  const storeId = one("store") || null;
+  const { currency, stores } = await loadEmailBoards(user, storeId, { period: one("period"), from: one("from"), to: one("to"), dates: one("dates") });
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Emails
-          {storeId && stores[0] && (
-            <>
-              {" · "}
-              <span data-sensitive>{stores[0].name}</span>
-            </>
-          )}
-        </h1>
-        <nav aria-label="Período" className="flex rounded-lg border border-border p-0.5">
-          {PERIODS.map((p) => (
-            <Link
-              key={p}
-              href={href(p)}
-              aria-current={p === days ? "page" : undefined}
-              className={cn("flex min-h-10 items-center rounded-md px-3 text-sm font-medium", p === days ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}
-            >
-              {p} dias
-            </Link>
-          ))}
-        </nav>
-      </div>
+      <h1 className="text-2xl font-semibold tracking-tight">
+        Emails
+        {storeId && stores[0] && (
+          <>
+            {" · "}
+            <span data-sensitive>{stores[0].name}</span>
+          </>
+        )}
+      </h1>
       {stores.length === 0 && <p className="text-sm text-muted-foreground">Não há lojas Shopify para mostrar.</p>}
       {stores.map((s) => (
-        <StoreBoard key={s.id} store={s} currency={currency} days={days} showName={!storeId} />
+        <StoreBoard key={s.id} store={s} currency={currency} showName={!storeId} />
       ))}
     </div>
   );
 }
 
-function StoreBoard({ store: s, currency, days, showName }: { store: StoreEmails; currency: string; days: number; showName: boolean }) {
+function StoreBoard({ store: s, currency, showName }: { store: StoreEmails; currency: string; showName: boolean }) {
   const { board } = s;
   const money = (n: number) => formatCurrency(n, currency);
   return (
@@ -82,7 +67,7 @@ function StoreBoard({ store: s, currency, days, showName }: { store: StoreEmails
       {!s.readAt && !s.error && <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground">Ainda sem dados. Aparecem na próxima atualização da loja.</p>}
 
       {s.readAt && board.flows.length === 0 && (
-        <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground">Nenhum email da Shopify trouxe visitas ou vendas em {days} dias.</p>
+        <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground">Nenhum email da Shopify trouxe visitas ou vendas neste período.</p>
       )}
       {s.readAt && board.flows.length > 0 && (
         <>
@@ -106,7 +91,7 @@ function StoreBoard({ store: s, currency, days, showName }: { store: StoreEmails
           )}
         </>
       )}
-      {s.readAt && <p className="text-xs text-muted-foreground">Lido na Shopify a {when(s.readAt)}.</p>}
+      {s.readAt && <p className="text-xs text-muted-foreground">Lido na Shopify a {when(s.readAt)}.{s.startsAt && ` Só há emails desde ${day(s.startsAt)}.`}</p>}
     </section>
   );
 }
@@ -148,7 +133,7 @@ function FlowTable({ flows, money }: { flows: FlowRow[]; money: (n: number) => s
               </th>
               <td className="px-4 py-3 text-right tabular-nums">{int(f.visits)}</td>
               <td className="px-4 py-3 text-right tabular-nums">{int(f.orders)}</td>
-              <td className="px-4 py-3 text-right tabular-nums" data-sensitive>{money(f.revenue)}</td>
+              <td className="px-4 py-3 text-right tabular-nums" data-sensitive>{f.revenue === null ? "—" : money(f.revenue)}</td>
               <td className="px-4 py-3 text-right tabular-nums" data-sensitive>{f.margin === null ? "—" : money(f.margin)}</td>
               <td className="px-4 py-3 text-right tabular-nums">{f.lastVisit ? day(f.lastVisit) : "—"}</td>
             </tr>
