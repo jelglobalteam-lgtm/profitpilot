@@ -87,7 +87,8 @@ export type AlertOrder = {
   name: string;
   currency: string;
   refunded: number;
-  openDispute: boolean;
+  /** Estorno já existente no Shopify: num perdido o banco já levou o dinheiro, e isso não aparece como reembolso. */
+  dispute: "" | "aberto" | "perdido";
   /** Só as cobranças feitas. */
   charges: { ids: string[]; amount: number; cardEnd: string }[];
 };
@@ -96,6 +97,13 @@ export type AlertOrder = {
 export type AlertMatch = { sure: "certa" | "provavel" | "possivel"; orders: AlertOrder[] };
 
 const same = (a: number, b: number) => Math.abs(a - b) < 0.005;
+/** Um estorno ganho não conta. Um estado desconhecido conta como aberto, para se ir ver. */
+export function disputeOf(statuses: string[]): AlertOrder["dispute"] {
+  const live = statuses.map((s) => s.toUpperCase()).filter((s) => s !== "WON");
+  if (live.some((s) => s === "LOST" || s === "ACCEPTED")) return "perdido";
+  return live.length ? "aberto" : "";
+}
+
 export const paidOf = (o: AlertOrder) => o.charges.reduce((s, c) => s + c.amount, 0);
 const tail = (id: string) => id.replace(/^gid:\/\/shopify\/\w+\//, "");
 
@@ -110,7 +118,9 @@ export function matchAlert(a: ChargebackAlert, orders: AlertOrder[]): AlertMatch
   // Nos alertas vistos, dos quatro algarismos do cartão só os dois últimos eram os verdadeiros.
   const end = a.cardEnd.slice(-2);
   const byCard = /^\d{2}$/.test(end) ? byAmount.filter((o) => o.charges.some((c) => c.cardEnd.endsWith(end))) : [];
-  if (byCard.length) return { sure: "provavel", orders: byCard };
+  // Uma encomenda do mesmo valor sem cartão no Shopify também pode ser a certa: não se esconde.
+  const noCard = byAmount.filter((o) => !o.charges.some((c) => c.cardEnd));
+  if (byCard.length) return noCard.length ? { sure: "possivel", orders: [...byCard, ...noCard] } : { sure: "provavel", orders: byCard };
   return byAmount.length ? { sure: "possivel", orders: byAmount } : null;
 }
 
@@ -123,22 +133,33 @@ const dayMonth = (d: Date, timeZone: string) => part(d, timeZone, { day: "2-digi
 const lisbonTime = (d: Date) => `${dayMonth(d, "Europe/Lisbon")} às ${part(d, "Europe/Lisbon", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
 const list = (xs: string[], word: string) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} ${word} ${xs[xs.length - 1]}`);
 
+const allBack = (o: AlertOrder) => o.charges.length > 0 && o.refunded >= paidOf(o) - 0.005;
+
+/** O que já aconteceu ao dinheiro desta encomenda, para não se devolver duas vezes. */
+function moneyState(o: AlertOrder): string[] {
+  const out: string[] = [];
+  if (allBack(o)) out.push("já está toda devolvida no Shopify");
+  else if (o.refunded > 0) out.push(`já tem ${money(o.refunded, o.currency)} devolvidos`);
+  if (o.dispute === "perdido") out.push("já teve um estorno perdido: o banco já levou o dinheiro, não reembolsar");
+  if (o.dispute === "aberto") out.push("já tem um estorno no Shopify: não reembolsar sem o ver primeiro");
+  return out;
+}
+
 function orderLines(match: AlertMatch | null | "falhou"): string[] {
   if (match === "falhou") return ["Não consegui procurar a encomenda no Shopify. É preciso procurá-la à mão."];
   if (!match) return ["Não encontrei nenhuma encomenda com este valor nesses dias. É preciso procurá-la à mão."];
-  const names = match.orders.map((o) => o.name);
-  if (names.length > 1) return [`Pode ser a ${list(names, "ou a")}: confirmar qual é antes de reembolsar.`];
+  const states = match.orders.flatMap((o) => moneyState(o).map((s) => `A ${o.name} ${s}.`));
+  if (match.orders.length > 1) return [`Pode ser a ${list(match.orders.map((o) => o.name), "ou a")}: confirmar qual é antes de reembolsar.`, ...states];
   const o = match.orders[0]!;
   const lines = [
     match.sure === "certa"
       ? `É a encomenda ${o.name}.`
       : match.sure === "provavel"
-        ? `Deve ser a encomenda ${o.name}: o valor, a data e o fim do cartão batem certo.`
-        : `Pode ser a encomenda ${o.name}: o valor e a data batem certo, mas falta a prova do cartão. Ver qual é antes de reembolsar.`,
+        ? `Deve ser a encomenda ${o.name}: o valor, a data e os dois últimos algarismos do cartão batem certo.`
+        : `Pode ser a encomenda ${o.name}: o valor e a data batem certo, mas falta a prova do cartão. Confirmar antes de reembolsar.`,
   ];
   if (o.charges.length > 1) lines.push(`Foi paga em ${o.charges.length} cobranças: ${list(o.charges.map((c) => money(c.amount, o.currency)), "e")}.`);
-  if (o.openDispute) lines.push("Já tem um estorno aberto no Shopify: não reembolsar sem ver primeiro.");
-  return lines;
+  return [...lines, ...states];
 }
 
 /** Texto para o grupo. Leva o número do alerta: dois alertas do mesmo valor são duas mensagens diferentes. */
@@ -147,14 +168,12 @@ export function alertText(a: ChargebackAlert, match: AlertMatch | null | "falhou
   const head = `Alerta de estorno na RivaSylt (Chargeback.io): ${m ? money(m.amount, m.currency) : "sem valor indicado"}${a.boughtAt ? `, compra de ${dayMonth(a.boughtAt, "UTC")}` : ""}.`;
   const lines = [head, ...orderLines(match)];
 
-  const only = match && match !== "falhou" && match.orders.length === 1 ? match.orders[0]! : null;
-  const back = only && only.refunded > 0 ? only : null;
-  if (back && back.refunded >= paidOf(back) - 0.005) lines.push("O valor já está todo devolvido no Shopify.");
-  else {
-    if (back) lines.push(`Já foram devolvidos ${money(back.refunded, back.currency)}.`);
+  // Só se fala em prazo se ainda houver o que devolver.
+  const settled = match && match !== "falhou" && match.orders.every((o) => allBack(o) || o.dispute === "perdido");
+  if (!settled) {
     const hours = WINDOW_HOURS[a.service];
     const until = hours && a.alertedAt ? new Date(a.alertedAt.getTime() + hours * HOUR) : null;
-    if (!until) lines.push("O alerta não traz prazo: ver no painel o que falta fazer.");
+    if (!until) lines.push("O alerta não traz prazo: antes de reembolsar, ver no painel se ainda é preciso.");
     else if (until <= now) lines.push(`O prazo para travar o estorno acabou a ${lisbonTime(until)}: um reembolso agora já pode não o travar.`);
     else lines.push(`Prazo para o reembolso travar o estorno: ${lisbonTime(until)}. Antes de reembolsar, ver no Shopify se o Chargeback.io já devolveu.`);
   }

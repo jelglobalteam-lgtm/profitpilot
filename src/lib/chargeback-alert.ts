@@ -1,5 +1,5 @@
 import "server-only";
-import { alertText, matchAlert, searchRange, type AlertMatch, type AlertOrder, type ChargebackAlert } from "@/lib/chargeback-alert-core";
+import { alertText, disputeOf, matchAlert, searchRange, type AlertMatch, type AlertOrder, type ChargebackAlert } from "@/lib/chargeback-alert-core";
 import { decrypt } from "@/lib/crypto";
 import { connectToDatabase } from "@/lib/db";
 import { SHOP_BY_STORE, type StoreGql } from "@/lib/mail/case-send";
@@ -15,7 +15,7 @@ export const CHARGEBACK_ACCESS_TITLE = "Chargeback.io avisos";
 const SHOP = SHOP_BY_STORE["rivasylt-it"]!;
 const MAX_PAGES = 5;
 /** Sem resposta do Shopify neste tempo, o aviso sai sem a encomenda: o prazo do alerta é curto. */
-const SEARCH_TIMEOUT_MS = 20_000;
+const SEARCH_TIMEOUT_MS = 10_000;
 
 type Money = { shopMoney: { amount: string } };
 type OrderNode = {
@@ -47,7 +47,7 @@ const toOrder = (o: OrderNode): AlertOrder => ({
   name: o.name,
   currency: o.currencyCode,
   refunded: Number(o.totalRefundedSet.shopMoney.amount),
-  openDispute: o.disputes.some((d) => /NEEDS_RESPONSE|UNDER_REVIEW/i.test(d.status)),
+  dispute: disputeOf(o.disputes.map((d) => d.status)),
   charges: o.transactions
     .filter((t) => (t.kind === "SALE" || t.kind === "CAPTURE") && t.status === "SUCCESS")
     .map((t) => ({

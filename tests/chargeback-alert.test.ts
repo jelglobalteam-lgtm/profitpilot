@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { alertText, canonicalJson, matchAlert, parseAlert, searchRange, signatureOk, type AlertOrder } from "../src/lib/chargeback-alert-core.ts";
+import { alertText, canonicalJson, disputeOf, matchAlert, parseAlert, searchRange, signatureOk, type AlertOrder } from "../src/lib/chargeback-alert-core.ts";
 import { outboxRoutine } from "../src/lib/automations-core.ts";
 
 // Valores inventados.
@@ -23,7 +23,7 @@ const payload = (over: Record<string, unknown> = {}) => ({
 const alert = (over = {}) => parseAlert(payload(over))!;
 const charge = (amount: number, cardEnd = "7742", ids: string[] = []) => ({ ids, amount, cardEnd });
 const order = (name: string, charges: AlertOrder["charges"], over: Partial<AlertOrder> = {}): AlertOrder => ({
-  id: `gid://shopify/Order/${name.slice(1)}`, name, currency: "EUR", refunded: 0, openDispute: false, charges, ...over,
+  id: `gid://shopify/Order/${name.slice(1)}`, name, currency: "EUR", refunded: 0, dispute: "", charges, ...over,
 });
 const now = new Date("2026-03-20T11:00:00Z");
 const text = (a = alert(), orders: AlertOrder[] = [], at = now) => alertText(a, matchAlert(a, orders), at);
@@ -84,7 +84,7 @@ describe("mensagem para o grupo", () => {
       text(alert(), [order("#1001", [charge(55.5), charge(24.5)])]),
       [
         "Alerta de estorno na RivaSylt (Chargeback.io): 80,00 €, compra de 10/03.",
-        "Deve ser a encomenda #1001: o valor, a data e o fim do cartão batem certo.",
+        "Deve ser a encomenda #1001: o valor, a data e os dois últimos algarismos do cartão batem certo.",
         "Foi paga em 2 cobranças: 55,50 € e 24,50 €.",
         "Prazo para o reembolso travar o estorno: 21/03 às 10:30. Antes de reembolsar, ver no Shopify se o Chargeback.io já devolveu.",
         "Alerta ALRT-1: https://app.chargeback.io",
@@ -99,11 +99,23 @@ describe("mensagem para o grupo", () => {
   it("se chegar tarde, diz que o prazo já acabou", () => assert.match(text(alert(), [], new Date("2026-03-21T10:30:00Z")), /acabou a 21\/03 às 10:30/));
   it("já devolvida: não pede reembolso; em parte: diz quanto", () => {
     const t = text(alert(), [order("#1001", [charge(80)], { refunded: 80 })]);
-    assert.match(t, /já está todo devolvido/);
+    assert.match(t, /A #1001 já está toda devolvida/);
     assert.doesNotMatch(t, /Prazo/);
-    assert.match(text(alert(), [order("#1001", [charge(80)], { refunded: 10 })]), /Já foram devolvidos 10,00 €\.\nPrazo/);
+    assert.match(text(alert(), [order("#1001", [charge(80)], { refunded: 10 })]), /A #1001 já tem 10,00 € devolvidos\.\nPrazo/);
   });
-  it("avisa quando já há estorno aberto, para não pagar duas vezes", () => assert.match(text(alert(), [order("#1001", [charge(80)], { openDispute: true })]), /não reembolsar sem ver primeiro/));
+  it("avisa quando já há estorno, para não pagar duas vezes", () => {
+    assert.match(text(alert(), [order("#1001", [charge(80)], { dispute: "aberto" })]), /não reembolsar sem o ver primeiro\.\nPrazo/);
+    const lost = text(alert(), [order("#1001", [charge(80)], { dispute: "perdido" })]);
+    assert.match(lost, /o banco já levou o dinheiro/);
+    assert.doesNotMatch(lost, /Prazo/);
+    assert.deepEqual([[], ["WON"], ["LOST"], ["ACCEPTED"], ["WON", "UNDER_REVIEW"], ["NOVO"]].map(disputeOf), ["", "", "perdido", "perdido", "aberto", "aberto"]);
+  });
+  it("com várias possíveis, diz o estado de cada uma", () => {
+    const t = text(alert({ card_last4: "" }), [order("#1001", [charge(80)], { refunded: 80 }), order("#1002", [charge(80)])]);
+    assert.match(t, /Pode ser a #1001 ou a #1002.*\nA #1001 já está toda devolvida no Shopify\.\nPrazo/);
+  });
+  it("uma encomenda do mesmo valor sem cartão no Shopify não se esconde", () =>
+    assert.match(text(alert(), [order("#1001", [charge(80)]), order("#1002", [charge(80, "")])]), /Pode ser a #1001 ou a #1002/));
   it("com dúvida, pede para confirmar; sem encomenda ou sem Shopify, avisa na mesma", () => {
     assert.match(text(alert({ card_last4: "" }), [order("#1001", [charge(80)]), order("#1002", [charge(80)]), order("#1003", [charge(80)])]), /Pode ser a #1001, #1002 ou a #1003/);
     assert.match(text(alert(), [order("#1001", [charge(80, "1111")])]), /falta a prova do cartão/);
