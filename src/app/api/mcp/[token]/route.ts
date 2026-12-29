@@ -4,6 +4,7 @@ import { assertNotPaused, loadPauses } from "@/lib/automation-pause";
 import { toolRoutine, writeOutcome } from "@/lib/automations-core";
 import { pauseNotice, toolRunsWhilePaused } from "@/lib/automation-pause-core";
 import { isMutationText, moneyMutations } from "@/lib/cost-guard-core";
+import { APPROVED_TAG, touchesApprovedTag } from "@/lib/email/approval-core";
 import { fulfillmentMutations } from "@/lib/protection-close-core";
 import { connectToDatabase } from "@/lib/db";
 import { normalizeShopDomain } from "@/lib/shopify";
@@ -433,6 +434,8 @@ async function runTool(name: string, args: Json) {
     const shipping = fulfillmentMutations(query);
     if (shipping.length)
       return text(`RECUSADO: ${shipping.join(", ")} pode dar artigos como enviados e avisar o cliente. Os envios são da PrimeFlow; a app só fecha, sozinha, a linha da proteção de envio.`, true);
+    if (touchesApprovedTag(query, variables))
+      return text(`RECUSADO: a etiqueta ${APPROVED_TAG} faz a Shopify enviar um email aos clientes. Só a app a põe, depois do sim do Emanuel na página Emails.`, true);
     if (isMutation && args.confirm !== true) {
       return text(
         `PRÉ-VISUALIZAÇÃO (nada executado). Lojas: ${targets
