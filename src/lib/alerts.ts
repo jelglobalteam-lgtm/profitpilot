@@ -45,6 +45,7 @@ import {
   orderDateMatchInTimezone,
 } from "@/lib/store-timezone";
 import { orderDateMatch } from "@/lib/period";
+import { emailWarningsByStore } from "@/lib/email/stats";
 
 export type AlertSeverity = "critical" | "warning" | "info";
 
@@ -128,6 +129,21 @@ export async function buildWorkspaceAlerts(
         title: "Payouts não sincronizados",
         description: store.payoutsError,
         href: `/payouts?${qs}`,
+        storeId: sid,
+        storeName: store.name,
+      });
+    }
+  }
+
+  for (const { store, warnings } of await emailWarningsByStore(stores)) {
+    const sid = String(store._id);
+    for (const w of warnings) {
+      alerts.push({
+        id: `email-${sid}-${w.id}`,
+        severity: "warning",
+        title: w.title,
+        description: w.text,
+        href: `/emails?${scopeQueryFromInput({ store: sid })}`,
         storeId: sid,
         storeName: store.name,
       });

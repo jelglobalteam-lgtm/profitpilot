@@ -135,6 +135,54 @@ function parseSessionRows(
   return out;
 }
 
+/** Corre pedidos ShopifyQL, um de cada vez, com um só acesso à loja. Falha se algum falhar. */
+export async function runShopifyQL(
+  store: Pick<StoreDoc, "credentials" | "shopDomain">,
+  queries: readonly string[],
+): Promise<Array<{ columns: Array<{ name: string }>; rows: unknown } | null>> {
+  if (!store.credentials || !store.shopDomain) {
+    throw new Error("Loja sem credenciais Shopify.");
+  }
+  const creds = JSON.parse(decrypt(store.credentials)) as {
+    clientId: string;
+    clientSecret: string;
+  };
+  const domain = normalizeShopDomain(store.shopDomain);
+  const { accessToken } = await getClientCredentialsToken(
+    domain,
+    creds.clientId,
+    creds.clientSecret,
+  );
+
+  const out: Array<{ columns: Array<{ name: string }>; rows: unknown } | null> = [];
+  for (const q of queries) {
+    const data = await shopifyGraphQL<ShopifyQLData>(
+      domain,
+      accessToken,
+      `query($q: String!) {
+      shopifyqlQuery(query: $q) {
+        tableData {
+          columns { name dataType }
+          rows
+        }
+        parseErrors
+      }
+    }`,
+      { q },
+    );
+    const payload = data.shopifyqlQuery;
+    if (!payload) {
+      throw new Error("Shopify não devolveu dados de sessões.");
+    }
+    const parseErrors = payload.parseErrors ?? [];
+    if (parseErrors.length) {
+      throw new Error(parseErrors[0] ?? "Erro ao ler analytics Shopify.");
+    }
+    out.push(payload.tableData);
+  }
+  return out;
+}
+
 /**
  * Pedido ShopifyQL por intervalo de dias (TIMESERIES day).
  * Usado apenas no sync — a dashboard lê da BD.
@@ -168,44 +216,8 @@ export async function fetchDailySessionMetricsFromShopify(
     throw new Error("País de sessões inválido.");
   }
 
-  const creds = JSON.parse(decrypt(store.credentials)) as {
-    clientId: string;
-    clientSecret: string;
-  };
-  const domain = normalizeShopDomain(store.shopDomain);
-  const { accessToken } = await getClientCredentialsToken(
-    domain,
-    creds.clientId,
-    creds.clientSecret,
-  );
-
   const shopifyql = buildDailySessionsQuery(since, until, countryCode);
-  const data = await shopifyGraphQL<ShopifyQLData>(
-    domain,
-    accessToken,
-    `query($q: String!) {
-      shopifyqlQuery(query: $q) {
-        tableData {
-          columns { name dataType }
-          rows
-        }
-        parseErrors
-      }
-    }`,
-    { q: shopifyql },
-  );
-
-  const payload = data.shopifyqlQuery;
-  if (!payload) {
-    throw new Error("Shopify não devolveu dados de sessões.");
-  }
-
-  const parseErrors = payload.parseErrors ?? [];
-  if (parseErrors.length) {
-    throw new Error(parseErrors[0] ?? "Erro ao ler analytics Shopify.");
-  }
-
-  const table = payload.tableData;
+  const [table] = await runShopifyQL(store, [shopifyql]);
   const columns = table?.columns ?? [];
   const rows = parseSessionRows(table?.rows, columns);
 

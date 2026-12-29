@@ -52,6 +52,7 @@ import {
   type ShopifyCollectionRef,
 } from "@/lib/product-catalog";
 import { syncSessionMetricsForStore } from "@/lib/session-metrics";
+import { syncEmailStats } from "@/lib/email/stats";
 import { syncDisputes } from "@/lib/dispute-sync";
 import {
   normalizeOrderFinancialStatus,
@@ -2439,6 +2440,7 @@ export async function syncStore(storeId: string): Promise<SyncResult> {
       e instanceof Error ? e.message : "Falha a obter sessões Shopify.";
     store.lastSessionMetricsError = sessionMetricsError;
   }
+  await syncEmailStats(storeId);
 
   try {
     await snapshotYesterdayMetrics(String(store.workspaceId), storeId);
