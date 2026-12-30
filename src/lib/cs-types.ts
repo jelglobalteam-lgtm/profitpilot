@@ -129,9 +129,15 @@ export type CsCaseView = {
   orderValue: string;
   trackingStatus: string;
   timeline: CsTimelineEntry[];
+  /** Entradas da cronologia, também quando ela não veio (lite). */
+  timelineCount: number;
+  /** Hora da última entrada do cliente na cronologia. */
+  lastInAt: string | null;
+  /** Último email do cliente arrumado sem resposta por não pedir nada (regra R6). */
+  noReplyAt: string | null;
   offered: string;
   requests: string;
-  /** Na lista, os casos à espera de terceiros ou fechados vêm sem o texto dos emails: lê-se ao abrir o caso ou ao procurar (cs-case-lite.ts). */
+  /** Na lista, os casos à espera de terceiros ou fechados vêm sem a cronologia, os emails e a resposta: lê-se ao abrir o caso ou ao procurar (cs-case-lite.ts). */
   lite?: boolean;
   lastCustomerEmailOriginal: string;
   lastCustomerEmailPt: string;

@@ -88,8 +88,6 @@ export type CsAlertSummary = {
 
 const H = 3_600_000;
 const orderNums = (s: string) => [...s.matchAll(/#\s?(\d{3,6})\b/g)].map((x) => x[1]);
-/** Email do cliente que a rotina arrumou sem resposta por não pedir nada (regra R6). */
-const NO_REPLY_NEEDED = /\bR6\b|cortesia|sem pergunta/i;
 
 const caseLabel = (c: CsCaseView) =>
   [c.orderNumber && (c.orderNumber.startsWith("#") ? c.orderNumber : `#${c.orderNumber}`), c.customerName || c.customerEmail]
@@ -97,9 +95,7 @@ const caseLabel = (c: CsCaseView) =>
     .join(" ") || "Caso sem encomenda";
 
 function lastEmailNeedsNoReply(c: CsCaseView): boolean {
-  const received = c.timeline.filter((t) => t.at && NO_REPLY_NEEDED.test(t.summary));
-  const last = Date.parse(c.lastCustomerAt);
-  return received.some((t) => Date.parse(t.at as string) >= last - H);
+  return !!c.noReplyAt && Date.parse(c.noReplyAt) >= Date.parse(c.lastCustomerAt) - H;
 }
 
 export function computeCsAlerts(cases: CsCaseView[], mia: CsMiaMessageView[], now: number = Date.now()): CsAlertSummary {

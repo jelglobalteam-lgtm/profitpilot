@@ -11,10 +11,11 @@ import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { normalizeCompensationKind, type CompensationStatus } from "@/lib/cs-compensation";
 import { compensationHold } from "@/lib/compensation-hold";
 import { caseTexts, plainText } from "@/lib/cs-case-search";
-import { caseTextOf, isLite, LITE_FILTER, TEXTS_PER_PAGE, type CaseText } from "@/lib/cs-case-lite";
+import { caseTextOf, isLite, LITE_FILTER, LITE_LEAVES_OUT, TEXTS_PER_PAGE, type CaseText } from "@/lib/cs-case-lite";
 import { pickLastCustomerEmail } from "@/lib/cs-card-format";
-import { addressNoticeWindow } from "@/lib/cs-address";
-import { customerWroteIn, lastCustomerAt, lastSentAt } from "@/lib/cs-contact";
+import { noticeWindow } from "@/lib/cs-address";
+import { latestCustomerAt } from "@/lib/cs-contact";
+import { timelineFacts, timelineFactsStages, type TimelineFacts } from "@/lib/cs-timeline-facts";
 import { outreachOf } from "@/lib/cs-outreach";
 import { escalationOf, type EscalationSource } from "@/lib/cs-escalation";
 import type { PhotoVerdict } from "@/lib/photo-check-core";
@@ -97,13 +98,17 @@ function promisedNews(d: CsCaseDoc): string | null {
   return `Prometemos notícias ao cliente: ${(plainText(f.reason) || plainText(f.theme) || "falta o resultado").trim()}`;
 }
 
-export function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] = []): CsCaseView {
+/** Um caso da lista: os que vêm leves trazem os factos da cronologia em vez dela. */
+type ListedCase = CsCaseDoc & { facts?: TimelineFacts };
+
+export function toCaseView(d: ListedCase, images: { id: string; name: string }[] = []): CsCaseView {
   const now = Date.now();
   const ageDays = Math.floor((now - new Date(d.openedAt).getTime()) / DAY_MS);
   const timeline = toTimeline(d);
-  const sentMs = lastSentAt(timeline, now);
-  const customerAt = new Date(lastCustomerAt(timeline, d.lastCustomerEmailAt, d.openedAt, now)).toISOString();
-  const customerWrote = !!d.lastCustomerEmailAt || timeline.some((t) => !!t.at && customerWroteIn(t));
+  const facts = d.facts ?? timelineFacts(timeline);
+  const sentMs = facts.sentAt ? Math.min(facts.sentAt.getTime(), now) : null;
+  const customerAt = new Date(latestCustomerAt(facts.customerAt?.getTime() ?? null, d.lastCustomerEmailAt, d.openedAt, now)).toISOString();
+  const customerWrote = !!d.lastCustomerEmailAt || !!facts.customerAt;
   return {
     id: String(d._id),
     store: d.store as CsStoreKey,
@@ -114,6 +119,9 @@ export function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] 
     language: d.language ?? "PT",
     orderValue: d.orderValue ?? "",
     timeline,
+    timelineCount: facts.count,
+    lastInAt: facts.lastInAt?.toISOString() ?? null,
+    noReplyAt: facts.noReplyAt?.toISOString() ?? null,
     ...lastCustomerEmail(timeline, d),
     templateId: d.templateId ?? "",
     proposedReply: d.proposedReply ?? "",
@@ -190,7 +198,7 @@ export function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] 
       templateLabel: plainText(d.templateLabel),
     }),
     promisedNews: promisedNews(d),
-    addressNotice: noticeView(addressNoticeWindow(timeline)),
+    addressNotice: noticeView(facts.noticeAt && noticeWindow(facts.noticeAt)),
     openedAt: new Date(d.openedAt).toISOString(),
     createdAt: new Date(d.createdAt ?? d.openedAt).toISOString(),
     updatedAt: new Date(d.updatedAt).toISOString(),
@@ -259,15 +267,21 @@ const toSource = (d: Pick<CsCaseDoc, "_id" | "store" | "orderNumber" | "escalati
 
 const MAX_CASES = 500;
 
-/** Os casos mais recentes. Os que não esperam decisão vêm sem o texto dos emails da cronologia (LITE_FILTER). */
-async function listCases(wid: mongoose.Types.ObjectId): Promise<CsCaseDoc[]> {
+/** Os casos mais recentes. Os que não esperam decisão vêm sem a cronologia, os emails e a resposta (LITE_FILTER). */
+async function listCases(wid: mongoose.Types.ObjectId): Promise<ListedCase[]> {
   const base = { workspaceId: wid, deletedAt: null };
   const [full, lite] = await Promise.all([
     CsCase.find({ ...base, $nor: [LITE_FILTER] }).sort({ updatedAt: -1 }).limit(MAX_CASES).lean<CsCaseDoc[]>(),
-    CsCase.find({ ...base, ...LITE_FILTER }).select("-timeline.emailOriginal -timeline.emailPt").sort({ updatedAt: -1 }).limit(MAX_CASES).lean<CsCaseDoc[]>(),
+    CsCase.aggregate<ListedCase>([
+      { $match: { ...base, ...LITE_FILTER } },
+      { $sort: { updatedAt: -1 } },
+      { $limit: MAX_CASES },
+      ...timelineFactsStages,
+      { $unset: ["timeline.emailOriginal", "timeline.emailPt", ...LITE_LEAVES_OUT] },
+    ]),
   ]);
   // Um caso que mude de estado entre as duas leituras pode vir nas duas: fica a mais recente.
-  const byId = new Map<string, CsCaseDoc>();
+  const byId = new Map<string, ListedCase>();
   for (const c of [...lite, ...full]) {
     const had = byId.get(String(c._id));
     if (!had || new Date(c.updatedAt) >= new Date(had.updatedAt)) byId.set(String(c._id), c);

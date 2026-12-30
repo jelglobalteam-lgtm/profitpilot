@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, LoaderCircle } from "lucide-react";
 import { AttentionBang } from "@/components/attention-bang";
 import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
@@ -24,12 +24,15 @@ export function PageTabs({
   onChange,
   ariaLabel = "Secções",
   mobilePrimary,
+  opening = null,
 }: {
   tabs: PageTab[];
   active: string;
   onChange: (id: string) => void;
   ariaLabel?: string;
   mobilePrimary?: string[];
+  /** Separador que leva a outra página, ainda a abrir: mostra-se logo que o toque contou. */
+  opening?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
@@ -68,10 +71,11 @@ export function PageTabs({
           key={t.id}
           type="button"
           onClick={() => onChange(t.id)}
-          className={cn(tabClass(active === t.id), !isPrimary(t) && "hidden sm:inline-flex")}
+          aria-busy={opening === t.id || undefined}
+          className={cn(tabClass(active === t.id), opening === t.id && "border-accent text-foreground", !isPrimary(t) && "hidden sm:inline-flex")}
         >
           {t.label}
-          {t.badge}
+          {opening === t.id ? <LoaderCircle role="status" aria-label="A abrir" className="h-4 w-4 animate-spin text-accent motion-reduce:animate-none" /> : t.badge}
         </button>
       ))}
       {hidden.length > 0 && (

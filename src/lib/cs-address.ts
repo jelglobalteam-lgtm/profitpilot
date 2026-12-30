@@ -18,7 +18,11 @@ export function addressNoticeWindow(timeline: Entry[]): { sentAt: Date; deadline
     const ms = new Date(t.at).getTime();
     if (Number.isFinite(ms) && (first === null || ms < first)) first = ms;
   }
-  return first === null ? null : { sentAt: new Date(first), deadline: new Date(first + 3 * DAY_MS) };
+  return first === null ? null : noticeWindow(new Date(first));
+}
+
+export function noticeWindow(sentAt: Date): { sentAt: Date; deadline: Date } {
+  return { sentAt, deadline: new Date(sentAt.getTime() + 3 * DAY_MS) };
 }
 
 type AddressCase = { issueType: string; status: string };

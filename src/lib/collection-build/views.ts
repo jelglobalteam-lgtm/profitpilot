@@ -1,10 +1,11 @@
 import "server-only";
+import mongoose from "mongoose";
 
 import { connectToDatabase } from "@/lib/db";
 import { canAccessStore } from "@/lib/store-access";
 import type { CurrentUser } from "@/lib/auth";
 import { Store } from "@/models/Store";
-import { CollectionBuild } from "@/models/CollectionBuild";
+import { CollectionBuild, type CollectionBuildDoc } from "@/models/CollectionBuild";
 import { CollectionBuildAsset } from "@/models/CollectionBuildAsset";
 import { buildWarnings } from "@/lib/collection-build/service";
 import { fileVersion, publishedLast } from "@/lib/collection-build/creatives";
@@ -32,17 +33,34 @@ export type BuildListRow = {
   updatedAt: string;
 };
 
+type ListedBuild = Pick<CollectionBuildDoc, "_id" | "tag" | "title" | "storeId" | "appliedAt" | "creativesOkAt" | "publishedAt" | "updatedAt"> & {
+  targets?: Pick<CollectionBuildDoc["targets"][number], "storeId" | "status">[];
+  planCount: number;
+  sourceCount: number;
+};
+
 export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
   await connectToDatabase();
-  const builds = await CollectionBuild.find({ workspaceId: user.workspaceId, deletedAt: null })
-    .sort({ updatedAt: -1 })
-    .limit(200)
-    .lean();
+  // Só o que a lista mostra: as fontes e os produtos importados de cada coleção pesam centenas de KB e aqui só se contam.
+  const count = (field: string) => ({ $size: { $cond: [{ $isArray: field }, field, []] } });
+  const builds = await CollectionBuild.aggregate<ListedBuild>([
+    { $match: { workspaceId: new mongoose.Types.ObjectId(user.workspaceId), deletedAt: null } },
+    { $sort: { updatedAt: -1 } },
+    { $limit: 200 },
+    {
+      $project: {
+        tag: 1, title: 1, storeId: 1, appliedAt: 1, creativesOkAt: 1, publishedAt: 1, updatedAt: 1,
+        "targets.storeId": 1, "targets.status": 1,
+        planCount: count("$plan"),
+        sourceCount: count("$sources"),
+      },
+    },
+  ]);
   const visible = builds.filter((b) => canAccessStore(user.storeAccess, String(b.storeId)));
   const storeIds = new Set<string>();
   visible.forEach((b) => {
     storeIds.add(String(b.storeId));
-    b.targets.forEach((t) => storeIds.add(String(t.storeId)));
+    (b.targets ?? []).forEach((t) => storeIds.add(String(t.storeId)));
   });
   const [stores, assets] = await Promise.all([
     Store.find({ _id: { $in: [...storeIds] } }).select("name").lean(),
@@ -82,8 +100,8 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
     title: b.title,
     storeId: String(b.storeId),
     storeName: name.get(String(b.storeId)) ?? "",
-    productCount: b.plan.length,
-    sourceCount: b.sources.length,
+    productCount: b.planCount,
+    sourceCount: b.sourceCount,
     chosen: a?.chosen ?? 0,
     creatives: a?.total ?? 0,
     candidates: a ? a.total - a.chosen : 0,
@@ -91,7 +109,7 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
     applied: Boolean(b.appliedAt),
     creativesOkAt: b.creativesOkAt ? new Date(b.creativesOkAt).toISOString() : null,
     publishedAt: b.publishedAt ? new Date(b.publishedAt).toISOString() : null,
-    targets: b.targets.map((t) => ({
+    targets: (b.targets ?? []).map((t) => ({
       storeId: String(t.storeId),
       storeName: name.get(String(t.storeId)) ?? "",
       status: t.status,
