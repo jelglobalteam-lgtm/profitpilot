@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { caseTextOf, isLite, textIsCurrent, withText } from "@/lib/cs-case-lite";
+import { caseTextOf, coversPage, isLite, textIsCurrent, withOlder, withText } from "@/lib/cs-case-lite";
 import type { CsCaseView } from "@/lib/cs-types";
 
 const entry = (emailPt: string) => ({ n: 1, at: "2026-12-01T10:00:00.000Z", summary: "Email do cliente", role: "cliente" as const, emailOriginal: "", emailPt });
@@ -35,4 +35,28 @@ test("uma nota nova na cronologia, com o mesmo updatedAt, obriga a ler outra vez
   const noted = { ...lite, timelineCount: 2 } as CsCaseView;
   assert.equal(textIsCurrent(noted, caseTextOf(full)), false);
   assert.equal(withText(noted, caseTextOf(full)).lite, true);
+});
+
+const at = (id: string, updatedAt: string, note = "") => ({ id, updatedAt, note });
+
+test("os resolvidos que chegam depois entram no lugar deles, sem repetir", () => {
+  const page = [at("a", "2026-12-30T10:00:00.000Z"), at("b", "2026-12-28T10:00:00.000Z", "página")];
+  const older = [at("b", "2026-12-28T10:00:00.000Z", "à parte"), at("c", "2026-12-29T10:00:00.000Z"), at("d", "2026-12-01T10:00:00.000Z")];
+  const all = withOlder(page, older);
+  assert.deepEqual(all.map((c) => c.id), ["a", "c", "b", "d"]);
+  assert.equal(all[2].note, "página");
+});
+
+test("um caso reaberto mostra-se como a página o traz, mesmo com uma leitura antiga dos resolvidos", () => {
+  const all = withOlder([at("d", "2026-12-30T10:00:00.000Z", "reaberto")], [at("d", "2026-12-01T10:00:00.000Z", "resolvido")]);
+  assert.deepEqual(all.map((c) => c.note), ["reaberto"]);
+});
+
+test("uma leitura de outra conta, ou antiga demais, não serve esta página", () => {
+  const page = { workspaceId: "w", olderBefore: "2026-12-28T10:00:00.000Z" };
+  const read = { workspaceId: "w", before: "2026-12-29T10:00:00.000Z", cases: [] };
+  assert.equal(coversPage(read, page), true);
+  assert.equal(coversPage(null, page), false);
+  assert.equal(coversPage({ ...read, workspaceId: "x" }, page), false);
+  assert.equal(coversPage({ ...read, before: "2026-12-28T09:00:00.000Z" }, page), false);
 });
