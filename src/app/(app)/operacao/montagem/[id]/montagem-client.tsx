@@ -223,6 +223,7 @@ export function MontagemClient({ view, flow, canEdit }: { view: BuildView; flow:
 
       <Header
         view={view}
+        flow={Boolean(flow)}
         canEdit={canEdit}
         run={run}
         disabled={disabled}
@@ -309,6 +310,7 @@ type RunFn = (
 
 function Header({
   view,
+  flow,
   canEdit,
   run,
   disabled,
@@ -319,6 +321,8 @@ function Header({
   setNotice,
 }: {
   view: BuildView;
+  /** Coleção com aprovação: publica-se no separador «Publicar», e não à mão. */
+  flow: boolean;
   canEdit: boolean;
   run: RunFn;
   disabled: boolean;
