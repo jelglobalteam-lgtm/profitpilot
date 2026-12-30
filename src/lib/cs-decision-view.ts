@@ -13,7 +13,7 @@ export type DecisionInput = { decision: CsDecision; note?: string; editedReply?:
 export function afterDecision(c: CsCaseView, d: DecisionInput, now = new Date()): CsCaseView {
   const at = now.toISOString();
   const view: CsCaseView = { ...c, decision: d.decision, managerNote: d.note ?? "", escalated: c.escalated ? { ...c.escalated, undecided: false } : c.escalated };
-  if (d.decision === "escalado") return { ...view, status: "escalar", escalated: { at, note: d.note ?? "", undecided: true, byRoutine: c.decision === "escalado" ? !!c.escalated?.byRoutine : c.status === "escalar" } };
+  if (d.decision === "escalado") return { ...view, status: "escalar", escalated: { at, note: d.note ?? "", undecided: true } };
   if (d.decision === "nao_responder") return { ...view, status: "resolvido", emailFiledAt: null, escalated: null };
   if (d.decision === "rejeitado") return { ...view, status: "para_aprovar" };
   view.status = c.status === "reembolso" ? "reembolso" : "para_aprovar";

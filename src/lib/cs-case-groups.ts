@@ -83,13 +83,11 @@ export function isThreat(c: GroupCase): boolean {
 }
 
 /**
- * Casos escalados e ainda em aberto (30/12/2026): os que a rotina escalou (estado «escalar») e, nas encomendas escaladas na app,
- * os casos que esperam uma decisão. Contam também
- * enquanto falta conferir o que a Mia escreveu, e o caso que escalou enquanto não decidir, mesmo que a rotina o tenha posto à
+ * Casos escalados e ainda em aberto (30/12/2026): só o que ele escala no botão, e é ele que retira. O estado
+ * «escalar» que a rotina grava não conta: esses casos esperam uma decisão e ficam nos pendentes. Nas encomendas escaladas entram
+ * os casos que esperam uma decisão, também enquanto falta conferir o que a Mia escreveu, e o caso que escalou enquanto não decidir, mesmo que a rotina o tenha posto à
  * espera. Depois de decidido ou fechado sai desta lista.
  */
 export function isEscalated(c: GroupCase): boolean {
-  const g = groupOf(c);
-  if (g === "escalar" || (g === "conferir" && c.status === "escalar")) return true;
-  return !!c.escalated && c.status !== "respondido" && c.status !== "resolvido" && (c.escalated.undecided || isPending(c) || g === "conferir");
+  return !!c.escalated && c.status !== "respondido" && c.status !== "resolvido" && (c.escalated.undecided || isPending(c) || groupOf(c) === "conferir");
 }

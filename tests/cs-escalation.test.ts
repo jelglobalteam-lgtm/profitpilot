@@ -85,14 +85,15 @@ test("nada sai sem aprovação numa encomenda escalada", () => {
   assert.equal(escalatedBlocker({}), null);
 });
 
-test("o que a rotina escalou também está em «Escalados», sem marcar o resto da encomenda", () => {
+test("o estado «escalar» gravado pela rotina não é um caso escalado: fica nos pendentes, e só o botão o escala", () => {
   const c = view({ id: "r", status: "escalar" }, []);
   assert.equal(c.escalated, null);
-  assert.equal(isEscalated(c), true);
+  assert.equal(isEscalated(c), false);
   assert.equal(isPending(c), true);
-  assert.equal(isEscalated(view({ id: "s", status: "para_aprovar" }, [])), false);
-  assert.equal(isEscalated(view({ id: "r", status: "escalar", proposedReply: "[Sem resposta proposta: ler]" }, [])), false, "sem proposta está com a rotina");
-  const news = { ...c, miaNews: { at: after.toISOString(), text: "ok" } } as unknown as typeof c;
-  assert.equal(isPending(news), false);
-  assert.equal(isEscalated(news), true, "a Mia escreveu: sai dos pendentes mas não perde a marca");
+  const own = src({ id: "r", escalation: { at, note: "", ...beforeEscalation({ status: "escalar" }) } });
+  assert.equal(isEscalated(view({ ...own, status: "escalar", decision: "escalado", decidedAt: at }, [own])), true);
+  const back = view({ id: "r", ...stateBefore(own.escalation) }, []);
+  assert.equal(back.status, "escalar", "ao retirar volta ao estado que a rotina tinha gravado, que não envia nada sozinho");
+  assert.equal(isEscalated(back), false);
+  assert.equal(isPending(back), true);
 });

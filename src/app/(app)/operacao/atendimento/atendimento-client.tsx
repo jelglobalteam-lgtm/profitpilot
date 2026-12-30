@@ -114,7 +114,7 @@ const CLASS_LABEL = { verde: "Simples", amarelo: "Com regra", vermelho: "Precisa
 const CLASS_HINT = {
   verde: "Caso simples: candidato a seguir sozinho depois de validado.",
   amarelo: "Segue uma regra clara ou precisa de uma pergunta sua.",
-  vermelho: "Reembolsos e casos graves: precisam sempre de uma decisão.",
+  vermelho: "Não segue sem uma decisão: reembolsos, casos graves ou uma escolha por fazer.",
 } as const;
 
 /** Dias de calendário (Europe/Lisbon) entre a data indicada e hoje. */
@@ -238,12 +238,20 @@ function ThreatBadge({ at, text }: { at: string; text: string }) {
   );
 }
 
-/** Tem a marca: a encomenda foi escalada na app, ou foi a rotina que escalou este caso (Emanuel, 30/12/2026: é tudo «escalado»). */
-const showsEscalated = (c: CsCaseView) => !!c.escalated || isEscalated(c);
+/**
+ * A classificação da rotina. O que ela gravou como «escalar» espera uma decisão, mas não é um caso escalado: isso é só o que se
+ * escala no botão (Emanuel, 30/12/2026). Num caso escalado, a etiqueta vermelha confundia-se com a marca e não se mostra.
+ */
+function ClassPill({ c }: { c: CsCaseView }) {
+  const tone = c.status === "escalar" ? "vermelho" : c.classification;
+  if (c.escalated && tone === "vermelho") return null;
+  return <Pill tone={tone} title={CLASS_HINT[tone]}>{CLASS_LABEL[tone]}</Pill>;
+}
 
-function EscalatedBadge({ e }: { e: CsCaseView["escalated"] }) {
+/** A encomenda foi escalada na app, no botão «Escalar»: aparece em todos os casos dela, em qualquer lista. */
+function EscalatedBadge({ e }: { e: NonNullable<CsCaseView["escalated"]> }) {
   return (
-    <span title={e?.note || undefined} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold text-background">
+    <span title={e.note || undefined} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold text-background">
       <Flag aria-hidden className="h-3 w-3" />
       Escalado
     </span>
@@ -492,7 +500,7 @@ const GROUP_ICON: Record<CaseGroup, LucideIcon> = {
 
 /** Os filtros arrumados por pergunta: o que é meu, de que tema, quem está a tratar, o que já fechou. Só aspeto: os filtros são os mesmos. */
 const GROUP_SECTIONS: { title: string; short?: string; keys: CaseGroup[] }[] = [
-  { title: "Precisa de si", keys: ["pendente", "escalados", "para_aprovar", "reembolso"] },
+  { title: "Precisa de si", keys: ["pendente", "escalados", "para_aprovar", "escalar", "reembolso"] },
   { title: "Por tema", keys: ["ameaca", "moradas", "cancelamentos"] },
   { title: "Com a rotina ou à espera", short: "Rotina ou à espera", keys: ["conferir", "aprovado", "rejeitado", "rotina", "a_aguardar_cliente", "a_aguardar_fornecedor"] },
   { title: "Fechados", keys: ["respondido", "resolvido"] },
@@ -612,12 +620,14 @@ function SearchPlace({ c, found }: { c: CsCaseView; found: CaseSearchHit["found"
 }
 
 /** Grupos que esperam uma ação do Emanuel. */
-const YOURS = new Set<CaseGroup>(["pendente", "escalados", "para_aprovar", "reembolso"]);
+const YOURS = new Set<CaseGroup>(["pendente", "escalados", "para_aprovar", "escalar", "reembolso"]);
 
 /** O caso pertence a este filtro? */
 function inGroup(c: CsCaseView, group: CaseGroup): boolean {
   if (group === "pendente") return isPending(c);
   if (group === "escalados") return isEscalated(c);
+  // Os que a rotina pôs à espera de uma decisão; os escalados na app têm lista própria.
+  if (group === "escalar") return groupOf(c) === "escalar" && !isEscalated(c);
   if (group === "moradas") return isAddress(c);
   if (group === "cancelamentos") return isCancellation(c);
   if (group === "ameaca") return isThreat(c);
@@ -886,7 +896,7 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
                 "group flex w-full items-center gap-3 rounded-xl border bg-surface p-3 text-left transition-colors sm:p-4",
                 FOCUS_RING,
                 selected === c.id ? "border-accent ring-1 ring-accent" : "border-border hover:bg-muted",
-                showsEscalated(c) && "border-l-4 border-l-foreground",
+                c.escalated && "border-l-4 border-l-foreground",
               )}
             >
               <span className="min-w-0 flex-1">
@@ -894,11 +904,10 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
                   <span className="min-w-0 flex-1 truncate text-base font-semibold">
                     {c.customerName || c.customerEmail || "Sem nome"}
                   </span>
-                  {/* Num caso escalado, a etiqueta vermelha repetia a marca e confundia-se com ela. */}
-                  {!(showsEscalated(c) && c.classification === "vermelho") && <Pill tone={c.classification} title={CLASS_HINT[c.classification]}>{CLASS_LABEL[c.classification]}</Pill>}
+                  <ClassPill c={c} />
                 </span>
                 <span className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
-                  {showsEscalated(c) && <EscalatedBadge e={c.escalated} />}
+                  {c.escalated && <EscalatedBadge e={c.escalated} />}
                   <span className="min-w-0 truncate">
                     {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
                   </span>
@@ -1730,8 +1739,8 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onMissed }: { 
     <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold">{c.customerName || c.customerEmail}</h2>
-        {showsEscalated(c) && <EscalatedBadge e={c.escalated} />}
-        {!(showsEscalated(c) && c.classification === "vermelho") && <Pill tone={c.classification} title={CLASS_HINT[c.classification]}>{CLASS_LABEL[c.classification]}</Pill>}
+        {c.escalated && <EscalatedBadge e={c.escalated} />}
+        <ClassPill c={c} />
         {c.decision === "nao_responder" && <NoReplyBadge />}
         <span className="rounded-full border border-border px-2 py-0.5 text-xs">{CS_ISSUE_LABEL[c.issueType]}</span>
         <span className="text-xs text-muted-foreground">
@@ -1763,9 +1772,6 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onMissed }: { 
             >
               Retirar de escalados
             </button>
-          )}
-          {canEdit && c.escalated.byRoutine && c.status === "escalar" && (
-            <p className="text-muted-foreground">Este caso já vinha escalado pela rotina: se retirar, continua em «Escalados» até o decidir.</p>
           )}
         </div>
       )}
@@ -1930,7 +1936,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onMissed }: { 
           >
             Rejeitar
           </button>
-          {!c.escalated && (!isEscalated(c) || c.orderNumber) && (
+          {!c.escalated && (
           <button
             type="button"
             disabled={pending}
@@ -1940,7 +1946,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onMissed }: { 
             }}
             className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
           >
-            {isEscalated(c) ? "Escalar a encomenda toda" : "Escalar"}
+            Escalar
           </button>
           )}
           <button

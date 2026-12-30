@@ -21,8 +21,7 @@ test("um reembolso aprovado continua reembolso, um escalado passa a aprovado", (
   assert.equal(afterDecision({ ...base, status: "reembolso" }, { decision: "aprovado" }).status, "reembolso");
   const esc = afterDecision(base, { decision: "escalado", note: "ver" });
   assert.equal(isEscalated(esc), true);
-  assert.equal(esc.escalated?.byRoutine, false);
-  assert.equal(afterDecision({ ...base, status: "escalar" }, { decision: "escalado" }).escalated?.byRoutine, true);
+  assert.equal(isEscalated(afterDecision({ ...base, status: "escalar" }, { decision: "escalado" })), true);
   const ok = afterDecision(esc, { decision: "aprovado" });
   assert.equal(groupOf(ok), "aprovado");
   assert.equal(isEscalated(ok), false);
