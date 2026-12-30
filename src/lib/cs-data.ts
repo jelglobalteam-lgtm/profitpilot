@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { MIA_ASKS, isMiaAsk } from "@/lib/cs-mia-batch";
 import { connectToDatabase } from "@/lib/db";
 import { miaAfterQuestions } from "@/lib/mia-review";
+import type { GroupMessage } from "@/lib/mia-asked-core";
 import { CsCase, type CsCaseDoc } from "@/models/CsCase";
 import { CsTemplate, type CsTemplateDoc } from "@/models/CsTemplate";
 import { CsCaseImage } from "@/models/CsCaseImage";
@@ -10,6 +11,7 @@ import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { normalizeCompensationKind, type CompensationStatus } from "@/lib/cs-compensation";
 import { compensationHold } from "@/lib/compensation-hold";
 import { caseTexts, plainText } from "@/lib/cs-case-search";
+import { caseTextOf, isLite, LITE_FILTER, TEXTS_PER_PAGE, type CaseText } from "@/lib/cs-case-lite";
 import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 import { addressNoticeWindow } from "@/lib/cs-address";
 import { customerWroteIn, lastCustomerAt, lastSentAt } from "@/lib/cs-contact";
@@ -255,15 +257,42 @@ export async function ensureSeedTemplates(workspaceId: string): Promise<void> {
 
 const toSource = (d: Pick<CsCaseDoc, "_id" | "store" | "orderNumber" | "escalation">): EscalationSource => ({ id: String(d._id), store: d.store, orderNumber: plainText(d.orderNumber), escalation: d.escalation });
 
-export async function loadCsData(workspaceId: string) {
+const MAX_CASES = 500;
+
+/** Os casos mais recentes. Os que não esperam decisão vêm sem o texto dos emails da cronologia (LITE_FILTER). */
+async function listCases(wid: mongoose.Types.ObjectId): Promise<CsCaseDoc[]> {
+  const base = { workspaceId: wid, deletedAt: null };
+  const [full, lite] = await Promise.all([
+    CsCase.find({ ...base, $nor: [LITE_FILTER] }).sort({ updatedAt: -1 }).limit(MAX_CASES).lean<CsCaseDoc[]>(),
+    CsCase.find({ ...base, ...LITE_FILTER }).select("-timeline.emailOriginal -timeline.emailPt").sort({ updatedAt: -1 }).limit(MAX_CASES).lean<CsCaseDoc[]>(),
+  ]);
+  // Um caso que mude de estado entre as duas leituras pode vir nas duas: fica a mais recente.
+  const byId = new Map<string, CsCaseDoc>();
+  for (const c of [...lite, ...full]) {
+    const had = byId.get(String(c._id));
+    if (!had || new Date(c.updatedAt) >= new Date(had.updatedAt)) byId.set(String(c._id), c);
+  }
+  return [...byId.values()].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, MAX_CASES);
+}
+
+/** O texto dos emails dos casos que a lista trouxe sem ele: de um caso, ao abri-lo, ou de todos, ao procurar, por partes (a Vercel limita o tamanho de cada resposta). */
+export async function loadCaseTexts(workspaceId: string, caseId?: string, page = 0): Promise<CaseText[]> {
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(workspaceId);
+  const docs = await CsCase.find({ workspaceId: wid, deletedAt: null, ...(caseId ? { _id: new mongoose.Types.ObjectId(caseId) } : LITE_FILTER) })
+    .sort({ _id: 1 })
+    .skip(page * TEXTS_PER_PAGE)
+    .limit(TEXTS_PER_PAGE)
+    .lean<CsCaseDoc[]>();
+  return docs.map((d) => caseTextOf(toCaseView(d)));
+}
+
+export async function loadCsData(workspaceId: string, askedRead?: Promise<{ mia: GroupMessage[] }>) {
   await connectToDatabase();
   await ensureSeedTemplates(workspaceId);
   const wid = new mongoose.Types.ObjectId(workspaceId);
   const [cases, templates, mia, escalated] = await Promise.all([
-    CsCase.find({ workspaceId: wid, deletedAt: null })
-      .sort({ updatedAt: -1 })
-      .limit(500)
-      .lean<CsCaseDoc[]>(),
+    listCases(wid),
     CsTemplate.find({ workspaceId: wid, deletedAt: null })
       .sort({ number: 1 })
       .lean<CsTemplateDoc[]>(),
@@ -279,7 +308,7 @@ export async function loadCsData(workspaceId: string) {
   ]);
   const sources = escalated.map(toSource);
   // Só um aviso: se não se conseguir ler, a página abre na mesma.
-  const news = await miaAfterQuestions(wid, cases).catch((e): Awaited<ReturnType<typeof miaAfterQuestions>> => {
+  const news = await miaAfterQuestions(wid, cases, new Date(), askedRead).catch((e): Awaited<ReturnType<typeof miaAfterQuestions>> => {
     console.error("[atendimento] mensagens da Mia por cruzar com as perguntas:", e);
     return new Map();
   });
@@ -301,7 +330,7 @@ export async function loadCsData(workspaceId: string) {
     byCase.set(k, [...(byCase.get(k) ?? []), { id: String(i._id), name: i.name ?? "" }]);
   }
   return {
-    cases: cases.map((c) => ({ ...toCaseView(c, byCase.get(String(c._id)) ?? []), miaNews: news.get(String(c._id)) ?? null, escalated: escalationOf({ ...toSource(c), status: c.status as CsStatus, decision: (c.decision as CsDecision | null) ?? null, decidedAt: c.decidedAt }, sources) })),
+    cases: cases.map((c) => ({ ...toCaseView(c, byCase.get(String(c._id)) ?? []), lite: isLite(c), miaNews: news.get(String(c._id)) ?? null, escalated: escalationOf({ ...toSource(c), status: c.status as CsStatus, decision: (c.decision as CsDecision | null) ?? null, decidedAt: c.decidedAt }, sources) })),
     templates: templates.map((t) => toTemplateView(t, trials.get(t.number) ?? null)),
     mia: mia.map(toMiaView),
   };

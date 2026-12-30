@@ -162,7 +162,11 @@ export async function loadAsked(wid: Wid, now = new Date()): Promise<AskedState>
 
 /** Chaves do que não pode seguir enquanto não for comparado. */
 export async function heldKeys(wid: Wid, now = new Date()): Promise<Set<string>> {
-  return new Set((await loadAsked(wid, now)).items.filter((i) => i.blocking.length).map((i) => i.key));
+  return heldIn(await loadAsked(wid, now));
+}
+
+export function heldIn(state: Pick<AskedState, "items">): Set<string> {
+  return new Set(state.items.filter((i) => i.blocking.length).map((i) => i.key));
 }
 
 export type AskedResult = "ja_perguntado" | "em_parte" | "corrigido" | "retirado" | "respondido";

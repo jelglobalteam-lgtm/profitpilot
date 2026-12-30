@@ -35,7 +35,6 @@ function NavRow({
     <li>
       <Link
         href={href}
-        prefetch
         scroll={false}
         onClick={onClose}
         className={cn(

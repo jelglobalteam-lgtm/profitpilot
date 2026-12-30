@@ -17,16 +17,16 @@ export default async function MontagemIndexPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   await connectToDatabase();
-  const stores = await Store.find({ ...activeStoreQueryForUser(user), platform: "shopify" })
-    .select("name")
-    .sort({ name: 1 })
-    .lean();
-  const rows = await listBuilds(user);
+  const [stores, rows] = await Promise.all([
+    Store.find({ ...activeStoreQueryForUser(user), platform: "shopify" }).select("name").sort({ name: 1 }).lean(),
+    listBuilds(user),
+  ]);
   const refs = await ProductReference.find({
     workspaceId: user.workspaceId,
     storeId: { $in: stores.map((s) => s._id) },
     deletedAt: null,
   })
+    .select("storeId state note originalName width height createdAt usedAt")
     .sort({ createdAt: -1 })
     .limit(600)
     .lean();

@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { ensureIndexesInBackground } from "@/lib/db-indexes";
 
 const MONGODB_URI = process.env.MONGODB_URI;
 
@@ -24,13 +25,19 @@ export async function connectToDatabase() {
     throw new Error("Falta a variável de ambiente MONGODB_URI (ver .env.example).");
   }
 
-  if (cached.conn) return cached.conn;
+  if (cached.conn) {
+    ensureIndexesInBackground();
+    return cached.conn;
+  }
 
   if (!cached.promise) {
     // Cluster gratuito (M0): limite de 500 ligações para todas as instâncias
     // do Vercel juntas. Pool pequeno e ligações paradas fechadas depressa.
     cached.promise = mongoose.connect(MONGODB_URI, {
       bufferCommands: false,
+      // Os índices tratam-se em db-indexes.ts, só quando mudam: criá-los todos em cada arranque atrasava a primeira página.
+      autoIndex: false,
+      autoCreate: false,
       maxPoolSize: 5,
       // O Atendimento lê vários MB de texto de cada vez e o plano gratuito limita o tráfego. Se o servidor não aceitar, vai sem compressão.
       compressors: ["zlib"],
@@ -48,5 +55,6 @@ export async function connectToDatabase() {
     cached.conn = null;
     throw e;
   }
+  ensureIndexesInBackground();
   return cached.conn;
 }

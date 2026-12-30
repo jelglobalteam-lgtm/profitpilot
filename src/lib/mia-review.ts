@@ -4,7 +4,7 @@ import { heldForMia } from "@/lib/cs-case-groups";
 import { plainText } from "@/lib/cs-case-search";
 import { connectToDatabase } from "@/lib/db";
 import { SHOP_BY_STORE } from "@/lib/mail/case-send";
-import type { GroupMessage } from "@/lib/mia-asked-core";
+import { ASKED_WINDOW_MS, type GroupMessage } from "@/lib/mia-asked-core";
 import { miaChatKey, repeatedMessages } from "@/lib/mia-chat-bridge";
 import { caseChanges, citedOrders, isMiaInvoice, lastChecked, mergeTracking, miaAfterQuestion, partCited, type CitedOrder, type MiaNews, type TrackedOrder } from "@/lib/mia-review-core";
 import { goodsParts } from "@/lib/shipping-protection";
@@ -69,7 +69,13 @@ export async function noteQuestions(wid: Wid): Promise<void> {
 }
 
 /** Casos por decidir em que a Mia escreveu sobre a encomenda depois de a pergunta (ou a resposta proposta) ser escrita e conferida. */
-export async function miaAfterQuestions(wid: Wid, cases: OpenQuestion[], now = new Date()): Promise<Map<string, MiaNews>> {
+export async function miaAfterQuestions(
+  wid: Wid,
+  cases: OpenQuestion[],
+  now = new Date(),
+  /** O que a Mia escreveu nos últimos ASKED_WINDOW_MS, se quem chama já o está a ler (loadAsked): evita outra leitura igual. */
+  recent?: Promise<{ mia: GroupMessage[] }>,
+): Promise<Map<string, MiaNews>> {
   const open = cases.flatMap((c) => {
     const question = asked(c);
     const written = question.trim() && !c.decision ? writtenAt(c, question) : null;
@@ -80,7 +86,9 @@ export async function miaAfterQuestions(wid: Wid, cases: OpenQuestion[], now = n
   const b = open.length ? await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("miaChatJid teamChatJid").lean() : null;
   if (!b?.miaChatJid) return new Map();
   // Um dia antes: uma mensagem pode ser lida pela ponte horas depois de escrita.
-  const mia = await miaSaid(wid, { miaChatJid: b.miaChatJid, teamChatJid: b.teamChatJid }, new Date(Math.min(...open.map((c) => c.since.getTime())) - DAY_MS));
+  const since = new Date(Math.min(...open.map((c) => c.since.getTime())) - DAY_MS);
+  const covered = recent && since.getTime() >= now.getTime() - ASKED_WINDOW_MS;
+  const mia = covered ? (await recent).mia.filter((m) => m.at > since) : await miaSaid(wid, { miaChatJid: b.miaChatJid, teamChatJid: b.teamChatJid }, since);
   return new Map(
     open.flatMap((c) => {
       const news = miaAfterQuestion(c, mia);
@@ -90,9 +98,9 @@ export async function miaAfterQuestions(wid: Wid, cases: OpenQuestion[], now = n
 }
 
 /** Casos que ainda não se mostram ao Emanuel: falta conferir o que a Mia escreveu. Se não se conseguir ler, mostram-se todos. */
-export async function heldCases(wid: Wid, cases: OpenQuestion[]): Promise<Set<string>> {
+export async function heldCases(wid: Wid, cases: OpenQuestion[], recent?: Promise<{ mia: GroupMessage[] }>): Promise<Set<string>> {
   try {
-    const news = await miaAfterQuestions(wid, cases);
+    const news = await miaAfterQuestions(wid, cases, new Date(), recent);
     return new Set(cases.filter((c) => heldForMia({ status: c.status ?? "", decision: c.decision ?? null, decisionQuestion: plainText(c.decisionQuestion), miaNews: news.get(String(c._id)) })).map((c) => String(c._id)));
   } catch (e) {
     console.error("[atendimento] casos por conferir com a Mia:", e);

@@ -7,6 +7,8 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["mongoose", "@node-rs/argon2", "imapflow", "mailparser"],
   experimental: {
     optimizePackageImports: ["lucide-react"],
+    // Voltar a uma página vista há menos de um minuto mostra-a logo. Gravar ou atualizar a página limpa esta memória.
+    staleTimes: { dynamic: 60 },
   },
 };
 

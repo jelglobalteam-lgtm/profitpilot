@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import mongoose from "mongoose";
 import { getCurrentUser } from "@/lib/auth";
 import { roleRank } from "@/lib/rbac";
 import { loadCsData } from "@/lib/cs-data";
@@ -11,6 +12,7 @@ import { loadCsPending } from "@/lib/cs-pending";
 import { loadReviewItems } from "@/lib/cs-review-data";
 import { loadChanges } from "@/lib/cs-change-data";
 import { loadProductSales } from "@/lib/cs-product-sales";
+import { loadAsked } from "@/lib/mia-asked";
 import { loadMiaCoverage, loadMiaPanelCount } from "@/lib/mia-panel-data";
 import { MIA_APPROVAL_HREF } from "@/lib/cs-pending-items";
 import { loadMailboxReads } from "@/lib/mailbox-reads";
@@ -35,19 +37,22 @@ export default async function AtendimentoPage({
   const quotesRead = loadQuotes(user, store);
   const cogsRead = loadCogsChanges(user, store);
   const invoicesRead = loadInvoices(user.workspaceId);
+  const askedRead = loadAsked(new mongoose.Types.ObjectId(user.workspaceId));
+  // Quem a usa trata do erro; sem isto, uma falha na ligação antes disso ficava sem dono.
+  askedRead.catch(() => {});
   const [data, quotes, cogsChanges, shipments, invoices, pending, reviewItems, changes, productSales, miaCoverage, miaCount, mailReads] = await Promise.all([
-    loadCsData(user.workspaceId),
+    loadCsData(user.workspaceId, askedRead),
     quotesRead,
     cogsRead,
     loadShipments(user.workspaceId),
     invoicesRead,
     // Com uma loja escolhida, o quadro continua a contar todas.
-    loadCsPending(user, store ? { invoices: invoicesRead } : { quotes: quotesRead, cogs: cogsRead, invoices: invoicesRead }),
+    loadCsPending(user, store ? { invoices: invoicesRead, asked: askedRead } : { quotes: quotesRead, cogs: cogsRead, invoices: invoicesRead, asked: askedRead }),
     loadReviewItems(user.workspaceId),
     loadChanges(user.workspaceId),
     loadProductSales(user.workspaceId),
     loadMiaCoverage(user.workspaceId),
-    loadMiaPanelCount(user),
+    loadMiaPanelCount(user, askedRead),
     loadMailboxReads(user.workspaceId),
   ]);
   const canEdit = roleRank(user.role) >= roleRank("editor");

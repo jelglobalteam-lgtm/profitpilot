@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { useLinkStatus } from "next/link";
-import { useEffect, useMemo } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   navGroupsForStoreScope,
   navItemsForStoreScope,
@@ -13,7 +12,6 @@ import {
 import { cn } from "@/lib/utils";
 import { hrefWithScope } from "@/lib/scope-query";
 import { useAppViewModeContext } from "@/components/app-view-mode-provider";
-import { homePathForMode } from "@/lib/app-view-mode";
 import { TAP_PRESS } from "@/lib/ui-press";
 
 function NavLinkInner({
@@ -71,7 +69,6 @@ function NavLink({
   return (
     <Link
       href={href}
-      prefetch
       scroll={false}
       aria-current={active ? "page" : undefined}
       title={collapsed ? item.label : undefined}
@@ -105,24 +102,11 @@ export function AppNavLinks({
   collapsed?: boolean;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const storeId = searchParams.get("store");
   const { mode } = useAppViewModeContext();
   const groups = navGroupsForStoreScope(storeId, mode);
   const flatNav = items ?? navItemsForStoreScope(storeId, mode);
-
-  const hrefs = useMemo(
-    () => flatNav.map((item) => hrefWithScope(item.href, searchParams)),
-    [flatNav, searchParams],
-  );
-
-  useEffect(() => {
-    router.prefetch(hrefWithScope(homePathForMode(mode), searchParams));
-    for (const href of hrefs) {
-      router.prefetch(href);
-    }
-  }, [hrefs, mode, router, searchParams]);
 
   const activeHref = activeNavHref(pathname, [...flatNav, ...groups.flatMap((g) => g.items)].map((i) => i.href));
   const linkKey = `${mode}-${storeId ?? "all"}`;
