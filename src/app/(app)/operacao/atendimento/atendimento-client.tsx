@@ -374,8 +374,11 @@ function useReread(loaded: unknown, pending: boolean) {
     };
   }, []);
   const reread = (wait = REREAD_AFTER_MS) => {
-    // Já noutra página: ao voltar, esta relê-se sozinha.
-    if (!mounted.current) return;
+    // Já noutra página: relê-se ao voltar, porque a página pode vir da memória do browser (staleTimes).
+    if (!mounted.current) {
+      rereadOnReturn = true;
+      return;
+    }
     const read = (tries: number) => {
       waitingFor.current = latest.current.loaded;
       router.refresh();
@@ -393,6 +396,11 @@ function useReread(loaded: unknown, pending: boolean) {
 
 const TABS = ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"];
 
+/** Gravou-se alguma coisa já depois de sair do Atendimento. */
+let rereadOnReturn = false;
+/** O quadro «Para decidir» conta de novo, sem esperar que a página se releia. */
+const recount = () => window.dispatchEvent(new Event(PENDING_CHANGED_EVENT));
+
 /** Decisões gravadas nesta sessão do browser: ficam até a página as trazer, mesmo saindo e voltando ao Atendimento. */
 const recentDecisions = new Map<string, LocalDecision>();
 
@@ -407,16 +415,19 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
   const { reread, stale } = useReread(loaded, justDecided.size > 0);
   // Voltou à página (também com «Retroceder», que mostra a leitura antiga) antes de se reler o que decidiu.
   const missing = useEffectEvent(() => {
-    if (justDecided.size) reread(0);
+    if (justDecided.size || rereadOnReturn) reread(0);
+    rereadOnReturn = false;
   });
   useEffect(() => missing(), []);
   /** Desfez-se no servidor: a decisão local já não vale. */
   const onUndone: OnUndone = (id) => {
     recentDecisions.delete(id);
+    recount();
     setDecided((m) => new Map([...m].filter(([k]) => k !== id)));
   };
   const showNow = (view: CsCaseView, at: string) => {
     recentDecisions.set(view.id, { at, view });
+    recount();
     setDecided((m) => new Map(m).set(view.id, { at, view }));
     reread();
   };
