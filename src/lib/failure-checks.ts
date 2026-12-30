@@ -8,7 +8,7 @@ import { connectToDatabase } from "@/lib/db";
 import { plainText } from "@/lib/cs-case-search";
 import { loadAsked } from "@/lib/mia-asked";
 import { loadRules } from "@/lib/mia-rules";
-import { miaAfterQuestions } from "@/lib/mia-review";
+import { miaAfterQuestions, QUESTION_FIELDS } from "@/lib/mia-review";
 import {
   askedFindings,
   caseFindings,
@@ -219,7 +219,7 @@ async function readDisputes(wid: Wid, now: Date): Promise<Finding[]> {
 }
 
 async function readAsked(wid: Wid, now: Date): Promise<Finding[]> {
-  const cases = await CsCase.find({ workspaceId: wid, deletedAt: null, status: { $ne: "resolvido" }, decisionQuestion: /\S/, decision: null }).select("orderNumber store decisionQuestion decision updatedAt questionSeen").lean();
+  const cases = await CsCase.find({ workspaceId: wid, deletedAt: null, status: { $ne: "resolvido" }, $or: [{ decisionQuestion: /\S/ }, { status: { $in: ["para_aprovar", "escalar", "reembolso"] }, proposedReply: /\S/ }], decision: null }).select(`${QUESTION_FIELDS} store`).lean();
   const news = await miaAfterQuestions(wid, cases);
   return [
     ...(await loadAsked(wid, now)).items.flatMap((i) => askedFindings({ key: i.key, text: i.text, since: i.since }, now)),

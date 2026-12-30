@@ -71,6 +71,8 @@ export type PendingInput = {
   /** Cópias da base de dados ligadas mas sem nenhuma boa há mais de oito dias. */
   staleBackup?: { at: string | null } | null;
   /** Contagens do trabalho que fica nos separadores, para a explicação do quadro. */
+  /** Casos por decidir retirados até se conferir o que a Mia escreveu entretanto. */
+  casesToCheck?: number;
   quotesToRequest?: number;
   priceIncreases?: number;
   pricesToConfirm?: number;
@@ -164,6 +166,7 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
   const later = (key: string, count: number | undefined, one: string, many: string, tab: string) => {
     if (count && count > 0) notForYou.push({ key, count, label: word(count, one, many), tab });
   };
+  later("conferir", i.casesToCheck, "caso a conferir com o que a Mia escreveu", "casos a conferir com o que a Mia escreveu", "casos");
   later("cotacoes", i.quotesToRequest, "produto com cotação por pedir", "produtos com cotação por pedir", "precos");
   later("aumentos", i.priceIncreases, "aumento de preço a confirmar na PrimeFlow", "aumentos de preço a confirmar na PrimeFlow", "precos");
   later("confirmar", i.pricesToConfirm, "preço novo a conferir na fatura", "preços novos a conferir na fatura", "precos");

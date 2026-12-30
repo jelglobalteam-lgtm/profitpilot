@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { askedHash, canRestore, uncompared, type AskedItem, type GroupMessage } from "@/lib/mia-asked-core";
 import { staleQuestionFindings } from "@/lib/failure-checks-core";
-import { aboutOrder, caseChanges, citedOrders, coversAll, heldReason, isMiaInvoice, mergeTracking, miaAfterQuestion, trackingChanges, type TrackedOrder } from "@/lib/mia-review-core";
+import { aboutOrder, caseChanges, citedOrders, coversAll, heldReason, isMiaInvoice, lastChecked, mergeTracking, miaAfterQuestion, trackingChanges, type TrackedOrder } from "@/lib/mia-review-core";
 
 // Dados inventados, com a forma dos reais.
 const at = (h: number) => new Date(Date.UTC(2026, 0, 10) + h * 3_600_000);
@@ -116,6 +116,21 @@ describe("pergunta de decisão de um caso", () => {
 
   it("uma mensagem escrita antes mas só lida depois também conta", () => {
     assert.ok(miaAfterQuestion(c, [{ ...mia(9, reply), seenAt: at(11) }]));
+  });
+
+  it("uma mensagem nova não recomeça a contagem do tempo por conferir", () => {
+    const news = miaAfterQuestion(c, [mia(11, reply), mia(20, "#1001: still waiting")]);
+    assert.equal(news?.text, "#1001: still waiting");
+    assert.equal(news?.readAt, at(11).toISOString());
+  });
+
+  it("a conferência do chefe conta se foi depois da mensagem, nunca com uma hora no futuro", () => {
+    const entry = (h: number, summary: string) => ({ at: at(h), summary });
+    const checked = lastChecked([entry(12, "Proposta revista pelo chefe: nada mudou."), entry(13, "Mia: a proposta mantém-se."), entry(30, "Proposta conferida pelo chefe")], at(14));
+    assert.deepEqual(checked, at(12));
+    assert.equal(miaAfterQuestion({ ...c, since: checked }, [mia(11, reply)]), null);
+    assert.ok(miaAfterQuestion({ ...c, since: checked }, [mia(13, reply)]));
+    assert.equal(lastChecked([entry(12, "Rotina: proposta para aprovar.")], at(14)), null);
   });
 
   it("não avisa num caso já decidido ou sem pergunta", () => {

@@ -48,6 +48,13 @@ test("a rotina muda o estado ou limpa a decisão: continua escalado até ele dec
   assert.equal(isEscalated(view({ ...marked, status: "para_aprovar", decision: null, decidedAt: at, proposedReply: "[Sem resposta proposta: ler]" })), true);
 });
 
+test("a Mia escreveu entretanto: sai dos pendentes até se conferir, mas o caso escalado não sai da vista dele", () => {
+  const c = { ...view({ ...marked, status: "para_aprovar", decision: null, decidedAt: at }), miaNews: { at: after.toISOString(), from: "Mia", text: "#1001 sent" } };
+  assert.equal(isPending(c), false);
+  assert.equal(isEscalated(c), true);
+  assert.equal(isEscalated({ ...view({ id: "b" }), miaNews: c.miaNews }), true, "vale também para os outros casos da encomenda");
+});
+
 test("depois de decidido sai da lista; se o cliente voltar a escrever, volta com a marca", () => {
   assert.equal(isEscalated(view({ ...marked, decision: "aprovado", decidedAt: after })), false);
   assert.equal(isEscalated(view({ ...marked, status: "a_aguardar_cliente", decidedAt: after })), false);
