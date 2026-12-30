@@ -253,30 +253,34 @@ function useRun() {
   /** Fora da transição: acaba quando o servidor confirma, sem esperar que a página toda volte a ser lida. */
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function save(fn: () => Promise<{ error?: string }>): Promise<boolean> {
+  /** Devolve o erro a mostrar, ou null se ficou gravado. */
+  async function save(fn: () => Promise<{ error?: string }>): Promise<string | null> {
     try {
-      const r = await fn();
-      if (r.error) setError(r.error);
-      return !r.error;
+      return (await fn()).error ?? null;
     } catch (e) {
       unstable_rethrow(e);
-      setError("Não foi possível confirmar se ficou gravado. Veja a ligação à internet e atualize a página antes de tentar de novo.");
-      return false;
+      return "Não foi possível confirmar se ficou gravado. Veja a ligação à internet e atualize a página antes de tentar de novo.";
     }
   }
   /** Os botões esperam pela página já atualizada. */
   function run(fn: () => Promise<{ error?: string }>) {
     setError(null);
     start(async () => {
-      if (await save(fn)) router.refresh();
+      const failed = await save(fn);
+      if (failed) setError(failed);
+      else router.refresh();
     });
   }
   /** Os botões esperam só pela gravação: quem chama mostra logo o resultado em `onSaved`. */
-  async function runNow(fn: () => Promise<{ error?: string }>, onSaved: () => void) {
+  async function runNow(fn: () => Promise<{ error?: string }>, onSaved: () => void, onFailed: (message: string) => void) {
     setError(null);
     setSaving(true);
-    const ok = await save(fn).finally(() => setSaving(false));
-    if (!ok) return;
+    const failed = await save(fn).finally(() => setSaving(false));
+    if (failed) {
+      setError(failed);
+      onFailed(failed);
+      return;
+    }
     onSaved();
     router.refresh();
   }
@@ -291,8 +295,13 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
   const [decided, setDecided] = useState<ReadonlyMap<string, LocalDecision>>(() => new Map());
   const { cases, active: justDecided } = useMemo(() => withDecisions(loaded.cases, decided), [loaded.cases, decided]);
   const data = useMemo(() => ({ ...loaded, cases }), [loaded, cases]);
+  // Saem da lista do «Para decidir»; um escalado continua à espera dele, por isso fica.
+  const settled = new Set(cases.filter((c) => justDecided.has(c.id) && !isPending(c)).map((c) => c.id));
   const onDecided = (c: CsCaseView, input: DecisionInput) =>
     setDecided((m) => new Map(m).set(c.id, { seen: c.updatedAt, view: afterDecision(c, input) }));
+  /** Uma decisão que falhou depois de ele passar a outro caso. */
+  const [missed, setMissed] = useState<string | null>(null);
+  const onMissed: OnMissed = (c, message) => setMissed(`${[c.customerName, c.orderNumber].filter(Boolean).join(", ")}: ${message}`);
   // O separador aberto é o do endereço (?tab=): assim o endereço nunca diz um separador diferente do que se vê.
   const address = useSearchParams();
   const asked = address.get("tab");
@@ -356,6 +365,16 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
         <h1 className="text-2xl font-semibold tracking-tight">Atendimento</h1>
         <MailReadLine reads={mailReads} />
       </div>
+      {missed && (
+        <div role="alert" className="flex items-start justify-between gap-3 rounded-lg border border-negative/60 bg-negative/10 p-3 text-sm">
+          <p>
+            <span className="font-medium">Uma decisão pode não ter ficado gravada.</span> {missed}
+          </p>
+          <button type="button" onClick={() => setMissed(null)} className={cn("min-h-10 shrink-0 rounded-lg border border-border bg-surface px-3 font-medium hover:bg-muted", FOCUS_RING)}>
+            Fechar
+          </button>
+        </div>
+      )}
       <div ref={tabsRef} className="scroll-mt-28 lg:scroll-mt-20">
       <PageTabs
         active={tab}
@@ -378,7 +397,7 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
       />
       </div>
       <div ref={contentRef}>
-      {tab === "casos" && <CasesTab key={`${reopened}-${openedCase ?? "lista"}`} initialCase={openedCase} only={isPendingCaseList(only) ? { label: PENDING_CASE_LISTS[only], ids: (pendingLists[only] ?? []).filter((id) => !justDecided.has(id)) } : null} onDecided={onDecided} onLeaveOnly={() => setTab("casos")} cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} isOwner={isOwner} />}
+      {tab === "casos" && <CasesTab key={`${reopened}-${openedCase ?? "lista"}`} initialCase={openedCase} only={isPendingCaseList(only) ? { label: PENDING_CASE_LISTS[only], ids: (pendingLists[only] ?? []).filter((id) => !settled.has(id)) } : null} onDecided={onDecided} onMissed={onMissed} onLeaveOnly={() => setTab("casos")} cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} isOwner={isOwner} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
       {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
       {tab === "precos" && <PricesTab key={reopened} initialFilter={only === "contrapropostas" ? "a_negociar" : undefined} products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
@@ -585,7 +604,7 @@ function inGroup(c: CsCaseView, group: CaseGroup): boolean {
   return groupOf(c) === group;
 }
 
-function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, onLeaveOnly, onDecided }: { onDecided: OnDecided; isOwner: boolean; /** Lista aberta por uma linha do «Para decidir»: só estes casos. */ only: { label: string; ids: string[] } | null; onLeaveOnly: () => void; initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
+function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, onLeaveOnly, onDecided, onMissed }: { onDecided: OnDecided; onMissed: OnMissed; isOwner: boolean; /** Lista aberta por uma linha do «Para decidir»: só estes casos. */ only: { label: string; ids: string[] } | null; onLeaveOnly: () => void; initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const [status, setStatus] = useState<CaseGroup>(() => {
     const c = cases.find((x) => x.id === initialCase);
     return c && !isPending(c) ? groupOf(c) : "pendente";
@@ -928,7 +947,7 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
             </div>
           )}
           {current ? (
-            <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} isOwner={isOwner} onDecided={onDecided} />
+            <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} isOwner={isOwner} onDecided={onDecided} onMissed={onMissed} />
           ) : (
             <p className="hidden rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground lg:block">
               Selecione um caso para ver o resumo e a resposta proposta.
@@ -1607,11 +1626,19 @@ function MoreDetails({ c }: { c: CsCaseView }) {
 const compareLater = new Set<string>();
 
 type OnDecided = (c: CsCaseView, input: DecisionInput) => void;
+type OnMissed = (c: CsCaseView, message: string) => void;
 
-function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided }: { onDecided: OnDecided; isOwner: boolean; c: CsCaseView; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
+function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onMissed }: { onDecided: OnDecided; onMissed: OnMissed; isOwner: boolean; c: CsCaseView; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const { run, runNow, pending, error } = useRun();
   /** Decisão gravada agora neste cartão: confirma-se à vista, junto dos botões. */
   const [done, setDone] = useState<CsDecision | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [dialog, setDialog] = useState<"rejeitado" | "escalado" | null>(null);
   const [reason, setReason] = useState("");
   const [reply, setReplyText] = useState(c.proposedReply);
@@ -1655,6 +1682,8 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided }: { onDecided:
         setDone(input.decision);
         onDecided(c, input);
       },
+      // Já noutro caso: o erro deste cartão não se veria, por isso mostra-se no topo da página.
+      (message) => !mounted.current && onMissed(c, message),
     );
   };
   const approve = (confirmCompensation: boolean) =>

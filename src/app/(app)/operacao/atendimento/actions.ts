@@ -80,7 +80,7 @@ export async function decideCsCaseAction(
   const held = compensationHold(String(c._id), comp) !== null;
   if (held && wasApproved && !approving) return { error: "Reverta primeiro a aprovação: a compensação deste caso está confirmada." };
   // Já aprovado e ainda por enviar: aprovar outra vez não muda nada, só confunde. A rotina limpa a decisão quando escreve nova proposta.
-  if (approving && c.status === "para_aprovar" && wasApproved && !held) {
+  if (approving && (c.status === "para_aprovar" || c.status === "reembolso") && wasApproved && !held) {
     return { error: "Este caso já está aprovado e a aguardar envio pela rotina. Não é preciso aprovar outra vez." };
   }
   let check: ReturnType<typeof approvalCheck> | null = null;
