@@ -47,7 +47,9 @@ export async function loadMiaPanel(user: { workspaceId: string; role: string }, 
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const [docs, coverage, bridge, said, asked, removed] = await Promise.all([
+    // Sem a resposta dela nem o registo das comparações: pesam mais do que o resto e aqui não se usam (`reply` vem vazio).
     CsMiaMessage.find({ workspaceId: wid, deletedAt: null, ...MIA_ASKS })
+      .select("-reply -asked -reviewNote")
       .sort({ createdAt: -1 })
       .limit(200)
       .lean<CsMiaMessageDoc[]>(),

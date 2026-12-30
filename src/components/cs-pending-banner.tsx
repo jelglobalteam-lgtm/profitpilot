@@ -1,7 +1,7 @@
 "use client";
 
 import Link, { useLinkStatus } from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { BellRing, ChevronRight, Info, LoaderCircle } from "lucide-react";
 import { pendingHref, type PendingBoardData } from "@/lib/cs-pending-items";
@@ -10,7 +10,18 @@ import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
 
 const MIN_REREAD_MS = 60_000;
-const EMPTY: PendingBoardData = { items: [], notForYou: [] };
+
+/** Altura da faixa na última contagem, neste navegador: é o lugar a guardar enquanto se conta de novo (0 = não havia nada). */
+const HEIGHT_KEY = "para-decidir-altura";
+function lastHeight(): number | null {
+  try {
+    const saved = window.localStorage.getItem(HEIGHT_KEY);
+    return saved === null ? null : Math.min(Math.max(Number(saved) || 0, 0), 400);
+  } catch {
+    return null;
+  }
+}
+const never = () => () => {};
 
 /** "há 3 h", "há 2 dias": quanto tempo o pedido mais antigo espera. */
 export function waitingFor(at: string | null, now = Date.now()): string | null {
@@ -25,8 +36,11 @@ export function waitingFor(at: string | null, now = Date.now()): string | null {
 
 /** Quadro em todas as páginas com o que precisa de uma decisão do Emanuel. O trabalho das rotinas não aparece aqui. */
 export function CsPendingBanner() {
-  const [board, setBoard] = useState<PendingBoardData>(EMPTY);
+  /** null: ainda não se contou. */
+  const [board, setBoard] = useState<PendingBoardData | null>(null);
+  const [failed, setFailed] = useState(false);
   const pathname = usePathname();
+  const strip = useRef<HTMLDivElement>(null);
   const reload = useRef<(() => void) | null>(null);
   const readAt = useRef(0);
 
@@ -36,15 +50,15 @@ export function CsPendingBanner() {
       readAt.current = Date.now();
       try {
         const r = await fetch("/api/cs-pending", { cache: "no-store" });
-        if (!r.ok) {
-          readAt.current = 0;
-          return;
-        }
+        if (!r.ok) throw new Error(String(r.status));
         const j = (await r.json()) as Partial<PendingBoardData>;
-        if (alive) setBoard({ items: j.items ?? [], notForYou: j.notForYou ?? [] });
+        if (!alive) return;
+        setFailed(false);
+        setBoard({ items: j.items ?? [], notForYou: j.notForYou ?? [] });
       } catch {
         // Sem rede: mantém o último estado e volta a tentar na página seguinte.
         readAt.current = 0;
+        if (alive) setFailed(true);
       }
     }
     load();
@@ -64,7 +78,47 @@ export function CsPendingBanner() {
     if (Date.now() - readAt.current > MIN_REREAD_MS) reload.current?.();
   }, [pathname]);
 
-  return <PendingBoard board={board} key={pathname} />;
+  useEffect(() => {
+    if (!board || !strip.current) return;
+    try {
+      window.localStorage.setItem(HEIGHT_KEY, String(strip.current.offsetHeight));
+    } catch {
+      // Sem armazenamento no navegador: guarda-se o lugar de uma linha.
+    }
+  }, [board]);
+
+  return board ? (
+    <div ref={strip}>
+      <PendingBoard board={board} key={pathname} />
+    </div>
+  ) : (
+    <PendingCounting failed={failed} />
+  );
+}
+
+const STRIP = "border-b border-border bg-surface px-3 py-2 sm:px-4 sm:py-2.5 md:px-6";
+
+/**
+ * Guarda o lugar da faixa enquanto se conta, com a altura da última vez: ao chegar tarde, empurrava a página para baixo e o toque
+ * que ia para um botão caía ao lado (30/12/2026).
+ */
+export function PendingCounting({ failed = false }: { failed?: boolean }) {
+  const height = useSyncExternalStore(never, lastHeight, () => null);
+  if (height === 0) return null;
+  return (
+    <div className={STRIP} style={height ? { minHeight: height } : undefined}>
+      <div role="status" className="mx-auto flex max-w-7xl items-center gap-2 text-sm font-medium sm:gap-4">
+        <span className="flex shrink-0 items-center gap-2">
+          <BellRing aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
+          Para decidir
+        </span>
+        <span className="inline-flex items-center gap-2 border border-transparent py-1 font-normal text-muted-foreground sm:py-1.5">
+          {!failed && <LoaderCircle aria-hidden className="h-3.5 w-3.5 animate-spin" />}
+          {failed ? "Não foi possível contar." : "A contar…"}
+        </span>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -141,7 +195,7 @@ export function PendingBoard({ board, initialOpen = null }: { board: PendingBoar
   if (board.items.length === 0) return null;
   const toggle = (k: string) => setOpen((o) => (o === k ? null : k));
   return (
-    <div className="border-b border-border bg-surface px-3 py-2 sm:px-4 sm:py-2.5 md:px-6">
+    <div className={STRIP}>
       <div className="mx-auto max-w-7xl">
         {/* No telemóvel fica numa só linha que desliza de lado (a ponta esbatida mostra que há mais), para a lista da página caber no primeiro ecrã. */}
         <div className="-my-1 flex flex-nowrap items-center gap-x-2 overflow-x-auto overscroll-x-contain py-1 pr-8 [mask-image:linear-gradient(to_right,black_80%,transparent)] [scrollbar-width:none] sm:my-0 sm:gap-4 sm:overflow-visible sm:py-0 sm:pr-0 sm:[mask-image:none]">
