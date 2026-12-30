@@ -297,11 +297,14 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
   const data = useMemo(() => ({ ...loaded, cases }), [loaded, cases]);
   // Saem da lista do «Para decidir»; um escalado continua à espera dele, por isso fica.
   const settled = new Set(cases.filter((c) => justDecided.has(c.id) && !isPending(c)).map((c) => c.id));
-  const onDecided = (c: CsCaseView, input: DecisionInput) =>
+  const onDecided = (c: CsCaseView, input: DecisionInput) => {
     setDecided((m) => new Map(m).set(c.id, { seen: c.updatedAt, view: afterDecision(c, input) }));
-  /** Uma decisão que falhou depois de ele passar a outro caso. */
-  const [missed, setMissed] = useState<string | null>(null);
-  const onMissed: OnMissed = (c, message) => setMissed(`${[c.customerName, c.orderNumber].filter(Boolean).join(", ")}: ${message}`);
+    setMissed((m) => (m.has(c.id) ? new Map([...m].filter(([id]) => id !== c.id)) : m));
+  };
+  /** Decisões que falharam depois de ele passar a outro caso, por caso. */
+  const [missed, setMissed] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const onMissed: OnMissed = (c, message) =>
+    setMissed((m) => new Map(m).set(c.id, `${[c.customerName || c.customerEmail, c.orderNumber].filter(Boolean).join(", ")}: ${message}`));
   // O separador aberto é o do endereço (?tab=): assim o endereço nunca diz um separador diferente do que se vê.
   const address = useSearchParams();
   const asked = address.get("tab");
@@ -365,12 +368,16 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
         <h1 className="text-2xl font-semibold tracking-tight">Atendimento</h1>
         <MailReadLine reads={mailReads} />
       </div>
-      {missed && (
-        <div role="alert" className="flex items-start justify-between gap-3 rounded-lg border border-negative/60 bg-negative/10 p-3 text-sm">
-          <p>
-            <span className="font-medium">Uma decisão pode não ter ficado gravada.</span> {missed}
-          </p>
-          <button type="button" onClick={() => setMissed(null)} className={cn("min-h-10 shrink-0 rounded-lg border border-border bg-surface px-3 font-medium hover:bg-muted", FOCUS_RING)}>
+      {/* Fica à vista mesmo com a página descida, por baixo do cabeçalho. */}
+      {missed.size > 0 && (
+        <div role="alert" className="sticky top-28 z-30 flex items-start justify-between gap-3 rounded-lg border border-negative bg-surface p-3 text-sm shadow-lg lg:top-20">
+          <div className="min-w-0 space-y-1 break-words">
+            <p className="font-medium text-negative">{missed.size === 1 ? "Uma decisão pode não ter ficado gravada" : "Há decisões que podem não ter ficado gravadas"}</p>
+            {[...missed].map(([id, text]) => (
+              <p key={id}>{text}</p>
+            ))}
+          </div>
+          <button type="button" onClick={() => setMissed(new Map())} className={cn("min-h-10 shrink-0 rounded-lg border border-border bg-surface px-3 font-medium hover:bg-muted", FOCUS_RING)}>
             Fechar
           </button>
         </div>
