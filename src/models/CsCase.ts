@@ -105,6 +105,11 @@ const CsCaseSchema = new Schema(
     /** Quando a app viu esta pergunta pela primeira vez (mia-review.ts): updatedAt muda por outras razões. */
     questionSeen: { type: new Schema({ text: String, at: Date }, { _id: false }), default: undefined },
     decision: { type: String, enum: [...CS_DECISIONS, null], default: null },
+    /** Escalado pelo Emanuel: vale para todos os casos da mesma encomenda (src/lib/cs-escalation.ts). Só a app grava. */
+    escalation: {
+      type: new Schema({ at: Date, by: { type: Schema.Types.ObjectId, ref: "User" }, note: { type: String, default: "" }, fromStatus: { type: String, default: "" }, fromRejection: { type: new Schema({ at: Date, by: Schema.Types.ObjectId, note: String }, { _id: false }), default: null } }, { _id: false }),
+      default: null,
+    },
     compensation: { type: CompensationSchema, default: null },
     pfDispute: { type: PfDisputeSchema, default: null },
     /** Resposta à comparação das fotografias do cliente com as do site (src/lib/photo-check-core.ts), com as fotografias que havia. */

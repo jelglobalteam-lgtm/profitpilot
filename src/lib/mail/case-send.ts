@@ -34,11 +34,13 @@ import {
   autoOrderBlocker,
   autoTextBlocker,
   autoTransitBlocker,
+  escalatedBlocker,
   type AutoCaseText,
   type AutoContext,
   type AutoOrder,
   type AutoPart,
 } from "@/lib/mail/case-auto-core";
+import { isEscalatedAt, sameOrder, type Escalation, type EscalationSource } from "@/lib/cs-escalation";
 import { offTopic, topicOf } from "@/lib/mail/case-auto-topic";
 import {
   AFTER_SEND,
@@ -125,11 +127,13 @@ function toAutoText(d: Json): AutoCaseText {
   };
 }
 
+const source = (d: Json): EscalationSource => ({ id: String(d._id), store: str(d.store), orderNumber: str(d.orderNumber) });
+
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** O que se vê só pela base de dados, com as verificações do template do caso. */
 const databaseBlocker = (c: SendCase, ctx: AutoContext, now: Date) =>
-  isReplyTemplate(ctx.template?.number ?? 0) ? replyCaseBlocker(c, ctx, now) : autoCaseBlocker(c, ctx);
+  escalatedBlocker(ctx) ?? (isReplyTemplate(ctx.template?.number ?? 0) ? replyCaseBlocker(c, ctx, now) : autoCaseBlocker(c, ctx));
 
 /** Este caso, o template e todos os outros casos do mesmo email ou da mesma encomenda, também apagados. */
 async function loadAutoContext(id: string, snapshot?: Json): Promise<AutoContext | null> {
@@ -181,6 +185,7 @@ async function loadAutoContext(id: string, snapshot?: Json): Promise<AutoContext
     lastEmail: `${str(d.lastCustomerEmailOriginal)}\n${str(d.lastCustomerEmailPt)}`,
     lastOriginal: str(d.lastCustomerEmailOriginal),
     hasPhotos: Boolean(d.photosLink) || photos > 0,
+    escalated: [d, ...(related as Json[])].some((x) => !x.deletedAt && isEscalatedAt(x.escalation as Escalation) && sameOrder(source(d), source(x))),
     own: toAutoText(d),
     related: related.map((x) => toAutoText(x as Json)),
   };

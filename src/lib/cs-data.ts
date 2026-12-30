@@ -14,6 +14,7 @@ import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 import { addressNoticeWindow } from "@/lib/cs-address";
 import { customerWroteIn, lastCustomerAt, lastSentAt } from "@/lib/cs-contact";
 import { outreachOf } from "@/lib/cs-outreach";
+import { escalationOf, type EscalationSource } from "@/lib/cs-escalation";
 import type { PhotoVerdict } from "@/lib/photo-check-core";
 
 function noticeView(w: { sentAt: Date; deadline: Date } | null): { sentAt: string; deadline: string } | null {
@@ -252,11 +253,13 @@ export async function ensureSeedTemplates(workspaceId: string): Promise<void> {
   );
 }
 
+const toSource = (d: Pick<CsCaseDoc, "_id" | "store" | "orderNumber" | "escalation">): EscalationSource => ({ id: String(d._id), store: d.store, orderNumber: plainText(d.orderNumber), escalation: d.escalation });
+
 export async function loadCsData(workspaceId: string) {
   await connectToDatabase();
   await ensureSeedTemplates(workspaceId);
   const wid = new mongoose.Types.ObjectId(workspaceId);
-  const [cases, templates, mia] = await Promise.all([
+  const [cases, templates, mia, escalated] = await Promise.all([
     CsCase.find({ workspaceId: wid, deletedAt: null })
       .sort({ updatedAt: -1 })
       .limit(500)
@@ -269,7 +272,12 @@ export async function loadCsData(workspaceId: string) {
       .sort({ createdAt: -1 })
       .limit(200)
       .lean<CsMiaMessageDoc[]>(),
+    // À parte da lista: o caso em que se escalou a encomenda pode já estar fechado há muito.
+    CsCase.find({ workspaceId: wid, deletedAt: null, "escalation.at": { $ne: null } })
+      .select("store orderNumber escalation")
+      .lean<Pick<CsCaseDoc, "_id" | "store" | "orderNumber" | "escalation">[]>(),
   ]);
+  const sources = escalated.map(toSource);
   // Só um aviso: se não se conseguir ler, a página abre na mesma.
   const news = await miaAfterQuestions(wid, cases).catch((e): Awaited<ReturnType<typeof miaAfterQuestions>> => {
     console.error("[atendimento] mensagens da Mia por cruzar com as perguntas:", e);
@@ -293,7 +301,7 @@ export async function loadCsData(workspaceId: string) {
     byCase.set(k, [...(byCase.get(k) ?? []), { id: String(i._id), name: i.name ?? "" }]);
   }
   return {
-    cases: cases.map((c) => ({ ...toCaseView(c, byCase.get(String(c._id)) ?? []), miaNews: news.get(String(c._id)) ?? null })),
+    cases: cases.map((c) => ({ ...toCaseView(c, byCase.get(String(c._id)) ?? []), miaNews: news.get(String(c._id)) ?? null, escalated: escalationOf({ ...toSource(c), status: c.status as CsStatus, decision: (c.decision as CsDecision | null) ?? null, decidedAt: c.decidedAt }, sources) })),
     templates: templates.map((t) => toTemplateView(t, trials.get(t.number) ?? null)),
     mia: mia.map(toMiaView),
   };

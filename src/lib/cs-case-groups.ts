@@ -6,12 +6,13 @@ import type { CsCaseView, CsStatus } from "@/lib/cs-types";
  * (Moradas, Cancelamentos, Ameaças de chargeback) mostram só o que ainda espera uma decisão dele.
  */
 
-export type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "conferir" | "pendente" | "moradas" | "cancelamentos" | "ameaca";
+export type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "conferir" | "pendente" | "moradas" | "cancelamentos" | "ameaca" | "escalados";
 
 type GroupCase = Pick<CsCaseView, "status" | "decision" | "proposedReply" | "issueType" | "threat"> & {
   compensation?: { hold: string | null } | null;
   decisionQuestion?: string;
   miaNews?: CsCaseView["miaNews"];
+  escalated?: CsCaseView["escalated"];
 };
 
 /** Um estorno tem prazo no banco: nunca sai da vista do Emanuel. */
@@ -79,4 +80,13 @@ export function isCancellation(c: GroupCase): boolean {
  */
 export function isThreat(c: GroupCase): boolean {
   return !!c.threat && isPending(c);
+}
+
+/**
+ * Encomendas escaladas por ele e ainda em aberto (30/12/2026): os casos que esperam uma decisão dele, também
+ * enquanto falta conferir o que a Mia escreveu, e o caso que escalou enquanto não decidir, mesmo que a rotina o tenha posto à
+ * espera. Depois de decidido ou fechado sai desta lista.
+ */
+export function isEscalated(c: GroupCase): boolean {
+  return !!c.escalated && c.status !== "respondido" && c.status !== "resolvido" && (c.escalated.undecided || isPending(c) || groupOf(c) === "conferir");
 }

@@ -22,6 +22,8 @@ import { CS_QUICK_ACTIONS, type CsStoreKey } from "@/lib/cs-types";
 import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { approvalCheck } from "@/lib/cs-compensation";
 import { ptAfterEdit, replyRecord } from "@/lib/cs-reply-edit";
+import { beforeEscalation, isClosedCase, isEscalatedAt, sameOrder, stateBefore, type EscalationSource } from "@/lib/cs-escalation";
+import { plainText } from "@/lib/cs-case-search";
 import { templateCountField, type TemplateCountField } from "@/lib/cs-template-count";
 
 type Result = { ok?: boolean; error?: string };
@@ -138,7 +140,11 @@ export async function decideCsCaseAction(
       set["compensation.negotiatedBy"] = new mongoose.Types.ObjectId(user.id);
     }
   }
-  if (decision === "escalado") set.status = "escalar";
+  if (decision === "escalado") {
+    set.status = "escalar";
+    // Vale para a encomenda inteira (cs-escalation.ts). Campo próprio: as rotinas limpam a decisão quando o cliente escreve.
+    set.escalation = { at: now, by: new mongoose.Types.ObjectId(user.id), note, ...beforeEscalation(c) };
+  }
   else if (decision === "rejeitado") set.status = "para_aprovar";
   else if (decision === "nao_responder") {
     // Nada se envia: a rotina da caixa arruma o email (Respondidos) e grava emailFiledAt.
@@ -272,6 +278,44 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
   return { ok: true };
 }
 
+/** Os casos da mesma encomenda (na mesma loja), com este incluído. */
+async function orderCases(wid: mongoose.Types.ObjectId, c: { _id: mongoose.Types.ObjectId; store: string; orderNumber?: unknown }) {
+  const self: EscalationSource = { id: String(c._id), store: c.store, orderNumber: plainText(c.orderNumber) };
+  const numbers = self.orderNumber.match(/\d{3,}/g) ?? [];
+  const rows = await CsCase.find({ workspaceId: wid, deletedAt: null, $or: [{ _id: c._id }, ...numbers.map((n) => ({ orderNumber: { $regex: `(^|\\D)${n}(\\D|$)` } }))] })
+    .select("store orderNumber status decision escalation")
+    .lean();
+  return rows.filter((r) => sameOrder(self, { id: String(r._id), store: r.store, orderNumber: plainText(r.orderNumber) }));
+}
+
+/** Retira a marca de escalada à encomenda inteira. Os casos ainda parados nessa decisão voltam ao estado que tinham. */
+export async function unescalateCsOrderAction(input: { caseId: string }): Promise<Result> {
+  const { user, error } = await editor();
+  if (error) return { error };
+  const p = z.object({ caseId: z.string().min(1) }).safeParse(input);
+  if (!p.success || !oid(p.data.caseId)) return { error: "Dados inválidos." };
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(user.workspaceId);
+  const c = await CsCase.findOne({ _id: p.data.caseId, workspaceId: wid }).select("store orderNumber").lean();
+  if (!c) return { error: "Caso não encontrado." };
+  const marked = (await orderCases(wid, c)).filter((r) => isEscalatedAt(r.escalation));
+  if (!marked.length) return { error: "Esta encomenda já não está escalada. Atualize a página." };
+  for (const r of marked) {
+    if (r.decision === "escalado" && r.status === "escalar") {
+      // O filtro repete o que se leu: uma decisão tomada entretanto não se desfaz.
+      await CsCase.updateOne(
+        { _id: r._id, workspaceId: wid, decision: "escalado", status: "escalar" },
+        { $set: stateBefore(r.escalation) },
+      );
+    }
+    // Sem mexer na data do caso: retirar a marca não é trabalho feito nele.
+    await CsCase.updateOne({ _id: r._id, workspaceId: wid }, { $set: { escalation: null } }, { timestamps: false });
+  }
+  await CsEvent.create({ workspaceId: wid, caseId: c._id, type: "escalado:retirado", note: "", actorId: new mongoose.Types.ObjectId(user.id) });
+  revalidatePath("/operacao/atendimento");
+  return { ok: true };
+}
+
 const closeSchema = z.object({ caseId: z.string().min(1) });
 
 /** Marca como tratado um caso escalado ou de reembolso, depois de o Emanuel o resolver. */
@@ -284,6 +328,11 @@ export async function closeCsCaseAction(input: z.infer<typeof closeSchema>): Pro
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const c = await CsCase.findOneAndUpdate({ _id: p.data.caseId, workspaceId: wid }, { $set: { status: "resolvido" } });
   if (!c) return { error: "Caso não encontrado." };
+  // Tratado o último caso em aberto da encomenda, ela deixa de estar escalada.
+  const order = await orderCases(wid, c);
+  if (order.every((r) => isClosedCase(r.status))) {
+    await CsCase.updateMany({ _id: { $in: order.map((r) => r._id) }, workspaceId: wid }, { $set: { escalation: null } }, { timestamps: false });
+  }
   await CsEvent.create({
     workspaceId: wid,
     caseId: c._id,

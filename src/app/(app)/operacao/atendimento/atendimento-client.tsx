@@ -20,6 +20,7 @@ import {
   CircleCheck,
   CircleHelp,
   Clock,
+  Flag,
   Inbox,
   MailCheck,
   MapPin,
@@ -86,13 +87,14 @@ import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { computeCsAlerts } from "@/lib/cs-rules";
 import { DeadlinesTab } from "./deadlines-tab";
-import { groupOf, isAddress, isCancellation, isPending, isThreat, type CaseGroup } from "@/lib/cs-case-groups";
+import { groupOf, isAddress, isCancellation, isEscalated, isPending, isThreat, type CaseGroup } from "@/lib/cs-case-groups";
 import { buildCaseSearch, searchCases, searchWords, type CaseSearchHit } from "@/lib/cs-case-search";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
   closeCsCaseAction,
   decideCsCaseAction,
   revertCsDecisionAction,
+  unescalateCsOrderAction,
   saveCsTemplateAction,
   setCsTemplateAutoAction,
 } from "./actions";
@@ -215,6 +217,16 @@ function ThreatBadge({ at, text }: { at: string; text: string }) {
     <span title={text || "Ameaça de chargeback ou de contestar o pagamento"} className="inline-flex items-center gap-1 rounded-full bg-negative px-2.5 py-0.5 text-xs font-medium text-white">
       <ShieldAlert aria-hidden className="h-3.5 w-3.5" />
       Ameaça de chargeback {day}
+    </span>
+  );
+}
+
+/** A encomenda foi escalada pelo Emanuel: aparece em todos os casos dela, em qualquer lista. */
+function EscalatedBadge({ e }: { e: NonNullable<CsCaseView["escalated"]> }) {
+  return (
+    <span title={e.note || undefined} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold text-background">
+      <Flag aria-hidden className="h-3 w-3" />
+      Escalada
     </span>
   );
 }
@@ -366,6 +378,7 @@ export function AtendimentoClient({ productSales, data, quotes, cogsChanges, shi
 
 const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "pendente", label: "Pendentes de si" },
+  { key: "escalados", label: "Escalados" },
   { key: "moradas", label: "Moradas" },
   { key: "cancelamentos", label: "Cancelamentos" },
   { key: "ameaca", label: "Ameaças de chargeback" },
@@ -374,7 +387,7 @@ const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "rejeitado", label: "Rejeitados, a rever" },
   { key: "conferir", label: "A conferir" },
   { key: "rotina", label: "Com a rotina (sem proposta)" },
-  ...CS_STATUSES.filter((s) => s !== "para_aprovar").map((s) => ({ key: s as CaseGroup, label: CS_STATUS_LABEL[s] })),
+  ...CS_STATUSES.filter((s) => s !== "para_aprovar").map((s) => ({ key: s as CaseGroup, label: s === "escalar" ? "Só o Emanuel decide" : CS_STATUS_LABEL[s] })),
 ];
 
 const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.key, g.label])) as Record<CaseGroup, string>;
@@ -382,6 +395,7 @@ const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.key, g.label])) as R
 /** Nomes curtos para o telemóvel: os filtros quebram a linha em vez de ficarem cortados ou a deslizar para o lado. */
 const GROUP_SHORT: Partial<Record<CaseGroup, string>> = {
   ameaca: "Ameaças",
+  escalar: "Só o Emanuel",
   aprovado: "A enviar",
   rejeitado: "A rever",
   rotina: "Sem proposta",
@@ -391,6 +405,7 @@ const GROUP_SHORT: Partial<Record<CaseGroup, string>> = {
 
 const GROUP_ICON: Record<CaseGroup, LucideIcon> = {
   pendente: Inbox,
+  escalados: Flag,
   para_aprovar: CircleCheck,
   escalar: ArrowUpRight,
   reembolso: Undo2,
@@ -409,7 +424,7 @@ const GROUP_ICON: Record<CaseGroup, LucideIcon> = {
 
 /** Os filtros arrumados por pergunta: o que é meu, de que tema, quem está a tratar, o que já fechou. Só aspeto: os filtros são os mesmos. */
 const GROUP_SECTIONS: { title: string; short?: string; keys: CaseGroup[] }[] = [
-  { title: "Precisa de si", keys: ["pendente", "para_aprovar", "escalar", "reembolso"] },
+  { title: "Precisa de si", keys: ["pendente", "escalados", "para_aprovar", "escalar", "reembolso"] },
   { title: "Por tema", keys: ["ameaca", "moradas", "cancelamentos"] },
   { title: "Com a rotina ou à espera", short: "Rotina ou à espera", keys: ["conferir", "aprovado", "rejeitado", "rotina", "a_aguardar_cliente", "a_aguardar_fornecedor"] },
   { title: "Fechados", keys: ["respondido", "resolvido"] },
@@ -529,11 +544,14 @@ function SearchPlace({ c, found }: { c: CsCaseView; found: CaseSearchHit["found"
 }
 
 /** Grupos que esperam uma ação do Emanuel. */
-const YOURS = new Set<CaseGroup>(["pendente", "para_aprovar", "escalar", "reembolso"]);
+const YOURS = new Set<CaseGroup>(["pendente", "escalados", "para_aprovar", "escalar", "reembolso"]);
 
 /** O caso pertence a este filtro? */
 function inGroup(c: CsCaseView, group: CaseGroup): boolean {
   if (group === "pendente") return isPending(c);
+  if (group === "escalados") return isEscalated(c);
+  // Os que a rotina pôs à decisão do Emanuel; os que ele escalou têm lista própria.
+  if (group === "escalar") return groupOf(c) === "escalar" && !isEscalated(c);
   if (group === "moradas") return isAddress(c);
   if (group === "cancelamentos") return isCancellation(c);
   if (group === "ameaca") return isThreat(c);
@@ -588,7 +606,9 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
   const counts = useMemo(() => {
     const m = new Map<CaseGroup, number>();
     for (const c of cases) {
-      m.set(groupOf(c), (m.get(groupOf(c)) ?? 0) + 1);
+      const g = groupOf(c);
+      if (inGroup(c, g)) m.set(g, (m.get(g) ?? 0) + 1);
+      if (isEscalated(c)) m.set("escalados", (m.get("escalados") ?? 0) + 1);
       if (isPending(c)) m.set("pendente", (m.get("pendente") ?? 0) + 1);
       if (isAddress(c)) m.set("moradas", (m.get("moradas") ?? 0) + 1);
       if (isCancellation(c)) m.set("cancelamentos", (m.get("cancelamentos") ?? 0) + 1);
@@ -795,6 +815,7 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
                 "group flex w-full items-center gap-3 rounded-xl border bg-surface p-3 text-left transition-colors sm:p-4",
                 FOCUS_RING,
                 selected === c.id ? "border-accent ring-1 ring-accent" : "border-border hover:bg-muted",
+                c.escalated && "border-l-4 border-l-foreground",
               )}
             >
               <span className="min-w-0 flex-1">
@@ -804,8 +825,11 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
                   </span>
                   <Pill tone={c.classification} title={CLASS_HINT[c.classification]}>{CLASS_LABEL[c.classification]}</Pill>
                 </span>
-                <span className="mt-1 block truncate text-sm text-muted-foreground">
-                  {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
+                <span className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+                  {c.escalated && <EscalatedBadge e={c.escalated} />}
+                  <span className="min-w-0 truncate">
+                    {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
+                  </span>
                 </span>
                 {c.compensation?.hold && (
                   <span className="mt-1.5 flex items-start gap-1.5 text-sm font-medium text-warning">
@@ -1628,6 +1652,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
     <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold">{c.customerName || c.customerEmail}</h2>
+        {c.escalated && <EscalatedBadge e={c.escalated} />}
         <Pill tone={c.classification} title={CLASS_HINT[c.classification]}>{CLASS_LABEL[c.classification]}</Pill>
         {c.decision === "nao_responder" && <NoReplyBadge />}
         <span className="rounded-full border border-border px-2 py-0.5 text-xs">{CS_ISSUE_LABEL[c.issueType]}</span>
@@ -1644,6 +1669,25 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
           : `Último email enviado ao cliente ${sinceLabel(c.lastSentHours)}.`}{" "}
         {c.customerWrote ? `Último email do cliente a ${fmtDay(c.lastCustomerAt)}.` : "O cliente ainda não escreveu."}
       </p>
+      {c.escalated && (
+        <div className="space-y-2 rounded-lg border border-l-4 border-border border-l-foreground p-3 text-sm">
+          <p className="flex items-center gap-1.5 font-medium">
+            <Flag aria-hidden className="h-4 w-4 shrink-0" />
+            {c.orderNumber ? `Encomenda ${c.orderNumber} escalada` : "Caso escalado"} a {fmtWhen(c.escalated.at)}
+          </p>
+          {c.escalated.note && <p className="whitespace-pre-wrap break-words">{c.escalated.note}</p>}
+          {canEdit && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => run(() => unescalateCsOrderAction({ caseId: c.id }))}
+              className={cn("inline-flex min-h-10 items-center rounded-full border border-border bg-surface px-3.5 text-[13px] font-medium hover:bg-muted disabled:opacity-50", TAP_PRESS, FOCUS_RING)}
+            >
+              Retirar de escalados
+            </button>
+          )}
+        </div>
+      )}
       <CaseSummary c={c} />
       {c.threat && (
         <div className="rounded-lg border border-negative/60 bg-negative/10 p-3 text-sm">
@@ -1789,6 +1833,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
           >
             Rejeitar
           </button>
+          {!c.escalated && (
           <button
             type="button"
             disabled={pending}
@@ -1800,6 +1845,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
           >
             Escalar
           </button>
+          )}
           <button
             type="button"
             disabled={pending}
@@ -1935,13 +1981,19 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface p-4">
             <h3 className="text-base font-semibold">
-              {dialog === "rejeitado" ? "Porque rejeita esta resposta?" : "Porque escala este caso?"}
+              {dialog === "rejeitado" ? "Porque rejeita esta resposta?" : c.orderNumber ? `Porque escala a encomenda ${c.orderNumber}?` : "Porque escala este caso?"}
             </h3>
+            {dialog === "escalado" && (
+              <p className="text-sm text-muted-foreground">
+                {c.orderNumber ? "Tudo desta encomenda fica marcado como escalado, também os emails que chegarem depois." : "O caso fica marcado como escalado."} Enquanto não decidir, está em «Escalados».
+              </p>
+            )}
             <textarea
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               rows={4}
               autoFocus
+              aria-label="Motivo"
               placeholder={
                 dialog === "rejeitado"
                   ? "Diga o que mudar, por exemplo: oferecer 30%."
