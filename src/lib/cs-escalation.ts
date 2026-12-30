@@ -45,7 +45,7 @@ export function escalationOf(
   if (!last) return null;
   // Escalado e ainda sem outra decisão dele: continua à espera, mesmo que uma rotina tenha mudado o estado do caso.
   const undecided = own && !(c.decidedAt && c.decidedAt.getTime() > time(c));
-  return { at: new Date(time(last)).toISOString(), note: (own && c.escalation?.note) || last.escalation?.note || "", undecided };
+  return { at: new Date(time(last)).toISOString(), note: (own && c.escalation?.note) || last.escalation?.note || "", undecided, byRoutine: own && c.escalation?.fromStatus === "escalar" };
 }
 
 type Rejection = { at?: Date | string | null; by?: unknown; note?: string | null };

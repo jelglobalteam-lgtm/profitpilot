@@ -29,7 +29,7 @@ export type CsStatus = (typeof CS_STATUSES)[number];
 export const CS_STATUS_LABEL: Record<CsStatus, string> = {
   para_aprovar: "Para aprovar",
   reembolso: "Reembolsos",
-  escalar: "Escalar",
+  escalar: "Escalado",
   a_aguardar_cliente: "A aguardar cliente",
   a_aguardar_fornecedor: "A aguardar fornecedor",
   respondido: "Respondidos",
@@ -147,7 +147,7 @@ export type CsCaseView = {
   miaNews?: { at: string; /** Desde quando há mensagens dela por conferir. */ readAt?: string; from: string; text: string } | null;
   decision: CsDecision | null;
   /** A encomenda foi escalada pelo Emanuel (cs-escalation.ts). `undecided`: foi neste caso e ele ainda não decidiu. */
-  escalated?: { at: string; note: string; undecided: boolean } | null;
+  escalated?: { at: string; note: string; undecided: boolean; /** Já estava escalado pela rotina antes. */ byRoutine: boolean } | null;
   compensation: CompensationView | null;
   pfDispute: { status: string; openedAt: string | null; supplierReply: string; inOurInterest: boolean | null } | null;
   /** Resposta à comparação das fotografias do cliente com as do site; null enquanto não a deu. */
