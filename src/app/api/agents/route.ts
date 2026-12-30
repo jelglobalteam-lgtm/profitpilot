@@ -4,7 +4,8 @@ import { agentFrom, type Agent } from "@/lib/agents/keys";
 import { callAgentTool } from "@/lib/agents/tools";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+/** Guardar textos continua a criar rascunhos depois de responder. */
+export const maxDuration = 300;
 
 /**
  * Entrada dos agentes (MCP, JSON-RPC sobre HTTP). Cada um tem a sua chave no cabeçalho

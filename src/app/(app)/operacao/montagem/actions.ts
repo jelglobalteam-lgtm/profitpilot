@@ -336,6 +336,7 @@ export async function deleteProductReferenceAction(id: string): Promise<Result> 
 export async function setPublishedAction(input: { id: string; published: boolean }): Promise<Result> {
   try {
     const user = await editor();
+    if (await CollectionBuild.exists({ _id: input.id, workspaceId: user.workspaceId, approvalFlow: true })) return { error: "Esta coleção publica-se no separador «Publicar», depois do sim final." };
     const r = await CollectionBuild.updateOne(
       { _id: input.id, workspaceId: user.workspaceId, deletedAt: null },
       { $set: { publishedAt: input.published ? new Date() : null } },
@@ -396,6 +397,9 @@ export async function duplicateBuildAction(input: {
       title,
       storeId: store._id,
       notes: src.notes ?? "",
+      // A cópia de uma coleção com aprovação continua a precisar do sim final.
+      approvalFlow: src.approvalFlow,
+      flowTags: src.flowTags,
       sources: (src.sources ?? []).map((l) => {
         const { _id, ...rest } = l as typeof l & { _id?: unknown };
         void _id;

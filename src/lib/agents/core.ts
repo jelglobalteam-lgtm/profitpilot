@@ -68,6 +68,16 @@ export const AGENT_TOOLS: AgentTool[] = [
     inputSchema: obj({ id: str("Id da imagem"), result: { type: "string", enum: ["passa", "rever"] }, note: str("O que está diferente. Obrigatório quando é «rever».") }, ["id", "result"]),
   },
   {
+    name: "drafts_pending", scope: "conferencia", writes: false,
+    description: "Rascunhos por conferir, lidos na loja: preços, língua, tamanhos, imagens e promessas de envio.",
+    inputSchema: obj({}),
+  },
+  {
+    name: "draft_check", scope: "conferencia", writes: true,
+    description: "Regista a conferência dos rascunhos de uma coleção. É só um aviso: quem decide é uma pessoa.",
+    inputSchema: obj({ id: str("Id da coleção"), version: str("O campo version de drafts_pending"), result: { type: "string", enum: ["passa", "rever"] }, note: str("O que está errado. Obrigatório quando é «rever».") }, ["id", "version", "result"]),
+  },
+  {
     name: "pieces_to_quote", scope: "cotacoes", writes: false,
     description: "Peças aprovadas que ainda precisam de cotação ou de resposta do fornecedor.",
     inputSchema: obj({}),
@@ -91,6 +101,16 @@ export const AGENT_TOOLS: AgentTool[] = [
     name: "creative_job_finish", scope: "gemini", writes: true,
     description: "Termina o pedido. Com `error`, diz o que falhou: volta à fila até à terceira tentativa.",
     inputSchema: obj({ job_id: str("Id do pedido"), error: str("O que falhou, se falhou") }, ["job_id"]),
+  },
+  {
+    name: "texts_pending", scope: "gemini", writes: false,
+    description: "Produtos à espera de textos para o rascunho, com o texto de origem, a língua da loja e as regras.",
+    inputSchema: obj({}),
+  },
+  {
+    name: "texts_save", scope: "gemini", writes: true,
+    description: "Guarda os textos. products: [{ source_key, stores: { <store>: { title, descriptionHtml, productType, seoTitle, seoDescription, handle, options: [{ name, values }] } } }]. Quando ficam completos, a app cria os rascunhos.",
+    inputSchema: obj({ build_id: str("Id da coleção"), products: { type: "array", maxItems: 20, items: { type: "object" } }, collection_titles: { type: "object" } }, ["build_id", "products"]),
   },
 ];
 

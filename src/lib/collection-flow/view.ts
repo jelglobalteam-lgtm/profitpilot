@@ -2,6 +2,7 @@ import "server-only";
 import mongoose from "mongoose";
 import type { CurrentUser } from "@/lib/auth";
 import { canApprove } from "@/lib/collection-approval";
+import type { ImportItem } from "@/lib/collection-build/direct-import";
 import type { JobStatus } from "@/lib/collection-flow/creative-core";
 import { jobBrief } from "@/lib/collection-flow/jobs";
 import { acceptedCost } from "@/lib/collection-flow/pieces";
@@ -20,7 +21,10 @@ export type FlowJob = {
   id: string; status: JobStatus; manual: boolean; correction: boolean; attempts: number; count: number; delivered: number; formats: string[]; note: string; error: string; by: string; at: string;
   prompt: string; pieceIds: string[]; referenceAssetId: string | null;
 };
+export type DraftState = { total: number; done: number; waiting: number; errors: { title: string; error: string }[]; running: boolean; message: string; ready: boolean };
 export type FlowView = {
+  drafts: DraftState;
+  publication: { status: string; byName: string; at: string; error: string; pageUrl: string; busy: boolean } | null;
   canApprove: boolean; tags: string[]; unread: boolean;
   pieces: FlowPiece[]; available: { key: string; title: string; imageUrl: string; price: number }[]; jobs: FlowJob[];
 };
@@ -34,7 +38,17 @@ export async function loadFlow(user: CurrentUser, buildId: string): Promise<Flow
   const [pieces, jobs] = await Promise.all([BuildPiece.find({ buildId: b._id }).sort({ createdAt: 1 }).lean(), AgentJob.find({ buildId: b._id }).sort({ createdAt: -1 }).limit(20).lean()]);
   const have = new Set(pieces.map((p) => p.key));
   const available = [...new Map(b.sources.flatMap((s) => s.products ?? []).filter((p) => !have.has(p.key)).map((p) => [p.key, { key: p.key, title: p.title ?? "", imageUrl: p.imageUrl ?? "", price: p.price ?? 0 }])).values()];
+  const items = (b.importItems ?? []) as ImportItem[];
+  const run = b.importRun as { until?: string | null; message?: string } | null;
+  const now = new Date();
   return {
+    drafts: {
+      total: pieces.length, done: items.filter((i) => i.status === "done").length, waiting: items.filter((i) => i.status === "awaiting_copy").length,
+      errors: items.filter((i) => i.status === "error").map((i) => ({ title: i.title, error: i.error ?? "" })), running: Boolean(run?.until && new Date(run.until) > now), message: run?.message ?? "", ready: Boolean(b.importedAt),
+    },
+    publication: b.publication
+      ? { status: b.publication.status, byName: b.publication.byName ?? "", at: b.publication.at.toISOString(), error: b.publication.error ?? "", pageUrl: b.publication.pageUrl ?? "", busy: b.publication.status === "a_publicar" && Boolean(b.publication.lockedUntil && b.publication.lockedUntil > now) }
+      : null,
     canApprove: canApprove(user, String(b.storeId)),
     tags: b.flowTags ?? [],
     unread: b.sources.some((s) => !s.fetchedAt),

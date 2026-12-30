@@ -6,6 +6,11 @@ import { convertToBaseCurrency } from "@/lib/fx";
 import { Store } from "@/models/Store";
 import { CollectionBuild } from "@/models/CollectionBuild";
 import { adminGqlFor, userErrorsMessage, type AdminGql } from "@/lib/collection-build/shopify-admin";
+import { waitForImage } from "@/lib/collection-build/assets";
+import { acceptedCost } from "@/lib/collection-flow/pieces";
+import { atLeast, floorPrice } from "@/lib/collection-flow/publish-core";
+import { priceEuFeeEur } from "@/lib/eu-price-fee";
+import { BuildPiece, type BuildPieceDoc } from "@/models/BuildPiece";
 import { FIXED_RATES, housePrice } from "@/lib/collection-build/pricing";
 import { isSizeOptionName, toUkSize } from "@/lib/collection-build/uk-sizes";
 import { jelCodeFromTags } from "@/lib/collection-build/jel-codes";
@@ -346,6 +351,9 @@ function listingFields(copy: ProductCopy, ctx: StoreCtx, tags: string[]) {
   return input;
 }
 
+/** Coleções com aprovação: rascunho sem canais, fotografias do fornecedor e preço mínimo (null = custo por aceitar). */
+type DraftMode = { photos: string[]; floor: number | null };
+
 /** Cria o produto na loja base a partir da origem. */
 async function createInBase(
   ctx: StoreCtx,
@@ -353,14 +361,15 @@ async function createInBase(
   copy: ProductCopy,
   rate: number,
   tags: string[],
+  draft: DraftMode | null = null,
 ): Promise<string> {
   const ref: Opt[] = (src.options ?? []).map((o) => ({ name: o.name, values: o.values.map(String) }));
   const opts = storeOptions(ref, copy, ctx);
-  const images = (src.images ?? []).slice(0, MAX_IMAGES).map((i) => abs(i.src));
+  const images = draft ? draft.photos : (src.images ?? []).slice(0, MAX_IMAGES).map((i) => abs(i.src));
   const imageById = new Map((src.images ?? []).map((i) => [String(i.id), abs(i.src)]));
   const variants = src.variants.map((v) => {
     const vals = [v.option1, v.option2, v.option3];
-    const pr = housePrice(Number(v.price), v.compare_at_price ? Number(v.compare_at_price) : null, rate);
+    const pr = atLeast(housePrice(Number(v.price), v.compare_at_price ? Number(v.compare_at_price) : null, rate), draft?.floor ?? null);
     const img = v.image_id != null ? imageById.get(String(v.image_id)) : undefined;
     return {
       optionValues: ref.map((o, i) => {
@@ -378,9 +387,10 @@ async function createInBase(
     productOptions: opts.map((o) => ({ name: o.name, values: o.values.map((name) => ({ name })) })),
     variants,
     files: images.map((url) => ({ originalSource: url, contentType: "IMAGE", alt: copy.title })),
+    ...(draft ? { status: "DRAFT" } : {}),
   };
   const p = await productSet(ctx.gql, input);
-  await publishEverywhere(ctx.gql, [p.id], ctx.pubs);
+  if (!draft) await publishEverywhere(ctx.gql, [p.id], ctx.pubs);
   return p.id;
 }
 
@@ -538,6 +548,18 @@ function orderedSources(build: { sources: Array<{ kind: string; products?: Array
   return out;
 }
 
+async function draftMode(piece: BuildPieceDoc, gql: AdminGql, store: StoreLean, currency: string): Promise<DraftMode> {
+  if (!piece.photos.length) throw new Error("Faltam as fotografias do fornecedor.");
+  const photos: string[] = [];
+  for (const p of piece.photos.slice(0, MAX_IMAGES)) {
+    const url = p.url || (p.fileId ? (await waitForImage(gql, p.fileId, 3)).url : "");
+    if (!url) throw new Error("As fotografias do fornecedor ainda estão a ser processadas. Tente outra vez daqui a um minuto.");
+    photos.push(url);
+  }
+  const cost = acceptedCost(piece);
+  return { photos, floor: cost == null ? null : floorPrice(cost, { currency, feeEur: await priceEuFeeEur(store as never) }) };
+}
+
 /**
  * Faz o que couber num pedido e devolve o progresso. O navegador chama outra
  * vez enquanto `more` for true. `canUse` filtra as lojas a que o utilizador tem acesso.
@@ -561,7 +583,11 @@ export async function importStep(
   if (build.sources.some((s) => !s.fetchedAt)) {
     build = await refreshSources(buildId, workspaceId);
   }
-  const sources = orderedSources(build as never);
+  const flow = Boolean(build.approvalFlow);
+  if (flow && (build.publishedAt || build.publication)) throw new Error("Esta coleção já teve o sim final: não se acrescentam produtos.");
+  const pieces = flow ? new Map((await BuildPiece.find({ buildId: build._id }).lean()).map((p) => [p.key, p])) : null;
+  // Com aprovação, só entram as peças escolhidas, e não a coleção de origem inteira.
+  const sources = orderedSources(build as never).filter((s) => !pieces || pieces.has(s.key));
   if (!sources.length) {
     const errs = build.sources.map((s) => s.error).filter(Boolean);
     throw new Error(errs.length ? `Não deu para ler os links: ${errs.join(" · ")}` : "Os links não têm produtos.");
@@ -586,7 +612,8 @@ export async function importStep(
   const baseStore = allStores.find((s) => String(s._id) === String(build!.storeId));
   if (!baseStore) throw new Error("A loja principal não tem ligação à Shopify.");
   const chosen = build.importStoresChosen ? new Set(build.importStoreIds.map(String)) : null;
-  const otherStores = allStores.filter(
+  // Com aprovação, só a loja principal: as outras publicariam sem o sim final.
+  const otherStores = flow ? [] : allStores.filter(
     (s) => String(s._id) !== String(baseStore._id) && canUse(String(s._id)) && (!chosen || chosen.has(String(s._id))),
   );
   const ctxCache = new Map<string, Promise<StoreCtx>>();
@@ -660,13 +687,14 @@ export async function importStep(
         }
         if (left() < PER_PRODUCT_MS) break;
         const full = await fetchFull(src);
+        const draft = pieces ? await draftMode(pieces.get(src.key)!, base.gql, baseStore, base.currency) : null;
         if (!item.jel) {
           item.jel = (await allocateJelCodes(1, { buildId: build._id, storeId: baseStore._id })).codes[0];
           await save();
         }
         const rate = await rateBetween(await sourceCurrency(src.domain), base.currency);
         const tags = [...new Set(["10DESCONTO", ...extraTags, item.jel, `source-${src.sourceId}`])];
-        const id = await createInBase(base, full, item.copies[base.id], rate, tags);
+        const id = await createInBase(base, full, item.copies[base.id], rate, tags, draft);
         item.baseProductId = id;
         item.stores[base.id] = id;
         build.matches.push({ sourceKey: item.sourceKey, productId: id, method: "import" });
@@ -790,6 +818,7 @@ export async function importStep(
     const collectionId = await ensureSmartCollection(c.gql, {
       existingId,
       tag: collTag,
+      draft: flow,
       title: titles[c.id] || build.importCollectionTitle || sourceCollectionTitle(build) || build.title,
     });
     const notYet = await reorderCollection(c.gql, collectionId, ids);
@@ -877,9 +906,10 @@ function progress(
   const build = doc as {
     importItems?: ImportItem[] | null;
     sources: Array<{ products?: Array<{ key: string }> | null }>;
+    approvalFlow?: boolean;
   };
   const items = build.importItems ?? [];
-  const total = new Set(build.sources.flatMap((s) => (s.products ?? []).map((p) => p.key))).size;
+  const total = build.approvalFlow ? items.length : new Set(build.sources.flatMap((s) => (s.products ?? []).map((p) => p.key))).size;
   return {
     more,
     phase,
@@ -899,9 +929,9 @@ function progress(
  * Produtos à espera de texto: o texto de origem, as lojas (língua, frase de
  * fecho, estilo) e as regras. Poucos de cada vez para a resposta não ser enorme.
  */
-export async function pendingImportCopies(tag?: string, limit = 6) {
+export async function pendingImportCopies(tag?: string, limit = 6, only: { workspaceId?: mongoose.Types.ObjectId; approvalFlow?: true } = {}) {
   await connectToDatabase();
-  const q: Record<string, unknown> = { deletedAt: null, "importItems.status": "awaiting_copy" };
+  const q: Record<string, unknown> = { ...only, deletedAt: null, "importItems.status": "awaiting_copy" };
   if (tag) q.tag = new RegExp(`^${tag.replace(/[^A-Za-z0-9_-]/g, "")}$`, "i");
   const builds = await CollectionBuild.find(q).sort({ updatedAt: -1 }).limit(5).lean();
   return builds.map((b) => {
@@ -948,9 +978,10 @@ export async function saveImportCopies(
   buildId: string,
   products: Array<{ source_key: string; stores: Record<string, ProductCopy> }>,
   collectionTitles?: Record<string, string>,
+  only: { workspaceId?: mongoose.Types.ObjectId; approvalFlow?: true } = {},
 ) {
   await connectToDatabase();
-  const build = await CollectionBuild.findOne({ _id: buildId, deletedAt: null });
+  const build = await CollectionBuild.findOne({ ...only, _id: buildId, deletedAt: null });
   if (!build) throw new Error("Montagem não encontrada.");
   const info = (build.importStoreInfo ?? {}) as Record<string, CopyStore>;
   const storeKey = (k: string) => {

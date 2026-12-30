@@ -1,5 +1,6 @@
 import "server-only";
 import mongoose from "mongoose";
+import { after } from "next/server";
 import { AGENT_TOOLS, SCOPE_ROUTINE, callProblem } from "@/lib/agents/core";
 import type { Agent } from "@/lib/agents/keys";
 import { loadPause } from "@/lib/automation-pause";
@@ -7,11 +8,16 @@ import { pauseNotice } from "@/lib/automation-pause-core";
 import { connectToDatabase } from "@/lib/db";
 import { MIN_REVENUE, isFresh } from "@/lib/collection-flow/best-sellers-core";
 import { agentDeliver, agentFinish, claimJob } from "@/lib/collection-flow/jobs";
+import { pendingImportCopies, saveImportCopies } from "@/lib/collection-build/direct-import";
+import { runImportInBackground } from "@/lib/collection-build/import-runner";
+import { readPublication } from "@/lib/collection-flow/publish";
+import { unsafeHtml } from "@/lib/collection-flow/publish-core";
 import { FOUND_BY_CLAUDE, adLibraryUrl, linkKind } from "@/lib/radar/core";
 import { REJECT_REASONS, type RejectReason } from "@/lib/radar/decision-core";
 import { loadRadarSettings } from "@/lib/radar/run";
 import { AgentJob } from "@/models/AgentJob";
 import { BuildPiece } from "@/models/BuildPiece";
+import { CollectionBuild } from "@/models/CollectionBuild";
 import { CollectionBuildAsset } from "@/models/CollectionBuildAsset";
 import { CompetitorStore } from "@/models/CompetitorStore";
 import { ResearchKeyword } from "@/models/ResearchKeyword";
@@ -153,6 +159,49 @@ const HANDLERS: Record<string, Handler> = {
       : null;
     if (!r?.matchedCount) throw new Error("Peça não encontrada ou já decidida.");
     return { ok: true };
+  },
+
+  async drafts_pending(agent) {
+    const rows = await CollectionBuild.find({ workspaceId: agent.workspaceId, approvalFlow: true, publication: null, importedAt: { $ne: null }, deletedAt: null }).sort({ importedAt: 1 }).limit(20).lean();
+    const out: unknown[] = [];
+    for (const b of rows) {
+      if (out.length === 3) break;
+      const r = await readPublication(b).catch(() => null);
+      if (!r || (b.draftCheck as { digest?: string } | null)?.digest === r.digest) continue;
+      out.push({
+        id: String(b._id), version: r.digest, collection: r.content.collection?.title ?? "", currency: r.rules.currency, problems: r.problems,
+        // Os custos ficam de fora: para conferir a página não fazem falta.
+        products: r.content.products.map((p) => ({ title: p.title, description_html: p.descriptionHtml, type: p.productType, seo_title: p.seoTitle, seo_description: p.seoDescription, options: p.options, variants: p.variants.map((v) => ({ title: v.title, price: v.price, compare_at: v.compareAt })), photos: p.media.length, image: r.extra[p.id]?.image ?? "" })),
+      });
+    }
+    return out;
+  },
+
+  async draft_check(agent, a) {
+    if (a.result !== "passa" && a.result !== "rever") throw new Error("O resultado é «passa» ou «rever».");
+    const note = text(a.note, 1000);
+    if (a.result === "rever" && !note) throw new Error("Escreva o que está errado.");
+    if (!/^[a-f0-9]{64}$/.test(String(a.version))) throw new Error("O campo version vem de drafts_pending.");
+    const id = String(a.id);
+    const r = mongoose.isValidObjectId(id)
+      ? await CollectionBuild.updateOne({ _id: id, workspaceId: agent.workspaceId, approvalFlow: true, publication: null, deletedAt: null }, { $set: { draftCheck: { result: a.result, note, digest: a.version, at: new Date() } } })
+      : null;
+    if (!r?.matchedCount) throw new Error("Coleção não encontrada ou já aprovada.");
+    return { ok: true };
+  },
+
+  texts_pending: (agent) => pendingImportCopies(undefined, 6, { workspaceId: agent.workspaceId, approvalFlow: true }),
+
+  async texts_save(agent, a) {
+    const id = String(a.build_id);
+    if (!mongoose.isValidObjectId(id)) throw new Error("Coleção não encontrada.");
+    const products = Array.isArray(a.products) ? (a.products as Parameters<typeof saveImportCopies>[1]) : [];
+    const unsafe = products.some((p) => Object.values(p?.stores ?? {}).some((c) => unsafeHtml(String(c?.descriptionHtml ?? ""))));
+    if (unsafe) throw new Error("As descrições só podem ter texto e formatação simples.");
+    const titles = a.collection_titles && typeof a.collection_titles === "object" ? (a.collection_titles as Record<string, string>) : undefined;
+    const r = await saveImportCopies(id, products, titles, { workspaceId: agent.workspaceId, approvalFlow: true });
+    if (!r.remaining) after(() => runImportInBackground(id).then(() => undefined));
+    return { saved: r.saved, remaining: r.remaining, errors: r.errors };
   },
 
   creative_job_next: (agent) => claimJob(agent),

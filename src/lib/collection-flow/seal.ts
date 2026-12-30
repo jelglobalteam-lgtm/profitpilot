@@ -1,5 +1,5 @@
 import "server-only";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 /**
  * Selos das aprovações de coleções, pela mesma razão que os de approval-seal.ts: os agentes e as rotinas também escrevem
@@ -21,6 +21,11 @@ const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : "")
 
 export type SealedSuggestion = { id: string; storeId: string; storeLink: string; fileId: string; mode: string; at: Date | null | undefined; by: string };
 export const suggestionSeal = (s: SealedSuggestion) => hmac(["sugestao", s.id, s.storeId, s.storeLink, s.fileId, s.mode, iso(s.at), s.by]);
+
+/** Sim final: `digest` é o resumo de tudo o que foi lido na Shopify nesse momento. */
+export type SealedPublication = { id: string; digest: string; at: Date | null | undefined; by: string };
+export const publicationSeal = (p: SealedPublication) => hmac(["publicacao", p.id, p.digest, iso(p.at), p.by]);
+export const contentDigest = (key: string) => createHash("sha256").update(key).digest("hex");
 
 /** Custo aceite de uma peça. */
 export type SealedCost = { id: string; costEur: number; at: Date | null | undefined; by: string };

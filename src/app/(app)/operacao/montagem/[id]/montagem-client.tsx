@@ -59,6 +59,7 @@ import { startUpload } from "../upload-queue";
 import { DuplicateDialog } from "../duplicate-dialog";
 import { ImportReportPanel } from "./import-report-panel";
 import { FlowTab } from "./flow-tab";
+import { PublishTab } from "./publish-tab";
 import type { FlowView } from "@/lib/collection-flow/view";
 
 /** Cor da estrela e do contorno dos criativos best seller. */
@@ -93,7 +94,7 @@ function downloadOne(a: { id: string; version: string; originalName: string; wid
 
 const GOLD = "#CA8A04";
 
-type Tab = "fluxo" | "produtos" | "criativos" | "referencias";
+type Tab = "fluxo" | "publicar" | "produtos" | "criativos" | "referencias";
 type Asset = BuildView["assets"][number];
 
 const METHOD_LABEL: Record<string, string> = {
@@ -239,7 +240,7 @@ export function MontagemClient({ view, flow, canEdit }: { view: BuildView; flow:
       <div className="flex gap-1 overflow-x-auto border-b border-border">
         {(
           [
-            ...(flow ? ([["fluxo", "Peças e pedidos"]] as Array<[Tab, string]>) : []),
+            ...(flow ? ([["fluxo", "Peças e pedidos"], ["publicar", "Publicar"]] as Array<[Tab, string]>) : []),
             ["criativos", `Criativos ${chosenCount}/${MAX_CHOSEN}`],
             ["referencias", `Referências (${references.length})`],
             ["produtos", creativesOnly ? "Produtos (opcional)" : `Produtos (${view.plan.length})`],
@@ -260,6 +261,7 @@ export function MontagemClient({ view, flow, canEdit }: { view: BuildView; flow:
       </div>
 
       {tab === "fluxo" && flow && <FlowTab view={view} flow={flow} />}
+      {tab === "publicar" && flow && <PublishTab buildId={view.id} flow={flow} />}
       {tab === "produtos" && (
         <ProductsTab
           view={view}
@@ -430,7 +432,7 @@ function Header({
           />
         )}
         {/* Basta os criativos estarem OK: pode publicar anúncios sem importar produtos. */}
-        {canEdit && ok && status !== "published" && (
+        {canEdit && !flow && ok && status !== "published" && (
           <button
             type="button"
             disabled={disabled}
@@ -445,7 +447,7 @@ function Header({
             <Check className="h-4 w-4" /> Marcar como publicada
           </button>
         )}
-        {canEdit && status === "published" && (
+        {canEdit && !flow && status === "published" && (
           <button
             type="button"
             disabled={disabled}
