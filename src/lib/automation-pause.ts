@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { RUNNING, pauseNotice, type PauseState } from "@/lib/automation-pause-core";
 import { effectivePause, outboxRoutine, routineOf } from "@/lib/automations-core";
+import { AgentJob } from "@/models/AgentJob";
 import { AutomationLaunch } from "@/models/AutomationLaunch";
 import { AutomationPause } from "@/models/AutomationPause";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
@@ -57,6 +58,8 @@ export async function canStop(routine: string): Promise<boolean> {
 export async function pauseAutomations(byName: string, routine?: string): Promise<void> {
   const key = routine ?? ALL;
   await connectToDatabase();
+  // Os pedidos do agente ficam cancelados: ao retomar, nada recomeça sozinho. Os que uma pessoa está a fazer ficam.
+  if (!routine || routine === "gemini") await AgentJob.updateMany({ status: { $in: ["em_fila", "a_trabalhar"] }, manual: false }, { $set: { status: "cancelado", error: "Cancelado ao parar os automatismos.", lockedUntil: null, finishedAt: new Date() } });
   const set = { $set: { paused: true, pausedAt: new Date(), pausedByName: byName } };
   // Carregar outra vez não muda quem parou nem quando.
   const r = await AutomationPause.updateOne({ key, paused: { $ne: true } }, set);

@@ -9,6 +9,7 @@ import { connectToDatabase } from "@/lib/db";
 import { countryCode } from "@/lib/radar/core";
 import type { ApproveMode } from "@/lib/radar/decision-core";
 import { approveSuggestion, rejectSuggestion, setStoreLink, type Destination } from "@/lib/radar/suggestions";
+import { syncPieces } from "@/lib/collection-flow/pieces";
 import { canApprove, NO_APPROVAL } from "@/lib/collection-approval";
 import { RadarSettings } from "@/models/RadarSettings";
 
@@ -46,6 +47,8 @@ export async function approveSuggestionAction(input: { id: string; mode: Approve
   return run(async (user) => {
     const d = approveSchema.parse(input);
     const out = await approveSuggestion(user, d.id, d.mode, d.confirmed, d.to);
+    // A sugestão já está aprovada: se a loja de origem não responder, as peças leem-se depois na Montagem.
+    await syncPieces(out.buildId, user.workspaceId).catch(() => undefined);
     revalidatePath("/operacao/montagem");
     return out;
   });
