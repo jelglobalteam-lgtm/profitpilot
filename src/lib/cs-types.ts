@@ -144,7 +144,7 @@ export type CsCaseView = {
   managerNote: string;
   decisionQuestion: string;
   /** A Mia escreveu sobre a encomenda depois de a pergunta (ou a resposta proposta) ser escrita e conferida. */
-  miaNews?: { at: string; from: string; text: string } | null;
+  miaNews?: { at: string; /** Desde quando há mensagens dela por conferir. */ readAt?: string; from: string; text: string } | null;
   decision: CsDecision | null;
   compensation: CompensationView | null;
   pfDispute: { status: string; openedAt: string | null; supplierReply: string; inOurInterest: boolean | null } | null;

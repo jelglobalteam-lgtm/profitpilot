@@ -58,4 +58,5 @@ test("a Mia escreveu depois: o caso sai dos pendentes e dos temas até ser confe
   assert.equal(groupOf({ ...c, status: "a_aguardar_fornecedor" }), "a_aguardar_fornecedor");
   assert.equal(groupOf({ ...c, proposedReply: "[Sem resposta proposta: falta ler]" }), "rotina");
   assert.equal(isPending({ ...c, status: "escalar", decisionQuestion: "ESTORNO: submeter as provas até 24/12." }), true);
+  assert.equal(isPending({ ...c, decisionQuestion: "Há uma contestação no PayPal." }), true);
 });

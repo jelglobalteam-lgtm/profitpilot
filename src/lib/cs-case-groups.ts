@@ -15,7 +15,7 @@ type GroupCase = Pick<CsCaseView, "status" | "decision" | "proposedReply" | "iss
 };
 
 /** Um estorno tem prazo no banco: nunca sai da vista do Emanuel. */
-const BANK_DEADLINE = /\b(estorno|consulta de pagamento|chargeback)\b/i;
+const BANK_DEADLINE = /\b(estornos?|consultas? de pagamento|chargebacks?|contesta(ção|ções))(?![a-zà-ú])/i;
 
 /**
  * A Mia escreveu sobre a encomenda e ainda ninguém conferiu se a resposta proposta continua certa (Emanuel, 30/12/2026):

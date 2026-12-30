@@ -118,6 +118,12 @@ describe("pergunta de decisão de um caso", () => {
     assert.ok(miaAfterQuestion(c, [{ ...mia(9, reply), seenAt: at(11) }]));
   });
 
+  it("uma mensagem nova não recomeça a contagem do tempo por conferir", () => {
+    const news = miaAfterQuestion(c, [mia(11, reply), mia(20, "#1001: still waiting")]);
+    assert.equal(news?.text, "#1001: still waiting");
+    assert.equal(news?.readAt, at(11).toISOString());
+  });
+
   it("a conferência do chefe conta se foi depois da mensagem, nunca com uma hora no futuro", () => {
     const entry = (h: number, summary: string) => ({ at: at(h), summary });
     const checked = lastChecked([entry(12, "Proposta revista pelo chefe: nada mudou."), entry(13, "Mia: a proposta mantém-se."), entry(30, "Proposta conferida pelo chefe")], at(14));

@@ -372,7 +372,7 @@ const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "para_aprovar", label: CS_STATUS_LABEL.para_aprovar },
   { key: "aprovado", label: "Aprovados, a enviar" },
   { key: "rejeitado", label: "Rejeitados, a rever" },
-  { key: "conferir", label: "A conferir por nós" },
+  { key: "conferir", label: "A conferir" },
   { key: "rotina", label: "Com a rotina (sem proposta)" },
   ...CS_STATUSES.filter((s) => s !== "para_aprovar").map((s) => ({ key: s as CaseGroup, label: CS_STATUS_LABEL[s] })),
 ];
@@ -384,7 +384,6 @@ const GROUP_SHORT: Partial<Record<CaseGroup, string>> = {
   ameaca: "Ameaças",
   aprovado: "A enviar",
   rejeitado: "A rever",
-  conferir: "A conferir",
   rotina: "Sem proposta",
   a_aguardar_cliente: "Cliente",
   a_aguardar_fornecedor: "Fornecedor",
@@ -1570,6 +1569,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
   };
   const setReply = typing(setReplyText);
   const setDecisionText = typing(setDecisionNote);
+  const [decideNow, setDecideNow] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [negotiated, setNegotiated] = useState(false);
   const [promiseMax, setPromiseMax] = useState("");
@@ -1611,7 +1611,9 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
   const asksFirst = (promises.length > 0 && promiseCost === null) || (needsConfirm && !!comp && (comp.kind === "cancelamento" || mustNegotiate));
   const goApprove = () => (asksFirst ? setConfirming(true) : approve(needsConfirm));
   const refundLocked = c.status === "reembolso" || c.classification === "vermelho";
-  const canDecide = (c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar") && groupOf(c) !== "aprovado";
+  // Falta conferir o que a Mia escreveu: os botões só aparecem se ele quiser decidir já.
+  const toCheck = groupOf(c) === "conferir" && !decideNow;
+  const canDecide = (c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar") && groupOf(c) !== "aprovado" && !toCheck;
   // Reverter: aprovação ainda por enviar, ou "não responder"; nunca com a compensação já em execução ou executada.
   const compBusy = comp?.status === "em_execucao" || comp?.status === "executada";
   // Aprovado mas parado pela compensação: só se confirma de novo ou se reverte.
@@ -1701,10 +1703,15 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
             {groupOf(c) === "conferir" ? "Está fora dos seus pendentes até conferirmos se continua certa. Não precisa de fazer nada." : "Pode já não estar certa."}
           </p>
           <p className="mt-1 whitespace-pre-line break-words">{c.miaNews.text}</p>
+          {toCheck && canEdit && (
+            <button type="button" onClick={() => setDecideNow(true)} className={cn("mt-2 inline-flex min-h-10 items-center rounded-full border border-border bg-surface px-3.5 text-[13px] font-medium hover:bg-muted", TAP_PRESS, FOCUS_RING)}>
+              Decidir mesmo assim
+            </button>
+          )}
         </div>
       )}
       {c.decisionQuestion && (
-        <DecisionBox question={c.decisionQuestion} held={groupOf(c) === "conferir"} value={decisionText} onChange={setDecisionText} disabled={!canEdit} />
+        <DecisionBox question={c.decisionQuestion} held={toCheck} value={decisionText} onChange={setDecisionText} disabled={!canEdit || toCheck} />
       )}
 
       {refundLocked && (

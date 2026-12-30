@@ -121,7 +121,7 @@ export function computeCsAlerts(cases: CsCaseView[], mia: CsMiaMessageView[], no
     if (c.status !== "a_aguardar_cliente" && c.status !== "a_aguardar_fornecedor") {
       const g = groupOf(c);
       if (g === "conferir" && c.miaNews) {
-        if (hours(c.miaNews.at) > R.rotinaH) add("rotina", "rotina_atrasada", "A Mia escreveu sobre a encomenda e falta conferir a resposta proposta.", c.miaNews.at);
+        if (hours(c.miaNews.readAt ?? c.miaNews.at) > R.rotinaH) add("rotina", "rotina_atrasada", "A Mia escreveu sobre a encomenda e falta conferir a resposta proposta.", c.miaNews.readAt ?? c.miaNews.at);
         continue;
       }
       if (hours(c.updatedAt) <= R.rotinaH) continue;
