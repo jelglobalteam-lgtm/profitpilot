@@ -8,7 +8,9 @@ import {
   type SearchObject,
 } from "imapflow";
 import { convert as htmlToText } from "html-to-text";
-import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
+import type { AddressObject, ParsedMail } from "mailparser";
+import { loadFile, openMessage, parseSource } from "@/lib/mail/message-parts";
+import { isPdf, readPdf } from "@/lib/mail/pdf";
 import { MIN_PHOTO_BYTES, isHeic, isPhotoAttachment, photoToJpeg } from "@/lib/mail/photos";
 
 /**
@@ -34,13 +36,8 @@ export const DEFAULT_PORT = 993;
 export const BLOCKED_MAILBOX = /alma[\s._-]*vicentina/i;
 /** Tempo máximo de trabalho por chamada (a rota tem 60 s). */
 const TIME_BUDGET_MS = 40_000;
+/** Acima disto o email lê-se por partes, sem o descarregar inteiro (ver message-parts.ts). */
 const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
-const PARSE_OPTIONS = {
-  skipImageLinks: true,
-  skipTextToHtml: true,
-  skipTextLinks: true,
-  maxHtmlLengthToParse: 3_000_000,
-};
 
 const LISBON = new Intl.DateTimeFormat("pt-PT", {
   timeZone: "Europe/Lisbon",
@@ -344,9 +341,7 @@ export function bodyText(parsed: ParsedMail, structure?: MessageStructureObject)
   return plain;
 }
 
-export async function parseSource(source: Buffer): Promise<ParsedMail> {
-  return simpleParser(source, PARSE_OPTIONS);
-}
+export { parseSource };
 
 // ---------------------------------------------------------------------------
 // Ferramentas
@@ -487,26 +482,22 @@ async function readOne(
   if (meta.envelope?.messageId) head.push(`Message-ID: ${meta.envelope.messageId}`);
   if (meta.envelope?.inReplyTo) head.push(`Em resposta a: ${meta.envelope.inReplyTo}`);
 
-  if ((meta.size ?? 0) > MAX_SOURCE_BYTES) {
+  const opened = await openMessage(c, meta, MAX_SOURCE_BYTES).catch((e) => {
+    if ((meta.size ?? 0) <= MAX_SOURCE_BYTES) throw e;
+    return null; // email grande e mal formado: fica o que se sabe dele
+  });
+  if (!opened) {
     const s = structureSummary(meta.bodyStructure);
-    head.push(
-      `Email demasiado grande para ler aqui (${kb(meta.size)}; ${s.images} fotografias, ${s.files} anexos): abrir no webmail.`,
-    );
+    head.push(`Não foi possível descarregar o conteúdo (${s.images} fotografias, ${s.files} anexos): abrir no webmail.`);
     return head.join("\n");
   }
-  const one = await c.fetchOne(String(meta.uid), { uid: true, source: true }, { uid: true });
-  if (!one || !one.source) {
-    head.push("Não foi possível descarregar o conteúdo: abrir no webmail.");
-    return head.join("\n");
-  }
-  const parsed = await parseSource(one.source);
+  const { parsed, files: attachments } = opened;
   const refs = parsed.references;
   if (refs) {
     const list = Array.isArray(refs) ? refs : [refs];
     if (list.length) head.push(`Referências: ${list.length} (primeira ${list[0]})`);
   }
 
-  const attachments = parsed.attachments ?? [];
   const files: string[] = [];
   const forwardedParts: string[] = [];
   let photos = 0;
@@ -558,17 +549,16 @@ async function mailAttachment(cred: MailboxCred, args: Json): Promise<McpResult>
   if (!uid) throw new MailError("Indique 'uid'.");
   const index = num(args.index, -1, -1, 500);
   const maxPx = num(args.max_px, 1280, 200, 3000);
+  const started = Date.now();
   return withClient(cred, async (c) => {
     const { folder } = await getFolder(c, args.folder);
     const lock = await c.getMailboxLock(folder.path, { readOnly: true });
     try {
-      const msg = await c.fetchOne(String(uid), { uid: true, source: true, size: true }, { uid: true });
-      if (!msg || !msg.source) throw new MailError(`uid ${uid} não existe em ${folder.path}.`);
-      if ((msg.size ?? 0) > MAX_SOURCE_BYTES) {
-        throw new MailError(`Email demasiado grande (${kb(msg.size)}): ver no webmail.`);
-      }
-      const parsed = await parseSource(msg.source);
-      const atts = parsed.attachments ?? [];
+      const meta = await c.fetchOne(String(uid), { uid: true, size: true, bodyStructure: true }, { uid: true });
+      const opened = meta ? await openMessage(c, meta, MAX_SOURCE_BYTES) : null;
+      if (!meta) throw new MailError(`uid ${uid} não existe em ${folder.path}.`);
+      if (!opened) throw new MailError(`Não foi possível descarregar o email uid ${uid}: abrir no webmail.`);
+      const atts = opened.files;
       const wanted =
         index >= 0
           ? [index]
@@ -579,7 +569,11 @@ async function mailAttachment(cred: MailboxCred, args: Json): Promise<McpResult>
               .slice(0, 6);
       if (!wanted.length) return ok(`uid ${uid}: sem fotografias. Anexos: ${atts.length}.`);
       const content: McpContent[] = [];
-      for (const i of wanted) {
+      for (const [n, i] of wanted.entries()) {
+        if (n && Date.now() - started > TIME_BUDGET_MS) {
+          content.push({ type: "text", text: `Tempo esgotado nesta chamada: pedir com index ${wanted.slice(n).join(", ")}, um de cada vez.` });
+          break;
+        }
         const a = atts[i];
         if (!a) {
           content.push({ type: "text", text: `[${i}] não existe (o email tem ${atts.length} anexos).` });
@@ -587,8 +581,11 @@ async function mailAttachment(cred: MailboxCred, args: Json): Promise<McpResult>
         }
         const type = (a.contentType || "").toLowerCase();
         const label = `[${i}] ${a.filename || "(sem nome)"} (${type}, ${kb(a.size)})`;
-        if (type.startsWith("image/") || isHeic(type, a.filename, a.content)) {
-          const img = await toViewableImage(a.content, type, maxPx, a.filename);
+        const data = await loadFile(c, uid, a);
+        if (!data) {
+          content.push({ type: "text", text: `${label}: não foi possível descarregar; ver no webmail.` });
+        } else if (type.startsWith("image/") || isHeic(type, a.filename, data)) {
+          const img = await toViewableImage(data, type, maxPx, a.filename);
           if (img) {
             content.push({ type: "text", text: label });
             content.push({ type: "image", data: img.data, mimeType: img.mimeType });
@@ -596,9 +593,11 @@ async function mailAttachment(cred: MailboxCred, args: Json): Promise<McpResult>
             content.push({ type: "text", text: `${label}: formato que não dá para converter aqui; ver no webmail.` });
           }
         } else if (type.startsWith("text/")) {
-          content.push({ type: "text", text: `${label}\n${clip(cleanText(a.content.toString("utf8")), 20_000)}` });
+          content.push({ type: "text", text: `${label}\n${clip(cleanText(data.toString("utf8")), 20_000)}` });
+        } else if (isPdf(type, a.filename, data)) {
+          content.push(...(await pdfContent(data, label, maxPx)));
         } else {
-          content.push({ type: "text", text: `${label}: não é imagem nem texto; abrir no webmail.` });
+          content.push({ type: "text", text: `${label}: não é imagem, texto nem PDF; abrir no webmail.` });
         }
       }
       return { content, isError: false };
@@ -606,6 +605,20 @@ async function mailAttachment(cred: MailboxCred, args: Json): Promise<McpResult>
       lock.release();
     }
   });
+}
+
+async function pdfContent(data: Buffer, label: string, maxPx: number): Promise<McpContent[]> {
+  const pdf = await readPdf(data, maxPx).catch(() => null);
+  if (!pdf) return [{ type: "text", text: `${label}: não foi possível ler este PDF (estragado ou com palavra-passe); abrir no webmail.` }];
+  const out: McpContent[] = [{ type: "text", text: `${label} · ${pdf.pages} ${pdf.pages === 1 ? "página" : "páginas"}\n${clip(cleanText(pdf.text), 20_000)}`.trim() }];
+  for (const img of pdf.images) {
+    out.push({ type: "text", text: `Imagem da página ${img.page}` });
+    out.push({ type: "image", data: img.data.toString("base64"), mimeType: img.mimeType });
+  }
+  if (pdf.missing.length) {
+    out.push({ type: "text", text: `Atenção: página(s) ${pdf.missing.join(", ")} podem ter mais do que se mostra aqui (imagens por abrir ou para lá do limite); se fizerem falta, abrir no webmail.` });
+  }
+  return out;
 }
 
 async function toViewableImage(
@@ -856,7 +869,7 @@ export const MAIL_TOOLS = [
     name: "mail_attachment",
     description:
       "Mostra as fotografias de um email (reduzidas a 1280 px e convertidas para JPG, também as HEIC do iPhone) ou o anexo 'index' (número da lista de anexos de mail_read). " +
-      "Sem 'index' devolve até 6 fotografias.",
+      "De um PDF devolve o texto ou, se foi digitalizado, as páginas como imagem. Sem 'index' devolve até 6 fotografias.",
     inputSchema: {
       type: "object",
       properties: {

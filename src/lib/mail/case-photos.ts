@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { MessageStructureObject } from "imapflow";
 import { MIN_PHOTO_BYTES, isHeic, isPhotoAttachment, photoToJpeg } from "@/lib/mail/photos";
-import { MailError, isSelectable, parseSource, structureSummary, withClient, type MailboxCred } from "@/lib/mail/imap-tools";
+import { loadFile, openMessage } from "@/lib/mail/message-parts";
+import { MailError, isSelectable, structureSummary, withClient, type MailboxCred } from "@/lib/mail/imap-tools";
 
 /**
  * Fotografias do email guardado em photosLink de um caso, lidas por IMAP e convertidas
@@ -9,6 +10,7 @@ import { MailError, isSelectable, parseSource, structureSummary, withClient, typ
  * Só leitura: não marca o email como lido nem grava nada.
  */
 
+/** Acima disto o email lê-se por partes, uma fotografia de cada vez (ver message-parts.ts). */
 const MAX_SOURCE_BYTES = 25 * 1024 * 1024;
 export const MAX_CASE_PHOTOS = 10;
 
@@ -68,10 +70,24 @@ export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) =>
 
 /** Fotografias de um email da pasta já aberta. null se o email já lá não está. */
 async function photosAt(c: PhotoClient, uid: number, maxPx: number, fast = false): Promise<{ photos: CasePhoto[]; files: number } | null> {
-  const msg = await c.fetchOne(String(uid), { uid: true, source: true, size: true }, { uid: true });
-  if (!msg || !msg.source) return null;
-  if ((msg.size ?? 0) > MAX_SOURCE_BYTES) throw new MailError("Email demasiado grande: ver no webmail.");
-  const all = (await parseSource(msg.source)).attachments ?? [];
+  const meta = await c.fetchOne(String(uid), { uid: true, size: true, bodyStructure: true }, { uid: true });
+  const opened = meta ? await openMessage(c, meta, MAX_SOURCE_BYTES) : null;
+  if (!opened) return null;
+  const all = opened.files;
+  const files = all.filter((a) => a.contentType === "application/pdf").length;
+  if (all.some((a) => a.part)) {
+    const photos: CasePhoto[] = [];
+    for (const [index, a] of all.entries()) {
+      if (photos.length >= MAX_CASE_PHOTOS) break;
+      // Antes de descarregar só se sabe o tamanho codificado: o corte certo faz-se depois, como em streamEmailPhotos.
+      if (!isPhotoAttachment({ ...a, size: a.encodedSize ?? a.size })) continue;
+      const content = await loadFile(c, uid, a);
+      if (!content) throw new MailError("Não foi possível descarregar uma das fotografias do email.");
+      if (content.length < MIN_PHOTO_BYTES) continue;
+      photos.push(await toCasePhoto({ index, filename: a.filename, type: (a.contentType || "").toLowerCase(), content }, maxPx, fast));
+    }
+    return { photos, files };
+  }
   const raw = all
     .map((a, index) => ({ a, index }))
     .filter(({ a }) => isPhotoAttachment(a))
@@ -80,7 +96,7 @@ async function photosAt(c: PhotoClient, uid: number, maxPx: number, fast = false
   // As HEIC abrem-se uma a uma: ocupam muita memória e o descodificador não anda mais depressa com várias.
   const atOnce = raw.some((r) => isHeic(r.type, r.filename, r.content)) ? 1 : CONVERT_AT_ONCE;
   const photos = await mapLimit(raw, atOnce, (r) => toCasePhoto(r, maxPx, fast));
-  return { photos, files: all.filter((a) => a.contentType === "application/pdf").length };
+  return { photos, files };
 }
 
 export type PhotoPart = { part: string; /** Lugar entre todos os anexos, como em parseSource. */ index: number; filename?: string; type: string };
@@ -140,10 +156,8 @@ export async function streamEmailPhotos(
     const lock = await c.getMailboxLock(folder, { readOnly: true });
     try {
       const gone = () => new MailError("O email das fotografias já não está nesta pasta (foi movido?). Use a ligação do webmail.");
-      const msg = await c.fetchOne(String(uid), { uid: true, bodyStructure: true, size: true }, { uid: true });
+      const msg = await c.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
       if (!msg) throw gone();
-      // O mesmo limite de photosAt: a disputa volta a ler estas fotografias por lá.
-      if ((msg.size ?? 0) > MAX_SOURCE_BYTES) throw new MailError("Email demasiado grande: ver no webmail.");
       const { parts, pdfs, whole } = photoParts(msg.bodyStructure);
       if (whole || !msg.bodyStructure?.childNodes?.length) {
         // Email de uma só parte, ou com outro aberto dentro (raros): lê-se inteiro, como antes.
