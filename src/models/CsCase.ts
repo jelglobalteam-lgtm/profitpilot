@@ -107,7 +107,7 @@ const CsCaseSchema = new Schema(
     decision: { type: String, enum: [...CS_DECISIONS, null], default: null },
     /** Escalado pelo Emanuel: vale para todos os casos da mesma encomenda (src/lib/cs-escalation.ts). Só a app grava. */
     escalation: {
-      type: new Schema({ at: Date, by: { type: Schema.Types.ObjectId, ref: "User" }, note: { type: String, default: "" }, fromStatus: { type: String, default: "" } }, { _id: false }),
+      type: new Schema({ at: Date, by: { type: Schema.Types.ObjectId, ref: "User" }, note: { type: String, default: "" }, fromStatus: { type: String, default: "" }, fromRejection: { type: new Schema({ at: Date, by: Schema.Types.ObjectId, note: String }, { _id: false }), default: null } }, { _id: false }),
       default: null,
     },
     compensation: { type: CompensationSchema, default: null },

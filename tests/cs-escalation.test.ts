@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { escalationOf, sameOrder, statusBefore, type EscalationSource } from "@/lib/cs-escalation";
+import { escalationOf, sameOrder, stateBefore, beforeEscalation, type EscalationSource } from "@/lib/cs-escalation";
 import { isEscalated, isPending } from "@/lib/cs-case-groups";
 import { escalatedBlocker } from "@/lib/mail/case-auto-core";
 import type { CsDecision, CsStatus } from "@/lib/cs-types";
@@ -19,7 +19,7 @@ test("a mesma encomenda: loja e número, com ou sem cardinal, e casos com vária
   assert.equal(sameOrder(src(), src({ id: "b", orderNumber: "#1002, #1001" })), true);
   assert.equal(sameOrder(src(), src({ id: "b", store: "rivasylt-de" })), true, "as duas lojas RivaSylt são a mesma no Shopify");
   assert.equal(sameOrder(src(), src({ id: "b", store: "marlow-and-co" })), false, "o mesmo número noutra loja é outra encomenda");
-  assert.equal(sameOrder(src(), src({ id: "b", orderNumber: "#10010" })), false);
+  assert.equal(sameOrder(src(), src({ id: "b", orderNumber: `${src().orderNumber}0` })), false);
   assert.equal(sameOrder(src({ orderNumber: "" }), src({ id: "b", orderNumber: "" })), false, "sem encomenda, só o próprio caso");
 });
 
@@ -70,10 +70,14 @@ test("fechado não aparece nem mostra a marca, mas a encomenda continua escalada
   assert.equal(isEscalated(view({ id: "b" }, [marked])), true);
 });
 
-test("ao retirar a marca, o caso volta ao estado que tinha", () => {
-  assert.equal(statusBefore({ at, fromStatus: "escalar" }), "escalar");
-  assert.equal(statusBefore({ at, fromStatus: "reembolso" }), "reembolso");
-  assert.equal(statusBefore({ at }), "para_aprovar");
+test("ao retirar a marca, o caso volta ao que era, com a rejeição e a nota que tinha", () => {
+  assert.equal(stateBefore({ at, fromStatus: "escalar" }).status, "escalar");
+  assert.equal(stateBefore({ at, fromStatus: "reembolso" }).status, "reembolso");
+  assert.deepEqual(stateBefore({ at }), { status: "para_aprovar", decision: null, decidedAt: null, decidedBy: null, managerNote: "" });
+  const rejected = { status: "para_aprovar", decision: "rejeitado", decidedAt: at, decidedBy: "u", managerNote: "Oferecer menos" };
+  assert.deepEqual(stateBefore({ at: after, ...beforeEscalation(rejected) }), rejected);
+  const again = { status: "escalar", decision: "escalado", escalation: { at: after, ...beforeEscalation(rejected) } };
+  assert.deepEqual(beforeEscalation(again), beforeEscalation(rejected), "escalar outra vez não perde o que estava guardado");
 });
 
 test("nada sai sem aprovação numa encomenda escalada", () => {

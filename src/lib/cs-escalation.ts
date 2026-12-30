@@ -7,7 +7,7 @@ import type { CsCaseView, CsDecision, CsStatus } from "@/lib/cs-types";
  */
 
 /** O que fica gravado no caso em que se carregou em «Escalar». */
-export type Escalation = { at?: Date | string | null; note?: string | null; /** Estado do caso antes de ser escalado, para o repor. */ fromStatus?: string | null } | null | undefined;
+export type Escalation = { at?: Date | string | null; note?: string | null; /** Estado do caso antes de ser escalado, para o repor. */ fromStatus?: string | null; fromRejection?: Rejection | null } | null | undefined;
 
 export type EscalationSource = { id: string; store: string; orderNumber: string; escalation?: Escalation };
 
@@ -48,9 +48,28 @@ export function escalationOf(
   return { at: new Date(time(last)).toISOString(), note: (own && c.escalation?.note) || last.escalation?.note || "", undecided };
 }
 
-/** Estado a repor quando se retira a marca a um caso que ainda está como ficou ao escalar. */
-export function statusBefore(e: Escalation): CsStatus {
-  const s = e?.fromStatus;
-  return s === "escalar" || s === "reembolso" ? s : "para_aprovar";
+type Rejection = { at?: Date | string | null; by?: unknown; note?: string | null };
+type Before = { fromStatus: string; fromRejection: Rejection | null };
+
+/** O que se guarda ao escalar para se poder voltar atrás: o estado e, se ele tinha rejeitado a proposta, a rejeição com a nota. */
+export function beforeEscalation(c: {
+  status: string;
+  decision?: string | null;
+  decidedAt?: Date | null;
+  decidedBy?: unknown;
+  managerNote?: string | null;
+  escalation?: { fromStatus?: string | null; fromRejection?: Rejection | null } | null;
+}): Before {
+  if (c.decision === "escalado") return { fromStatus: c.escalation?.fromStatus ?? "", fromRejection: c.escalation?.fromRejection ?? null };
+  return { fromStatus: c.status, fromRejection: c.decision === "rejeitado" ? { at: c.decidedAt, by: c.decidedBy, note: c.managerNote ?? "" } : null };
 }
 
+/** Campos a repor quando se retira a marca a um caso que ainda está como ficou ao escalar. */
+export function stateBefore(e: Escalation) {
+  const s = e?.fromStatus;
+  const status: CsStatus = s === "escalar" || s === "reembolso" ? s : "para_aprovar";
+  const r = e?.fromRejection;
+  return r
+    ? { status, decision: "rejeitado" as const, decidedAt: r.at ? new Date(r.at) : null, decidedBy: r.by ?? null, managerNote: r.note ?? "" }
+    : { status, decision: null, decidedAt: null, decidedBy: null, managerNote: "" };
+}

@@ -22,7 +22,7 @@ import { CS_QUICK_ACTIONS, type CsStoreKey } from "@/lib/cs-types";
 import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { approvalCheck } from "@/lib/cs-compensation";
 import { ptAfterEdit, replyRecord } from "@/lib/cs-reply-edit";
-import { isClosedCase, isEscalatedAt, sameOrder, statusBefore, type EscalationSource } from "@/lib/cs-escalation";
+import { beforeEscalation, isClosedCase, isEscalatedAt, sameOrder, stateBefore, type EscalationSource } from "@/lib/cs-escalation";
 import { plainText } from "@/lib/cs-case-search";
 import { templateCountField, type TemplateCountField } from "@/lib/cs-template-count";
 
@@ -143,8 +143,7 @@ export async function decideCsCaseAction(
   if (decision === "escalado") {
     set.status = "escalar";
     // Vale para a encomenda inteira (cs-escalation.ts). Campo próprio: as rotinas limpam a decisão quando o cliente escreve.
-    const fromStatus = c.decision === "escalado" ? (c.escalation?.fromStatus ?? "") : c.status;
-    set.escalation = { at: now, by: new mongoose.Types.ObjectId(user.id), note, fromStatus };
+    set.escalation = { at: now, by: new mongoose.Types.ObjectId(user.id), note, ...beforeEscalation(c) };
   }
   else if (decision === "rejeitado") set.status = "para_aprovar";
   else if (decision === "nao_responder") {
@@ -306,7 +305,7 @@ export async function unescalateCsOrderAction(input: { caseId: string }): Promis
       // O filtro repete o que se leu: uma decisão tomada entretanto não se desfaz.
       await CsCase.updateOne(
         { _id: r._id, workspaceId: wid, decision: "escalado", status: "escalar" },
-        { $set: { decision: null, decidedAt: null, decidedBy: null, managerNote: "", status: statusBefore(r.escalation) } },
+        { $set: stateBefore(r.escalation) },
       );
     }
     // Sem mexer na data do caso: retirar a marca não é trabalho feito nele.
