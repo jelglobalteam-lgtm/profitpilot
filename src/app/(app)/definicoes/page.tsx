@@ -18,6 +18,8 @@ import { StoreSettingsForm } from "./store-settings-form";
 import { StoreWorkspaceManager } from "./store-workspace-manager";
 import { CashInjectionPanel } from "./cash-injection-panel";
 import { TeamMembers } from "./team-members";
+import { AgentKeys } from "./agent-keys";
+import { listAgentKeys } from "@/lib/agents/keys";
 import { PendingInvitations } from "./pending-invitations";
 import { sessionCountryKeysFromStore } from "@/lib/shopify-countries";
 import { hasOrdersInSecondarySessionCountry } from "@/lib/session-cogs-policy";
@@ -95,6 +97,7 @@ export default async function DefinicoesPage() {
   const isWorkspaceOwner =
     Boolean(user?.id && workspace?.ownerId) &&
     String(workspace!.ownerId) === user!.id;
+  const agentKeys = user && isWorkspaceOwner ? await listAgentKeys(user.workspaceId) : [];
   const canManageTeam = canManageMembers(user?.role ?? "", isWorkspaceOwner);
   const canInvite = canInviteMembers(user?.role ?? "", isWorkspaceOwner);
   const globalSyncLabel = formatGlobalSyncInterval();
@@ -367,6 +370,11 @@ export default async function DefinicoesPage() {
                     stores={inviteStores}
                     sentInvitations={sentInvitations}
                   />
+                </section>
+              )}
+              {isWorkspaceOwner && (
+                <section id="agentes">
+                  <AgentKeys keys={agentKeys} />
                 </section>
               )}
             </div>

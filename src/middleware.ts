@@ -65,6 +65,8 @@ export function middleware(request: NextRequest) {
   if (
     pathname.startsWith("/api/cron/") ||
     pathname.startsWith("/api/mcp/") ||
+    // Agentes: chave própria no cabeçalho, verificada na route.
+    pathname === "/api/agents" ||
     pathname.startsWith("/api/webhooks/") ||
     // Ponte WhatsApp no GitHub Actions (token OIDC do GitHub verificado na route).
     pathname === "/api/whatsapp/ponte" ||
