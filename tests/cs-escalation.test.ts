@@ -92,4 +92,7 @@ test("o que a rotina escalou também está em «Escalados», sem marcar o resto 
   assert.equal(isPending(c), true);
   assert.equal(isEscalated(view({ id: "s", status: "para_aprovar" }, [])), false);
   assert.equal(isEscalated(view({ id: "r", status: "escalar", proposedReply: "[Sem resposta proposta: ler]" }, [])), false, "sem proposta está com a rotina");
+  const news = { ...c, miaNews: { at: after.toISOString(), text: "ok" } } as unknown as typeof c;
+  assert.equal(isPending(news), false);
+  assert.equal(isEscalated(news), true, "a Mia escreveu: sai dos pendentes mas não perde a marca");
 });

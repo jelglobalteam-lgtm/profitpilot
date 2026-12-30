@@ -110,7 +110,7 @@ const CLASS_LABEL = { verde: "Simples", amarelo: "Com regra", vermelho: "Precisa
 const CLASS_HINT = {
   verde: "Caso simples: candidato a seguir sozinho depois de validado.",
   amarelo: "Segue uma regra clara ou precisa de uma pergunta sua.",
-  vermelho: "Reembolsos e casos graves: precisam sempre de uma decisão sua ou da equipa.",
+  vermelho: "Reembolsos e casos graves: precisam sempre de uma decisão.",
 } as const;
 
 /** Dias de calendário (Europe/Lisbon) entre a data indicada e hoje. */
@@ -791,7 +791,7 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
               <p role="status">
                 {!searching
                   ? origin === "escalados" || (!only && status === "escalados")
-                    ? "Nenhum caso escalado. Para escalar, abra um caso e carregue em «Escalar»: fica com a marca «Escalado»."
+                    ? "Nenhum escalado nesta lista. Para escalar, abra um caso e carregue em «Escalar»: fica com a marca «Escalado»."
                     : only ? "Já não há casos à espera nesta lista." : "Sem casos neste estado."
                   : elsewhere.size > 0
                     ? `Nada em ${scopeLabel}${store === "all" ? "" : `, ${CS_STORE_LABEL[store]}`}. Está em:`
@@ -1704,6 +1704,9 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
               Retirar de escalados
             </button>
           )}
+          {canEdit && c.escalated.byRoutine && c.status === "escalar" && (
+            <p className="text-muted-foreground">Este caso já vinha escalado pela rotina: se retirar, continua em «Escalados» até o decidir.</p>
+          )}
         </div>
       )}
       <CaseSummary c={c} />
@@ -1851,7 +1854,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
           >
             Rejeitar
           </button>
-          {!c.escalated && (
+          {!c.escalated && (!isEscalated(c) || c.orderNumber) && (
           <button
             type="button"
             disabled={pending}
@@ -1861,7 +1864,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
             }}
             className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
           >
-            {isEscalated(c) && c.orderNumber ? "Escalar a encomenda toda" : "Escalar"}
+            {isEscalated(c) ? "Escalar a encomenda toda" : "Escalar"}
           </button>
           )}
           <button
