@@ -85,6 +85,14 @@ async function photosAt(c: PhotoClient, uid: number, maxPx: number, fast = false
 
 export type PhotoPart = { part: string; /** Lugar entre todos os anexos, como em parseSource. */ index: number; filename?: string; type: string };
 
+const TYPE_BY_EXT: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", avif: "image/avif", tif: "image/tiff", tiff: "image/tiff", bmp: "image/bmp", pdf: "application/pdf" };
+
+/** Há programas de email que mandam «IMG.jpg» como ficheiro sem tipo: vale o nome, como em parseSource. */
+function realType(type: string, filename?: string): string {
+  if (type && type !== "application/octet-stream") return type;
+  return TYPE_BY_EXT[/\.([a-z]+)$/i.exec(filename?.trim() ?? "")?.[1].toLowerCase() ?? ""] ?? type;
+}
+
 /**
  * As partes do email que são fotografias, pela ordem do email, e quantos PDF traz.
  * whole: traz outro email aberto no texto, cujas fotografias só se apanham lendo o email inteiro.
@@ -95,7 +103,8 @@ export function photoParts(root: MessageStructureObject | undefined): { parts: P
   let index = 0;
   let whole = false;
   const walk = (n: MessageStructureObject) => {
-    const type = (n.type || "").toLowerCase();
+    const filename = n.dispositionParameters?.filename || n.parameters?.name;
+    const type = realType((n.type || "").toLowerCase(), filename);
     const disposition = (n.disposition || "").toLowerCase();
     if (type === "message/rfc822") {
       // Reencaminhado em anexo é outro email: as fotografias dele não contam, como em parseSource.
@@ -107,7 +116,6 @@ export function photoParts(root: MessageStructureObject | undefined): { parts: P
     if (/^text\/(plain|html)$/.test(type) && disposition !== "attachment") return;
     const at = index++;
     if (type === "application/pdf") pdfs++;
-    const filename = n.dispositionParameters?.filename || n.parameters?.name;
     if (!n.part || !(type.startsWith("image/") || isHeic(type, filename))) return;
     // O tamanho aqui é o codificado (base64 ocupa mais um terço): o corte certo faz-se depois de descarregar.
     if ((n.size ?? 0) >= MIN_PHOTO_BYTES) parts.push({ part: n.part, index: at, filename, type });
@@ -239,6 +247,7 @@ export async function readClientPhotos(cred: MailboxCred, link: { folder: string
       });
     }
     emails.sort((a, b) => b.at - a.at);
+    photos = uniquePhotos(photos);
     const before = photos.length;
     for (const e of emails.slice(0, MAX_CLIENT_EMAILS)) {
       if (photos.length >= MAX_CASE_PHOTOS || Date.now() - started > SEARCH_BUDGET_MS) break;

@@ -65,6 +65,13 @@ describe("partes do email que são fotografias", () => {
     assert.equal(photoParts({ type: "multipart/mixed", childNodes: [{ part: "1", type: "message/rfc822", disposition: "inline" }] } as never).whole, true);
   });
 
+  it("um ficheiro sem tipo vale pelo nome", () => {
+    const file = (part: string, name: string) => ({ part, type: "application/octet-stream", size: 200_000, dispositionParameters: { filename: name } });
+    const r = photoParts({ type: "multipart/mixed", childNodes: [file("1", "IMG.JPG"), file("2", "x.pdf"), file("3", "x.zip")] } as never);
+    assert.deepEqual(r.parts.map((p) => [p.part, p.type]), [["1", "image/jpeg"]]);
+    assert.equal(r.pdfs, 1);
+  });
+
   it("mapLimit mantém a ordem e não passa do limite", async () => {
     let now = 0;
     let max = 0;
