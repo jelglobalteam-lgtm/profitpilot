@@ -61,6 +61,7 @@ export async function loadCsPending(
       .lean<(PromiseCase & { _id: mongoose.Types.ObjectId; orderNumber?: string; customerName?: string })[]>(),
     // A mesma leitura da página WhatsApp, para o número da linha ser o da lista que ela abre.
     CsMiaMessage.find({ workspaceId: wid, deletedAt: null, ...MIA_ASKS })
+      .select("-reply -asked -reviewNote")
       .sort({ createdAt: -1 })
       .limit(200)
       .lean<CsMiaMessageDoc[]>(),

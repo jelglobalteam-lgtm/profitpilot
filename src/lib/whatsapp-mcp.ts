@@ -3,6 +3,7 @@ import type { CostAuthorization } from "@/lib/cost-guard-core";
 import { connectToDatabase } from "@/lib/db";
 import { bridgeStatus } from "@/lib/whatsapp-bridge-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { bridgeWithoutSession } from "@/lib/whatsapp-bridge-read";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { documentTexts } from "@/lib/whatsapp-bridge";
@@ -478,7 +479,7 @@ export async function callWhatsAppTool(name: string, args: Json, gql: StoreGql) 
   if (name !== "whatsapp_messages") return text(`Ferramenta desconhecida: ${name}`, true);
   await connectToDatabase();
   const now = new Date();
-  const bridge = await WhatsAppBridge.findOne({ key: "default" }).lean();
+  const bridge = await bridgeWithoutSession({ key: "default" });
   if (!bridge) return text("A ponte WhatsApp ainda não foi ligada na app (Operação, WhatsApp).");
   const wid = bridge.workspaceId;
   const chats = await WhatsAppChat.find({ workspaceId: wid }).lean();

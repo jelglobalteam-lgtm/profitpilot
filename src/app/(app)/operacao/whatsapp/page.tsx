@@ -5,7 +5,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { roleRank } from "@/lib/rbac";
 import { bridgeStatus, formatPairingCode, pairingCodeVisible, readingStopped } from "@/lib/whatsapp-bridge-core";
-import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { bridgeWithoutSession } from "@/lib/whatsapp-bridge-read";
 import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
@@ -32,7 +32,7 @@ export default async function WhatsAppPage() {
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const now = new Date();
 
-  const bridge = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).lean();
+  const bridge = await bridgeWithoutSession({ key: "default", workspaceId: wid });
   // Tudo ao mesmo tempo: umas leituras atrás das outras somavam segundos.
   const panels = Promise.all([loadMiaPanel({ workspaceId: user.workspaceId, role: user.role }), loadPrimeflowPanel(wid, user.role)]);
   // Só se espera por eles mais abaixo: uma falha antes disso não pode ficar sem dono.

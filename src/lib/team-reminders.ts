@@ -215,7 +215,7 @@ export async function createTaskFromWhatsApp(input: {
   confirmInGroup?: boolean;
 }): Promise<{ ok: true; id: string; key: string; link: string; assignee: string; note: string } | { ok: false; error: string }> {
   await connectToDatabase();
-  const b = await WhatsAppBridge.findOne({ key: "default" }).lean<(Bridge & { workspaceId: Wid }) | null>();
+  const b = await WhatsAppBridge.findOne({ key: "default" }).select("-authState").lean<(Bridge & { workspaceId: Wid }) | null>();
   if (!b) return { ok: false, error: "A ponte WhatsApp ainda não foi ligada na app." };
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
   const title = String(input.title ?? "").trim().slice(0, 200);
@@ -299,7 +299,7 @@ export async function createTaskFromWhatsApp(input: {
 /** Liga um responsável a um participante do grupo da equipa (para a @menção), quando o nome não chega. */
 export async function setTaskMention(assigneeName: string, senderName: string): Promise<{ ok: boolean; message: string }> {
   await connectToDatabase();
-  const b = await WhatsAppBridge.findOne({ key: "default" }).lean<(Bridge & { _id: Wid }) | null>();
+  const b = await WhatsAppBridge.findOne({ key: "default" }).select("-authState").lean<(Bridge & { _id: Wid }) | null>();
   if (!b?.teamChatJid) return { ok: false, message: "O grupo da equipa ainda não está escolhido em Operação > WhatsApp." };
   const wid = new mongoose.Types.ObjectId(String(b.workspaceId));
   const [people, senders] = await Promise.all([assignees(wid), teamSenders(wid, b.teamChatJid)]);
