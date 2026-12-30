@@ -1,7 +1,8 @@
 import "server-only";
 import mongoose from "mongoose";
-import { MIA_ASKS, isMiaAsk } from "@/lib/cs-mia-batch";
+import { isMiaAsk } from "@/lib/cs-mia-batch";
 import { connectToDatabase } from "@/lib/db";
+import { loadMiaAsks } from "@/lib/mia-asks-read";
 import { miaAfterQuestions } from "@/lib/mia-review";
 import type { GroupMessage } from "@/lib/mia-asked-core";
 import { CsCase, type CsCaseDoc } from "@/models/CsCase";
@@ -266,6 +267,8 @@ export async function ensureSeedTemplates(workspaceId: string): Promise<void> {
 const toSource = (d: Pick<CsCaseDoc, "_id" | "store" | "orderNumber" | "escalation">): EscalationSource => ({ id: String(d._id), store: d.store, orderNumber: plainText(d.orderNumber), escalation: d.escalation });
 
 const MAX_CASES = 500;
+/** Campos dos envios e das rotinas que a lista não usa. */
+const NOT_LISTED = ["workspaceId", "deletedAt", "sendState", "emailLink", "emailSubject", "decidedBy", "templateCountedAs", "costPromise", "disputeLockAt", "promiseClosed"];
 
 /** Os casos mais recentes. Os que não esperam decisão vêm sem a cronologia, os emails e a resposta (LITE_FILTER). */
 async function listCases(wid: mongoose.Types.ObjectId): Promise<ListedCase[]> {
@@ -277,7 +280,7 @@ async function listCases(wid: mongoose.Types.ObjectId): Promise<ListedCase[]> {
       { $sort: { updatedAt: -1 } },
       { $limit: MAX_CASES },
       ...timelineFactsStages,
-      { $unset: ["timeline.emailOriginal", "timeline.emailPt", ...LITE_LEAVES_OUT] },
+      { $unset: ["timeline.emailOriginal", "timeline.emailPt", ...LITE_LEAVES_OUT, ...NOT_LISTED] },
     ]),
   ]);
   // Um caso que mude de estado entre as duas leituras pode vir nas duas: fica a mais recente.
@@ -301,7 +304,7 @@ export async function loadCaseTexts(workspaceId: string, caseId?: string, page =
   return docs.map((d) => caseTextOf(toCaseView(d)));
 }
 
-export async function loadCsData(workspaceId: string, askedRead?: Promise<{ mia: GroupMessage[] }>) {
+export async function loadCsData(workspaceId: string, askedRead?: Promise<{ mia: GroupMessage[] }>, asksRead = loadMiaAsks(workspaceId)) {
   await connectToDatabase();
   await ensureSeedTemplates(workspaceId);
   const wid = new mongoose.Types.ObjectId(workspaceId);
@@ -311,10 +314,7 @@ export async function loadCsData(workspaceId: string, askedRead?: Promise<{ mia:
       .sort({ number: 1 })
       .lean<CsTemplateDoc[]>(),
     // As respostas importadas da conversa já não se mostram; só interessam as perguntas.
-    CsMiaMessage.find({ workspaceId: wid, deletedAt: null, ...MIA_ASKS })
-      .sort({ createdAt: -1 })
-      .limit(200)
-      .lean<CsMiaMessageDoc[]>(),
+    asksRead,
     // À parte da lista: o caso em que se escalou a encomenda pode já estar fechado há muito.
     CsCase.find({ workspaceId: wid, deletedAt: null, "escalation.at": { $ne: null } })
       .select("store orderNumber escalation")
@@ -326,6 +326,10 @@ export async function loadCsData(workspaceId: string, askedRead?: Promise<{ mia:
     console.error("[atendimento] mensagens da Mia por cruzar com as perguntas:", e);
     return new Map();
   });
+  // A resposta da Mia só se mostra nos pedidos de alteração de morada.
+  const address = new Set(cases.filter((c) => c.issueType === "alteracao_morada").map((c) => String(c._id)));
+  const replied = mia.filter((m) => m.caseId && address.has(String(m.caseId))).map((m) => m._id);
+  const replies = new Map((replied.length ? await CsMiaMessage.find({ _id: { $in: replied } }).select("reply").lean<Pick<CsMiaMessageDoc, "_id" | "reply">[]>() : []).map((m) => [String(m._id), m.reply]));
   // O ensaio é só informação: se não se conseguir ler, a página abre na mesma.
   const trials = await loadTrials(wid).catch((e): Map<number, TrialView> => {
     console.error("[atendimento] ensaio do envio automático:", e);
@@ -346,7 +350,7 @@ export async function loadCsData(workspaceId: string, askedRead?: Promise<{ mia:
   return {
     cases: cases.map((c) => ({ ...toCaseView(c, byCase.get(String(c._id)) ?? []), lite: isLite(c), miaNews: news.get(String(c._id)) ?? null, escalated: escalationOf({ ...toSource(c), status: c.status as CsStatus, decision: (c.decision as CsDecision | null) ?? null, decidedAt: c.decidedAt }, sources) })),
     templates: templates.map((t) => toTemplateView(t, trials.get(t.number) ?? null)),
-    mia: mia.map(toMiaView),
+    mia: mia.map((m) => toMiaView({ ...m, reply: replies.get(String(m._id)) ?? "" })),
   };
 }
 

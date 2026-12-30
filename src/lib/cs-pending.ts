@@ -3,19 +3,20 @@ import mongoose from "mongoose";
 import type { CurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { toMiaView } from "@/lib/cs-data";
-import { MIA_ASKS, planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
+import { planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
 import { heldIn, loadAsked, type AskedState } from "@/lib/mia-asked";
+import { loadMiaAsks } from "@/lib/mia-asks-read";
 import { heldCases, QUESTION_FIELDS } from "@/lib/mia-review";
 import { CsCase } from "@/models/CsCase";
-import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
+import { loadCosts } from "@/lib/cogs-points";
 import { loadQuotes } from "@/lib/cs-quote-data";
 import { loadInvoices } from "@/lib/cs-invoice-data";
 import { loadCogsChanges } from "@/lib/cs-cogs-data";
 import { backupIsStale, ownsBackups } from "@/lib/db-backup/service";
 import { compensationHold } from "@/lib/compensation-hold";
-import { openPromise, promiseQuery, type PromiseCase } from "@/lib/cs-promise";
+import { openPromise, promiseQuery, promiseTimeline, type PromiseCase } from "@/lib/cs-promise";
 import { pendingDecisions, type PendingBoardData, type PendingItem } from "@/lib/cs-pending-items";
 
 export type { PendingBoardData, PendingItem };
@@ -38,11 +39,13 @@ const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : nul
 export async function loadCsPending(
   user: Pick<CurrentUser, "id" | "workspaceId" | "storeAccess">,
   /** Leituras que quem chama já está a fazer, de todas as lojas. */
-  reads: { quotes?: ReturnType<typeof loadQuotes>; cogs?: ReturnType<typeof loadCogsChanges>; invoices?: ReturnType<typeof loadInvoices>; asked?: Promise<AskedState> } = {},
+  reads: { quotes?: ReturnType<typeof loadQuotes>; cogs?: ReturnType<typeof loadCogsChanges>; invoices?: ReturnType<typeof loadInvoices>; asked?: Promise<AskedState>; asks?: ReturnType<typeof loadMiaAsks> } = {},
 ): Promise<PendingBoardData> {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const now = new Date();
+  // As cotações e as mudanças de custo partem do mesmo histórico: lê-se uma vez.
+  const costs = reads.quotes && reads.cogs ? undefined : loadCosts(user);
   const askedRead = reads.asked ?? loadAsked(wid, now);
   const [cases, waiting, confirmed, promised, miaAsks, outbox, quotes, cogs, invoices, backup, held, bridge] = await Promise.all([
     // Os que ele escalou também contam: continuam em «Pendentes de si» até os decidir (30/12/2026).
@@ -56,20 +59,18 @@ export async function loadCsPending(
     CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "reembolso"] }, decision: { $in: ["aprovado", "aprovado_com_edicao"] }, "compensation.status": "confirmada" })
       .select("orderNumber decidedAt compensation")
       .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; decidedAt?: Date; compensation?: { amount: number; status: string; confirmedAt?: Date | null } }[]>(),
-    CsCase.find({ ...promiseQuery(now), workspaceId: wid })
-      .select("orderNumber customerName decision status proposedReply promiseClosed timeline.at timeline.role timeline.summary timeline.text timeline.emailOriginal")
-      .lean<(PromiseCase & { _id: mongoose.Types.ObjectId; orderNumber?: string; customerName?: string })[]>(),
+    CsCase.aggregate<PromiseCase & { _id: mongoose.Types.ObjectId; orderNumber?: string; customerName?: string }>([
+      { $match: { ...promiseQuery(now), workspaceId: wid } },
+      { $set: { timeline: promiseTimeline } },
+      { $project: { orderNumber: 1, customerName: 1, decision: 1, status: 1, proposedReply: 1, promiseClosed: 1, "timeline.at": 1, "timeline.role": 1, "timeline.summary": 1, "timeline.text": 1, "timeline.emailOriginal": 1 } },
+    ]),
     // A mesma leitura da página WhatsApp, para o número da linha ser o da lista que ela abre.
-    CsMiaMessage.find({ workspaceId: wid, deletedAt: null, ...MIA_ASKS })
-      .select("-reply -asked -reviewNote")
-      .sort({ createdAt: -1 })
-      .limit(200)
-      .lean<CsMiaMessageDoc[]>(),
+    reads.asks ?? loadMiaAsks(user.workspaceId),
     WhatsAppOutbox.find({ workspaceId: wid, status: { $nin: ["enviada", "cancelada"] } })
       .select("status chatJid miaMessageIds reason textPt text createdAt")
       .lean<{ _id: mongoose.Types.ObjectId; status: string; chatJid: string; miaMessageIds?: mongoose.Types.ObjectId[]; reason?: string; textPt?: string; text?: string; createdAt?: Date }[]>(),
-    reads.quotes ?? loadQuotes(user),
-    reads.cogs ?? loadCogsChanges(user),
+    reads.quotes ?? loadQuotes(user, null, costs),
+    reads.cogs ?? loadCogsChanges(user, null, costs),
     reads.invoices ?? loadInvoices(user.workspaceId),
     backupIsStale(),
     askedRead.then(heldIn),

@@ -64,7 +64,7 @@ const citedAt = {
 
 const isText = (v: string) => ({ $in: [{ $type: v }, ["string", "missing", "null"]] });
 /** Todas as entradas têm a forma esperada. Uma lista dentro da lista, uma data em texto ou um ano sem sentido não se tratam aqui. */
-const wellFormed = {
+export const wellFormed = {
   $and: [
     { $isArray: "$timeline" },
     { $allElementsTrue: { $map: { input: { $cond: [{ $isArray: "$timeline" }, "$timeline", []] }, as: "t", in: { $and: [{ $eq: [{ $type: "$$t" }, "object"] }, { $or: [{ $in: [{ $type: "$$t.at" }, ["missing", "null"]] }, { $and: [{ $eq: [{ $type: "$$t.at" }, "date"] }, { $gt: ["$$t.at", new Date("1900-01-01")] }, { $lt: ["$$t.at", new Date("9000-01-01")] }] }] }, isText("$$t.summary"), isText("$$t.text")] } } } },
