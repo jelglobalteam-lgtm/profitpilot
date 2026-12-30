@@ -15,7 +15,7 @@ const WhatsAppBridgeSchema = new Schema(
     pairingRequestedAt: { type: Date, default: null },
     pairingCode: { type: String, default: "" },
     pairingCodeAt: { type: Date, default: null },
-    /** Sessão do WhatsApp cifrada (opaca para a app). */
+    /** Sessão do WhatsApp cifrada (opaca para a app). Pesa perto de 190 KB: quem não a usa lê sem ela (whatsapp-bridge-read.ts). */
     authState: { type: String, default: "" },
     linkedAt: { type: Date, default: null },
     lastRunAt: { type: Date, default: null },

@@ -118,7 +118,7 @@ const FAILED_TEXT: Record<string, string> = { falhou: "Não saiu", por_confirmar
 /** Mensagens de WhatsApp por rotina, e quantas aprovadas estão à espera. */
 async function outboxFacts(workspaceId: Id, since: Date) {
   const [bridge, rows] = await Promise.all([
-    WhatsAppBridge.findOne({ key: "default", workspaceId }).lean(),
+    WhatsAppBridge.findOne({ key: "default", workspaceId }).select("-authState").lean(),
     WhatsAppOutbox.find({
       workspaceId,
       $or: [{ status: "enviada", sentAt: { $gte: since } }, { status: { $in: ["falhou", "por_confirmar"] }, updatedAt: { $gte: since } }, { status: "aprovada" }],

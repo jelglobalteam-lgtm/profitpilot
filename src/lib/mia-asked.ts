@@ -189,12 +189,15 @@ export type RemovedAsk = {
 /** O que a Mia respondeu sai muitas vezes por dia: mostra-se só o recente. */
 const ANSWERED_MS = 2 * 86_400_000;
 
+/** Só o que se mostra: o resto da comparação (o texto em inglês de antes, as provas) pesa e aqui não se usa. */
+const SHOWN = "asked.result asked.at asked.reason asked.group asked.before.textPt asked.before.status";
+
 /** Pedidos por aprovar que foram corrigidos ou retirados, com o motivo, para quem aprova o ver e os poder repor. */
 export async function removedAsks(wid: Wid, now = new Date()): Promise<RemovedAsk[]> {
   const recent = { workspaceId: wid, "asked.result": { $in: RESULTS }, "asked.at": { $gt: new Date(now.getTime() - ASKED_WINDOW_MS) } };
   const [asks, queue] = await Promise.all([
-    CsMiaMessage.find({ ...recent, deletedAt: null }).select("status asked").lean(),
-    WhatsAppOutbox.find(recent).select("status asked miaMessageIds").lean(),
+    CsMiaMessage.find({ ...recent, deletedAt: null }).select(`status ${SHOWN}`).lean(),
+    WhatsAppOutbox.find(recent).select(`status miaMessageIds ${SHOWN}`).lean(),
   ]);
   // Os pedidos que foram com uma mensagem da fila repõem-se com ela.
   const inQueue = new Set(queue.flatMap((o) => (o.miaMessageIds ?? []).map(String)));

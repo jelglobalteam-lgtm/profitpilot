@@ -115,7 +115,7 @@ export async function requestOutbox(input: {
   const outside = destino !== "equipa";
   const clean = cleanOutboxText(toMia ? withoutGreeting(String(input.text ?? "")) : input.text);
   if (!clean.ok) return clean;
-  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: input.workspaceId }).lean<
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: input.workspaceId }).select("-authState").lean<
     (BridgeChats & { sendPolicy?: string }) | null
   >();
   const textPt = (toMia ? withoutGreeting(String(input.textPt ?? "")) : String(input.textPt ?? "")).trim().slice(0, 6000);
@@ -271,7 +271,7 @@ export async function decideOutbox(
   }
   const [row, b] = await Promise.all([
     WhatsAppOutbox.findOne({ _id: id, workspaceId, status: { $in: ["por_aprovar", "falhou"] } }).select("chatJid kind text textPt cost").lean(),
-    WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>(),
+    WhatsAppBridge.findOne({ key: "default", workspaceId }).select("-authState").lean<BridgeChats | null>(),
   ]);
   if (!row) return changed;
   const outside = destinoOf(b, row.chatJid) !== "equipa";
@@ -362,7 +362,7 @@ export async function approveSpoken(
   await connectToDatabase();
   const [row, b] = await Promise.all([
     WhatsAppOutbox.findOne({ _id: id, workspaceId }).select("status chatJid kind text textPt cost createdAt").lean(),
-    WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>(),
+    WhatsAppBridge.findOne({ key: "default", workspaceId }).select("-authState").lean<BridgeChats | null>(),
   ]);
   if (!row) return { ok: false, error: "Mensagem não encontrada na fila." };
   const now = new Date();
@@ -432,7 +432,7 @@ export async function releaseHeldMessages(
   workspaceId: Wid,
   only?: (destino: OutboxDestino, kind: string) => boolean,
 ): Promise<{ toApprove: number; dropped: number }> {
-  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>();
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId }).select("-authState").lean<BridgeChats | null>();
   const mine = only
     ? {
         _id: {
@@ -622,7 +622,7 @@ export const TEAM_UNREAD = "Há mensagens no grupo que ainda não leu. Ler whats
 export async function checkTeamMessage(wid: Wid, input: { id: string; send: boolean; seenUntil: string; reason: string; by: string }): Promise<{ ok: boolean; message: string }> {
   if (!mongoose.isValidObjectId(input.id)) return { ok: false, message: "Id inválido: usar o id de 'seguradas' em whatsapp_team_pending." };
   await connectToDatabase();
-  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).lean<BridgeChats | null>();
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("-authState").lean<BridgeChats | null>();
   const row = b?.teamChatJid ? { _id: input.id, workspaceId: wid, chatJid: b.teamChatJid, kind: "" as const, status: "aprovada" as const } : null;
   if (!row || !b?.teamChatJid) return { ok: false, message: "O grupo da equipa ainda não está escolhido em Operação > WhatsApp." };
   const gone = { ok: false, message: "A mensagem já não está à espera no grupo da equipa." };
@@ -727,7 +727,7 @@ export type OutboxView = {
 /** Últimas mensagens da fila, para a app e para o conector. */
 export async function listOutbox(workspaceId: Wid, limit = 30, destino?: OutboxDestino, which: "todas" | "abertas" | "fechadas" = "todas"): Promise<OutboxView[]> {
   await connectToDatabase();
-  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId }).lean<BridgeChats | null>();
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId }).select("-authState").lean<BridgeChats | null>();
   const only = destino ? chatFor(b, destino) : null;
   if (destino && !only) return [];
   const rows = await WhatsAppOutbox.find({ workspaceId, ...(only ? { chatJid: only } : {}), ...(which === "todas" ? {} : { status: { [which === "abertas" ? "$in" : "$nin"]: OPEN_STATUSES } }) })

@@ -313,7 +313,7 @@ export type WhatsAppImportRequest = {
 /** Mensagens do grupo «Chefe JEL» com links de lojas, e o que já foi feito com cada uma. */
 export async function whatsAppImportRequests(days = 7): Promise<{ group: string | null; requests: WhatsAppImportRequest[] }> {
   await connectToDatabase();
-  const bridge = await WhatsAppBridge.findOne({ key: "default" }).lean();
+  const bridge = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId").lean();
   if (!bridge) return { group: null, requests: [] };
   const chat = await WhatsAppChat.findOne({
     workspaceId: String(bridge.workspaceId),
@@ -382,7 +382,7 @@ export async function whatsAppImportRequests(days = 7): Promise<{ group: string 
 /** Origem de uma mensagem do grupo (para criar a montagem a partir dela). */
 export async function whatsAppOrigin(msgId: string): Promise<{ origin: WhatsAppOrigin; links: string[]; tag: string | null }> {
   await connectToDatabase();
-  const bridge = await WhatsAppBridge.findOne({ key: "default" }).lean();
+  const bridge = await WhatsAppBridge.findOne({ key: "default" }).select("workspaceId").lean();
   if (!bridge) throw new Error("A ponte WhatsApp não está ligada.");
   const chat = await WhatsAppChat.findOne({
     workspaceId: String(bridge.workspaceId),

@@ -316,7 +316,7 @@ export async function openAsks(wid: Wid, now: Date): Promise<AskView[]> {
 /** O que o Chefe lê antes de responder: os pedidos, a conversa recente e até onde leu. */
 export async function teamPending(now = new Date()) {
   await connectToDatabase();
-  const b = await WhatsAppBridge.findOne({ key: "default" }).lean<Bridge | null>();
+  const b = await WhatsAppBridge.findOne({ key: "default" }).select("-authState").lean<Bridge | null>();
   if (!b?.teamChatJid) return { ok: false as const, error: "O grupo da equipa ainda não está escolhido em Operação > WhatsApp." };
   const wid = toId(b.workspaceId);
   await settle(wid, now);
@@ -356,7 +356,7 @@ export async function replyToAsk(input: {
 }): Promise<{ ok: boolean; message: string; reread?: boolean }> {
   await connectToDatabase();
   const now = new Date();
-  const b = await WhatsAppBridge.findOne({ key: "default" }).lean<Bridge | null>();
+  const b = await WhatsAppBridge.findOne({ key: "default" }).select("-authState").lean<Bridge | null>();
   if (!b?.teamChatJid || !(await repliesEnabled(b))) return { ok: false, message: "As respostas no grupo estão desligadas (falta a chave da tarefa no cofre de acessos)." };
   const wid = toId(b.workspaceId);
   await settle(wid, now);
