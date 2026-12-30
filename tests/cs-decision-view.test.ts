@@ -47,10 +47,13 @@ test("não responder fecha o caso; rejeitar devolve-o à rotina", () => {
 });
 
 test("a decisão local vale só até chegar uma versão mais nova do caso", () => {
-  const local = new Map<string, LocalDecision>([["a", { seen: base.updatedAt, view: afterDecision(base, { decision: "aprovado" }) }]]);
+  const local = new Map<string, LocalDecision>([["a", { at: "2026-12-30T10:00:05.000Z", view: afterDecision(base, { decision: "aprovado" }) }]]);
   const now = withDecisions([base], local);
   assert.equal(now.cases[0].decision, "aprovado");
   assert.equal(now.active.has("a"), true);
+  // Mudou depois de a página abrir, mas ainda antes da decisão: não a apaga.
+  const older = withDecisions([{ ...base, updatedAt: "2026-12-30T10:00:03.000Z" }], local);
+  assert.equal(older.cases[0].decision, "aprovado");
   const fresh = { ...base, updatedAt: "2026-12-30T10:00:05.000Z" };
   const later = withDecisions([fresh], local);
   assert.equal(later.cases[0], fresh);

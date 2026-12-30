@@ -32,6 +32,8 @@ export async function connectToDatabase() {
     cached.promise = mongoose.connect(MONGODB_URI, {
       bufferCommands: false,
       maxPoolSize: 5,
+      // O Atendimento lê vários MB de texto de cada vez e o plano gratuito limita o tráfego. Se o servidor não aceitar, vai sem compressão.
+      compressors: ["zlib"],
       minPoolSize: 0,
       maxIdleTimeMS: 20_000,
       serverSelectionTimeoutMS: 10_000,

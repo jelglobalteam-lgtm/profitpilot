@@ -7,7 +7,7 @@ import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { compareCase, disputeImages, loadComparison } from "@/lib/photo-check";
-import { PHOTO_VERDICTS, VERDICT_LABEL, keepWrong, messageContradicts, newReplyNote, orderOfPart } from "@/lib/photo-check-core";
+import { PHOTO_VERDICTS, VERDICT_LABEL, keepWrong, messageContradicts, newReplyNote, orderOfPart, type PhotoCheck } from "@/lib/photo-check-core";
 import { wrongItemDispute } from "@/lib/primeflow";
 import { MAX_DISPUTE_PHOTOS } from "@/lib/primeflow/dispute-photo";
 import { photoToJpeg } from "@/lib/mail/photos";
@@ -37,7 +37,7 @@ const verdictSchema = z.object({
 });
 
 /** Guarda a resposta à comparação. Não envia nada nem abre disputas. */
-export async function savePhotoCheckAction(input: z.infer<typeof verdictSchema>): Promise<{ error?: string }> {
+export async function savePhotoCheckAction(input: z.infer<typeof verdictSchema>): Promise<{ error?: string; at?: string; photoCheck?: PhotoCheck }> {
   const user = await editor();
   if (!user) return { error: "Sem permissão." };
   const p = verdictSchema.safeParse(input);
@@ -47,10 +47,12 @@ export async function savePhotoCheckAction(input: z.infer<typeof verdictSchema>)
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const by = new mongoose.Types.ObjectId(user.id);
   const text = p.data.items.map((i) => `${i.title}: ${VERDICT_LABEL[i.verdict]}`).join("; ");
-  await note(c._id, wid, { photoCheck: { at: new Date(), by, photoCount: p.data.photoCount, items: keepWrong(c.photoCheck?.items ?? [], p.data.items) } }, `Fotografias do cliente comparadas com as do site ${who(user)}. ${text}.`);
+  const at = new Date();
+  const items = keepWrong(c.photoCheck?.items ?? [], p.data.items);
+  await note(c._id, wid, { photoCheck: { at, by, photoCount: p.data.photoCount, items } }, `Fotografias do cliente comparadas com as do site ${who(user)}. ${text}.`);
   await CsEvent.create({ workspaceId: wid, caseId: c._id, type: "fotografias", note: text, actorId: by });
-  revalidatePath("/operacao/atendimento");
-  return {};
+  // Sem revalidatePath: relia a página inteira antes de fechar a janela. O ecrã mostra logo a resposta.
+  return { at: at.toISOString(), photoCheck: { at: at.toISOString(), photoCount: p.data.photoCount, items } };
 }
 
 const disputeSchema = z.object({
