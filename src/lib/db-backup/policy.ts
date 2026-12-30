@@ -66,6 +66,8 @@ const READ_ONLY_LABELS: Record<string, string> = {
   operationtasks: "Tarefas",
   stores: "Lojas",
   whatsapp_messages: "Mensagens do WhatsApp",
+  radar_suggestions: "Sugestões do radar",
+  radar_runs: "Pesquisas do radar",
   theme_backups: "Cópias de ficheiros dos temas",
 };
 

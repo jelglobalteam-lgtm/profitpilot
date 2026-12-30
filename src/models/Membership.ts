@@ -15,6 +15,8 @@ const MembershipSchema = new Schema(
     },
     // "all" ou array de ObjectId de lojas permitidas
     storeAccess: { type: Schema.Types.Mixed, default: "all" },
+    /** Permissão «Aprovar coleções»: "all" ou lojas. À parte do papel; só o proprietário a dá. */
+    collectionApproval: { type: Schema.Types.Mixed, default: [] },
     status: {
       type: String,
       enum: ["active", "revoked"],

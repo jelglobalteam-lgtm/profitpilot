@@ -14,6 +14,7 @@ import { canModifyMember } from "@/lib/rbac";
 import { InviteMemberForm } from "./invite-member-form";
 import { SentInvitations } from "./sent-invitations";
 import { MemberStoreAccessEditor } from "./member-store-access-editor";
+import { CollectionApprovalEditor } from "./collection-approval-editor";
 import type { SentInvitationView } from "@/lib/invitation-types";
 import type { WorkspaceOwnerView } from "@/lib/members";
 
@@ -107,6 +108,9 @@ function MemberRow({
         <span>{member.storeAccessLabel}</span>
         {modifiable && member.role !== "owner" && !member.isWorkspaceOwner && (
           <MemberStoreAccessEditor member={member} stores={stores} />
+        )}
+        {isWorkspaceOwner && !member.isWorkspaceOwner && (
+          <CollectionApprovalEditor member={member} stores={stores} />
         )}
       </td>
       <td className="px-4 py-3 text-right">

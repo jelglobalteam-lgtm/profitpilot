@@ -37,6 +37,10 @@ const CompetitorStoreSchema = new Schema(
     bestSellers: { type: String, trim: true, default: "" },
     /** Ativa / Desativa (manual); "" = por definir. */
     activity: { type: String, enum: ["active", "inactive", ""], default: "" },
+    /** Página de Facebook, para o radar ver os anúncios desta loja. */
+    facebookPageId: { type: String, trim: true, default: "" },
+    radarSearchedAt: { type: Date, default: null },
+    tags: { type: [String], default: [] },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     deletedAt: { type: Date, default: null },
   },

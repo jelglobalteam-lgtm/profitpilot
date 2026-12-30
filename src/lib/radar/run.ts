@@ -1,0 +1,192 @@
+import "server-only";
+import mongoose from "mongoose";
+import { loadPause } from "@/lib/automation-pause";
+import { pauseNotice } from "@/lib/automation-pause-core";
+import { connectToDatabase } from "@/lib/db";
+import {
+  FOUND_BY_CLAUDE, RADAR_DEFAULTS, RADAR_LIMIT, RADAR_ROUTINE, RADAR_TAG, RUN_STALE_MS, SPEND_FORMULA,
+  adMetrics, groupAds, planTargets, selectAds, type RadarAd, type RadarRules, type RunScope,
+} from "@/lib/radar/core";
+import { MetaError, searchAds, tokenExpiry } from "@/lib/radar/meta";
+import { CompetitorStore } from "@/models/CompetitorStore";
+import { RadarSettings } from "@/models/RadarSettings";
+import { ResearchKeyword } from "@/models/ResearchKeyword";
+import { ResearchRun } from "@/models/ResearchRun";
+import { ResearchSuggestion } from "@/models/ResearchSuggestion";
+
+type Id = mongoose.Types.ObjectId;
+/** A função pode correr 300 s: aos 200 já não se começa outra procura. */
+const BUDGET_MS = 200_000;
+const PARALLEL = 3;
+const PAGES = 3;
+
+const metaToken = () => process.env.META_AD_LIBRARY_TOKEN?.trim() ?? "";
+export const radarReady = () => Boolean(metaToken());
+
+export async function loadRadarSettings(workspaceId: Id): Promise<RadarRules & { enabled: boolean; countries: string[]; tokenExpiresAt: Date | null }> {
+  await connectToDatabase();
+  const s = await RadarSettings.findOne({ workspaceId }).lean();
+  return {
+    enabled: s?.enabled ?? false,
+    countries: s?.countries?.length ? s.countries : RADAR_DEFAULTS.countries,
+    cpmEur: s?.cpmEur ?? RADAR_DEFAULTS.cpmEur,
+    // Uma lista vazia guardada é uma escolha: não volta à de origem.
+    ignored: s?.ignored ?? RADAR_DEFAULTS.ignored,
+    minSpendEur: RADAR_DEFAULTS.minSpendEur,
+    minDays: RADAR_DEFAULTS.minDays,
+    tokenExpiresAt: s?.tokenExpiresAt ?? null,
+  };
+}
+
+export type RunRequest = { workspaceId: Id; trigger: "horario" | "botao"; scope: RunScope & { label?: string }; by?: { id: string; name: string } };
+
+/** Reserva a pesquisa. Só há uma de cada vez por espaço de trabalho; uma que ficou a meio deixa de contar ao fim de 10 minutos. */
+export async function reserveRun(r: RunRequest, now = new Date()): Promise<{ ok: true; id: Id } | { ok: false; error: string }> {
+  await connectToDatabase();
+  if (!radarReady()) return { ok: false, error: "Falta ligar a chave da Meta. O radar ainda não pesquisa." };
+  const pause = await loadPause(RADAR_ROUTINE);
+  if (pause.paused) return { ok: false, error: pauseNotice(pause) };
+  // O índice que garante uma de cada vez tem de existir antes da primeira reserva.
+  await ResearchRun.createIndexes();
+  await ResearchRun.updateMany(
+    { workspaceId: r.workspaceId, running: true, startedAt: { $lt: new Date(now.getTime() - RUN_STALE_MS) } },
+    { $set: { running: false, status: "falhou", error: "A pesquisa foi cortada a meio.", finishedAt: now } },
+  );
+  try {
+    const doc = await ResearchRun.create({
+      workspaceId: r.workspaceId, trigger: r.trigger, scope: r.scope, startedAt: now, requestedBy: r.by?.id ?? null, requestedByName: r.by?.name ?? "",
+    });
+    return { ok: true, id: doc._id };
+  } catch (e) {
+    if ((e as { code?: number }).code === 11000) return { ok: false, error: "Já há uma pesquisa a correr." };
+    throw e;
+  }
+}
+
+/** Faz a pesquisa reservada. Nunca lança: o resultado fica no registo. */
+export async function executeRun(id: Id): Promise<{ found: number; failed: boolean; error: string }> {
+  const started = Date.now();
+  const out = { found: 0, failed: false, error: "" };
+  let status: "feita" | "incompleta" | "falhou" = "feita";
+  let searched = 0;
+  let total = 0;
+  let adsRead = 0;
+  try {
+    await connectToDatabase();
+    const run = await ResearchRun.findById(id).lean();
+    if (!run?.running) return out;
+    const workspaceId = run.workspaceId;
+    const token = metaToken();
+    const [settings, keywords, competitors, expires] = await Promise.all([
+      loadRadarSettings(workspaceId),
+      ResearchKeyword.find({ workspaceId, deletedAt: null }).select("text country radarSearchedAt").lean(),
+      CompetitorStore.find({ workspaceId, deletedAt: null, facebookPageId: { $nin: ["", null] }, status: { $ne: "discarded" }, activity: { $ne: "inactive" } })
+        .select("name competitorLink facebookPageId country radarSearchedAt").lean(),
+      tokenExpiry(token),
+    ]);
+    if (expires) await RadarSettings.updateOne({ workspaceId }, { $set: { tokenExpiresAt: expires } }, { upsert: true });
+    const targets = planTargets({
+      scope: { kind: run.scope?.kind ?? "tudo", value: run.scope?.value ?? "" },
+      countries: settings.countries,
+      keywords: keywords.map((k) => ({ id: String(k._id), text: k.text, country: k.country ?? "", searchedAt: k.radarSearchedAt ?? null })),
+      competitors: competitors.map((c) => ({ id: String(c._id), name: c.name || c.competitorLink, pageId: c.facebookPageId ?? "", country: String(c.country ?? ""), searchedAt: c.radarSearchedAt ?? null })),
+    });
+    total = targets.length;
+    if (!total) throw new Error("Não há nada para procurar: junte palavras ou a página de Facebook de um concorrente.");
+
+    const today = new Date().toISOString().slice(0, 10);
+    // 7 dias contando o primeiro: o mais recente que serve começou há 6.
+    const startedUntil = new Date(Date.now() - (settings.minDays - 1) * 86_400_000).toISOString().slice(0, 10);
+    const ads: RadarAd[] = [];
+    const problems = new Set<string>();
+    let stop = false;
+    let next = 0;
+    const worker = async () => {
+      while (!stop && next < targets.length) {
+        if (Date.now() - started > BUDGET_MS || (await loadPause(RADAR_ROUTINE)).paused) {
+          stop = true;
+          break;
+        }
+        const t = targets[next++];
+        try {
+          const got = await searchAds({ country: t.country, terms: t.terms, pageId: t.pageId, startedUntil, pages: PAGES }, token);
+          ads.push(...got);
+          searched++;
+          const mark = { $set: { radarSearchedAt: new Date() } };
+          await (t.kind === "palavra" ? ResearchKeyword.updateOne({ _id: t.id }, mark) : CompetitorStore.updateOne({ _id: t.id }, mark));
+        } catch (e) {
+          problems.add(e instanceof MetaError ? e.message : "Uma das procuras falhou.");
+          if (e instanceof MetaError && e.fatal) stop = true;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: PARALLEL }, worker));
+    adsRead = ads.length;
+
+    const grouped = groupAds(ads);
+    const known = await ResearchSuggestion.find({ workspaceId, $or: [{ adId: { $in: grouped.map((g) => g.id) } }, { piece: { $in: grouped.map((g) => g.piece) } }] })
+      .select("adId piece status").lean();
+    const now = new Date();
+    // Os que ainda esperam aprovação ficam com os números de hoje; os já decididos não se tocam.
+    for (const k of known.filter((x) => x.status === "por_aprovar" && x.adId)) {
+      const g = grouped.find((x) => x.id === k.adId);
+      if (g?.reach == null) continue;
+      const m = adMetrics(g, today, settings.cpmEur);
+      await ResearchSuggestion.updateOne(
+        { _id: k._id, status: "por_aprovar" },
+        { $set: { reach: g.reach, spendEur: m.spendEur, days: m.days, perDay: m.perDay, versions: g.versions, formula: SPEND_FORMULA }, $push: { readings: { $each: [{ at: now, reach: g.reach }], $slice: -20 } } },
+      );
+    }
+    const hits = selectAds({
+      ads, today, settings, limit: RADAR_LIMIT,
+      seenAds: new Set(known.map((k) => k.adId).filter((x): x is string => !!x)),
+      seenPieces: new Set(known.map((k) => k.piece)),
+    });
+    for (const h of hits) {
+      const r = await ResearchSuggestion.updateOne(
+        { workspaceId, piece: h.piece },
+        {
+          $setOnInsert: {
+            source: "radar", runId: id, tags: [RADAR_TAG, FOUND_BY_CLAUDE], adId: h.id, pageId: h.pageId, pageName: h.pageName, domain: h.domain, title: h.title, body: h.body,
+            country: h.country, adStart: h.start, adStop: h.stop, reach: h.reach, days: h.days, perDay: h.perDay, versions: h.versions, spendEur: h.spendEur, formula: SPEND_FORMULA,
+            readings: [{ at: now, reach: h.reach! }],
+          },
+        },
+        { upsert: true },
+      );
+      out.found += r.upsertedCount;
+    }
+    if (!searched) throw new Error([...problems][0] ?? "A pesquisa parou antes de começar.");
+    if (searched < total || problems.size) {
+      status = "incompleta";
+      out.error = [...problems][0] ?? "O tempo acabou. A próxima pesquisa começa pelo que ficou por ver.";
+    }
+  } catch (e) {
+    status = "falhou";
+    out.failed = true;
+    out.error = e instanceof Error ? e.message.slice(0, 300) : "Erro inesperado.";
+  }
+  await ResearchRun.updateOne({ _id: id }, { $set: { running: false, status, searched, targets: total, adsRead, found: out.found, error: out.error, finishedAt: new Date() } });
+  return out;
+}
+
+/** Segunda e quinta: uma pesquisa completa em cada espaço de trabalho com o radar ligado. */
+export async function runScheduledRadar(): Promise<{ found: number; failed: number; errors: string[] }> {
+  await connectToDatabase();
+  const out = { found: 0, failed: 0, errors: [] as string[] };
+  for (const s of await RadarSettings.find({ enabled: true }).select("workspaceId").lean()) {
+    const r = await reserveRun({ workspaceId: s.workspaceId, trigger: "horario", scope: { kind: "tudo", value: "" } });
+    if (!r.ok) {
+      out.failed++;
+      out.errors.push(r.error);
+      continue;
+    }
+    const done = await executeRun(r.id);
+    out.found += done.found;
+    if (done.failed) {
+      out.failed++;
+      out.errors.push(done.error);
+    }
+  }
+  return out;
+}

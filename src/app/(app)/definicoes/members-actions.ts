@@ -210,6 +210,33 @@ export async function updateMemberStoreAccessAction(
   return { ok: true };
 }
 
+/** Dá ou tira a permissão «Aprovar coleções». Só o proprietário real do espaço de trabalho. */
+export async function updateCollectionApprovalAction(
+  _prev: MemberActionState,
+  formData: FormData,
+): Promise<MemberActionState> {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+  if (!(await isWorkspaceOwner(user.id, user.workspaceId))) {
+    return { error: "Só o proprietário pode dar esta permissão." };
+  }
+  const parsed = z
+    .object({ membershipId: z.string().trim().min(1), scope: z.enum(["none", "all", "selected"]) })
+    .safeParse({ membershipId: formData.get("membershipId"), scope: formData.get("scope") });
+  if (!parsed.success) return { error: "Dados inválidos." };
+  const ids = parseStoreIdsFromForm(formData.get("storeIds"));
+  if (parsed.data.scope === "selected" && !ids.length) return { error: "Escolha pelo menos uma loja." };
+  const membership = await loadMembership(parsed.data.membershipId, user.workspaceId);
+  if (!membership) return { error: "Membro não encontrado." };
+  await Membership.updateOne(
+    { _id: membership._id },
+    { $set: { collectionApproval: parsed.data.scope === "all" ? "all" : parsed.data.scope === "selected" ? ids : [] } },
+  );
+  revalidatePath("/definicoes");
+  revalidatePath("/pesquisa");
+  return { ok: true };
+}
+
 const transferOwnershipSchema = z.object({
   membershipId: z.string().trim().min(1),
 });

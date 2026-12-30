@@ -6,7 +6,7 @@ import { toolRunsWhilePaused, type PauseState } from "@/lib/automation-pause-cor
 
 type Zone = "Europe/Lisbon" | "UTC";
 export type Schedule =
-  | { kind: "horas"; times: string[]; tz: Zone; /** 0 = domingo; sem isto, todos os dias. */ weekday?: number }
+  | { kind: "horas"; times: string[]; tz: Zone; /** 0 = domingo; sem isto, todos os dias. */ weekday?: number | number[] }
   | { kind: "hora_a_hora"; minute: number }
   /** De 15 em 15 minutos, com a leitura do WhatsApp. */
   | { kind: "ponte" }
@@ -379,6 +379,18 @@ export const ROUTINES: Routine[] = [
     stop: { withAll: true, resume: NEXT_TIME, stops: "As decisões, as alterações nas campanhas e os lançamentos feitos pela Agência.", keeps: "As campanhas ficam no Google como estão, a correr e a gastar." },
   },
   {
+    key: "radar",
+    group: G.lojas,
+    label: "Radar de Anúncios",
+    does: "Procura na Biblioteca de Anúncios da Meta anúncios fortes dos concorrentes e das palavras da Pesquisa PR e põe-nos por aprovar.",
+    unit: "sugestões novas",
+    every: "Às segundas e quintas às 12:00 (13:00 no verão)",
+    schedule: { kind: "horas", times: ["12:00"], tz: "UTC", weekday: [1, 4] },
+    source: "registo",
+    graceMin: 90,
+    stop: { withAll: true, resume: NEXT_TIME, stops: "As pesquisas marcadas e o botão «Pesquisar agora».", keeps: "As sugestões que já existem continuam por aprovar." },
+  },
+  {
     key: "controlo_falhas",
     group: G.lojas,
     label: "Procura de falhas",
@@ -520,7 +532,7 @@ function occurrences(s: Extract<Schedule, { kind: "horas" }>, now: Date): Date[]
   const out: Date[] = [];
   for (let i = -8; i <= 8; i++) {
     const day = Date.UTC(today.y, today.m - 1, today.d) + i * DAY;
-    if (s.weekday !== undefined && new Date(day).getUTCDay() !== s.weekday) continue;
+    if (s.weekday !== undefined && ![s.weekday].flat().includes(new Date(day).getUTCDay())) continue;
     for (const t of s.times) {
       const [h, m] = t.split(":").map(Number);
       const wall = day + (h * 60 + m) * MIN;

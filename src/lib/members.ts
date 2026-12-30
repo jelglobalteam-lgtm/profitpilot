@@ -27,6 +27,7 @@ export type WorkspaceMemberView = {
   isWorkspaceOwner: boolean;
   storeAccess: StoreAccess;
   storeAccessLabel: string;
+  collectionApproval: StoreAccess;
   isSelf: boolean;
 };
 
@@ -101,6 +102,7 @@ export async function listWorkspaceMembers(
       isWorkspaceOwner,
       storeAccess,
       storeAccessLabel: storeAccessLabel(storeAccess, storeCount),
+      collectionApproval: normalizeStoreAccess(m.collectionApproval),
       isSelf: userId === currentUserId,
     };
   });

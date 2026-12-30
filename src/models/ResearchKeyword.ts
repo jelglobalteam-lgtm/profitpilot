@@ -14,6 +14,8 @@ const ResearchKeywordSchema = new Schema(
     key: { type: String, required: true },
     likes: { type: Number, min: 0, default: 0 },
     dislikes: { type: Number, min: 0, default: 0 },
+    /** Última vez que o radar a procurou: a pesquisa seguinte começa pelas mais antigas. */
+    radarSearchedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     deletedAt: { type: Date, default: null },
   },

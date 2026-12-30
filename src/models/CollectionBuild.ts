@@ -144,6 +144,10 @@ const CollectionBuildSchema = new Schema(
     importReport: { type: Schema.Types.Mixed, default: null },
     /** Validação do Emanuel: { status: "ok" | "changes", note, at, by }. null = por validar. */
     importReview: { type: Schema.Types.Mixed, default: null },
+    /** Veio de uma sugestão aprovada: produtos em rascunho até ao sim final (ver collection-flow). As outras pastas não mudam. */
+    approvalFlow: { type: Boolean, default: false },
+    /** «Found by Claude» e a origem. Só na app. */
+    flowTags: { type: [String], default: [] },
     /** Marcada à mão como publicada (anúncios no ar). */
     publishedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

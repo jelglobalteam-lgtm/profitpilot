@@ -14,6 +14,9 @@ const CollectionBuildAssetSchema = new Schema(
     bestSeller: { type: Boolean, default: false },
     /** Validado no WinningHunter: o criativo teve um gasto superior a 1000 €. */
     winningHunter: { type: Boolean, default: false },
+    /** Etiquetas da origem, como «Radar de Anúncios (+1000€)». Só na app. */
+    tags: { type: [String], default: [] },
+    suggestionId: { type: Schema.Types.ObjectId, ref: "ResearchSuggestion", default: null },
     note: { type: String, default: "" },
     originalName: { type: String, default: "" },
     contentType: { type: String, default: "image/jpeg" },
