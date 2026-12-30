@@ -35,10 +35,11 @@ export function mergePhotos(own: EmailPhotosState, others?: ClientMail, ownRead 
   const seen = new Set<string>();
   // As que não abriram também contam para o limite, como no servidor: a disputa procura exatamente estas.
   const closed = own.photos.length - mine.length;
-  const photos = [...mine, ...(others?.photos ?? [])].filter((p) => !seen.has(p.id) && seen.add(p.id)).slice(0, MAX_SHOWN_PHOTOS - closed);
+  const unreadable = ownRead || !others ? closed + (others?.unreadable ?? 0) : others.unreadable;
+  const photos = [...mine, ...(others?.photos ?? [])].filter((p) => !seen.has(p.id) && seen.add(p.id)).slice(0, Math.max(0, MAX_SHOWN_PHOTOS - unreadable));
   return {
     photos,
-    unreadable: ownRead || !others ? closed + (others?.unreadable ?? 0) : others.unreadable,
+    unreadable,
     fromOthers: photos.some((p) => (p as ShownPhoto).older),
     // Os PDF contam-se no email do caso; só se ele não se leu contam os dos outros.
     pdfs: ownRead ? own.pdfs : (others?.pdfs ?? 0),

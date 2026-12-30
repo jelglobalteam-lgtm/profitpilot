@@ -43,6 +43,7 @@ describe("fotografias que chegam uma a uma", () => {
     const again = mergePhotos({ ...own, error: "caiu" }, { ...others(["c"], 5), unreadable: 1 });
     assert.deepEqual([again.pdfs, again.unreadable], [5, 1]);
     assert.equal(mergePhotos(own, others(Array.from({ length: 12 }, (_, i) => `o${i}`))).photos.length, 9);
+    assert.equal(mergePhotos(own, { ...others(Array.from({ length: 12 }, (_, i) => `o${i}`)), unreadable: 2 }).photos.length, 7);
   });
 });
 
@@ -67,8 +68,8 @@ describe("partes do email que são fotografias", () => {
 
   it("um ficheiro sem tipo vale pelo nome", () => {
     const file = (part: string, name: string) => ({ part, type: "application/octet-stream", size: 200_000, dispositionParameters: { filename: name } });
-    const r = photoParts({ type: "multipart/mixed", childNodes: [file("1", "IMG.JPG"), file("2", "x.pdf"), file("3", "x.zip")] } as never);
-    assert.deepEqual(r.parts.map((p) => [p.part, p.type]), [["1", "image/jpeg"]]);
+    const r = photoParts({ type: "multipart/mixed", childNodes: [file("1", "IMG.JPG"), file("4", "a.jfif"), file("2", "x.pdf"), file("3", "x.zip")] } as never);
+    assert.deepEqual(r.parts.map((p) => [p.part, p.type]), [["1", "image/jpeg"], ["4", "image/jpeg"]]);
     assert.equal(r.pdfs, 1);
   });
 

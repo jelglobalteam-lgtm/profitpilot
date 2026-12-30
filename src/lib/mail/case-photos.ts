@@ -85,7 +85,7 @@ async function photosAt(c: PhotoClient, uid: number, maxPx: number, fast = false
 
 export type PhotoPart = { part: string; /** Lugar entre todos os anexos, como em parseSource. */ index: number; filename?: string; type: string };
 
-const TYPE_BY_EXT: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", avif: "image/avif", tif: "image/tiff", tiff: "image/tiff", bmp: "image/bmp", pdf: "application/pdf" };
+const TYPE_BY_EXT: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", jpe: "image/jpeg", jfif: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", avif: "image/avif", tif: "image/tiff", tiff: "image/tiff", bmp: "image/bmp", pdf: "application/pdf" };
 
 /** Há programas de email que mandam «IMG.jpg» como ficheiro sem tipo: vale o nome, como em parseSource. */
 function realType(type: string, filename?: string): string {
