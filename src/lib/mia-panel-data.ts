@@ -6,7 +6,7 @@ import { toMiaView } from "@/lib/cs-data";
 import { forViewer, listOutbox } from "@/lib/whatsapp-outbox";
 import { MIA_ASKS, planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
 import type { MiaCoverageData } from "@/lib/mia-coverage";
-import { loadAsked, removedAsks } from "@/lib/mia-asked";
+import { loadAsked, removedAsks, type AskedState } from "@/lib/mia-asked";
 import { heldReason } from "@/lib/mia-review-core";
 import { blockedProofs, missingProof } from "@/lib/mia-proof-core";
 import { subjects } from "@/lib/mia-asked-core";
@@ -41,8 +41,9 @@ const OPEN_POINT_DAYS = 7;
 /**
  * Tudo o que a secção "Mensagens por aprovar" da página WhatsApp precisa: os pedidos à Mia escritos
  * pelas rotinas, a fila do WhatsApp e quem pode aprovar (só o dono).
+ * `askedRead`: a mesma leitura, se quem mostra a página já a está a fazer.
  */
-export async function loadMiaPanel(user: { workspaceId: string; role: string }) {
+export async function loadMiaPanel(user: { workspaceId: string; role: string }, askedRead?: Promise<AskedState>) {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const [docs, coverage, bridge, said, asked, removed] = await Promise.all([
@@ -54,7 +55,7 @@ export async function loadMiaPanel(user: { workspaceId: string; role: string }) 
     WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("mode miaChatJid sendPolicy").lean(),
     // O que a Mia escreveu nos últimos dias, para ver que pontos ficaram sem resposta.
     CsMiaChat.find({ workspaceId: wid, from: "mia", at: { $gt: new Date(Date.now() - OPEN_POINT_DAYS * 86_400_000) } }).select("at text").lean<{ at: Date; text: string }[]>(),
-    loadAsked(wid),
+    askedRead ?? loadAsked(wid),
     removedAsks(wid),
   ]);
   const whatsapp = {
@@ -95,7 +96,7 @@ export function miaToApprove(messages: CsMiaMessageView[], outbox: { id: string;
 }
 
 /** Só o número para o contador do separador Mia no Atendimento. */
-export async function loadMiaPanelCount(user: { workspaceId: string; role: string }): Promise<number> {
-  const { messages, whatsapp, asked } = await loadMiaPanel(user);
+export async function loadMiaPanelCount(user: { workspaceId: string; role: string }, askedRead?: Promise<AskedState>): Promise<number> {
+  const { messages, whatsapp, asked } = await loadMiaPanel(user, askedRead);
   return miaToApprove(messages, whatsapp.outbox, new Set(asked.held.map((h) => h.key)));
 }

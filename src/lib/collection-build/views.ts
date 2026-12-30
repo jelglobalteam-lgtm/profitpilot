@@ -44,17 +44,19 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
     storeIds.add(String(b.storeId));
     b.targets.forEach((t) => storeIds.add(String(t.storeId)));
   });
-  const stores = await Store.find({ _id: { $in: [...storeIds] } }).select("name").lean();
+  const [stores, assets] = await Promise.all([
+    Store.find({ _id: { $in: [...storeIds] } }).select("name").lean(),
+    CollectionBuildAsset.find({
+      buildId: { $in: visible.map((b) => b._id) },
+      kind: "creative",
+      state: { $ne: "discarded" },
+      deletedAt: null,
+    })
+      .select("buildId state bestSeller winningHunter fileId")
+      .sort({ position: 1, createdAt: 1 })
+      .lean(),
+  ]);
   const name = new Map(stores.map((s) => [String(s._id), s.name]));
-  const assets = await CollectionBuildAsset.find({
-    buildId: { $in: visible.map((b) => b._id) },
-    kind: "creative",
-    state: { $ne: "discarded" },
-    deletedAt: null,
-  })
-    .select("buildId state bestSeller winningHunter fileId")
-    .sort({ position: 1, createdAt: 1 })
-    .lean();
   const byBuild = new Map<string, { chosen: number; total: number; chosenThumbs: BuildListRow["thumbs"]; otherThumbs: BuildListRow["thumbs"] }>();
   // Miniaturas da pasta: best seller + WinningHunter à frente, depois WinningHunter e best seller.
   const rank = (a: { bestSeller?: boolean | null; winningHunter?: boolean | null }) =>

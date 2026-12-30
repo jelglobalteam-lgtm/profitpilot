@@ -15,6 +15,7 @@ import { loadMiaPanel } from "@/lib/mia-panel-data";
 import { WhatsAppClient, type WaAskView, type WaChatView, type WaPersonView, type WaSentView } from "./whatsapp-client";
 import { loadPrimeflowPanel } from "@/lib/primeflow-panel-data";
 import { MiaPanel } from "./mia-panel";
+import { PendingSignal } from "@/components/pending-signal";
 import { PrimeflowPanel } from "./primeflow-panel";
 
 export const metadata: Metadata = { title: "WhatsApp · Operação" };
@@ -32,7 +33,11 @@ export default async function WhatsAppPage() {
   const now = new Date();
 
   const bridge = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).lean();
-  const [chatsRaw, counts, sentRaw] = bridge
+  // Tudo ao mesmo tempo: umas leituras atrás das outras somavam segundos.
+  const panels = Promise.all([loadMiaPanel({ workspaceId: user.workspaceId, role: user.role }), loadPrimeflowPanel(wid, user.role)]);
+  // Só se espera por eles mais abaixo: uma falha antes disso não pode ficar sem dono.
+  panels.catch(() => {});
+  const [chatsRaw, counts, sentRaw, asksRaw, senders, repliesOn] = bridge
     ? await Promise.all([
         WhatsAppChat.find({ workspaceId: wid, isGroup: true }).select("jid name").limit(300).lean(),
         WhatsAppMessage.aggregate<{ _id: string; n: number }>([
@@ -46,8 +51,11 @@ export default async function WhatsAppPage() {
               .select("text sentAt kind")
               .lean()
           : Promise.resolve([]),
+        openAsks(wid, now),
+        bridge.teamChatJid ? teamSenders(wid, bridge.teamChatJid) : Promise.resolve([]),
+        repliesEnabled(bridge),
       ])
-    : [[], [], []];
+    : [[], [], [], [], [], false];
 
   // Um grupo por nome (o WhatsApp pode ter dois com o mesmo nome) e só os que já têm mensagens.
   const countBy = new Map(counts.map((c) => [c._id, c.n]));
@@ -68,18 +76,14 @@ export default async function WhatsAppPage() {
   }));
   const code = pairingCodeVisible(bridge, now);
   // Pedidos da equipa ao Chefe, no grupo, ainda sem fim.
-  const asks: WaAskView[] = bridge
-    ? (await openAsks(wid, now)).map((a) => ({ id: a.id, who: a.quem, status: a.estado, since: a.neste_estado_desde, late: a.atrasado, note: a.nota, text: a.mensagens.join("\n") }))
-    : [];
+  const asks: WaAskView[] = asksRaw.map((a) => ({ id: a.id, who: a.quem, status: a.estado, since: a.neste_estado_desde, late: a.atrasado, note: a.nota, text: a.mensagens.join("\n") }));
   // Quem já escreveu no grupo da equipa, para escolher a quem o Chefe está sempre atento.
   const heard = new Set(bridge?.teamHeardJids ?? []);
-  const people: WaPersonView[] = bridge?.teamChatJid
-    ? (await teamSenders(wid, bridge.teamChatJid))
-        .filter((s) => s.name)
-        .map((s) => ({ jid: s.jid, name: s.name, heard: heard.has(s.jid) }))
-        .sort((a, b) => a.name.localeCompare(b.name, "pt"))
-    : [];
-  const [mia, primeflow] = await Promise.all([loadMiaPanel({ workspaceId: user.workspaceId, role: user.role }), loadPrimeflowPanel(wid, user.role)]);
+  const people: WaPersonView[] = senders
+    .filter((s) => s.name)
+    .map((s) => ({ jid: s.jid, name: s.name, heard: heard.has(s.jid) }))
+    .sort((a, b) => a.name.localeCompare(b.name, "pt"));
+  const [mia, primeflow] = await panels;
 
   return (
     <WhatsAppClient
@@ -95,9 +99,10 @@ export default async function WhatsAppPage() {
       sent={sent}
       asks={asks}
       people={people}
-      replies={bridge && (await repliesEnabled(bridge)) ? { on: true, error: bridge.teamWakeError ?? "" } : { on: false, error: "" }}
+      replies={bridge && repliesOn ? { on: true, error: bridge.teamWakeError ?? "" } : { on: false, error: "" }}
       mia={
         <>
+          <PendingSignal of={mia.whatsapp.outbox.filter((o) => o.status === "por_aprovar").map((o) => o.id).concat(mia.messages.map((m) => `${m.id}:${m.status}`), (primeflow?.open ?? []).map((o) => `${o.id}:${o.status}`)).join()} />
           <MiaPanel messages={mia.messages} whatsapp={mia.whatsapp} coverage={mia.coverage} unanswered={mia.unanswered} asked={mia.asked} now={now.toISOString()} />
           {primeflow && <PrimeflowPanel {...primeflow} canApprove={user.role === "owner"} />}
         </>

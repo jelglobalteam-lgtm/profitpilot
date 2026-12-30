@@ -153,6 +153,7 @@ describe("regras", () => {
     assert.equal(isRestorable("workspaceaccesscredentials"), true);
     assert.equal(collectionLabel("workspaceaccesscredentials"), "Acessos");
     assert.equal(isBackedUp("sessions"), false);
+    assert.equal(isBackedUp("app_indexes"), false);
   });
   it("nomes de cópias e coleções não saem da pasta", () => {
     assert.equal(isBackupId(backupIdFor(now)), true);

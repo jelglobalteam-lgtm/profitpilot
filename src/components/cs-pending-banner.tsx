@@ -1,7 +1,7 @@
 "use client";
 
 import Link, { useLinkStatus } from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { BellRing, ChevronRight, Info, LoaderCircle } from "lucide-react";
 import { pendingHref, type PendingBoardData } from "@/lib/cs-pending-items";
@@ -9,6 +9,7 @@ import { PENDING_CHANGED_EVENT, REOPEN_TAB_EVENT, samePageTarget, showArrival } 
 import { TAP_PRESS } from "@/lib/ui-press";
 import { cn } from "@/lib/utils";
 
+const MIN_REREAD_MS = 60_000;
 const EMPTY: PendingBoardData = { items: [], notForYou: [] };
 
 /** "há 3 h", "há 2 dias": quanto tempo o pedido mais antigo espera. */
@@ -26,20 +27,28 @@ export function waitingFor(at: string | null, now = Date.now()): string | null {
 export function CsPendingBanner() {
   const [board, setBoard] = useState<PendingBoardData>(EMPTY);
   const pathname = usePathname();
+  const reload = useRef<(() => void) | null>(null);
+  const readAt = useRef(0);
 
   useEffect(() => {
     let alive = true;
     async function load() {
+      readAt.current = Date.now();
       try {
         const r = await fetch("/api/cs-pending", { cache: "no-store" });
-        if (!r.ok) return;
+        if (!r.ok) {
+          readAt.current = 0;
+          return;
+        }
         const j = (await r.json()) as Partial<PendingBoardData>;
         if (alive) setBoard({ items: j.items ?? [], notForYou: j.notForYou ?? [] });
       } catch {
-        /* sem rede: mantém o último estado */
+        // Sem rede: mantém o último estado e volta a tentar na página seguinte.
+        readAt.current = 0;
       }
     }
     load();
+    reload.current = load;
     const t = setInterval(load, 5 * 60_000);
     window.addEventListener(PENDING_CHANGED_EVENT, load);
     return () => {
@@ -47,6 +56,12 @@ export function CsPendingBanner() {
       clearInterval(t);
       window.removeEventListener(PENDING_CHANGED_EVENT, load);
     };
+  }, []);
+
+  // Ao mudar de página só se conta de novo passado um minuto: a contagem é pesada e atrasava a página pedida.
+  // Uma decisão conta logo (PENDING_CHANGED_EVENT).
+  useEffect(() => {
+    if (Date.now() - readAt.current > MIN_REREAD_MS) reload.current?.();
   }, [pathname]);
 
   return <PendingBoard board={board} key={pathname} />;

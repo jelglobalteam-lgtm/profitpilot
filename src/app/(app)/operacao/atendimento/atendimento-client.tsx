@@ -38,7 +38,7 @@ import {
   LoaderCircle,
   type LucideIcon,
 } from "lucide-react";
-import { useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState, useTransition } from "react";
+import { useContext, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState, useTransition } from "react";
 import { flushSync } from "react-dom";
 import { PageTabs } from "@/components/page-tabs";
 import { leaveUnsaved, useUnsavedText } from "@/components/unsaved-text";
@@ -92,6 +92,7 @@ import { computeCsAlerts } from "@/lib/cs-rules";
 import { DeadlinesTab } from "./deadlines-tab";
 import { groupOf, isAddress, isCancellation, isEscalated, isPending, isThreat, needsDecision, shownClass, type CaseGroup } from "@/lib/cs-case-groups";
 import { DECISION_DONE, afterDecision, withDecisions, type DecisionInput, type LocalDecision } from "@/lib/cs-decision-view";
+import { CaseTextState, useCaseTexts } from "./use-case-texts";
 import { buildCaseSearch, searchCases, searchWords, type CaseSearchHit } from "@/lib/cs-case-search";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
@@ -373,8 +374,11 @@ function useReread(loaded: unknown, pending: boolean) {
     };
   }, []);
   const reread = (wait = REREAD_AFTER_MS) => {
-    // Já noutra página: ao voltar, esta relê-se sozinha.
-    if (!mounted.current) return;
+    // Já noutra página: relê-se ao voltar, porque a página pode vir da memória do browser (staleTimes).
+    if (!mounted.current) {
+      rereadOnReturn = true;
+      return;
+    }
     const read = (tries: number) => {
       waitingFor.current = latest.current.loaded;
       router.refresh();
@@ -392,6 +396,11 @@ function useReread(loaded: unknown, pending: boolean) {
 
 const TABS = ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"];
 
+/** Gravou-se alguma coisa já depois de sair do Atendimento. */
+let rereadOnReturn = false;
+/** O quadro «Para decidir» conta de novo, sem esperar que a página se releia. */
+const recount = () => window.dispatchEvent(new Event(PENDING_CHANGED_EVENT));
+
 /** Decisões gravadas nesta sessão do browser: ficam até a página as trazer, mesmo saindo e voltando ao Atendimento. */
 const recentDecisions = new Map<string, LocalDecision>();
 
@@ -406,16 +415,19 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
   const { reread, stale } = useReread(loaded, justDecided.size > 0);
   // Voltou à página (também com «Retroceder», que mostra a leitura antiga) antes de se reler o que decidiu.
   const missing = useEffectEvent(() => {
-    if (justDecided.size) reread(0);
+    if (justDecided.size || rereadOnReturn) reread(0);
+    rereadOnReturn = false;
   });
   useEffect(() => missing(), []);
   /** Desfez-se no servidor: a decisão local já não vale. */
   const onUndone: OnUndone = (id) => {
     recentDecisions.delete(id);
+    recount();
     setDecided((m) => new Map([...m].filter(([k]) => k !== id)));
   };
   const showNow = (view: CsCaseView, at: string) => {
     recentDecisions.set(view.id, { at, view });
+    recount();
     setDecided((m) => new Map(m).set(view.id, { at, view }));
     reread();
   };
@@ -740,9 +752,9 @@ function inGroup(c: CsCaseView, group: CaseGroup): boolean {
   return groupOf(c) === group;
 }
 
-function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, onLeaveOnly, onDecided, onChecked, onChanged, onUndone, onMissed }: { onUndone: OnUndone; onDecided: OnDecided; onChecked: OnChecked; onChanged: () => void; onMissed: OnMissed; isOwner: boolean; /** Lista aberta por uma linha do «Para decidir»: só estes casos. */ only: { label: string; ids: string[] } | null; onLeaveOnly: () => void; initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
+function CasesTab({ cases: listed, mia, changes, canEdit, isOwner, initialCase, only, onLeaveOnly, onDecided, onChecked, onChanged, onUndone, onMissed }: { onUndone: OnUndone; onDecided: OnDecided; onChecked: OnChecked; onChanged: () => void; onMissed: OnMissed; isOwner: boolean; /** Lista aberta por uma linha do «Para decidir»: só estes casos. */ only: { label: string; ids: string[] } | null; onLeaveOnly: () => void; initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const [status, setStatus] = useState<CaseGroup>(() => {
-    const c = cases.find((x) => x.id === initialCase);
+    const c = listed.find((x) => x.id === initialCase);
     return c && !isPending(c) ? groupOf(c) : "pendente";
   });
   const [store, setStore] = useState<CsStoreKey | "all">("all");
@@ -765,10 +777,13 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
   const searchRef = useRef<HTMLInputElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const searching = searchWords(query).length > 0;
-  // Só se prepara o texto dos emails quando há mesmo uma procura.
-  const searchIndex = useMemo(() => (searching ? buildCaseSearch(cases) : []), [searching, cases]);
   /** A procura fica no filtro escolhido; só vê todos os casos quando o Emanuel o pede, e só para o que está escrito nesse momento. */
   const [everywhere, setEverywhere] = useState(false);
+  // Um número de encomenda procura-se logo no que já cá está; por palavras ou números compridos (telefone, rastreio), ou em todos os casos, lê-se também o texto dos emails.
+  const inTexts = searching && (everywhere || searchWords(deferredQuery).some((w) => (/^\d+$/.test(w) ? w.length > 5 : w.length > 2)));
+  const { cases, missing: textsMissing, readingAll, failedAll, failedOne, retry } = useCaseTexts(listed, selected, inTexts);
+  // Só se prepara o texto dos emails quando há mesmo uma procura.
+  const searchIndex = useMemo(() => (searching ? buildCaseSearch(cases) : []), [searching, cases]);
   const allHits = useMemo(() => searchCases(searchIndex, deferredQuery), [searchIndex, deferredQuery]);
   const ownHits = useMemo(() => searchCases(searchIndex, deferredQuery, { ownOrder: true }), [searchIndex, deferredQuery]);
   const changeQuery = (v: string) => {
@@ -915,15 +930,31 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
           Ver todos os pendentes ({counts.get("pendente") ?? 0})
         </button>
       )}
-      {searching && (everywhere || allHits.length > hits.length) && (
+      {searching && (everywhere || allHits.length > hits.length || textsMissing) && (
         <button
           type="button"
           onClick={() => setEverywhere((v) => !v)}
           className={cn("inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-left text-[13px] font-medium hover:bg-muted", TAP_PRESS, FOCUS_RING)}
         >
           {everywhere ? <ChevronLeft aria-hidden className="h-4 w-4 shrink-0" /> : <Search aria-hidden className="h-4 w-4 shrink-0" />}
-          {everywhere ? `Procurar só em ${scopeLabel}` : `Ver em todos os casos (${allHits.length})`}
+          {everywhere ? `Procurar só em ${scopeLabel}` : textsMissing ? "Ver em todos os casos, também no texto dos emails" : `Ver em todos os casos (${allHits.length})`}
         </button>
+      )}
+      {inTexts && (readingAll || failedAll) && (
+        <p role="status" className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+          {readingAll ? (
+            <>
+              <LoaderCircle aria-hidden className="h-4 w-4 animate-spin" /> A procurar também no texto dos emails…
+            </>
+          ) : (
+            <>
+              Não foi possível procurar no texto dos emails.
+              <button type="button" onClick={retry} className={cn("font-medium text-accent underline", FOCUS_RING)}>
+                Tentar de novo
+              </button>
+            </>
+          )}
+        </p>
       )}
       {help && <HelpFunnels onClose={() => setHelp(false)} />}
       {!searching && (fromUs.length > 0 || showEscalated) && (
@@ -968,7 +999,7 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
                     ? `Nada em ${scopeLabel}${store === "all" ? "" : `, ${CS_STORE_LABEL[store]}`}. Está em:`
                     : allHits.length > 0
                       ? `Nenhum caso com este número de encomenda. ${allHits.length === 1 ? "Há 1 caso que o menciona" : `Há ${allHits.length} casos que o mencionam`}.`
-                      : "Nada encontrado. Experimente só o número da encomenda, ou o nome ou email do cliente."}
+                      : readingAll ? "Ainda a procurar…" : textsMissing && !failedAll ? "Nada encontrado sem abrir os emails. Para procurar também no texto deles, carregue em «Ver em todos os casos»." : "Nada encontrado. Experimente só o número da encomenda, ou o nome ou email do cliente."}
               </p>
               {elsewhere.size > 0 && (
                 <div className="mt-3 flex flex-wrap justify-center gap-2">
@@ -1089,7 +1120,9 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
             </div>
           )}
           {current ? (
+            <CaseTextState value={{ failed: failedOne, retry }}>
             <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} isOwner={isOwner} onDecided={onDecided} onChecked={onChecked} onChanged={onChanged} onUndone={onUndone} onMissed={onMissed} />
+            </CaseTextState>
           ) : (
             <p className="hidden rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground lg:block">
               Selecione um caso para ver o resumo e a resposta proposta.
@@ -1347,7 +1380,7 @@ function OutreachBreak({ o, customerWrote, customerAt }: { o: Outreach; customer
 function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string; setReply: (v: string) => void; canEdit: boolean }) {
   const open = c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar";
   const edited = reply !== c.proposedReply;
-  const hasClient = !!(c.lastCustomerEmailNewerSummary || c.lastCustomerEmailPt || c.lastCustomerEmailOriginal);
+  const hasClient = !!(c.lite || c.lastCustomerEmailNewerSummary || c.lastCustomerEmailPt || c.lastCustomerEmailOriginal);
   const hasReply = !!(c.proposedReplyPt || c.proposedReply);
   const hasPhotos = c.images.length > 0 || !!c.photosLink;
   if (!hasClient && !hasReply && !hasPhotos) return null;
@@ -1362,7 +1395,9 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
         ) : (
           c.outreach?.answeredAt && <AnsweredTag>Já respondido a {fmtDay(c.outreach.answeredAt)}</AnsweredTag>
         )}
-        {c.lastCustomerEmailNewerSummary ? (
+        {c.lite ? (
+          <TextOnTheWay />
+        ) : c.lastCustomerEmailNewerSummary ? (
           <>
             <p className="whitespace-pre-wrap">{c.lastCustomerEmailNewerSummary}</p>
             <p className="text-xs text-warning">Resumo da rotina: o texto deste email não foi guardado. Leia o email original antes de decidir.</p>
@@ -1377,7 +1412,7 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
         ) : (
           <p className="text-muted-foreground">Sem texto do email.</p>
         )}
-        {!c.lastCustomerEmailNewerSummary && c.lastCustomerEmailPt && c.lastCustomerEmailOriginal && c.lastCustomerEmailOriginal !== c.lastCustomerEmailPt && (
+        {!c.lite && !c.lastCustomerEmailNewerSummary && c.lastCustomerEmailPt && c.lastCustomerEmailOriginal && c.lastCustomerEmailOriginal !== c.lastCustomerEmailPt && (
           <details className="text-xs text-muted-foreground">
             <summary className="cursor-pointer">Texto original ({c.language})</summary>
             <p className="mt-1 whitespace-pre-wrap">{c.lastCustomerEmailOriginal}</p>
@@ -1614,7 +1649,29 @@ function caseEmails(c: CsCaseView) {
   return threadEmails(c.timeline, { original: c.lastCustomerEmailOriginal, pt: c.lastCustomerEmailPt, at: c.lastCustomerAt, fieldsAt: c.lastCustomerEmailAt });
 }
 
+/** O texto dos emails deste caso ainda vem a caminho, ou não chegou. */
+function TextOnTheWay() {
+  const { failed, retry } = useContext(CaseTextState);
+  return (
+    <p role="status" className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+      {failed ? (
+        <>
+          Não foi possível abrir os emails deste caso.
+          <button type="button" onClick={retry} className={cn("font-medium text-accent underline", FOCUS_RING)}>
+            Tentar de novo
+          </button>
+        </>
+      ) : (
+        <>
+          <LoaderCircle aria-hidden className="h-4 w-4 animate-spin" /> A abrir os emails…
+        </>
+      )}
+    </p>
+  );
+}
+
 function EmailThread({ c }: { c: CsCaseView }) {
+  if (c.lite) return <TextOnTheWay />;
   const emails = caseEmails(c);
   if (!emails.length) return <p className="text-sm text-muted-foreground">Ainda não há emails guardados neste caso. O que a rotina registou está no Histórico.</p>;
   const missing = c.timeline.some((t) => !t.emailOriginal && !t.emailPt && /resposta\s+(aprovada\s+)?enviada/i.test(t.summary));
@@ -1690,7 +1747,7 @@ function MoreDetails({ c }: { c: CsCaseView }) {
   const [tab, setTab] = useState<MoreTab>("emails");
   const emailCount = caseEmails(c).length;
   const tabs: [MoreTab, string][] = [
-    ["emails", `Emails (${emailCount})`],
+    ["emails", c.lite ? "Emails" : `Emails (${emailCount})`],
     ["historico", `Histórico (${c.timeline.length})`],
     ["dados", "Dados do caso"],
   ];

@@ -4,6 +4,7 @@ import { connectToDatabase } from "@/lib/db";
 import { AdAccount } from "@/models/AdAccount";
 import { CsBankLine } from "@/models/CsBankLine";
 import { type BankLine } from "@/lib/bank-statement";
+import { spendBetween, type SpendDay } from "@/lib/ad-spend-days";
 import { AdCampaignDay } from "@/models/AdCampaignDay";
 import { CsInvoice, type CsInvoiceDoc } from "@/models/CsInvoice";
 import { CsMiaInvoiceNote } from "@/models/CsMiaInvoiceNote";
@@ -23,36 +24,55 @@ const key = (d: Date) => d.toISOString().slice(0, 10);
 export async function loadInvoices(workspaceId: string) {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(workspaceId);
-  const docs = await CsInvoice.find({ workspaceId: wid, deletedAt: null }).sort({ issueDate: -1 }).lean<CsInvoiceDoc[]>();
+  // As leituras independentes vão juntas: esta função corre em todas as páginas, no quadro «Para decidir».
+  const [docs, notes, ledger, bank, lastBankLine, cov, stores, bridge] = await Promise.all([
+    CsInvoice.find({ workspaceId: wid, deletedAt: null }).sort({ issueDate: -1 }).lean<CsInvoiceDoc[]>(),
+    CsMiaInvoiceNote.find({ workspaceId: wid }).lean<{ number: string; amount: number | null; announcedAt: Date }[]>(),
+    CsMiaLedgerNote.find({ workspaceId: wid, stated: { $ne: null }, computed: { $ne: null } })
+      .sort({ at: 1 })
+      .lean<{ at: Date; expr: string; stated: number; computed: number }[]>(),
+    // Saídas do extrato do banco, para as recargas anunciadas pela Mia (só no período que o extrato cobre).
+    CsBankLine.find({ workspaceId: wid, amount: { $lt: 0 } }).select("date amount currency description").lean<BankLine[]>(),
+    // Até que dia os extratos recebidos chegam: antes disso não se pode dizer que uma fatura da agência não foi paga.
+    CsBankLine.findOne({ workspaceId: wid }).sort({ date: -1 }).select("date").lean<{ date: string }>(),
+    CsMiaCoverage.findOne({ workspaceId: wid })
+      .select("invoiceAsks parcels")
+      .lean<{
+        invoiceAsks?: { message: string; outboxId: mongoose.Types.ObjectId }[];
+        parcels?: { at?: Date | null; from?: string; complete?: boolean; orders?: number; packages?: number; split?: SplitOrder[] };
+      }>(),
+    Store.find({ workspaceId: wid }).select("name shopDomain").lean<{ name: string; shopDomain?: string }[]>(),
+    WhatsAppBridge.findOne({ workspaceId: wid }).select("invoiceSyncAt miaChatJid").lean<{ invoiceSyncAt?: Date | null; miaChatJid?: string }>(),
+  ]);
   const invoices: InvoiceView[] = [];
   const dismissed = new Map(docs.map((d) => [String(d._id), d.dismissed ?? []]));
   // Contas Google Ads da app por número externo (só dígitos), para conferir cada linha da fatura da agência.
-  const googleAccounts = new Map<string, mongoose.Types.ObjectId[]>();
-  if (docs.some((d) => d.kind === "agencia_google" && (d.lines ?? []).some((l) => l.account))) {
-    const accs = await AdAccount.find({ workspaceId: wid, platform: "google" }).select("_id externalAccountId").lean<{ _id: mongoose.Types.ObjectId; externalAccountId: string }[]>();
-    for (const a of accs) {
-      const k = a.externalAccountId.replace(/\D/g, "");
-      googleAccounts.set(k, [...(googleAccounts.get(k) ?? []), a._id]);
-    }
+  const googleAccounts = new Map<string, string[]>();
+  const agency = docs.filter((d) => d.kind === "agencia_google");
+  const periods = agency.flatMap((d) => [
+    ...(d.periodFrom && d.periodTo ? [[key(new Date(d.periodFrom)), key(new Date(d.periodTo))]] : []),
+    ...(d.lines ?? []).flatMap((l) => (l.account && l.from && l.to ? [[l.from, l.to]] : [])),
+  ]);
+  // O gasto lê-se uma vez para todas as faturas (antes, uma leitura por fatura e por linha, umas atrás das outras).
+  const [accs, spendDays] = periods.length
+    ? await Promise.all([
+        AdAccount.find({ workspaceId: wid, platform: "google" }).select("_id externalAccountId").lean<{ _id: mongoose.Types.ObjectId; externalAccountId: string }[]>(),
+        AdCampaignDay.aggregate<{ _id: { a: mongoose.Types.ObjectId; d: string }; s: number }>([
+          { $match: { workspaceId: wid, platform: "google", dateKey: { $gte: periods.map((p) => p[0]).sort()[0], $lte: periods.map((p) => p[1]).sort().at(-1) } } },
+          { $group: { _id: { a: "$adAccountId", d: "$dateKey" }, s: { $sum: "$spend" } } },
+        ]).then((rows) => rows.map((r): SpendDay => ({ account: String(r._id.a), day: r._id.d, spend: r.s }))),
+      ])
+    : [[], []];
+  for (const a of accs) {
+    const k = a.externalAccountId.replace(/\D/g, "");
+    googleAccounts.set(k, [...(googleAccounts.get(k) ?? []), String(a._id)]);
   }
-  const lineSpend = async (account: string, from: string, to: string): Promise<number | null> => {
+  const lineSpend = (account: string, from: string, to: string): number | null => {
     const ids = googleAccounts.get(account);
-    if (!ids?.length) return null;
-    const r = await AdCampaignDay.aggregate<{ s: number; n: number }>([
-      { $match: { workspaceId: wid, platform: "google", adAccountId: { $in: ids }, dateKey: { $gte: from, $lte: to } } },
-      { $group: { _id: null, s: { $sum: "$spend" }, n: { $sum: 1 } } },
-    ]);
-    return r[0]?.n ? Math.round(r[0].s * 100) / 100 : null;
+    return ids?.length ? spendBetween(spendDays, from, to, ids) : null;
   };
   for (const d of docs) {
-    let appSpend: number | null = null;
-    if (d.kind === "agencia_google" && d.periodFrom && d.periodTo) {
-      const r = await AdCampaignDay.aggregate<{ s: number; n: number }>([
-        { $match: { workspaceId: wid, platform: "google", dateKey: { $gte: key(new Date(d.periodFrom)), $lte: key(new Date(d.periodTo)) } } },
-        { $group: { _id: null, s: { $sum: "$spend" }, n: { $sum: 1 } } },
-      ]);
-      appSpend = r[0]?.n ? Math.round(r[0].s * 100) / 100 : null;
-    }
+    const appSpend = d.kind === "agencia_google" && d.periodFrom && d.periodTo ? spendBetween(spendDays, key(new Date(d.periodFrom)), key(new Date(d.periodTo))) : null;
     invoices.push({
       id: String(d._id),
       kind: d.kind as InvoiceKind,
@@ -68,17 +88,15 @@ export async function loadInvoices(workspaceId: string) {
       miaBalance: d.miaBalance ?? null,
       periodFrom: iso(d.periodFrom),
       periodTo: iso(d.periodTo),
-      lines: await Promise.all(
-        (d.lines ?? []).map(async (l) => ({
-          label: l.label ?? "",
-          spend: l.spend ?? 0,
-          fee: l.fee ?? 0,
-          account: l.account ?? "",
-          from: l.from ?? null,
-          to: l.to ?? null,
-          appSpend: d.kind === "agencia_google" && l.account && l.from && l.to ? await lineSpend(l.account, l.from, l.to) : null,
-        })),
-      ),
+      lines: (d.lines ?? []).map((l) => ({
+        label: l.label ?? "",
+        spend: l.spend ?? 0,
+        fee: l.fee ?? 0,
+        account: l.account ?? "",
+        from: l.from ?? null,
+        to: l.to ?? null,
+        appSpend: d.kind === "agencia_google" && l.account && l.from && l.to ? lineSpend(l.account, l.from, l.to) : null,
+      })),
       notes: d.notes ?? "",
       appSpend,
       storeName: d.storeName ?? "",
@@ -86,7 +104,6 @@ export async function loadInvoices(workspaceId: string) {
       label: d.label ?? "",
     });
   }
-  const notes = await CsMiaInvoiceNote.find({ workspaceId: wid }).lean<{ number: string; amount: number | null; announcedAt: Date }[]>();
   const announced = notes
     .filter((n) => isInvoiceInScope(n.number))
     .filter((n) => !invoices.some((i) => i.kind === "mia_imposto" && i.number.toUpperCase().startsWith(n.number.toUpperCase())))
@@ -96,12 +113,8 @@ export async function loadInvoices(workspaceId: string) {
       // As faturas entram sozinhas pela ponte; se uma anunciada não entrou, o PDF não chegou ao WhatsApp da JEL.
       message: `A Mia anunciou na conversa a fatura ${n.number}${n.amount != null ? ` (${n.amount} €)` : ""} e o PDF ainda não chegou ao WhatsApp da JEL. Pedir à Mia que o envie no grupo.`,
     }));
-  const ledger = await CsMiaLedgerNote.find({ workspaceId: wid, stated: { $ne: null }, computed: { $ne: null } })
-    .sort({ at: 1 })
-    .lean<{ at: Date; expr: string; stated: number; computed: number }[]>();
   const ledgerViews = ledger.map((n) => ({ at: new Date(n.at).toISOString(), expr: n.expr, stated: n.stated, computed: n.computed }));
-  // Recargas anunciadas pela Mia contra as saídas do extrato do banco (só no período que o extrato cobre).
-  const bank = await CsBankLine.find({ workspaceId: wid, amount: { $lt: 0 } }).select("date amount currency description").lean<BankLine[]>();
+  // Recargas anunciadas pela Mia contra as saídas do extrato do banco.
   const recharges: RechargeView[] = invoices
     .filter((i) => i.kind === "mia_recarga")
     .map((i) => ({ id: i.id, date: i.issueDate.slice(0, 10), usd: Number(i.number.match(/(\d+(?:\.\d+)?)\s*USD/)?.[1] ?? NaN), eur: i.amount }))
@@ -109,16 +122,8 @@ export async function loadInvoices(workspaceId: string) {
   const { matches: rechargeMatches, uncredited, payments: bankPayments } = rechargeBankCheck(recharges, bank, Date.now());
   const balance = miaLedgerBalance(ledgerViews);
   const estimate = estimateMiaBalance(ledgerViews, invoices);
-  // Até que dia os extratos recebidos chegam: antes disso não se pode dizer que uma fatura da agência não foi paga.
-  const lastBankLine = await CsBankLine.findOne({ workspaceId: wid }).sort({ date: -1 }).select("date").lean<{ date: string }>();
   // Pedidos à Mia que já estão numa mensagem da fila do WhatsApp: por aprovar (o Emanuel aprova no separador Mia)
   // ou já aprovados/enviados (deixam de aparecer). Mensagens canceladas ou falhadas voltam a ser pedidos por enviar.
-  const cov = await CsMiaCoverage.findOne({ workspaceId: wid })
-    .select("invoiceAsks parcels")
-    .lean<{
-      invoiceAsks?: { message: string; outboxId: mongoose.Types.ObjectId }[];
-      parcels?: { at?: Date | null; from?: string; complete?: boolean; orders?: number; packages?: number; split?: SplitOrder[] };
-    }>();
   const links = cov?.invoiceAsks ?? [];
   const outbox = links.length
     ? await WhatsAppOutbox.find({ _id: { $in: links.map((l) => l.outboxId) } })
@@ -133,7 +138,6 @@ export async function loadInvoices(workspaceId: string) {
     if (o) linkOf.set(l.message, { status: o.status, sentAt: iso(o.sentAt), approvedAt: iso(o.approvedAt), id: String(o._id) });
   }
   // Nome de cada loja (as faturas da Mia trazem só o identificador da loja Shopify).
-  const stores = await Store.find({ workspaceId: wid }).select("name shopDomain").lean<{ name: string; shopDomain?: string }[]>();
   const storeNames: Record<string, string> = {};
   for (const s of stores) if (s.shopDomain) storeNames[s.shopDomain.replace(/\.myshopify\.com$/, "")] = s.name;
   // Taxas a dobrar (encomendas em mais de um pacote), com a taxa por pacote de cada loja.
@@ -154,7 +158,6 @@ export async function loadInvoices(workspaceId: string) {
     ...splitAsks.values(),
   ].filter((i) => !i.invoiceId || !(dismissed.get(i.invoiceId) ?? []).includes(i.message));
   // Estado da conversa com a Mia em cada pedido: da fila do WhatsApp e das mensagens dela no grupo depois do envio.
-  const bridge = await WhatsAppBridge.findOne({ workspaceId: wid }).select("invoiceSyncAt miaChatJid").lean<{ invoiceSyncAt?: Date | null; miaChatJid?: string }>();
   const firstSent = [...linkOf.values()].map((l) => l.sentAt).filter((x): x is string => !!x).sort()[0];
   const replies =
     firstSent && bridge?.miaChatJid

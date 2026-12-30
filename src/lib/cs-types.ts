@@ -131,6 +131,8 @@ export type CsCaseView = {
   timeline: CsTimelineEntry[];
   offered: string;
   requests: string;
+  /** Na lista, os casos à espera de terceiros ou fechados vêm sem o texto dos emails: lê-se ao abrir o caso ou ao procurar (cs-case-lite.ts). */
+  lite?: boolean;
   lastCustomerEmailOriginal: string;
   lastCustomerEmailPt: string;
   /** Resumo do email mais recente do cliente quando a rotina não guardou o texto e os campos são de um email anterior ("" se não). */

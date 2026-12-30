@@ -4,7 +4,7 @@ import type { CurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { toMiaView } from "@/lib/cs-data";
 import { MIA_ASKS, planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
-import { heldKeys } from "@/lib/mia-asked";
+import { heldIn, loadAsked, type AskedState } from "@/lib/mia-asked";
 import { heldCases, QUESTION_FIELDS } from "@/lib/mia-review";
 import { CsCase } from "@/models/CsCase";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
@@ -38,11 +38,12 @@ const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : nul
 export async function loadCsPending(
   user: Pick<CurrentUser, "id" | "workspaceId" | "storeAccess">,
   /** Leituras que quem chama já está a fazer, de todas as lojas. */
-  reads: { quotes?: ReturnType<typeof loadQuotes>; cogs?: ReturnType<typeof loadCogsChanges>; invoices?: ReturnType<typeof loadInvoices> } = {},
+  reads: { quotes?: ReturnType<typeof loadQuotes>; cogs?: ReturnType<typeof loadCogsChanges>; invoices?: ReturnType<typeof loadInvoices>; asked?: Promise<AskedState> } = {},
 ): Promise<PendingBoardData> {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const now = new Date();
+  const askedRead = reads.asked ?? loadAsked(wid, now);
   const [cases, waiting, confirmed, promised, miaAsks, outbox, quotes, cogs, invoices, backup, held, bridge] = await Promise.all([
     // Os que ele escalou também contam: continuam em «Pendentes de si» até os decidir (30/12/2026).
     CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, $or: [{ decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } }, { status: "escalar", decision: "escalado" }] })
@@ -70,11 +71,11 @@ export async function loadCsPending(
     reads.cogs ?? loadCogsChanges(user),
     reads.invoices ?? loadInvoices(user.workspaceId),
     backupIsStale(),
-    heldKeys(wid, now),
+    askedRead.then(heldIn),
     WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("primeflowChatJid").lean(),
   ]);
   // O que a Mia escreveu depois confere-se primeiro (Emanuel, 30/12/2026).
-  const toCheck = await heldCases(wid, cases);
+  const toCheck = await heldCases(wid, cases, askedRead);
   const staleBackup = backup.stale && (await ownsBackups(user)) ? { at: backup.since } : null;
   const queued = queuedMiaIds(outbox.map((o) => ({ status: o.status, miaMessageIds: (o.miaMessageIds ?? []).map(String) })));
   const plan = planMiaBatch(miaAsks.map(toMiaView), now.getTime(), queued);

@@ -40,10 +40,17 @@ export default async function AppLayout({
   await connectToDatabase();
   const storeQuery = activeStoreQueryForUser(user);
 
-  const storeDocs = await Store.find(storeQuery)
-    .select("name operationStatus operationKilledAt")
-    .sort({ name: 1 })
-    .lean();
+  // Tudo ao mesmo tempo: esta parte repete-se em cada página e, uma leitura atrás da outra, somava segundos.
+  const [storeDocs, workspaces, pendingInviteCount, pause, automations, initialAppViewMode] = await Promise.all([
+    Store.find(storeQuery).select("name operationStatus operationKilledAt").sort({ name: 1 }).lean(),
+    listUserWorkspaces(user.id),
+    TEAM_INVITES_ENABLED
+      ? listPendingInvitationsForUser({ id: user.id, email: user.email, username: user.username }).then((l) => l.length)
+      : 0,
+    loadPause(),
+    automationsBelongTo(user.workspaceId),
+    getAppViewModeForUser(user.id, user.workspaceId),
+  ]);
   const stores = storeDocs.map((s) => ({
     id: String(s._id),
     name: s.name,
@@ -51,29 +58,9 @@ export default async function AppLayout({
     operationKilledAt: s.operationKilledAt?.toISOString() ?? null,
   }));
   const storeIds = stores.map((s) => s.id);
-  const workspaces = await listUserWorkspaces(user.id);
-
-  const pendingInviteCount =
-    TEAM_INVITES_ENABLED
-      ? (
-          await listPendingInvitationsForUser({
-            id: user.id,
-            email: user.email,
-            username: user.username,
-          })
-        ).length
-      : 0;
-
-  const pause = await loadPause();
-  const automations = await automationsBelongTo(user.workspaceId);
   const showPause = pause.paused && automations;
   // Um aviso que não se consegue ler não pode impedir a app de abrir.
   const notLaunched = automations ? await launchIssues().catch(() => []) : [];
-
-  const initialAppViewMode = await getAppViewModeForUser(
-    user.id,
-    user.workspaceId,
-  );
 
   return (
     <WorkspaceProvider

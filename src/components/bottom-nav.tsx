@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useLinkStatus } from "next/link";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   activeNavHref,
   isMobileMoreNavItem,
@@ -13,7 +13,6 @@ import {
 } from "@/lib/nav";
 import { MobileNavMoreMenu } from "@/components/mobile-nav-more-menu";
 import { useAppViewModeContext } from "@/components/app-view-mode-provider";
-import { homePathForMode } from "@/lib/app-view-mode";
 import { cn } from "@/lib/utils";
 import { hrefWithScope } from "@/lib/scope-query";
 import { TAP_PRESS } from "@/lib/ui-press";
@@ -44,7 +43,6 @@ function NavItemInner({
 
 function BottomNavLinks() {
   const pathname = usePathname();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const storeId = searchParams.get("store");
   const { mode } = useAppViewModeContext();
@@ -73,19 +71,6 @@ function BottomNavLinks() {
     ...overflowHrefs,
   ]);
   const moreActive = activeHref !== null && overflowHrefs.includes(activeHref);
-
-  useEffect(() => {
-    for (const href of hrefs) {
-      if (href) router.prefetch(href);
-    }
-    for (const item of overflowItems) {
-      router.prefetch(hrefWithScope(item.href, searchParams));
-    }
-    router.prefetch(hrefWithScope(
-      homePathForMode(mode),
-      searchParams,
-    ));
-  }, [hrefs, overflowItems, mode, router, searchParams]);
 
   useEffect(() => {
     setMoreOpen(false);
@@ -130,7 +115,6 @@ function BottomNavLinks() {
             <Link
               key={item.href}
               href={href}
-              prefetch
               scroll={false}
               aria-current={active ? "page" : undefined}
               className={cn(

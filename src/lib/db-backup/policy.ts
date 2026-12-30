@@ -13,8 +13,8 @@ export const PREFIX = "copias/";
 export const MANIFEST = "manifesto.json";
 export const PROOFS = "registos.json";
 
-/** As sessões abertas não se guardam: repô-las voltaria a dar entrada a quem já saiu. */
-const SKIPPED = new Set(["sessions"]);
+/** As sessões abertas não se guardam: repô-las voltaria a dar entrada a quem já saiu. O registo dos índices criados (db-indexes.ts) também não: numa base de dados reposta, criam-se de novo. */
+const SKIPPED = new Set(["sessions", "app_indexes"]);
 
 export const isBackedUp = (name: string) => !name.startsWith("system.") && !SKIPPED.has(name);
 
