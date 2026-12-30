@@ -306,7 +306,7 @@ export async function unescalateCsOrderAction(input: { caseId: string }): Promis
   const c = await CsCase.findOne({ _id: p.data.caseId, workspaceId: wid }).select("store orderNumber").lean();
   if (!c) return { error: "Caso não encontrado." };
   const marked = (await orderCases(wid, c)).filter((r) => isEscalatedAt(r.escalation));
-  if (!marked.length) return { error: "Esta encomenda já não está escalada. Atualize a página." };
+  if (!marked.length) return { error: "Já não está escalado. Atualize a página." };
   for (const r of marked) {
     if (r.decision === "escalado" && r.status === "escalar") {
       // O filtro repete o que se leu: uma decisão tomada entretanto não se desfaz.
