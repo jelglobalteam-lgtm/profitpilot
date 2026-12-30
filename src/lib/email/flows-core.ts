@@ -11,6 +11,14 @@ export const EMAIL_ORDERS_QUERY = `FROM sales SHOW orders, net_sales WHERE order
 /** Checkouts de toda a loja, para saber quantos ficaram a meio. */
 export const CHECKOUTS_QUERY = `FROM sessions SHOW sessions_that_reached_checkout, sessions_that_completed_checkout GROUP BY day SINCE -${EMAIL_DAYS}d UNTIL today ORDER BY day DESC LIMIT ${LIMIT}`;
 
+/**
+ * Emails enviados pelo Shopify Messaging, por dia e por email. «Messaging» é o nome da app dentro da Shopify.
+ * A tabela só está documentada a partir da versão 2026-04, por isso o pedido leva a sua própria versão.
+ */
+export const EMAIL_SENDS_QUERY = `FROM marketing_engagements SHOW engagements_sends, engagements_unique_clicks, engagements_complaints, engagements_unsubscribes WHERE marketing_app_name = 'Messaging' GROUP BY day, marketing_activity_id, marketing_activity_title SINCE -${EMAIL_DAYS}d UNTIL today ORDER BY day DESC LIMIT ${LIMIT}`;
+export const EMAIL_SENDS_API_VERSION = "2026-10";
+
+export type EmailSendDay = { day: string; /** O mesmo número que vai no fim do `utm_campaign`. */ id: string; title: string; sends: number; clicks: number; complaints: number; unsubscribes: number };
 export type EmailVisitDay = { day: string; campaign: string; visits: number; checkouts: number; completed: number };
 export type EmailOrder = { day: string; campaign: string; orderId: string; netSales: number };
 export type CheckoutDay = { day: string; reached: number; completed: number };
@@ -26,6 +34,15 @@ export function parseVisits(rows: unknown): EmailVisitDay[] {
     const day = dayOf(r.day);
     if (!day) return [];
     return [{ day, campaign: text(r.utm_campaign), visits: num(r.sessions), checkouts: num(r.sessions_that_reached_checkout), completed: num(r.sessions_that_completed_checkout) }];
+  });
+}
+
+export function parseSends(rows: unknown): EmailSendDay[] {
+  return rowsOf(rows).flatMap((r) => {
+    const day = dayOf(r.day);
+    const id = orderNumber(text(r.marketing_activity_id));
+    if (!day || !id) return [];
+    return [{ day, id, title: text(r.marketing_activity_title), sends: num(r.engagements_sends), clicks: num(r.engagements_unique_clicks), complaints: num(r.engagements_complaints), unsubscribes: num(r.engagements_unsubscribes) }];
   });
 }
 
@@ -63,6 +80,9 @@ export const orderNumber = (id: string) => /(\d+)$/.exec(id)?.[1] ?? "";
 
 /** A Shopify junta o número interno ao assunto: «Assunto_180400000001». */
 export const campaignName = (campaign: string) => campaign.replace(/_\d{6,}$/, "").trim() || "Email sem nome";
+
+/** O email a que o link pertence. O assunto pode mudar a meio; o número não. */
+const campaignKey = (campaign: string) => /_(\d{6,})$/.exec(campaign)?.[1] ?? campaign;
 
 export type FlowKind = "checkout" | "carrinho" | "produto" | "boas_vindas" | "clientes_antigos" | "outro";
 export const FLOW_KIND_LABEL: Record<FlowKind, string> = {
@@ -108,29 +128,45 @@ export type FlowRow = {
   campaign: string;
   name: string;
   kind: FlowKind;
+  /** `null` quando a Shopify não deu os envios. */
+  sent: number | null;
   visits: number;
   orders: number;
   /** `null` quando a app ainda não tem nenhuma das encomendas deste email. */
   revenue: number | null;
   /** Só com o custo de todas as encomendas conhecido. */
   margin: number | null;
-  lastVisit: string | null;
+  lastSent: string | null;
 };
 
-export type EmailBoard = { flows: FlowRow[]; visits: number; orders: number; revenue: number; margin: number | null; /** Encomendas que a app ainda não tem: contam no número, não nas vendas. */ unknownOrders: number };
+export type EmailBoard = { flows: FlowRow[]; /** `null` quando a Shopify não deu os envios. */ sent: number | null; complaints: number; unsubscribes: number; visits: number; orders: number; revenue: number; margin: number | null; /** Encomendas que a app ainda não tem: contam no número, não nas vendas. */ unknownOrders: number };
 
-export function buildBoard(visits: readonly EmailVisitDay[], orders: readonly EmailOrder[], money: ReadonlyMap<string, OrderMoney>, inPeriod: (day: string) => boolean): EmailBoard {
+export function buildBoard(visits: readonly EmailVisitDay[], orders: readonly EmailOrder[], money: ReadonlyMap<string, OrderMoney>, inPeriod: (day: string) => boolean, sends: readonly EmailSendDay[] = []): EmailBoard {
+  // Uma lista vazia tanto pode ser «não enviou» como «não se conseguiu ler»: não se afirma zero.
+  const known = sends.length > 0;
   const flows = new Map<string, FlowRow>();
   const flow = (campaign: string) => {
-    let f = flows.get(campaign);
-    if (!f) flows.set(campaign, (f = { campaign, name: campaignName(campaign), kind: flowKind(campaign), visits: 0, orders: 0, revenue: null, margin: 0, lastVisit: null }));
+    const key = campaignKey(campaign);
+    let f = flows.get(key);
+    if (!f) flows.set(key, (f = { campaign: key, name: campaignName(campaign), kind: flowKind(campaign), sent: known ? 0 : null, visits: 0, orders: 0, revenue: null, margin: 0, lastSent: null }));
     return f;
   };
+  let complaints = 0;
+  let unsubscribes = 0;
+  // Primeiro os envios: trazem o assunto atual do email.
+  for (const s of sends) {
+    if (!inPeriod(s.day)) continue;
+    complaints += s.complaints;
+    unsubscribes += s.unsubscribes;
+    if (s.sends <= 0) continue;
+    const f = flow(`${s.title}_${s.id}`);
+    f.sent = (f.sent ?? 0) + s.sends;
+    if (!f.lastSent || s.day > f.lastSent) f.lastSent = s.day;
+  }
   for (const v of visits) {
     if (!inPeriod(v.day) || v.visits <= 0) continue;
     const f = flow(v.campaign);
     f.visits += v.visits;
-    if (!f.lastVisit || v.day > f.lastVisit) f.lastVisit = v.day;
   }
   let unknownOrders = 0;
   for (const o of orders) {
@@ -143,9 +179,12 @@ export function buildBoard(visits: readonly EmailVisitDay[], orders: readonly Em
     f.margin = f.margin === null || !m || m.margin === null ? null : f.margin + m.margin;
   }
   for (const f of flows.values()) if (f.orders === 0) f.revenue = 0;
-  const list = [...flows.values()].sort((a, b) => (b.revenue ?? 0) - (a.revenue ?? 0) || b.orders - a.orders || b.visits - a.visits);
+  const list = [...flows.values()].sort((a, b) => (b.revenue ?? 0) - (a.revenue ?? 0) || b.orders - a.orders || (b.sent ?? 0) - (a.sent ?? 0) || b.visits - a.visits);
   return {
     flows: list,
+    sent: known ? list.reduce((s, f) => s + (f.sent ?? 0), 0) : null,
+    complaints,
+    unsubscribes,
     visits: list.reduce((s, f) => s + f.visits, 0),
     orders: list.reduce((s, f) => s + f.orders, 0),
     revenue: list.reduce((s, f) => s + (f.revenue ?? 0), 0),
@@ -168,15 +207,16 @@ const MIN_ABANDONED = 200;
 
 /**
  * Vigia: a Shopify pode mostrar uma automação «Ativa» que não envia nada (por exemplo, com o email em
- * rascunho). Não se vê o envio, mas vê-se que ninguém chega à loja por esse email.
+ * rascunho). Vê-se quando ninguém chega à loja por esse email e a Shopify também não diz que o enviou.
  */
-export function emailWarnings(visits: readonly EmailVisitDay[], checkouts: readonly CheckoutDay[], today: string): EmailWarning[] {
+export function emailWarnings(visits: readonly EmailVisitDay[], checkouts: readonly CheckoutDay[], today: string, sends: readonly EmailSendDay[] = []): EmailWarning[] {
   // Sem nenhuma visita por email em 90 dias, a loja não usa os emails da Shopify: nada a vigiar.
   if (!visits.some((v) => v.visits > 0)) return [];
   const back = (n: number) => addDaysToDateKey(today, -n, "UTC");
   const out: EmailWarning[] = [];
 
   const quietFrom = back(QUIET_DAYS);
+  const sending = sends.filter((s) => s.day >= quietFrom && s.sends > 0);
   const beforeFrom = back(QUIET_DAYS + BEFORE_DAYS);
   const byCampaign = new Map<string, { before: number; days: Set<string>; recent: number }>();
   for (const v of visits) {
@@ -191,7 +231,7 @@ export function emailWarnings(visits: readonly EmailVisitDay[], checkouts: reado
   }
   for (const [campaign, c] of byCampaign) {
     const expected = (c.before / BEFORE_DAYS) * QUIET_DAYS;
-    if (c.recent > 0 || c.days.size < MIN_ACTIVE_DAYS || expected < MIN_EXPECTED) continue;
+    if (c.recent > 0 || c.days.size < MIN_ACTIVE_DAYS || expected < MIN_EXPECTED || sending.some((s) => s.id === campaignKey(campaign))) continue;
     out.push({
       id: `parado-${campaign}`,
       title: `O email «${campaignName(campaign)}» parou`,
@@ -201,8 +241,9 @@ export function emailWarnings(visits: readonly EmailVisitDay[], checkouts: reado
 
   const from = back(CHECKOUT_DAYS);
   const abandoned = checkouts.filter((d) => d.day >= from && d.day < today).reduce((s, d) => s + Math.max(0, d.reached - d.completed), 0);
+  const checkoutSending = sending.some((s) => flowKind(s.title) === "checkout");
   const rescued = visits.some((v) => v.day >= from && v.visits > 0 && flowKind(v.campaign) === "checkout");
-  if (abandoned >= MIN_ABANDONED && !rescued && !out.some((w) => flowKind(w.id.slice("parado-".length)) === "checkout")) {
+  if (abandoned >= MIN_ABANDONED && !rescued && !checkoutSending && !out.some((w) => flowKind(w.id.slice("parado-".length)) === "checkout")) {
     out.push({
       id: "checkout",
       title: "O email de checkout abandonado não traz ninguém de volta",

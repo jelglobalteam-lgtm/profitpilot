@@ -7,19 +7,22 @@ import {
   CHECKOUTS_QUERY,
   EMAIL_DAYS,
   EMAIL_ORDERS_QUERY,
+  EMAIL_SENDS_API_VERSION,
+  EMAIL_SENDS_QUERY,
   EMAIL_VISITS_QUERY,
   emailWarnings,
   orderMoney,
   orderNumber,
   parseCheckouts,
   parseOrders,
+  parseSends,
   parseVisits,
   type EmailBoard,
   type EmailWarning,
 } from "@/lib/email/flows-core";
 import { runShopifyQL } from "@/lib/shopify-analytics";
 import { canAccessStore } from "@/lib/store-access";
-import { activeStoreQueryForUser } from "@/lib/store-scope";
+import { activeStoreQueryForUser, requireStoreForUser } from "@/lib/store-scope";
 import type { PeriodInput } from "@/lib/period";
 import { addDaysToDateKey, dateKeyInTimezone, dayKeysBetweenInTimezone, normalizeStoreTimezone, resolvePeriodForStore } from "@/lib/store-timezone";
 import { EmailStoreStats } from "@/models/EmailStoreStats";
@@ -42,6 +45,13 @@ export async function syncEmailStats(storeId: string): Promise<void> {
         { $set: { workspaceId, visits: parseVisits(visits?.rows), orders: parseOrders(orders?.rows), checkouts: parseCheckouts(checkouts?.rows), readAt: new Date(), error: "" } },
         { upsert: true },
       );
+      // À parte: se a Shopify recusar os envios, as visitas e as vendas ficam na mesma.
+      try {
+        const [sends] = await runShopifyQL(store, [EMAIL_SENDS_QUERY], EMAIL_SENDS_API_VERSION);
+        await EmailStoreStats.updateOne(key, { $set: { sends: parseSends(sends?.rows), sendsError: "" } });
+      } catch (e) {
+        await EmailStoreStats.updateOne(key, { $set: { sendsError: e instanceof Error ? e.message : "Falha a ler os envios na Shopify." } });
+      }
     } catch (e) {
       // Fica o que já estava guardado, com a data da última leitura boa.
       await EmailStoreStats.updateOne(key, { $set: { workspaceId, error: e instanceof Error ? e.message : "Falha a ler os emails na Shopify." } }, { upsert: true });
@@ -51,21 +61,33 @@ export async function syncEmailStats(storeId: string): Promise<void> {
   }
 }
 
+/** O botão da página: lê já os emails desta loja, sem esperar pela atualização da noite. */
+export async function refreshEmailStats(user: CurrentUser, storeId: string): Promise<void> {
+  await connectToDatabase();
+  const store = await requireStoreForUser(user, storeId, "platform");
+  if (store.platform !== "shopify") throw new Error("Só para lojas Shopify.");
+  const started = new Date();
+  await syncEmailStats(storeId);
+  const s = await EmailStoreStats.findOne({ storeId: store._id }).select("readAt error").lean();
+  if (s?.error) throw new Error(`A leitura na Shopify falhou: ${s.error}`);
+  if (!s?.readAt || new Date(s.readAt) < started) throw new Error("A leitura na Shopify falhou. Tente outra vez.");
+}
+
 type StoreLike = { _id: Types.ObjectId; ianaTimezone?: string | null };
 
 /** O dia da leitura, e não o de hoje: com dados velhos, os dias que faltam não são dias sem visitas. */
 const readDay = (readAt: Date, store: StoreLike) => dateKeyInTimezone(new Date(readAt), normalizeStoreTimezone(store.ianaTimezone));
 
 export async function emailWarningsByStore<S extends StoreLike>(stores: readonly S[]): Promise<{ store: S; warnings: EmailWarning[] }[]> {
-  const stats = await EmailStoreStats.find({ storeId: { $in: stores.map((s) => s._id) }, readAt: { $ne: null } }).select("storeId visits checkouts readAt").lean();
+  const stats = await EmailStoreStats.find({ storeId: { $in: stores.map((s) => s._id) }, readAt: { $ne: null } }).select("storeId visits checkouts sends readAt").lean();
   return stores.flatMap((store) => {
     const s = stats.find((x) => String(x.storeId) === String(store._id));
-    const warnings = s?.readAt ? emailWarnings(s.visits, s.checkouts, readDay(s.readAt, store)) : [];
+    const warnings = s?.readAt ? emailWarnings(s.visits, s.checkouts, readDay(s.readAt, store), s.sends) : [];
     return warnings.length ? [{ store, warnings }] : [];
   });
 }
 
-export type StoreEmails = { id: string; name: string; readAt: string | null; error: string; board: EmailBoard; warnings: EmailWarning[]; dailyCost: boolean; /** Primeiro dia guardado, se o período pedido começa antes. */ startsAt: string | null };
+export type StoreEmails = { id: string; name: string; readAt: string | null; error: string; sendsError: string; board: EmailBoard; warnings: EmailWarning[]; dailyCost: boolean; /** Primeiro dia guardado, se o período pedido começa antes. */ startsAt: string | null };
 
 export async function loadEmailBoards(user: CurrentUser, storeId: string | null, input: PeriodInput): Promise<{ currency: string; stores: StoreEmails[] }> {
   await connectToDatabase();
@@ -100,8 +122,9 @@ export async function loadEmailBoards(user: CurrentUser, storeId: string | null,
         name: store.name,
         readAt: s?.readAt ? new Date(s.readAt).toISOString() : null,
         error: s?.error ?? "",
-        board: buildBoard(s?.visits ?? [], s?.orders ?? [], money, inPeriod),
-        warnings: today && s ? emailWarnings(s.visits, s.checkouts, today) : [],
+        sendsError: s?.sendsError ?? "",
+        board: buildBoard(s?.visits ?? [], s?.orders ?? [], money, inPeriod, s?.sends),
+        warnings: today && s ? emailWarnings(s.visits, s.checkouts, today, s.sends) : [],
         dailyCost: store.cogsMode === "day",
         startsAt: first && [...wanted].some((d) => d < first) ? first : null,
       };

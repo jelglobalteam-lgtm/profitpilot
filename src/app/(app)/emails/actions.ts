@@ -7,6 +7,7 @@ import type { ActionResult } from "@/app/(app)/agencia/actions";
 import { getCurrentUser, type CurrentUser } from "@/lib/auth";
 import { LIMITS } from "@/lib/email/approval-core";
 import { approveEmail, closeEmail, prepareEmail } from "@/lib/email/approvals";
+import { refreshEmailStats } from "@/lib/email/stats";
 import { roleRank } from "@/lib/rbac";
 
 const id = z.string().regex(/^[a-f0-9]{24}$/i, "Pedido inválido.");
@@ -34,6 +35,13 @@ async function act(role: "editor" | "owner", run: (user: CurrentUser, by: string
 }
 
 const people = (n: number) => (n === 1 ? "1 pessoa" : `${n} pessoas`);
+
+export async function refreshEmailsAction(storeId: string): Promise<ActionResult> {
+  return act("editor", async (user) => {
+    await refreshEmailStats(user, id.parse(storeId));
+    return "Atualizado.";
+  });
+}
 
 export async function prepareEmailAction(storeId: string, input: z.infer<typeof textSchema>): Promise<ActionResult> {
   return act("editor", async (user, by) => `Pronto para aprovar: ${people(await prepareEmail(user, by, id.parse(storeId), textSchema.parse(input)))}. Nada foi enviado.`);
