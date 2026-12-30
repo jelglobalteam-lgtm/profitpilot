@@ -119,8 +119,12 @@ export function computeCsAlerts(cases: CsCaseView[], mia: CsMiaMessageView[], no
       (owner === "emanuel" ? yours : routines).push({ id: `${c.id}:${kind}`, owner, kind, caseId: c.id, title: caseLabel(c), detail, since });
 
     if (c.status !== "a_aguardar_cliente" && c.status !== "a_aguardar_fornecedor") {
-      if (hours(c.updatedAt) <= R.rotinaH) continue;
       const g = groupOf(c);
+      if (g === "conferir" && c.miaNews) {
+        if (hours(c.miaNews.at) > R.rotinaH) add("rotina", "rotina_atrasada", "A Mia escreveu sobre a encomenda e falta conferir a resposta proposta.", c.miaNews.at);
+        continue;
+      }
+      if (hours(c.updatedAt) <= R.rotinaH) continue;
       const what = g === "aprovado" ? "A resposta aprovada ainda não saiu." : g === "rejeitado" ? "A proposta rejeitada ainda não foi reescrita." : "Falta a proposta de resposta.";
       add("rotina", "rotina_atrasada", what, c.updatedAt);
       continue;

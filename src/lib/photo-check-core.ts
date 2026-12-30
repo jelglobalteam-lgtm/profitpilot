@@ -98,7 +98,7 @@ type CheckCase = Parameters<typeof isPending>[0] & Parameters<typeof saysDiffere
 /** Falta a resposta dele: a janela abre sozinha com o caso, e «Aprovar» leva primeiro a ela. */
 export function needsPhotoCheck(c: CheckCase): boolean {
   const n = photoCount(c);
-  if (!n || !/\d{3,}/.test(c.orderNumber) || !isPending(c) || c.decision || c.pfDispute) return false;
+  if (!n || !/\d{3,}/.test(c.orderNumber) || !isPending({ ...c, miaNews: null }) || c.decision || c.pfDispute) return false;
   if (c.photoCheck?.items.length && c.photoCheck.photoCount === n) return false;
   return saysDifferent(c);
 }

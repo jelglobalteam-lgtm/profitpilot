@@ -96,7 +96,7 @@ export function heldReason(blocking: GroupMessage[]): string {
   return why.join(". ") + (why.length ? "." : "");
 }
 
-export type QuestionFacts = { orderNumber: string; question: string; /** Quando a pergunta foi escrita. */ since: Date | null; decision: string };
+export type QuestionFacts = { orderNumber: string; /** A pergunta ou, sem ela, a resposta proposta. */ question: string; /** Quando foi escrita ou conferida pela última vez. */ since: Date | null; decision: string };
 export type MiaNews = { at: string; /** Quando a app a leu. */ readAt: string; from: string; text: string };
 
 /** As linhas de uma resposta sobre várias encomendas que dizem respeito a esta. */
@@ -110,6 +110,15 @@ export function aboutOrder(text: string, orders: string[]): string {
     if (on) out.push(line.trim());
   }
   return (out.join("\n") || text).slice(0, 600);
+}
+
+/** Última vez que a validação leu esta proposta contra os dados e a conversa da Mia. Uma hora no futuro está errada e não conta. */
+export function lastChecked(timeline: { at?: Date | string | null; summary?: unknown; text?: unknown }[], now: Date): Date | null {
+  const at = timeline
+    .filter((e) => /^\s*Proposta (revista|conferida) pelo chefe/i.test(String(e.summary || e.text || "")))
+    .map((e) => (e.at ? new Date(e.at).getTime() : NaN))
+    .filter((t) => t <= now.getTime());
+  return at.length ? new Date(Math.max(...at)) : null;
 }
 
 /** A última mensagem da Mia sobre a encomenda, se chegou (ou só foi lida) depois de a pergunta ser escrita: a pergunta pode já não estar certa. */

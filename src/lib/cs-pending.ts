@@ -5,6 +5,7 @@ import { connectToDatabase } from "@/lib/db";
 import { toMiaView } from "@/lib/cs-data";
 import { MIA_ASKS, planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
 import { heldKeys } from "@/lib/mia-asked";
+import { heldCases, QUESTION_FIELDS } from "@/lib/mia-review";
 import { CsCase } from "@/models/CsCase";
 import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
@@ -40,8 +41,8 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
   const now = new Date();
   const [cases, waiting, confirmed, promised, miaAsks, outbox, quotes, cogs, invoices, backup, held, bridge] = await Promise.all([
     CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } })
-      .select("orderNumber decisionQuestion updatedAt")
-      .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; decisionQuestion?: string; updatedAt?: Date }[]>(),
+      .select(QUESTION_FIELDS)
+      .lean<({ orderNumber?: string; decisionQuestion?: string; updatedAt?: Date } & Parameters<typeof heldCases>[1][number])[]>(),
     // As mesmas perguntas que «Prazos e alertas» mostra em «Precisa de si» (computeCsAlerts).
     CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["a_aguardar_cliente", "a_aguardar_fornecedor"] }, decisionQuestion: /\S/ })
       .select("orderNumber decisionQuestion updatedAt")
@@ -67,13 +68,16 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
     heldKeys(wid, now),
     WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("primeflowChatJid").lean(),
   ]);
+  // O que a Mia escreveu depois confere-se primeiro (Emanuel, 30/12/2026).
+  const toCheck = await heldCases(wid, cases);
   const staleBackup = backup.stale && (await ownsBackups(user)) ? { at: backup.since } : null;
   const queued = queuedMiaIds(outbox.map((o) => ({ status: o.status, miaMessageIds: (o.miaMessageIds ?? []).map(String) })));
   const plan = planMiaBatch(miaAsks.map(toMiaView), now.getTime(), queued);
   const miaRefs = new Map(miaAsks.map((d) => [String(d._id), (d as { orderNumber?: string }).orderNumber ?? ""]));
   return pendingDecisions({
     staleBackup,
-    cases: cases.map((c) => ({ id: String(c._id), ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
+    casesToCheck: toCheck.size,
+    cases: cases.filter((c) => !toCheck.has(String(c._id))).map((c) => ({ id: String(c._id), ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
     waitingQuestions: waiting.map((c) => ({ id: String(c._id), ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
     heldCompensations: confirmed.flatMap((c) => {
       const reason = compensationHold(String(c._id), c.compensation);

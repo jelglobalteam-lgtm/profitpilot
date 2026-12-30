@@ -143,7 +143,7 @@ export type CsCaseView = {
   proposedReplyPt: string;
   managerNote: string;
   decisionQuestion: string;
-  /** A Mia escreveu sobre a encomenda depois de a pergunta ser feita: pode já não estar certa. */
+  /** A Mia escreveu sobre a encomenda depois de a pergunta (ou a resposta proposta) ser escrita e conferida. */
   miaNews?: { at: string; from: string; text: string } | null;
   decision: CsDecision | null;
   compensation: CompensationView | null;

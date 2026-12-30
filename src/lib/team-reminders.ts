@@ -2,6 +2,7 @@ import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { toCaseView } from "@/lib/cs-data";
+import { heldCases } from "@/lib/mia-review";
 import { outreachSince } from "@/lib/cs-outreach";
 import { listWorkspaceMembers } from "@/lib/members";
 import { nextTaskNumber } from "@/lib/operation-tasks";
@@ -105,7 +106,8 @@ async function queuePendingCases(wid: Wid, now: Date, today: string) {
   })
     .lean<CsCaseDoc[]>();
   // As mesmas datas e a mesma separação do ecrã Casos.
-  const cases = rows.map((r) => {
+  const toCheck = await heldCases(wid, rows);
+  const cases = rows.filter((r) => !toCheck.has(String(r._id))).map((r) => {
     const v = toCaseView(r);
     const since = v.outreach && outreachSince(v.timeline, v.outreach);
     return { lastCustomerAt: new Date(v.lastCustomerAt), fromUs: !!v.outreach, outreachAt: since ? new Date(since) : null, createdAt: new Date(v.createdAt) };

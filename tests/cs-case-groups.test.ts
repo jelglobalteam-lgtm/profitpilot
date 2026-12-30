@@ -43,3 +43,19 @@ test("cancelamento já respondido, à espera do cliente ou do fornecedor, sai do
   assert.equal(isCancellation({ ...k, status: "resolvido" }), false);
   assert.equal(isCancellation({ ...base, status: "para_aprovar" }), false);
 });
+
+test("a Mia escreveu depois: o caso sai dos pendentes e dos temas até ser conferido", () => {
+  const miaNews = { at: "2026-12-20T10:00:00Z", from: "Mia", text: "#1001: returned" };
+  const c = { ...base, threat, issueType: "cancelamento", status: "para_aprovar", miaNews } as const;
+  assert.equal(groupOf(c), "conferir");
+  assert.equal(isPending(c), false);
+  assert.equal(isThreat(c), false);
+  assert.equal(isCancellation(c), false);
+  assert.equal(isPending({ ...c, miaNews: null }), true);
+  assert.equal(groupOf({ ...c, status: "escalar" }), "conferir");
+  // Já decidido, à espera, sem proposta ou com prazo do banco: fica como estava.
+  assert.equal(groupOf({ ...c, decision: "aprovado" }), "aprovado");
+  assert.equal(groupOf({ ...c, status: "a_aguardar_fornecedor" }), "a_aguardar_fornecedor");
+  assert.equal(groupOf({ ...c, proposedReply: "[Sem resposta proposta: falta ler]" }), "rotina");
+  assert.equal(isPending({ ...c, status: "escalar", decisionQuestion: "ESTORNO: submeter as provas até 24/12." }), true);
+});
