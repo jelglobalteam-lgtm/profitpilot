@@ -6,11 +6,24 @@ import type { CsCaseView, CsStatus } from "@/lib/cs-types";
  * (Moradas, Cancelamentos, Ameaças de chargeback) mostram só o que ainda espera uma decisão dele.
  */
 
-export type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "pendente" | "moradas" | "cancelamentos" | "ameaca";
+export type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "conferir" | "pendente" | "moradas" | "cancelamentos" | "ameaca";
 
 type GroupCase = Pick<CsCaseView, "status" | "decision" | "proposedReply" | "issueType" | "threat"> & {
   compensation?: { hold: string | null } | null;
+  decisionQuestion?: string;
+  miaNews?: CsCaseView["miaNews"];
 };
+
+/** Um estorno tem prazo no banco: nunca sai da vista do Emanuel. */
+const BANK_DEADLINE = /\b(estornos?|consultas? de pagamento|chargebacks?|contesta(ção|ções))(?![a-zà-ú])/i;
+
+/**
+ * A Mia escreveu sobre a encomenda e ainda ninguém conferiu se a resposta proposta continua certa (Emanuel, 30/12/2026):
+ * sai dos pendentes dele até a rotina reescrever a pergunta ou a validação a conferir (mia-review.ts).
+ */
+export function heldForMia(c: { status: string; decision: string | null; decisionQuestion?: string; miaNews?: unknown }): boolean {
+  return !!c.miaNews && !c.decision && ["para_aprovar", "escalar", "reembolso"].includes(c.status) && !BANK_DEADLINE.test(c.decisionQuestion ?? "");
+}
 
 /**
  * Caso sem proposta: a rotina deixou o texto de aviso no lugar da resposta. O trabalho é da rotina, não do Emanuel
@@ -30,14 +43,15 @@ export function groupOf(c: GroupCase): CaseGroup {
   }
   if (decidable && c.decision === "rejeitado") return "rejeitado";
   if ((decidable || c.status === "escalar") && !c.decision && isPlaceholder(c)) return "rotina";
+  if (heldForMia(c)) return "conferir";
   return c.status;
 }
 
 /** Casos que esperam uma ação do Emanuel: para aprovar, escalados e reembolsos. */
 export function isPending(c: GroupCase): boolean {
   const g = groupOf(c);
-  // Rejeitados (a rotina reescreve), aprovados (a rotina envia) e casos sem proposta estão com a rotina.
-  if (g === "aprovado" || g === "rejeitado" || g === "rotina") return false;
+  // Rejeitados (a rotina reescreve), aprovados (a rotina envia), casos sem proposta e por conferir estão com a rotina.
+  if (g === "aprovado" || g === "rejeitado" || g === "rotina" || g === "conferir") return false;
   // Moradas: só com proposta para aprovar ou escaladas; à espera do cliente são das rotinas (19/12/2026).
   return g === "para_aprovar" || g === "escalar" || g === "reembolso";
 }

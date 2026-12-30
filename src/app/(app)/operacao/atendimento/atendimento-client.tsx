@@ -25,6 +25,7 @@ import {
   MapPin,
   PenLine,
   Search,
+  SearchCheck,
   Send,
   ShieldAlert,
   Store,
@@ -371,6 +372,7 @@ const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "para_aprovar", label: CS_STATUS_LABEL.para_aprovar },
   { key: "aprovado", label: "Aprovados, a enviar" },
   { key: "rejeitado", label: "Rejeitados, a rever" },
+  { key: "conferir", label: "A conferir" },
   { key: "rotina", label: "Com a rotina (sem proposta)" },
   ...CS_STATUSES.filter((s) => s !== "para_aprovar").map((s) => ({ key: s as CaseGroup, label: CS_STATUS_LABEL[s] })),
 ];
@@ -397,6 +399,7 @@ const GROUP_ICON: Record<CaseGroup, LucideIcon> = {
   ameaca: ShieldAlert,
   aprovado: Send,
   rejeitado: PenLine,
+  conferir: SearchCheck,
   rotina: Bot,
   a_aguardar_cliente: Clock,
   a_aguardar_fornecedor: Truck,
@@ -408,7 +411,7 @@ const GROUP_ICON: Record<CaseGroup, LucideIcon> = {
 const GROUP_SECTIONS: { title: string; short?: string; keys: CaseGroup[] }[] = [
   { title: "Precisa de si", keys: ["pendente", "para_aprovar", "escalar", "reembolso"] },
   { title: "Por tema", keys: ["ameaca", "moradas", "cancelamentos"] },
-  { title: "Com a rotina ou à espera", short: "Rotina ou à espera", keys: ["aprovado", "rejeitado", "rotina", "a_aguardar_cliente", "a_aguardar_fornecedor"] },
+  { title: "Com a rotina ou à espera", short: "Rotina ou à espera", keys: ["conferir", "aprovado", "rejeitado", "rotina", "a_aguardar_cliente", "a_aguardar_fornecedor"] },
   { title: "Fechados", keys: ["respondido", "resolvido"] },
 ];
 
@@ -987,17 +990,11 @@ function Highlighted({ text }: { text: string }) {
 }
 
 /** Caixa "Preciso da sua decisão": o que se pede em cima, o contexto em tópicos e o campo da resposta. */
-function DecisionBox({ question, news, value, onChange, disabled }: { question: string; news: CsCaseView["miaNews"]; value: string; onChange: (v: string) => void; disabled: boolean }) {
+function DecisionBox({ question, held, value, onChange, disabled }: { question: string; /** Falta conferir o que a Mia escreveu: ainda não se pede nada. */ held: boolean; value: string; onChange: (v: string) => void; disabled: boolean }) {
   const { ask, points } = decisionPoints(question);
   return (
     <div className="space-y-2 rounded-lg border border-warning/60 bg-warning/10 p-3">
-      <p className="text-[13px] font-semibold text-warning">Preciso da sua decisão</p>
-      {news && (
-        <div className="rounded-md border border-negative/40 bg-surface p-2 text-sm">
-          <p className="font-medium text-negative">A Mia escreveu sobre isto a {fmtWhen(news.at)}, depois de esta pergunta ser feita. A pergunta pode já não estar certa.</p>
-          <p className="mt-1 whitespace-pre-line break-words">{news.text}</p>
-        </div>
-      )}
+      <p className="text-[13px] font-semibold text-warning">{held ? "Pergunta ainda por conferir" : "Preciso da sua decisão"}</p>
       {ask.length > 0 && (
         <div className="space-y-1 text-sm font-medium">
           {ask.map((s, i) => (
@@ -1572,6 +1569,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
   };
   const setReply = typing(setReplyText);
   const setDecisionText = typing(setDecisionNote);
+  const [decideNow, setDecideNow] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [negotiated, setNegotiated] = useState(false);
   const [promiseMax, setPromiseMax] = useState("");
@@ -1613,7 +1611,9 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
   const asksFirst = (promises.length > 0 && promiseCost === null) || (needsConfirm && !!comp && (comp.kind === "cancelamento" || mustNegotiate));
   const goApprove = () => (asksFirst ? setConfirming(true) : approve(needsConfirm));
   const refundLocked = c.status === "reembolso" || c.classification === "vermelho";
-  const canDecide = (c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar") && groupOf(c) !== "aprovado";
+  // Falta conferir o que a Mia escreveu: os botões só aparecem se ele quiser decidir já.
+  const toCheck = groupOf(c) === "conferir" && !decideNow;
+  const canDecide = (c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar") && groupOf(c) !== "aprovado" && !toCheck;
   // Reverter: aprovação ainda por enviar, ou "não responder"; nunca com a compensação já em execução ou executada.
   const compBusy = comp?.status === "em_execucao" || comp?.status === "executada";
   // Aprovado mas parado pela compensação: só se confirma de novo ou se reverte.
@@ -1684,7 +1684,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
           )}
           <p className="text-muted-foreground">
             {comp.status === "proposta" && "Por confirmar: só é executada depois de aprovar."}
-            {hold && `Parada à espera de si. ${hold} A app não a executa e o email ao cliente não sai. ${canDecide ? "Confirme-a no botão em baixo." : "O caso já está fechado, por isso não se confirma aqui."}`}
+            {hold && `Parada à espera de si. ${hold} A app não a executa e o email ao cliente não sai. ${canDecide ? "Confirme-a no botão em baixo." : toCheck ? "Falta conferir o que a Mia escreveu." : "O caso já está fechado, por isso não se confirma aqui."}`}
             {comp.status === "confirmada" && !hold && "Confirmado: a rotina executa no Shopify na próxima execução."}
             {comp.status === "em_execucao" && "A executar."}
             {comp.status === "executada" && `Executado${comp.transactionId ? ` (${comp.transactionId})` : ""}.`}
@@ -1696,8 +1696,22 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
       <CaseChanges changes={changes} />
       <Latest c={c} reply={reply} setReply={setReply} canEdit={canEdit} />
       {photoCount(c) > 0 && /\d{3,}/.test(c.orderNumber) && <PhotoCheckLine c={c} needed={needsCheck} canEdit={canEdit} onOpen={setComparing} />}
+      {c.miaNews && (
+        <div tabIndex={-1} className="rounded-lg border border-negative/40 bg-negative/5 p-3 text-sm outline-none">
+          <p className="font-medium text-negative">
+            A Mia escreveu sobre isto a {fmtWhen(c.miaNews.at)}, depois de {c.decisionQuestion ? "esta pergunta ser feita" : "esta resposta ser escrita"}.{" "}
+            {groupOf(c) === "conferir" ? "Está fora dos seus pendentes até conferirmos se continua certa. Não precisa de fazer nada." : "Pode já não estar certa."}
+          </p>
+          <p className="mt-1 whitespace-pre-line break-words">{c.miaNews.text}</p>
+          {toCheck && canEdit && (
+            <button type="button" onClick={(e) => { e.currentTarget.parentElement?.focus(); setDecideNow(true); }} className={cn("mt-2 inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-3.5 text-[13px] font-medium hover:bg-muted", TAP_PRESS, FOCUS_RING)}>
+              Decidir mesmo assim
+            </button>
+          )}
+        </div>
+      )}
       {c.decisionQuestion && (
-        <DecisionBox question={c.decisionQuestion} news={c.miaNews} value={decisionText} onChange={setDecisionText} disabled={!canEdit} />
+        <DecisionBox question={c.decisionQuestion} held={toCheck} value={decisionText} onChange={setDecisionText} disabled={!canEdit || toCheck} />
       )}
 
       {refundLocked && (
@@ -1752,7 +1766,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
           </div>
         </div>
       )}
-      {canEdit && (canDecide || c.status === "escalar" || c.status === "reembolso") && (
+      {canEdit && !toCheck && (canDecide || c.status === "escalar" || c.status === "reembolso") && (
         <div className="flex flex-wrap gap-2">
           {canDecide && (<>
           <button

@@ -1,11 +1,12 @@
 import "server-only";
 import mongoose from "mongoose";
+import { heldForMia } from "@/lib/cs-case-groups";
 import { plainText } from "@/lib/cs-case-search";
 import { connectToDatabase } from "@/lib/db";
 import { SHOP_BY_STORE } from "@/lib/mail/case-send";
 import type { GroupMessage } from "@/lib/mia-asked-core";
 import { miaChatKey, repeatedMessages } from "@/lib/mia-chat-bridge";
-import { caseChanges, citedOrders, isMiaInvoice, mergeTracking, miaAfterQuestion, partCited, type CitedOrder, type MiaNews, type TrackedOrder } from "@/lib/mia-review-core";
+import { caseChanges, citedOrders, isMiaInvoice, lastChecked, mergeTracking, miaAfterQuestion, partCited, type CitedOrder, type MiaNews, type TrackedOrder } from "@/lib/mia-review-core";
 import { goodsParts } from "@/lib/shipping-protection";
 import { CsCase } from "@/models/CsCase";
 import { CsMiaChat } from "@/models/CsMiaChat";
@@ -46,26 +47,34 @@ export async function miaSaid(wid: Wid, b: { miaChatJid: string; teamChatJid?: s
   return out.filter((m) => !isMiaInvoice(m.text)).sort((a, z) => a.at.getTime() - z.at.getTime());
 }
 
-type OpenQuestion = { _id: Wid; orderNumber?: unknown; decisionQuestion?: unknown; decision?: string | null; updatedAt?: Date | null; questionSeen?: { text?: string | null; at?: Date | null } | null };
+type OpenQuestion = { _id: Wid; orderNumber?: unknown; decisionQuestion?: unknown; proposedReply?: unknown; status?: string; timeline?: { at?: Date | string | null; summary?: unknown; text?: unknown }[]; decision?: string | null; updatedAt?: Date | null; questionSeen?: { text?: string | null; at?: Date | null } | null };
+
+/** Os campos que miaAfterQuestions precisa de ler. */
+export const QUESTION_FIELDS = "orderNumber status decisionQuestion proposedReply decision updatedAt questionSeen timeline.at timeline.summary timeline.text";
+const TO_DECIDE: ("para_aprovar" | "escalar" | "reembolso")[] = ["para_aprovar", "escalar", "reembolso"];
+/** O que se pede ao Emanuel: a pergunta ou, num caso por aprovar sem pergunta, a resposta proposta. */
+const asked = (c: OpenQuestion) => plainText(c.decisionQuestion).trim() ? plainText(c.decisionQuestion) : TO_DECIDE.some((s) => s === c.status) ? plainText(c.proposedReply) : "";
 
 /** updatedAt também muda com um anexo ou um pedido enviado à Mia: vale a hora em que a app viu esta pergunta pela primeira vez. */
 const writtenAt = (c: OpenQuestion, question: string) => (c.questionSeen?.at && c.questionSeen.text === question ? c.questionSeen.at : (c.updatedAt ?? null));
 
 /** Regista a hora das perguntas novas ou reescritas. Corre a cada leitura do grupo. */
 export async function noteQuestions(wid: Wid): Promise<void> {
-  const rows = await CsCase.find({ workspaceId: wid, deletedAt: null, decision: null, decisionQuestion: /\S/ }).select("decisionQuestion updatedAt questionSeen").lean<OpenQuestion[]>();
+  const rows = await CsCase.find({ workspaceId: wid, deletedAt: null, decision: null, $or: [{ decisionQuestion: /\S/ }, { status: { $in: TO_DECIDE }, proposedReply: /\S/ }] }).select("status decisionQuestion proposedReply updatedAt questionSeen").lean<OpenQuestion[]>();
   for (const c of rows) {
-    const text = plainText(c.decisionQuestion);
+    const text = asked(c);
     if (!c.updatedAt || c.questionSeen?.text === text) continue;
     await CsCase.updateOne({ _id: c._id, workspaceId: wid, updatedAt: c.updatedAt }, { $set: { questionSeen: { text, at: c.updatedAt } } }, { timestamps: false });
   }
 }
 
-/** Perguntas por decidir em que a Mia escreveu sobre a encomenda depois de a pergunta ser escrita. */
-export async function miaAfterQuestions(wid: Wid, cases: OpenQuestion[]): Promise<Map<string, MiaNews>> {
+/** Casos por decidir em que a Mia escreveu sobre a encomenda depois de a pergunta (ou a resposta proposta) ser escrita e conferida. */
+export async function miaAfterQuestions(wid: Wid, cases: OpenQuestion[], now = new Date()): Promise<Map<string, MiaNews>> {
   const open = cases.flatMap((c) => {
-    const question = plainText(c.decisionQuestion);
-    const since = question.trim() && !c.decision ? writtenAt(c, question) : null;
+    const question = asked(c);
+    const written = question.trim() && !c.decision ? writtenAt(c, question) : null;
+    const checked = lastChecked(c.timeline ?? [], now);
+    const since = written && checked && checked > written ? checked : written;
     return since ? [{ id: String(c._id), orderNumber: plainText(c.orderNumber), question, decision: "", since }] : [];
   });
   const b = open.length ? await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("miaChatJid teamChatJid").lean() : null;
@@ -78,6 +87,17 @@ export async function miaAfterQuestions(wid: Wid, cases: OpenQuestion[]): Promis
       return news ? [[c.id, news] as const] : [];
     }),
   );
+}
+
+/** Casos que ainda não se mostram ao Emanuel: falta conferir o que a Mia escreveu. Se não se conseguir ler, mostram-se todos. */
+export async function heldCases(wid: Wid, cases: OpenQuestion[]): Promise<Set<string>> {
+  try {
+    const news = await miaAfterQuestions(wid, cases);
+    return new Set(cases.filter((c) => heldForMia({ status: c.status ?? "", decision: c.decision ?? null, decisionQuestion: plainText(c.decisionQuestion), miaNews: news.get(String(c._id)) })).map((c) => String(c._id)));
+  } catch (e) {
+    console.error("[atendimento] casos por conferir com a Mia:", e);
+    return new Set();
+  }
 }
 
 export async function caseChangesBy(wid: Wid, ids: string[]): Promise<Map<string, GroupMessage[]>> {
