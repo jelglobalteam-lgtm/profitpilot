@@ -4,16 +4,16 @@ import { plainText } from "@/lib/cs-case-search";
 import { connectToDatabase } from "@/lib/db";
 import { toMiaView } from "@/lib/cs-data";
 import { forViewer, listOutbox } from "@/lib/whatsapp-outbox";
-import { MIA_ASKS, planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
+import { planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
 import type { MiaCoverageData } from "@/lib/mia-coverage";
-import { loadAsked, removedAsks, type AskedState } from "@/lib/mia-asked";
+import { heldIn, loadAsked, removedAsks, type AskedState } from "@/lib/mia-asked";
 import { heldReason } from "@/lib/mia-review-core";
 import { blockedProofs, missingProof } from "@/lib/mia-proof-core";
 import { subjects } from "@/lib/mia-asked-core";
+import { loadMiaAsks } from "@/lib/mia-asks-read";
 import { openPoints } from "@/lib/mia-joint-message";
 import { CsMiaChat } from "@/models/CsMiaChat";
 import { CsMiaCoverage } from "@/models/CsMiaCoverage";
-import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import type { CsMiaMessageView } from "@/lib/cs-types";
 
@@ -47,12 +47,7 @@ export async function loadMiaPanel(user: { workspaceId: string; role: string }, 
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const [docs, coverage, bridge, said, asked, removed] = await Promise.all([
-    // Sem a resposta dela nem o registo das comparações: pesam mais do que o resto e aqui não se usam (`reply` vem vazio).
-    CsMiaMessage.find({ workspaceId: wid, deletedAt: null, ...MIA_ASKS })
-      .select("-reply -asked -reviewNote")
-      .sort({ createdAt: -1 })
-      .limit(200)
-      .lean<CsMiaMessageDoc[]>(),
+    loadMiaAsks(user.workspaceId),
     loadMiaCoverage(user.workspaceId),
     WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("mode miaChatJid sendPolicy").lean(),
     // O que a Mia escreveu nos últimos dias, para ver que pontos ficaram sem resposta.
@@ -97,8 +92,8 @@ export function miaToApprove(messages: CsMiaMessageView[], outbox: { id: string;
   return [...fresh, ...reminders].filter((m) => !held.has(`m:${m.id}`)).length + outbox.filter((o) => o.status === "por_aprovar" && !held.has(`f:${o.id}`)).length;
 }
 
-/** Só o número para o contador do separador Mia no Atendimento. */
-export async function loadMiaPanelCount(user: { workspaceId: string; role: string }, askedRead?: Promise<AskedState>): Promise<number> {
-  const { messages, whatsapp, asked } = await loadMiaPanel(user, askedRead);
-  return miaToApprove(messages, whatsapp.outbox, new Set(asked.held.map((h) => h.key)));
+/** Só o número para o contador do separador Mia no Atendimento, com as leituras que a página já está a fazer. As já tratadas não contam: não se leem. */
+export async function loadMiaPanelCount(user: { workspaceId: string }, askedRead: Promise<AskedState>, asksRead: ReturnType<typeof loadMiaAsks>): Promise<number> {
+  const [docs, open, asked] = await Promise.all([asksRead, listOutbox(new mongoose.Types.ObjectId(user.workspaceId), 100, "mia", "abertas"), askedRead]);
+  return miaToApprove(docs.map(toMiaView), open, heldIn(asked));
 }

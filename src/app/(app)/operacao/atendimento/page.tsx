@@ -12,6 +12,8 @@ import { loadCsPending } from "@/lib/cs-pending";
 import { loadReviewItems } from "@/lib/cs-review-data";
 import { loadChanges } from "@/lib/cs-change-data";
 import { loadProductSales } from "@/lib/cs-product-sales";
+import { loadCosts } from "@/lib/cogs-points";
+import { loadMiaAsks } from "@/lib/mia-asks-read";
 import { loadAsked } from "@/lib/mia-asked";
 import { loadMiaCoverage, loadMiaPanelCount } from "@/lib/mia-panel-data";
 import { MIA_APPROVAL_HREF } from "@/lib/cs-pending-items";
@@ -34,25 +36,27 @@ export default async function AtendimentoPage({
   const user = await getCurrentUser();
   if (!user?.workspaceId) redirect("/login");
   // O quadro «Para decidir» usa as mesmas leituras: sem isto, faziam-se duas vezes.
-  const quotesRead = loadQuotes(user, store);
-  const cogsRead = loadCogsChanges(user, store);
+  const costsRead = loadCosts(user, store);
+  const quotesRead = loadQuotes(user, store, costsRead);
+  const cogsRead = loadCogsChanges(user, store, costsRead);
   const invoicesRead = loadInvoices(user.workspaceId);
+  const asksRead = loadMiaAsks(user.workspaceId);
   const askedRead = loadAsked(new mongoose.Types.ObjectId(user.workspaceId));
   // Quem a usa trata do erro; sem isto, uma falha na ligação antes disso ficava sem dono.
-  askedRead.catch(() => {});
+  for (const read of [askedRead, asksRead, costsRead]) read.catch(() => {});
   const [data, quotes, cogsChanges, shipments, invoices, pending, reviewItems, changes, productSales, miaCoverage, miaCount, mailReads] = await Promise.all([
-    loadCsData(user.workspaceId, askedRead),
+    loadCsData(user.workspaceId, askedRead, asksRead),
     quotesRead,
     cogsRead,
     loadShipments(user.workspaceId),
     invoicesRead,
     // Com uma loja escolhida, o quadro continua a contar todas.
-    loadCsPending(user, store ? { invoices: invoicesRead, asked: askedRead } : { quotes: quotesRead, cogs: cogsRead, invoices: invoicesRead, asked: askedRead }),
+    loadCsPending(user, store ? { invoices: invoicesRead, asked: askedRead, asks: asksRead } : { quotes: quotesRead, cogs: cogsRead, invoices: invoicesRead, asked: askedRead, asks: asksRead }),
     loadReviewItems(user.workspaceId),
     loadChanges(user.workspaceId),
     loadProductSales(user.workspaceId),
     loadMiaCoverage(user.workspaceId),
-    loadMiaPanelCount(user, askedRead),
+    loadMiaPanelCount(user, askedRead, asksRead),
     loadMailboxReads(user.workspaceId),
   ]);
   const canEdit = roleRank(user.role) >= roleRank("editor");

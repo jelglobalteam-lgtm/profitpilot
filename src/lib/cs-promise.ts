@@ -1,4 +1,5 @@
 import { historyKind } from "@/lib/cs-card-format";
+import { wellFormed } from "@/lib/cs-timeline-facts";
 
 /**
  * «Voltaremos a entrar em contacto»: garantia de que o cliente recebe mesmo o segundo email sem ter de o pedir
@@ -89,6 +90,17 @@ export function openPromise(c: PromiseCase, now: Date): OpenPromise | null {
     prepared,
   };
 }
+
+/**
+ * Para a base de dados: da cronologia, só as entradas que openPromise pode escolher como o nosso último email. As mais antigas do que a
+ * última com o papel «nos», e as do cliente, nunca são. Uma cronologia mal gravada vem inteira.
+ */
+export const promiseTimeline = {
+  $let: {
+    vars: { last: { $max: { $map: { input: { $filter: { input: { $cond: [{ $isArray: "$timeline" }, "$timeline", []] }, as: "t", cond: { $eq: ["$$t.role", "nos"] } } }, as: "t", in: "$$t.at" } } } },
+    in: { $cond: [wellFormed, { $filter: { input: "$timeline", as: "t", cond: { $and: [{ $gte: ["$$t.at", "$$last"] }, { $ne: ["$$t.role", "cliente"] }] } } }, "$timeline"] },
+  },
+};
 
 /** Casos que podem ter uma promessa em aberto: algum email nosso dos últimos 60 dias promete notícias. */
 export function promiseQuery(now: Date) {

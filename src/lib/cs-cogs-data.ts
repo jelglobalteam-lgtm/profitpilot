@@ -2,13 +2,11 @@ import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth";
-import { activeStoreQueryForUser } from "@/lib/store-scope";
+import { loadCosts } from "@/lib/cogs-points";
 import { Order } from "@/models/Order";
-import { Store } from "@/models/Store";
-import { CogsHistory } from "@/models/CogsHistory";
 import { CsQuote, type CsQuoteDoc } from "@/models/CsQuote";
 import { ProductCatalog } from "@/models/ProductCatalog";
-import { observedDiffers, productCostHistory, type CostPoint } from "@/lib/cogs-variant-history";
+import { observedDiffers, productCostHistory } from "@/lib/cogs-variant-history";
 
 export type CogsChangeView = {
   productId: string;
@@ -43,20 +41,23 @@ const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : nul
 export async function loadCogsChanges(
   user: Pick<CurrentUser, "workspaceId" | "storeAccess">,
   storeId?: string | null,
+  /** A mesma leitura das cotações, se quem chama já a está a fazer. */
+  costs = loadCosts(user, storeId),
 ): Promise<CogsChangeView[]> {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
-  const storeQuery = activeStoreQueryForUser(user);
-  if (storeId && mongoose.isValidObjectId(storeId)) storeQuery._id = new mongoose.Types.ObjectId(storeId);
-  const stores = await Store.find(storeQuery)
-    .select("name displayUrl shopDomain")
-    .lean<{ _id: mongoose.Types.ObjectId; name: string; displayUrl?: string; shopDomain?: string }[]>();
+  const { stores, points } = await costs;
   const storeIds = stores.map((s) => s._id);
   if (storeIds.length === 0) return [];
+  const quotes = await CsQuote.find({ workspaceId: wid, deletedAt: null }).lean<CsQuoteDoc[]>();
+  const history = new Map([...points].map(([id, p]) => [id, productCostHistory(p)]));
+  // Só um custo que mudou ou um preço visto por fora pode dar uma linha: as vendas dos outros produtos não se leem.
+  const candidates = [...new Set([...quotes.filter((q) => q.observed?.length).map((q) => q.productId), ...[...history].filter(([, h]) => h.lastChange).map(([id]) => id)])].filter(Boolean);
+  if (candidates.length === 0) return [];
   const sold = await Order.aggregate<{ _id: string; storeId: mongoose.Types.ObjectId; title: string; units: number; cost: number }>([
-    { $match: { workspaceId: wid, storeId: { $in: storeIds }, cancelledAt: null } },
+    { $match: { workspaceId: wid, storeId: { $in: storeIds }, cancelledAt: null, "lineItems.productId": { $in: candidates } } },
     { $unwind: "$lineItems" },
-    { $match: { "lineItems.productId": { $nin: [null, ""] } } },
+    { $match: { "lineItems.productId": { $in: candidates } } },
     { $sort: { orderDate: 1 } },
     {
       $group: {
@@ -69,33 +70,20 @@ export async function loadCogsChanges(
     },
   ]);
   const productIds = sold.map((s) => s._id);
-  const [quotes, costs, catalog] = await Promise.all([
-    CsQuote.find({ workspaceId: wid, deletedAt: null, productId: { $in: productIds } }).lean<CsQuoteDoc[]>(),
-    CogsHistory.find({ storeId: { $in: storeIds }, productId: { $in: productIds } })
-      .sort({ effectiveFrom: 1 })
-      .select("productId variantId cost effectiveFrom")
-      .lean<{ productId: string; variantId?: string; cost: number; effectiveFrom: Date }[]>(),
-    ProductCatalog.find({ storeId: { $in: storeIds }, productId: { $in: productIds } })
-      .select("productId handle")
-      .lean<{ productId: string; handle?: string | null }[]>(),
-  ]);
+  const catalog = await ProductCatalog.find({ storeId: { $in: storeIds }, productId: { $in: productIds } })
+    .select("productId handle")
+    .lean<{ productId: string; handle?: string | null }[]>();
   const quoteBy = new Map(quotes.map((q) => [q.productId, q]));
   const handleBy = new Map(catalog.filter((c) => c.handle).map((c) => [c.productId, c.handle as string]));
   const host = new Map(
     stores.map((s) => [String(s._id), (s.displayUrl || s.shopDomain || "").replace(/^https?:\/\//, "").replace(/\/+$/, "")]),
   );
   const storeName = new Map(stores.map((s) => [String(s._id), s.name]));
-  const pointsBy = new Map<string, CostPoint[]>();
-  for (const c of costs) {
-    const list = pointsBy.get(c.productId) ?? [];
-    list.push({ cost: c.cost, from: new Date(c.effectiveFrom), variantId: c.variantId ?? null });
-    pointsBy.set(c.productId, list);
-  }
 
   const out: CogsChangeView[] = [];
   for (const s of sold) {
     const q = quoteBy.get(s._id);
-    const hist = productCostHistory(pointsBy.get(s._id) ?? []);
+    const hist = history.get(s._id) ?? productCostHistory([]);
     const change = hist.lastChange;
     const registered = hist.current ?? q?.currentCogs ?? (s.cost || null);
     const obs = q?.observed?.length ? q.observed[q.observed.length - 1] : null;
