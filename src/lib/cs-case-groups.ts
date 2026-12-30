@@ -1,4 +1,4 @@
-import type { CsCaseView, CsStatus } from "@/lib/cs-types";
+import type { CsCaseView, CsClass, CsStatus } from "@/lib/cs-types";
 
 /**
  * Filtros do ecrã Casos (Atendimento). Separado do componente para se poder testar.
@@ -48,7 +48,7 @@ export function groupOf(c: GroupCase): CaseGroup {
   return c.status;
 }
 
-/** Casos que esperam uma ação do Emanuel: para aprovar, escalados e reembolsos. */
+/** Casos que esperam uma ação do Emanuel: para aprovar, à espera de decisão e reembolsos. */
 export function isPending(c: GroupCase): boolean {
   const g = groupOf(c);
   // Rejeitados (a rotina reescreve), aprovados (a rotina envia), casos sem proposta e por conferir estão com a rotina.
@@ -83,11 +83,20 @@ export function isThreat(c: GroupCase): boolean {
 }
 
 /**
- * Casos escalados e ainda em aberto (30/12/2026): só o que ele escala no botão, e é ele que retira. O estado
- * «escalar» que a rotina grava não conta: esses casos esperam uma decisão e ficam nos pendentes. Nas encomendas escaladas entram
- * os casos que esperam uma decisão, também enquanto falta conferir o que a Mia escreveu, e o caso que escalou enquanto não decidir, mesmo que a rotina o tenha posto à
- * espera. Depois de decidido ou fechado sai desta lista.
+ * Casos escalados e ainda em aberto (30/12/2026): só o que ele escala no botão, e é ele que retira. O estado «escalar» que a
+ * rotina grava não conta. Entram os casos da encomenda que esperam uma decisão, também enquanto falta conferir o que a Mia
+ * escreveu, e o caso que escalou enquanto não decidir, mesmo que a rotina o tenha posto à espera. Decidido ou fechado, sai.
  */
 export function isEscalated(c: GroupCase): boolean {
   return !!c.escalated && c.status !== "respondido" && c.status !== "resolvido" && (c.escalated.undecided || isPending(c) || groupOf(c) === "conferir");
+}
+
+/** A cor que o caso mostra: o que a rotina gravou como «escalar» precisa sempre de uma decisão, seja qual for a classificação. */
+export function shownClass(c: { status: string; classification: CsClass }): CsClass {
+  return c.status === "escalar" ? "vermelho" : c.classification;
+}
+
+/** Filtro «Precisa de decisão»: os pendentes que mostram essa etiqueta. Os escalados mostram a marca e têm lista própria. */
+export function needsDecision(c: GroupCase & { classification: CsClass }): boolean {
+  return isPending(c) && !c.escalated && shownClass(c) === "vermelho";
 }

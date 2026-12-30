@@ -90,7 +90,7 @@ import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { computeCsAlerts } from "@/lib/cs-rules";
 import { DeadlinesTab } from "./deadlines-tab";
-import { groupOf, isAddress, isCancellation, isEscalated, isPending, isThreat, type CaseGroup } from "@/lib/cs-case-groups";
+import { groupOf, isAddress, isCancellation, isEscalated, isPending, isThreat, needsDecision, shownClass, type CaseGroup } from "@/lib/cs-case-groups";
 import { DECISION_DONE, afterDecision, withDecisions, type DecisionInput, type LocalDecision } from "@/lib/cs-decision-view";
 import { buildCaseSearch, searchCases, searchWords, type CaseSearchHit } from "@/lib/cs-case-search";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
@@ -243,7 +243,7 @@ function ThreatBadge({ at, text }: { at: string; text: string }) {
  * escala no botão (Emanuel, 30/12/2026). Num caso escalado, a etiqueta vermelha confundia-se com a marca e não se mostra.
  */
 function ClassPill({ c }: { c: CsCaseView }) {
-  const tone = c.status === "escalar" ? "vermelho" : c.classification;
+  const tone = shownClass(c);
   if (c.escalated && tone === "vermelho") return null;
   return <Pill tone={tone} title={CLASS_HINT[tone]}>{CLASS_LABEL[tone]}</Pill>;
 }
@@ -626,8 +626,7 @@ const YOURS = new Set<CaseGroup>(["pendente", "escalados", "para_aprovar", "esca
 function inGroup(c: CsCaseView, group: CaseGroup): boolean {
   if (group === "pendente") return isPending(c);
   if (group === "escalados") return isEscalated(c);
-  // Os que a rotina pôs à espera de uma decisão; os escalados na app têm lista própria.
-  if (group === "escalar") return groupOf(c) === "escalar" && !isEscalated(c);
+  if (group === "escalar") return needsDecision(c);
   if (group === "moradas") return isAddress(c);
   if (group === "cancelamentos") return isCancellation(c);
   if (group === "ameaca") return isThreat(c);
@@ -683,8 +682,9 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
     const m = new Map<CaseGroup, number>();
     for (const c of cases) {
       const g = groupOf(c);
-      if (inGroup(c, g)) m.set(g, (m.get(g) ?? 0) + 1);
+      if (g !== "escalar") m.set(g, (m.get(g) ?? 0) + 1);
       if (isEscalated(c)) m.set("escalados", (m.get("escalados") ?? 0) + 1);
+      if (needsDecision(c)) m.set("escalar", (m.get("escalar") ?? 0) + 1);
       if (isPending(c)) m.set("pendente", (m.get("pendente") ?? 0) + 1);
       if (isAddress(c)) m.set("moradas", (m.get("moradas") ?? 0) + 1);
       if (isCancellation(c)) m.set("cancelamentos", (m.get("cancelamentos") ?? 0) + 1);

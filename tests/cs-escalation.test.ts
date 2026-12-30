@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { escalationOf, sameOrder, stateBefore, beforeEscalation, type EscalationSource } from "@/lib/cs-escalation";
-import { isEscalated, isPending } from "@/lib/cs-case-groups";
+import { isEscalated, isPending, needsDecision } from "@/lib/cs-case-groups";
 import { escalatedBlocker } from "@/lib/mail/case-auto-core";
 import type { CsDecision, CsStatus } from "@/lib/cs-types";
 
@@ -96,4 +96,14 @@ test("o estado «escalar» gravado pela rotina não é um caso escalado: fica no
   assert.equal(back.status, "escalar", "ao retirar volta ao estado que a rotina tinha gravado, que não envia nada sozinho");
   assert.equal(isEscalated(back), false);
   assert.equal(isPending(back), true);
+});
+
+test("o filtro «Precisa de decisão» conta os pendentes que mostram essa etiqueta, menos os escalados", () => {
+  const c = view({ id: "r", status: "escalar" }, []);
+  assert.equal(needsDecision({ ...c, classification: "amarelo" }), true);
+  const red = view({ id: "s" }, []);
+  assert.equal(needsDecision({ ...red, classification: "vermelho" }), true);
+  assert.equal(needsDecision({ ...red, classification: "verde" }), false);
+  assert.equal(needsDecision({ ...view({ id: "t" }), classification: "vermelho" }), false, "da encomenda escalada");
+  assert.equal(needsDecision({ ...red, status: "respondido", classification: "vermelho" }), false);
 });
