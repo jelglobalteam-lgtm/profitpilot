@@ -81,7 +81,7 @@ test("ao retirar a marca, o caso volta ao que era, com a rejeição e a nota que
 });
 
 test("nada sai sem aprovação numa encomenda escalada", () => {
-  assert.match(escalatedBlocker({ escalated: true })!, /escalada/);
+  assert.match(escalatedBlocker({ escalated: true })!, /escalado/);
   assert.equal(escalatedBlocker({}), null);
 });
 

@@ -197,7 +197,7 @@ export function autoTemplateBlocker(c: SendCase, t: AutoTemplate | null): string
   return null;
 }
 
-export const escalatedBlocker = (ctx: Pick<AutoContext, "escalated">): string | null => (ctx.escalated ? "a encomenda está escalada: decide o Emanuel." : null);
+export const escalatedBlocker = (ctx: Pick<AutoContext, "escalated">): string | null => (ctx.escalated ? "está escalado: espera uma decisão." : null);
 
 /** A proposta foi rejeitada e o cliente não escreveu depois disso. */
 export function rejectedSince(c: SendCase, known: number): boolean {

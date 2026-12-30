@@ -1767,6 +1767,8 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
     };
   }, []);
   const [dialog, setDialog] = useState<"rejeitado" | "escalado" | null>(null);
+  /** A marca que já se retirou no servidor: diz-se logo, porque a página pode demorar a voltar a ser lida. */
+  const [removedMark, setRemovedMark] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [reply, setReplyText] = useState(c.proposedReply);
   const [decisionText, setDecisionNote] = useState("");
@@ -1874,14 +1876,25 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
         <div className="space-y-2 rounded-lg border border-l-4 border-border border-l-foreground p-3 text-sm">
           <p className="flex items-center gap-1.5 font-medium">
             <Flag aria-hidden className="h-4 w-4 shrink-0" />
-            {c.orderNumber ? `Encomenda ${c.orderNumber} escalada` : "Caso escalado"} a {fmtWhen(c.escalated.at)}
+            Escalado a {fmtWhen(c.escalated.at)}
           </p>
           {c.escalated.note && <p className="whitespace-pre-wrap break-words">{c.escalated.note}</p>}
-          {canEdit && (
+          {removedMark === c.escalated.at && (
+            <p role="status" className="text-muted-foreground">
+              Retirado de escalados. A lista atualiza-se dentro de segundos.
+            </p>
+          )}
+          {canEdit && removedMark !== c.escalated.at && (
             <button
               type="button"
               disabled={pending}
-              onClick={() => run(() => unescalateCsOrderAction({ caseId: c.id }), () => onUndone(c.id))}
+              onClick={() => {
+                const mark = c.escalated!.at;
+                run(() => unescalateCsOrderAction({ caseId: c.id }), () => {
+                  setRemovedMark(mark);
+                  onUndone(c.id);
+                });
+              }}
               className={cn("inline-flex min-h-10 items-center rounded-full border border-border bg-surface px-3.5 text-[13px] font-medium hover:bg-muted disabled:opacity-50", TAP_PRESS, FOCUS_RING)}
             >
               Retirar de escalados
@@ -2201,11 +2214,11 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface p-4">
             <h3 className="text-base font-semibold">
-              {dialog === "rejeitado" ? "Porque rejeita esta resposta?" : c.orderNumber ? `Porque escala a encomenda ${c.orderNumber}?` : "Porque escala este caso?"}
+              {dialog === "rejeitado" ? "Porque rejeita esta resposta?" : "Porque escala?"}
             </h3>
             {dialog === "escalado" && (
               <p className="text-sm text-muted-foreground">
-                {c.orderNumber ? "Tudo desta encomenda fica marcado como escalado, também os emails que chegarem depois." : "O caso fica marcado como escalado."} Enquanto não decidir, está em «Escalados».
+                Fica em «Escalados», com toda a troca de emails deste cliente sobre {c.orderNumber || "o assunto"}, também os que chegarem depois.
               </p>
             )}
             <textarea
