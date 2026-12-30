@@ -29,8 +29,9 @@ async function shopifyGraphQL<T>(
   accessToken: string,
   query: string,
   variables?: Record<string, unknown>,
+  version = SHOPIFY_API_VERSION,
 ): Promise<T> {
-  const url = `https://${domain}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`;
+  const url = `https://${domain}/admin/api/${version}/graphql.json`;
   const res = await fetch(url, {
     method: "POST",
     headers: {
@@ -139,6 +140,7 @@ function parseSessionRows(
 export async function runShopifyQL(
   store: Pick<StoreDoc, "credentials" | "shopDomain">,
   queries: readonly string[],
+  version?: string,
 ): Promise<Array<{ columns: Array<{ name: string }>; rows: unknown } | null>> {
   if (!store.credentials || !store.shopDomain) {
     throw new Error("Loja sem credenciais Shopify.");
@@ -169,6 +171,7 @@ export async function runShopifyQL(
       }
     }`,
       { q },
+      version,
     );
     const payload = data.shopifyqlQuery;
     if (!payload) {

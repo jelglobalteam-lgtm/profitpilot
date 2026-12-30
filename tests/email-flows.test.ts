@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildBoard, campaignName, emailWarnings, flowKind, orderMoney, parseCheckouts, parseOrders, parseVisits, type EmailVisitDay } from "@/lib/email/flows-core";
+import { buildBoard, campaignName, emailWarnings, flowKind, orderMoney, parseCheckouts, parseOrders, parseSends, parseVisits, type EmailSendDay, type EmailVisitDay } from "@/lib/email/flows-core";
 import { addDaysToDateKey } from "@/lib/store-timezone";
 
 const TODAY = "2026-05-31";
 const back = (n: number) => addDaysToDateKey(TODAY, -n, "UTC");
 const visit = (n: number, campaign: string, visits = 1): EmailVisitDay => ({ day: back(n), campaign, visits, checkouts: 0, completed: 0 });
+const sent = (n: number, id: string, title: string, sends = 1): EmailSendDay => ({ day: back(n), id, title, sends, clicks: 0, complaints: 0, unsubscribes: 0 });
 const daily = (campaign: string, from: number, to: number, visits = 1) => Array.from({ length: from - to + 1 }, (_, i) => visit(from - i, campaign, visits));
 const lost = (perDay: number) => Array.from({ length: 30 }, (_, i) => ({ day: back(i), reached: perDay + 1, completed: 1 }));
 
@@ -55,7 +56,7 @@ test("o quadro soma por email e só no período", () => {
   ];
   const money = new Map([["1001", { revenue: 50, margin: 20 }], ["1002", { revenue: 40, margin: 10 }]]);
   const b = buildBoard([visit(1, "A", 5), visit(4, "B", 2), visit(60, "A", 9)], orders, money, (d) => d >= back(30));
-  assert.deepEqual(b.flows.map((f) => [f.name, f.visits, f.orders, f.revenue, f.margin, f.lastVisit]), [["A", 5, 2, 90, 30, back(1)], ["B", 2, 0, 0, 0, back(4)]]);
+  assert.deepEqual(b.flows.map((f) => [f.name, f.visits, f.orders, f.revenue, f.margin]), [["A", 5, 2, 90, 30], ["B", 2, 0, 0, 0]]);
   assert.deepEqual([b.visits, b.orders, b.revenue, b.margin, b.unknownOrders], [7, 2, 90, 30, 0]);
 });
 
@@ -91,4 +92,36 @@ test("um fluxo de checkout que parou dá um só aviso", () => {
 
 test("loja que não usa os emails da Shopify não recebe avisos", () => {
   assert.deepEqual(emailWarnings([], lost(100), TODAY), []);
+});
+
+test("lê os envios e ignora linhas sem dia ou sem email", () => {
+  const row = { day: "2026-05-30", marketing_activity_id: "gid://shopify/MarketingActivity/180400000001", marketing_activity_title: "Ola", engagements_sends: "12", engagements_unique_clicks: "3", engagements_complaints: 1, engagements_unsubscribes: null };
+  assert.deepEqual(parseSends([row, { ...row, day: null }, { ...row, marketing_activity_id: null }]), [
+    { day: "2026-05-30", id: "180400000001", title: "Ola", sends: 12, clicks: 3, complaints: 1, unsubscribes: 0 },
+  ]);
+  assert.deepEqual(parseSends(null), []);
+});
+
+test("os envios juntam-se às visitas pelo número do email, mesmo com o assunto mudado", () => {
+  const sends = [sent(1, "180400000001", "Assunto novo", 10), sent(5, "180400000001", "Assunto novo", 5), sent(60, "180400000001", "Assunto novo", 99), sent(2, "180400000002", "Sem visitas", 7)];
+  const b = buildBoard([visit(1, "Assunto novo_180400000001", 2), visit(3, "Assunto velho_180400000001", 1)], [], new Map(), (d) => d >= back(30), sends);
+  assert.deepEqual(b.flows.map((f) => [f.name, f.sent, f.visits, f.lastSent]), [["Assunto novo", 15, 3, back(1)], ["Sem visitas", 7, 0, back(2)]]);
+  assert.equal(b.sent, 22);
+});
+
+test("sem envios lidos, o número fica por saber e não a zero", () => {
+  const b = buildBoard([visit(1, "A_180400000001", 2)], [], new Map(), () => true);
+  assert.deepEqual([b.sent, b.flows[0].sent], [null, null]);
+});
+
+test("um email que continua a sair não está parado", () => {
+  const visits = daily("Fluxo_180400000001", 35, 8);
+  assert.deepEqual(emailWarnings(visits, [], TODAY, [sent(2, "180400000001", "Fluxo")]), []);
+  assert.equal(emailWarnings(visits, [], TODAY, [sent(9, "180400000001", "Fluxo")]).length, 1);
+});
+
+test("com o email de checkout a sair, não se avisa que ele não funciona", () => {
+  const other = daily("Riprendi da dove avevi lasciato!", 35, 1);
+  assert.deepEqual(emailWarnings(other, lost(30), TODAY, [sent(0, "180400000003", "Completa il tuo ordine!", 3)]), []);
+  assert.equal(emailWarnings(other, lost(30), TODAY, [sent(20, "180400000003", "Completa il tuo ordine!", 3)]).length, 1);
 });

@@ -1,5 +1,5 @@
 import mongoose, { Schema } from "mongoose";
-import type { CheckoutDay, EmailOrder, EmailVisitDay } from "@/lib/email/flows-core";
+import type { CheckoutDay, EmailOrder, EmailSendDay, EmailVisitDay } from "@/lib/email/flows-core";
 
 /** Últimos 90 dias dos emails da Shopify de uma loja. Um registo por loja, trocado por inteiro em cada leitura. */
 const EmailStoreStatsSchema = new Schema(
@@ -9,6 +9,9 @@ const EmailStoreStatsSchema = new Schema(
     visits: { type: Schema.Types.Mixed, default: [] },
     orders: { type: Schema.Types.Mixed, default: [] },
     checkouts: { type: Schema.Types.Mixed, default: [] },
+    sends: { type: Schema.Types.Mixed, default: [] },
+    /** Só os envios falharam: o resto foi lido. */
+    sendsError: { type: String, default: "" },
     readAt: { type: Date, default: null },
     /** A última tentativa falhou: o que está guardado é de `readAt`. */
     error: { type: String, default: "" },
@@ -16,11 +19,13 @@ const EmailStoreStatsSchema = new Schema(
   { timestamps: true, collection: "email_store_stats" },
 );
 
-export type EmailStoreStatsDoc = Omit<mongoose.InferSchemaType<typeof EmailStoreStatsSchema>, "visits" | "orders" | "checkouts"> & {
+export type EmailStoreStatsDoc = Omit<mongoose.InferSchemaType<typeof EmailStoreStatsSchema>, "visits" | "orders" | "checkouts" | "sends"> & {
   _id: mongoose.Types.ObjectId;
   visits: EmailVisitDay[];
   orders: EmailOrder[];
   checkouts: CheckoutDay[];
+  /** Falta nos registos de antes de haver envios. */
+  sends?: EmailSendDay[];
 };
 
 export const EmailStoreStats =
