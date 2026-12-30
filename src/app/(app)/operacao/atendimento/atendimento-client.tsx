@@ -406,6 +406,8 @@ const recentDecisions = new Map<string, LocalDecision>();
 
 export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, pendingLists, canEdit, miaCoverage, miaCount, mailReads, isOwner }: { isOwner: boolean; /** Os casos de cada linha do «Para decidir» (nas que não são de casos, só a contagem). */ pendingLists: Record<string, string[]>; productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; miaCoverage: MiaCoverageView }) {
   const router = useRouter();
+  /** A página WhatsApp pode demorar segundos: o separador diz logo que está a abrir. */
+  const [openingMia, openMia] = useTransition();
   // As decisões acabadas de gravar contam logo na lista e nos números, enquanto a página volta a ser lida.
   const [decided, setDecided] = useState<ReadonlyMap<string, LocalDecision>>(() => new Map(recentDecisions));
   const { cases, active: justDecided } = useMemo(() => withDecisions(loaded.cases, decided), [loaded.cases, decided]);
@@ -529,7 +531,8 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
       <PageTabs
         active={tab}
         // A Mia aprova-se na página WhatsApp: o separador continua aqui, com o contador, mas leva para lá.
-        onChange={(id) => id !== tab && leaveUnsaved(() => (id === "mia" ? router.push(MIA_APPROVAL_HREF) : (setOpenedCase(null), setTab(id))))}
+        onChange={(id) => id !== tab && leaveUnsaved(() => (id === "mia" ? openMia(() => router.push(MIA_APPROVAL_HREF)) : (setOpenedCase(null), setTab(id))))}
+        opening={openingMia ? "mia" : null}
         mobilePrimary={["casos", "mia"]}
         tabs={[
           { id: "casos", label: "Casos", badge: withBang("casos", pill(pendingCount)) },
@@ -1379,17 +1382,16 @@ function OutreachBreak({ o, customerWrote, customerAt }: { o: Outreach; customer
  */
 function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string; setReply: (v: string) => void; canEdit: boolean }) {
   const open = c.status === "para_aprovar" || c.status === "reembolso" || c.status === "escalar";
-  const edited = reply !== c.proposedReply;
+  const edited = !c.lite && reply !== c.proposedReply;
   const hasClient = !!(c.lite || c.lastCustomerEmailNewerSummary || c.lastCustomerEmailPt || c.lastCustomerEmailOriginal);
-  const hasReply = !!(c.proposedReplyPt || c.proposedReply);
+  const hasReply = !!(c.lite || c.proposedReplyPt || c.proposedReply);
   const hasPhotos = c.images.length > 0 || !!c.photosLink;
   if (!hasClient && !hasReply && !hasPhotos) return null;
-  const lastIn = [...c.timeline].reverse().find((t) => t.role === "cliente");
   return (
     <div className="flex flex-col gap-3">
       {(!c.outreach || c.customerWrote) && (
       <div className="mr-auto w-full max-w-[85%] space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
-        <SectionLabel at={lastIn?.at ?? c.lastCustomerAt}>Último email do cliente</SectionLabel>
+        <SectionLabel at={c.lastInAt ?? c.lastCustomerAt}>Último email do cliente</SectionLabel>
         {c.outreach?.courtesy ? (
           <AnsweredTag>Só cortesia, não precisava de resposta</AnsweredTag>
         ) : (
@@ -1421,13 +1423,15 @@ function Latest({ c, reply, setReply, canEdit }: { c: CsCaseView; reply: string;
         <CustomerPhotos c={c} />
       </div>
       )}
-      {c.outreach && <OutreachBreak o={c.outreach} customerWrote={c.customerWrote} customerAt={lastIn?.at ?? c.lastCustomerAt} />}
+      {c.outreach && <OutreachBreak o={c.outreach} customerWrote={c.customerWrote} customerAt={c.lastInAt ?? c.lastCustomerAt} />}
       <div className={`ml-auto w-full max-w-[85%] space-y-2 rounded-lg border p-3 text-sm ${open ? "border-dashed border-accent bg-accent/5" : "border-accent/40 bg-accent/10"}`}>
         <div className="flex flex-wrap items-center gap-2">
           <SectionLabel>{open ? (c.outreach ? "Novo email nosso (por aprovar)" : "Resposta proposta (por aprovar)") : "Última resposta guardada (já tratada)"}</SectionLabel>
           {edited && <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">Editada</span>}
         </div>
-        {hasReply ? (
+        {c.lite ? (
+          <TextOnTheWay />
+        ) : hasReply ? (
           <ReplyText text={c.proposedReplyPt || c.proposedReply} />
         ) : (
           <p className="text-muted-foreground">Sem resposta proposta.</p>
@@ -1702,6 +1706,7 @@ function EmailThread({ c }: { c: CsCaseView }) {
 
 /** Uma linha por passo (mais recente primeiro): data, tipo e a primeira frase; o resto abre ao carregar. */
 function HistoryList({ c }: { c: CsCaseView }) {
+  if (c.lite) return <TextOnTheWay />;
   const items = sortedTimeline(c).reverse();
   if (!items.length) return <p className="text-sm text-muted-foreground">Sem histórico.</p>;
   return (
@@ -1748,7 +1753,7 @@ function MoreDetails({ c }: { c: CsCaseView }) {
   const emailCount = caseEmails(c).length;
   const tabs: [MoreTab, string][] = [
     ["emails", c.lite ? "Emails" : `Emails (${emailCount})`],
-    ["historico", `Histórico (${c.timeline.length})`],
+    ["historico", `Histórico (${c.timelineCount})`],
     ["dados", "Dados do caso"],
   ];
   return (
@@ -1828,6 +1833,12 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
   const [removedMark, setRemovedMark] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [reply, setReplyText] = useState(c.proposedReply);
+  // Num caso leve a resposta chega depois de ele abrir.
+  const [wasLite, setWasLite] = useState(!!c.lite);
+  if (wasLite !== !!c.lite) {
+    setWasLite(!!c.lite);
+    if (!c.lite) setReplyText(c.proposedReply);
+  }
   const [decisionText, setDecisionNote] = useState("");
   // Depois de uma decisão gravada, o que está escrito já não conta como «por guardar», até se voltar a escrever.
   const [saved, setSaved] = useState(false);
@@ -1855,7 +1866,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
   // Com o máximo já escrito no caso, usa-se esse, à vista, sem lho perguntar.
   const promises = scanReplyPromises(reply, needsConfirm ? "confirmada" : (comp?.status ?? null));
   const promiseCost = promises.length ? costInCase(c.decisionQuestion) : null;
-  const edited = reply !== c.proposedReply;
+  const edited = !c.lite && reply !== c.proposedReply;
   // Lê em português, se a tradução tiver as mesmas frases.
   const promisesPt = edited ? [] : scanReplyPromises(c.proposedReplyPt, needsConfirm ? "confirmada" : (comp?.status ?? null));
   useUnsavedText(canEdit && !saved && (edited || !!decisionText.trim() || !!reason.trim()));

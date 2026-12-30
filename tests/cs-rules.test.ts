@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CS_PHASES, computeCsAlerts } from "@/lib/cs-rules";
+import { timelineFacts } from "@/lib/cs-timeline-facts";
 import type { CsCaseView, CsMiaMessageView } from "@/lib/cs-types";
 
 const NOW = Date.parse("2026-12-22T12:00:00Z");
@@ -16,6 +17,9 @@ function fakeCase(over: Partial<CsCaseView> = {}): CsCaseView {
     customerEmail: "cliente@example.com",
     orderNumber: "#9001",
     timeline: [],
+    timelineCount: 0,
+    lastInAt: null,
+    noReplyAt: null,
     proposedReply: "Gentile cliente, ...",
     decisionQuestion: "",
     decision: "aprovado",
@@ -79,8 +83,8 @@ test("cliente sem resposta há mais de 24 h fica com as rotinas; cortesia não c
   const wrote = { lastSentAt: ago(100), lastCustomerAt: ago(30) };
   assert.equal(computeCsAlerts([fakeCase(wrote)], [], NOW).routines[0]?.kind, "sem_resposta");
   assert.equal(computeCsAlerts([fakeCase({ ...wrote, lastCustomerAt: ago(10) })], [], NOW).routines.length, 0);
-  const thanks = [{ at: ago(30), summary: "Email de cortesia (R6)." }] as CsCaseView["timeline"];
-  assert.equal(computeCsAlerts([fakeCase({ ...wrote, timeline: thanks })], [], NOW).routines.length, 0);
+  const noReplyAt = timelineFacts([{ at: ago(30), summary: "Email de cortesia (R6)." }]).noReplyAt!.toISOString();
+  assert.equal(computeCsAlerts([fakeCase({ ...wrote, noReplyAt })], [], NOW).routines.length, 0);
 });
 
 test("notícias prometidas há mais de 48 h e silêncio de 10 dias são das rotinas", () => {

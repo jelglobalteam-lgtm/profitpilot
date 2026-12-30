@@ -25,7 +25,7 @@ async function fetchAll(): Promise<void> {
 }
 
 /**
- * Traz o texto dos emails que a lista não traz: do caso aberto e, quando se procura no texto (`all`), de todos.
+ * Traz a cronologia, os emails e a resposta que a lista não traz: do caso aberto e, quando se procura no texto (`all`), de todos.
  * `missing`: ainda há casos cujo texto não se pode procurar.
  */
 export function useCaseTexts(cases: CsCaseView[], openId: string | null, all: boolean) {
@@ -36,7 +36,7 @@ export function useCaseTexts(cases: CsCaseView[], openId: string | null, all: bo
 
   const open = cases.find((c) => c.id === openId);
   /** Muda quando o caso muda: volta a ler-se. */
-  const wanted = open?.lite && !textIsCurrent(open, texts.get(open.id)) ? `${open.id}|${open.updatedAt}|${open.timeline.length}` : null;
+  const wanted = open?.lite && !textIsCurrent(open, texts.get(open.id)) ? `${open.id}|${open.updatedAt}|${open.timelineCount}` : null;
   useEffect(() => {
     if (!wanted) return;
     let alive = true;
