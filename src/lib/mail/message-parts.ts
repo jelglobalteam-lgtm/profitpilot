@@ -47,6 +47,11 @@ export async function openMessage(c: PartClient, meta: MailMeta, limit: number):
   return { parsed, files: parsed.attachments ?? [] };
 }
 
+/** Os cabeçalhos com um deles trocado, mesmo que ocupe várias linhas. */
+function withHeader(head: string, name: string, value: string): string {
+  const others = head.replace(new RegExp(`^${name}:.*(?:\\r?\\n[ \\t].*)*(?:\\r?\\n|$)`, "gim"), "").replace(/[\r\n]+$/, "");
+  return `${name}: ${value}\r\n${others ? `${others}\r\n` : ""}\r\n`;
+}
 const isMultipart = (n: MessageStructureObject) => /^multipart\//i.test(n.type || "");
 
 async function openByParts(c: PartClient, meta: MailMeta): Promise<OpenedMail | null> {
@@ -76,9 +81,9 @@ async function openByParts(c: PartClient, meta: MailMeta): Promise<OpenedMail | 
     if (!raw) throw new Error(`Falta a parte ${idOf(n)} do email.`);
     const head = raw.toString("latin1").replace(/[\r\n]+$/, "");
     if (isMultipart(n)) {
-      const boundary = n.parameters?.boundary;
-      if (!boundary || !head.includes(boundary)) throw new Error("Email sem separador entre as partes.");
-      text(`${head}\r\n\r\n`);
+      // Separador nosso: o do email pode vir escrito de várias maneiras.
+      const boundary = `pp-${randomUUID()}`;
+      text(withHeader(head, "Content-Type", `${n.type}; boundary="${boundary}"`));
       for (const child of n.childNodes ?? []) {
         text(`--${boundary}\r\n`);
         write(child);
@@ -93,8 +98,7 @@ async function openByParts(c: PartClient, meta: MailMeta): Promise<OpenedMail | 
       return;
     }
     // A marca vai em texto simples: a codificação do anexo já não se aplica.
-    const plain = head.replace(/^content-transfer-encoding:.*(?:\r?\n[ \t].*)*(?:\r?\n|$)/gim, "").replace(/[\r\n]+$/, "");
-    text(`${plain}\r\nContent-Transfer-Encoding: 7bit\r\n\r\n${mark}${idOf(n)}`);
+    text(`${withHeader(head, "Content-Transfer-Encoding", "7bit")}${mark}${idOf(n)}`);
   };
   write(root);
 

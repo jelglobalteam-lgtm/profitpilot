@@ -139,6 +139,22 @@ describe("openMessage por partes", () => {
     assert.match(open.light.parsed.text ?? "", /Testo dentro/);
   });
 
+  it("aceita um separador escrito em duas linhas ou com aspas escapadas", async () => {
+    const source = await build({ text: TEXT, attachments: [{ filename: "a.jpg", content: photo(1, 20_000) }] });
+    const real = /boundary="([^"]+)"/.exec(source.toString("latin1"))![1];
+    for (const written of [`boundary*0="${real.slice(0, 9)}";\r\n boundary*1="${real.slice(9)}"`, `boundary="${real.slice(0, 5)}\\${real.slice(5)}"`]) {
+      const s = server(source, { noSource: true });
+      const fetchOne = s.client.fetchOne.bind(s.client);
+      s.client.fetchOne = (async (...a: Parameters<typeof fetchOne>) => {
+        const got = (await fetchOne(...a)) as { headers: Buffer };
+        return { ...got, headers: Buffer.from(got.headers.toString("latin1").replace(`boundary="${real}"`, () => written), "latin1") };
+      }) as unknown as typeof fetchOne;
+      const { parsed, files } = (await openMessage(s.client, s.meta, 0))!;
+      assert.match(parsed.text ?? "", /ordine #1001/);
+      assert.equal(files.length, 1);
+    }
+  });
+
   it("lê emails de uma só parte, com texto ou com uma fotografia", async () => {
     await same(await build({ text: "Solo testo, così." }));
     const { light } = await same(Buffer.concat([Buffer.from("From: a@example.com\r\nContent-Type: image/jpeg; name=a.jpg\r\nContent-Transfer-Encoding: base64\r\n\r\n"), Buffer.from(photo(1, 57 * 400).toString("base64").replace(/(.{76})/g, "$1\r\n"))]));
@@ -190,6 +206,13 @@ describe("readPdf", () => {
     assert.deepEqual([info.width, info.height], [600, 800]);
     const { channels } = await sharp(r.images[0].data).stats();
     assert.ok(channels[0].mean > 170 && channels[1].mean < 60);
+  });
+
+  it("diz que ficaram imagens por mostrar quando a página traz mais do que o limite", async () => {
+    const image = stream("/Type /XObject /Subtype /Image /Width 400 /Height 400 /ColorSpace /DeviceGray /BitsPerComponent 1", Buffer.alloc(50 * 400, 0xff));
+    const names = [1, 2, 3, 4, 5, 6, 7, 8];
+    const r = await readPdf(pdf(names.map((n) => `q 100 0 0 100 0 0 cm /I${n} Do Q`).join(" "), `/XObject << ${names.map((n) => `/I${n} ${n + 4} 0 R`).join(" ")} >>`, names.map(() => image)), 200);
+    assert.deepEqual([r.images.length, r.missing], [6, [1]]);
   });
 
   it("diz que páginas ficaram por ler, mesmo que tragam um rodapé", async () => {

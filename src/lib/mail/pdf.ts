@@ -13,7 +13,7 @@ const MAX_IMAGE_PIXELS = 40_000_000;
 const IMAGE_WAIT_MS = 10_000;
 
 type PageImage = { page: number; data: Buffer; mimeType: "image/jpeg" };
-/** missing: páginas com pouco ou nenhum texto de que também não se conseguiu tirar a imagem, ou que passam do limite. */
+/** missing: páginas de que ficou alguma coisa por mostrar: sem texto nem imagem, com imagens que não se abrem, ou para lá do limite. */
 type PdfContent = { pages: number; text: string; images: PageImage[]; missing: number[] };
 type RawImage = { width: number; height: number; data?: Uint8Array | Uint8ClampedArray };
 
@@ -48,14 +48,19 @@ export async function readPdf(bytes: Uint8Array, maxPx: number): Promise<PdfCont
       .filter(Boolean)
       .join("\n\n");
     const images: PageImage[] = [];
+    const lost = new Set<number>();
     const { OPS } = await getResolvedPDFJS();
     const sharp = (await import("sharp")).default;
     for (let n = 1; n <= Math.min(pdf.numPages, MAX_PDF_PAGES) && images.length < MAX_PDF_IMAGES; n++) {
       if (byPage[n - 1].trim().length >= FEW_LETTERS) continue;
       const page = await pdf.getPage(n);
       const ops = await page.getOperatorList();
-      for (let i = 0; i < ops.fnArray.length && images.length < MAX_PDF_IMAGES; i++) {
+      for (let i = 0; i < ops.fnArray.length; i++) {
         if (ops.fnArray[i] !== OPS.paintImageXObject) continue;
+        if (images.length >= MAX_PDF_IMAGES) {
+          lost.add(n);
+          break;
+        }
         const name = String(ops.argsArray[i][0]);
         const store = name.startsWith("g_") ? page.commonObjs : page.objs;
         let timer: NodeJS.Timeout | undefined;
@@ -63,9 +68,12 @@ export async function readPdf(bytes: Uint8Array, maxPx: number): Promise<PdfCont
           new Promise<RawImage | null>((resolve) => store.get(name, resolve)),
           new Promise<null>((resolve) => (timer = setTimeout(resolve, IMAGE_WAIT_MS, null))),
         ]).finally(() => clearTimeout(timer));
-        if (!raw || Math.min(raw.width, raw.height) < MIN_IMAGE_SIDE) continue;
-        const px = pixels(raw);
-        if (!px) continue;
+        if (raw && Math.min(raw.width, raw.height) < MIN_IMAGE_SIDE) continue;
+        const px = raw && pixels(raw);
+        if (!px) {
+          lost.add(n);
+          continue;
+        }
         const data = await sharp(px.data, { raw: { width: raw.width, height: raw.height, channels: px.channels } })
           .rotate(page.rotate)
           .flatten({ background: "#ffffff" })
@@ -77,7 +85,7 @@ export async function readPdf(bytes: Uint8Array, maxPx: number): Promise<PdfCont
       page.cleanup();
     }
     const seen = new Set(images.map((i) => i.page));
-    const missing = byPage.flatMap((t, i) => (seen.has(i + 1) || (i < MAX_PDF_PAGES && t.trim().length >= FEW_LETTERS) ? [] : [i + 1]));
+    const missing = byPage.flatMap((t, i) => ((seen.has(i + 1) && !lost.has(i + 1)) || (i < MAX_PDF_PAGES && t.trim().length >= FEW_LETTERS) ? [] : [i + 1]));
     return { pages: pdf.numPages, text, images, missing };
   } finally {
     await pdf.loadingTask.destroy();

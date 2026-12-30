@@ -616,7 +616,7 @@ async function pdfContent(data: Buffer, label: string, maxPx: number): Promise<M
     out.push({ type: "image", data: img.data.toString("base64"), mimeType: img.mimeType });
   }
   if (pdf.missing.length) {
-    out.push({ type: "text", text: `Atenção: página(s) ${pdf.missing.join(", ")} com pouco ou nenhum texto e sem imagem que se consiga mostrar aqui; se fizerem falta, abrir no webmail.` });
+    out.push({ type: "text", text: `Atenção: página(s) ${pdf.missing.join(", ")} podem ter mais do que se mostra aqui (imagens por abrir ou para lá do limite); se fizerem falta, abrir no webmail.` });
   }
   return out;
 }
