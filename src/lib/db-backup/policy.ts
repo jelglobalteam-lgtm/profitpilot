@@ -71,6 +71,7 @@ const READ_ONLY_LABELS: Record<string, string> = {
   radar_settings: "Definições do radar",
   build_pieces: "Peças e cotações das coleções",
   agent_jobs: "Pedidos ao Gemini",
+  agency_packages: "Pacotes para a agência",
   theme_backups: "Cópias de ficheiros dos temas",
 };
 

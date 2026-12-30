@@ -8,6 +8,7 @@ import { connectToDatabase } from "@/lib/db";
 import { roleRank } from "@/lib/rbac";
 import { normalizePhone } from "@/lib/whatsapp-bridge-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
+import { WhatsAppChat } from "@/models/WhatsAppChat";
 import { SEND_POLICIES, type SendPolicy } from "@/lib/whatsapp-outbox-core";
 import { ingestMiaBridge, ingestMiaChat } from "@/lib/mia-chat-ingest";
 import { BRIDGE_MIA_SENDER, miaChatFromExport } from "@/lib/mia-chat-bridge";
@@ -102,6 +103,22 @@ export async function setMiaChatAction(input: { chatJid: string; teamChatJid: st
   revalidatePath("/operacao/whatsapp");
   revalidatePath("/operacao/atendimento");
   return { ok: true, added: res?.saved ?? 0 };
+}
+
+/** Grupo da agência de anúncios. Só recebe os pacotes enviados na Montagem. "" = nenhum. */
+export async function setAgencyChatAction(jidRaw: string): Promise<Result> {
+  const { user, error } = await admin();
+  if (error) return { error };
+  const jid = String(jidRaw ?? "").trim().slice(0, 200);
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(user.workspaceId);
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("miaChatJid teamChatJid primeflowChatJid").lean();
+  if (!b) return { error: "Ligue primeiro o número do WhatsApp." };
+  if (jid && [b.miaChatJid, b.teamChatJid, b.primeflowChatJid].includes(jid)) return { error: "Esse grupo já serve para outra coisa." };
+  if (jid && !(await WhatsAppChat.exists({ workspaceId: wid, jid, isGroup: true }))) return { error: "Escolha um grupo da lista." };
+  await WhatsAppBridge.updateOne({ _id: b._id }, { $set: { agencyChatJid: jid, updatedBy: new mongoose.Types.ObjectId(user.id) } });
+  revalidatePath("/operacao/whatsapp");
+  return { ok: true };
 }
 
 /** Liga ou desliga a atenção permanente do Chefe a uma pessoa do grupo da equipa (responde-lhe mesmo sem ela o chamar). */

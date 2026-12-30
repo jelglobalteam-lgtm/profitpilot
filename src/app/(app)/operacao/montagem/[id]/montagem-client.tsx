@@ -59,6 +59,7 @@ import { startUpload } from "../upload-queue";
 import { DuplicateDialog } from "../duplicate-dialog";
 import { ImportReportPanel } from "./import-report-panel";
 import { FlowTab } from "./flow-tab";
+import { AgencyTab } from "./agency-tab";
 import { PublishTab } from "./publish-tab";
 import type { FlowView } from "@/lib/collection-flow/view";
 
@@ -94,7 +95,7 @@ function downloadOne(a: { id: string; version: string; originalName: string; wid
 
 const GOLD = "#CA8A04";
 
-type Tab = "fluxo" | "publicar" | "produtos" | "criativos" | "referencias";
+type Tab = "fluxo" | "publicar" | "agencia" | "produtos" | "criativos" | "referencias";
 type Asset = BuildView["assets"][number];
 
 const METHOD_LABEL: Record<string, string> = {
@@ -241,7 +242,7 @@ export function MontagemClient({ view, flow, canEdit }: { view: BuildView; flow:
       <div className="flex gap-1 overflow-x-auto border-b border-border">
         {(
           [
-            ...(flow ? ([["fluxo", "Peças e pedidos"], ["publicar", "Publicar"]] as Array<[Tab, string]>) : []),
+            ...(flow ? ([["fluxo", "Peças e pedidos"], ["publicar", "Publicar"], ["agencia", "Agência"]] as Array<[Tab, string]>) : []),
             ["criativos", `Criativos ${chosenCount}/${MAX_CHOSEN}`],
             ["referencias", `Referências (${references.length})`],
             ["produtos", creativesOnly ? "Produtos (opcional)" : `Produtos (${view.plan.length})`],
@@ -262,6 +263,7 @@ export function MontagemClient({ view, flow, canEdit }: { view: BuildView; flow:
       </div>
 
       {tab === "fluxo" && flow && <FlowTab view={view} flow={flow} />}
+      {tab === "agencia" && flow && <AgencyTab key={flow.agency.sent?.at ?? ""} buildId={view.id} flow={flow} />}
       {tab === "publicar" && flow && <PublishTab buildId={view.id} flow={flow} />}
       {tab === "produtos" && (
         <ProductsTab

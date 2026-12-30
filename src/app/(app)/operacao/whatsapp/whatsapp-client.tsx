@@ -8,9 +8,9 @@ import type { BridgeStatus } from "@/lib/whatsapp-bridge-core";
 import { HelpTip } from "@/components/help-tip";
 import { WaText } from "../atendimento/mia-whatsapp-send";
 import { MiaImport } from "./mia-import";
-import { requestWhatsAppPairingAction, setTeamHeardAction, stopWhatsAppBridgeAction } from "./actions";
+import { requestWhatsAppPairingAction, setTeamHeardAction, stopWhatsAppBridgeAction, setAgencyChatAction } from "./actions";
 
-export type WaChatView = { jid: string; name: string; messages: number; role: "" | "mia" | "equipa" | "primeflow" };
+export type WaChatView = { jid: string; name: string; messages: number; role: "" | "mia" | "equipa" | "primeflow" | "agencia" };
 export type WaSentView = { id: string; text: string; at: string | null };
 
 export type WaAskView = { id: string; who: string; status: AskStatus; since: string; late: boolean; note: string; text: string };
@@ -267,8 +267,21 @@ export function WhatsAppClient(props: {
                     {g.name}
                     {g.role && (
                       <span className="ml-2 inline-block whitespace-nowrap rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
-                        {{ mia: "grupo da Mia", equipa: "grupo da equipa", primeflow: "grupo da PrimeFlow" }[g.role]}
+                        {{ mia: "grupo da Mia", equipa: "grupo da equipa", primeflow: "grupo da PrimeFlow", agencia: "grupo da agência" }[g.role]}
                       </span>
+                    )}
+                    {props.canEdit && (g.role === "" || g.role === "agencia") && (
+                      <button
+                        type="button"
+                        disabled={pending}
+                        className="ml-2 text-xs font-medium text-accent hover:underline disabled:opacity-50"
+                        onClick={() => {
+                          if (g.role === "" && !window.confirm(`Mandar os pacotes da agência para o grupo «${g.name}»?`)) return;
+                          start(async () => setError((await setAgencyChatAction(g.role === "" ? g.jid : "")).error ?? null));
+                        }}
+                      >
+                        {g.role === "" ? "Usar para a agência" : "Deixar de usar"}
+                      </button>
                     )}
                   </span>
                   <span className="shrink-0 tabular-nums text-muted-foreground">

@@ -10,6 +10,7 @@ import { MIN_REVENUE, isFresh } from "@/lib/collection-flow/best-sellers-core";
 import { agentDeliver, agentFinish, claimJob } from "@/lib/collection-flow/jobs";
 import { pendingImportCopies, saveImportCopies } from "@/lib/collection-build/direct-import";
 import { runImportInBackground } from "@/lib/collection-build/import-runner";
+import { cleanTexts, textProblems } from "@/lib/collection-flow/agency-core";
 import { readPublication } from "@/lib/collection-flow/publish";
 import { unsafeHtml } from "@/lib/collection-flow/publish-core";
 import { FOUND_BY_CLAUDE, adLibraryUrl, linkKind } from "@/lib/radar/core";
@@ -202,6 +203,23 @@ const HANDLERS: Record<string, Handler> = {
     const r = await saveImportCopies(id, products, titles, { workspaceId: agent.workspaceId, approvalFlow: true });
     if (!r.remaining) after(() => runImportInBackground(id).then(() => undefined));
     return { saved: r.saved, remaining: r.remaining, errors: r.errors };
+  },
+
+  async ad_texts_pending(agent) {
+    const rows = await CollectionBuild.find({ workspaceId: agent.workspaceId, approvalFlow: true, "publication.status": "publicada", adTexts: null, deletedAt: null }).sort({ publishedAt: 1 }).limit(5).select("title plan publication importStoreInfo storeId").lean();
+    return rows.map((b) => ({
+      build_id: String(b._id), collection: b.title, page: b.publication?.pageUrl ?? "", locale: ((b.importStoreInfo ?? {}) as Record<string, { locale?: string }>)[String(b.storeId)]?.locale ?? "", products: b.plan.map((p) => p.title),
+    }));
+  },
+
+  async ad_texts_save(agent, a) {
+    const t = cleanTexts(a.headlines, a.descriptions);
+    const bad = textProblems(t);
+    if (bad.length) throw new Error(bad.join(" "));
+    const id = String(a.build_id);
+    const r = mongoose.isValidObjectId(id) ? await CollectionBuild.updateOne({ _id: id, workspaceId: agent.workspaceId, approvalFlow: true, "publication.status": "publicada", deletedAt: null }, { $set: { adTexts: { ...t, at: new Date() } } }) : null;
+    if (!r?.matchedCount) throw new Error("Coleção não encontrada ou por publicar.");
+    return { ok: true };
   },
 
   creative_job_next: (agent) => claimJob(agent),

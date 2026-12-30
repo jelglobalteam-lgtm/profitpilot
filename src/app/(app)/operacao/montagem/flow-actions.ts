@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getCurrentUser, type CurrentUser } from "@/lib/auth";
+import { revokePackage, sendPackage, type SendInput } from "@/lib/collection-flow/agency";
 import { approvableBuild } from "@/lib/collection-flow/access";
 import { createFromBestSellers } from "@/lib/collection-flow/best-sellers";
 import { cancelJob, finishByHand, requestCorrection, requestCreatives, takeByHand, type CreativeRequest } from "@/lib/collection-flow/jobs";
@@ -120,4 +121,10 @@ export async function approvePublicationAction(buildId: string, digest: string):
 }
 export async function resumePublicationAction(buildId: string): Promise<FlowResult> {
   return run((user) => resumePublication(user, String(buildId)));
+}
+export async function sendPackageAction(i: SendInput): Promise<FlowResult> {
+  return run((user) => sendPackage(user, { buildId: String(i.buildId), countries: list(i.countries), headlines: list(i.headlines), descriptions: list(i.descriptions) }));
+}
+export async function revokePackageAction(buildId: string): Promise<FlowResult> {
+  return run((user) => revokePackage(user, String(buildId)));
 }

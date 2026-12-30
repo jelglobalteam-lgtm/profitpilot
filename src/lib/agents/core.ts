@@ -112,6 +112,16 @@ export const AGENT_TOOLS: AgentTool[] = [
     description: "Guarda os textos. products: [{ source_key, stores: { <store>: { title, descriptionHtml, productType, seoTitle, seoDescription, handle, options: [{ name, values }] } } }]. Quando ficam completos, a app cria os rascunhos.",
     inputSchema: obj({ build_id: str("Id da coleção"), products: { type: "array", maxItems: 20, items: { type: "object" } }, collection_titles: { type: "object" } }, ["build_id", "products"]),
   },
+  {
+    name: "ad_texts_pending", scope: "gemini", writes: false,
+    description: "Coleções publicadas à espera de títulos (até 5, de 30 caracteres) e textos de anúncio (até 5, de 90 caracteres), na língua da loja.",
+    inputSchema: obj({}),
+  },
+  {
+    name: "ad_texts_save", scope: "gemini", writes: true,
+    description: "Guarda a proposta de títulos e textos de anúncio. Uma pessoa revê-a antes de seguir para a agência.",
+    inputSchema: obj({ build_id: str("Id da coleção"), headlines: { type: "array", maxItems: 5, items: { type: "string" } }, descriptions: { type: "array", maxItems: 5, items: { type: "string" } } }, ["build_id", "headlines", "descriptions"]),
+  },
 ];
 
 export const toolsFor = (scopes: readonly string[]) => AGENT_TOOLS.filter((t) => scopes.includes(t.scope));

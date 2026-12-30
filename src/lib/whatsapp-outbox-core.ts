@@ -141,7 +141,7 @@ export function outboxFingerprint(row: { text: string; textPt?: string | null })
  * O servidor não vê a conversa: não prova que a frase é dele. Confere o que pode e guarda a citação e o id para se conferir.
  */
 export function canApproveSpoken(input: {
-  row: { status: string; destino: "mia" | "equipa" | "primeflow"; text: string; textPt?: string | null; createdAt: Date };
+  row: { status: string; destino: "mia" | "equipa" | "primeflow" | "agencia"; text: string; textPt?: string | null; createdAt: Date };
   approval: SpokenApproval;
   /** Aprovadas por palavras hoje (dia de Lisboa). */
   spokenToday: number;

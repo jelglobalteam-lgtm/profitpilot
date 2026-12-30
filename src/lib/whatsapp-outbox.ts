@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { messageSealOk, sealMessage } from "@/lib/approval-seal";
 import { checkCostAuthorization, miaApprovalBlocker, scanMiaCost, spokenAmount, type CostAuthorization, type MiaConfirmation } from "@/lib/cost-guard-core";
 import { markCaseAskedMia } from "@/lib/cs-mia-sent";
+import { packageText } from "@/lib/collection-flow/agency-link";
 import { connectToDatabase } from "@/lib/db";
 import { loadPauses } from "@/lib/automation-pause";
 import { outboxRoutine } from "@/lib/automations-core";
@@ -50,26 +51,28 @@ type Wid = mongoose.Types.ObjectId;
 const OPEN_STATUSES: OutboxStatus[] = ["por_aprovar", "aprovada", "a_enviar", "por_confirmar", "falhou"];
 
 /** mia = grupo do agente; equipa = grupo interno; primeflow = grupo da PrimeFlow, onde se pede ajuda (sempre com o sim). */
-export type OutboxDestino = "mia" | "equipa" | "primeflow";
+/** agencia = grupo da agência de anúncios: só leva pacotes aprovados na Montagem (collection-flow/agency.ts). */
+export type OutboxDestino = "mia" | "equipa" | "primeflow" | "agencia";
 
-type BridgeChats = { miaChatJid?: string | null; teamChatJid?: string | null; primeflowChatJid?: string | null };
+type BridgeChats = { miaChatJid?: string | null; teamChatJid?: string | null; primeflowChatJid?: string | null; agencyChatJid?: string | null };
 
-const GROUP_LABEL: Record<OutboxDestino, string> = { mia: "da Mia", equipa: "da equipa (Chefe JEL)", primeflow: "da PrimeFlow" };
+const GROUP_LABEL: Record<OutboxDestino, string> = { mia: "da Mia", equipa: "da equipa (Chefe JEL)", primeflow: "da PrimeFlow", agencia: "da agência" };
 
 /**
  * Grupos para onde a ponte pode enviar: o do agente ("PF x Win Win"), o interno da equipa ("Chefe JEL")
  * e o da PrimeFlow. Mais nenhum.
  */
 export function allowedSendChats(b: BridgeChats | null): string[] {
-  return [b?.miaChatJid ?? "", b?.teamChatJid ?? "", b?.primeflowChatJid ?? ""].filter(Boolean);
+  return [b?.miaChatJid ?? "", b?.teamChatJid ?? "", b?.primeflowChatJid ?? "", b?.agencyChatJid ?? ""].filter(Boolean);
 }
 
 function chatFor(b: BridgeChats | null, destino: OutboxDestino): string {
-  return (destino === "equipa" ? b?.teamChatJid : destino === "primeflow" ? b?.primeflowChatJid : b?.miaChatJid) ?? "";
+  return (destino === "equipa" ? b?.teamChatJid : destino === "primeflow" ? b?.primeflowChatJid : destino === "agencia" ? b?.agencyChatJid : b?.miaChatJid) ?? "";
 }
 
 export function destinoOf(b: BridgeChats | null, chatJid: string): OutboxDestino {
   if (b?.teamChatJid && chatJid === b.teamChatJid) return "equipa";
+  if (b?.agencyChatJid && chatJid === b.agencyChatJid) return "agencia";
   return b?.primeflowChatJid && chatJid === b.primeflowChatJid ? "primeflow" : "mia";
 }
 
@@ -110,6 +113,7 @@ export async function requestOutbox(input: {
 }): Promise<{ ok: true; id: string; status: OutboxStatus; category: OutboxCategory; why: string } | { ok: false; error: string }> {
   await connectToDatabase();
   const destino: OutboxDestino = input.destino ?? "mia";
+  if (destino === "agencia") return { ok: false, error: "Para o grupo da agência só seguem os pacotes enviados na Montagem." };
   const toMia = destino === "mia";
   // Fora da equipa: sem notas internas e com o travão dos custos.
   const outside = destino !== "equipa";
@@ -222,6 +226,32 @@ export async function requestOutbox(input: {
     ...set,
   });
   return { ok: true, id: String(doc._id), status, category, why };
+}
+
+/**
+ * Mensagem de um pacote para a agência. Quem a aprova é quem tem «Aprovar coleções», ao carregar em «Enviar para a agência».
+ * Na fila fica sem a ligação; `realText` serve só para a reconhecer quando a ponte a lê de volta no grupo.
+ */
+export async function queuePackageMessage(input: { workspaceId: Wid; packageId: string; text: string; realText: string; userId: string }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  await connectToDatabase();
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: input.workspaceId }).select("-authState").lean<BridgeChats | null>();
+  const chatJid = chatFor(b, "agencia");
+  if (!chatJid) return { ok: false, error: `O grupo ${GROUP_LABEL.agencia} ainda não está escolhido em Operação > WhatsApp.` };
+  const _id = new mongoose.Types.ObjectId();
+  const approvedAt = new Date();
+  await WhatsAppOutbox.create({
+    _id, workspaceId: input.workspaceId, chatJid, text: input.text, hash: textHash(input.realText), category: "operacional", kind: "agencia", ref: input.packageId, requestedBy: "montagem", reason: "Pacote para a agência",
+    status: "aprovada", approvedHow: "pacote", approvedBy: new mongoose.Types.ObjectId(input.userId), approvedAt, approvalSeal: sealRow(String(_id), { chatJid, text: input.text }, approvedAt),
+  });
+  return { ok: true, id: String(_id) };
+}
+
+/** Tira da fila a mensagem de um pacote anulado, se ainda não saiu. */
+export async function cancelPackageMessage(workspaceId: Wid, packageId: string, userId: string): Promise<void> {
+  await WhatsAppOutbox.updateMany(
+    { workspaceId, kind: "agencia", ref: packageId, status: { $in: ["por_aprovar", "aprovada", "falhou"] } },
+    { $set: { status: "cancelada", error: "A ligação do pacote foi anulada.", cancelledBy: new mongoose.Types.ObjectId(userId) } },
+  );
 }
 
 /** Um texto que aceita um custo só entra na fila com a autorização dele, e cada autorização serve uma vez por encomenda. */
@@ -539,9 +569,19 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
       );
       continue;
     }
+    // Para a agência só sai um pacote aprovado e aberto, com o texto certo. A ligação entra aqui.
+    let texto = row?.text ?? p.text;
+    if (destino === "agencia") {
+      const real = row ? await packageText(row, now) : null;
+      if (!real) {
+        await WhatsAppOutbox.updateOne({ _id: p.id, status: "aprovada" }, { $set: { status: "cancelada", error: "O pacote foi anulado, expirou ou mudou: não saiu." } });
+        continue;
+      }
+      texto = real;
+    }
     // Só leva o que ainda está "aprovada" (outra execução não a pode levar duas vezes).
     const r = await WhatsAppOutbox.updateOne({ _id: p.id, status: "aprovada" }, { $set: { status: "a_enviar", claimedAt: now, claimedRun: runId } });
-    if (r.modifiedCount) out.push({ id: p.id, chatJid: p.chatJid, texto: row?.text ?? p.text, mencoes: mentionsById.get(p.id) ?? [] });
+    if (r.modifiedCount) out.push({ id: p.id, chatJid: p.chatJid, texto, mencoes: mentionsById.get(p.id) ?? [] });
   }
   return out;
 }

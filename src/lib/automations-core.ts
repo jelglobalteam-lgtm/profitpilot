@@ -403,6 +403,18 @@ export const ROUTINES: Routine[] = [
     stop: { withAll: true, resume: "Os pedidos em fila seguem.", stops: "Pedidos novos e entregas do Gemini.", keeps: "As imagens já entregues ficam na Montagem." },
   },
   {
+    key: "agencia_envio",
+    group: G.lojas,
+    label: "Envio à agência",
+    does: "Leva para o grupo da agência a ligação dos pacotes enviados na Montagem.",
+    unit: "pacotes",
+    every: "Na leitura do WhatsApp a seguir ao envio",
+    schedule: { kind: "quando", when: "Quando alguém envia um pacote" },
+    source: "nenhuma",
+    graceMin: 0,
+    stop: { withAll: true, resume: "O que ficou na fila volta a pedir o sim.", stops: "As mensagens para o grupo da agência.", keeps: "As ligações já enviadas continuam a abrir." },
+  },
+  {
     key: "conferencia",
     group: G.lojas,
     label: "Conferência do Claude",
@@ -498,7 +510,8 @@ export function effectivePause(key: string, all: PauseState, own: PauseState): P
 }
 
 /** A que rotina pertence uma mensagem da fila do WhatsApp. */
-export function outboxRoutine(destino: "mia" | "equipa" | "primeflow", kind: string | null | undefined): string {
+export function outboxRoutine(destino: "mia" | "equipa" | "primeflow" | "agencia", kind: string | null | undefined): string {
+  if (destino === "agencia") return "agencia_envio";
   if (destino === "primeflow") return "primeflow_grupo";
   if (destino === "mia") return kind === "lista_diaria" ? "mia_lista" : "mia";
   if (kind === "resposta") return "equipa_respostas";

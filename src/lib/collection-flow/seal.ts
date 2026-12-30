@@ -27,6 +27,12 @@ export type SealedPublication = { id: string; digest: string; at: Date | null | 
 export const publicationSeal = (p: SealedPublication) => hmac(["publicacao", p.id, p.digest, iso(p.at), p.by]);
 export const contentDigest = (key: string) => createHash("sha256").update(key).digest("hex");
 
+/** Pacote para a agência: tudo o que ela vai ver, e a ligação. */
+export type SealedPackage = {
+  id: string; buildId: string; title: string; url: string; countries: string[]; headlines: string[]; descriptions: string[]; images: string[]; tokenHash: string; expiresAt: Date; at: Date | null | undefined; by: string;
+};
+export const packageSeal = (p: SealedPackage) => hmac(["pacote", p.id, p.buildId, p.title, p.url, p.countries, p.headlines, p.descriptions, p.images, p.tokenHash, iso(p.expiresAt), iso(p.at), p.by]);
+
 /** Custo aceite de uma peça. */
 export type SealedCost = { id: string; costEur: number; at: Date | null | undefined; by: string };
 export const pieceSeal = (p: SealedCost) => hmac(["custo", p.id, p.costEur, iso(p.at), p.by]);

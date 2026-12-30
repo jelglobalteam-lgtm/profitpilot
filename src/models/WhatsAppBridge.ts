@@ -32,6 +32,8 @@ const WhatsAppBridgeSchema = new Schema(
     teamChatJid: { type: String, default: "" },
     /** Grupo da PrimeFlow (jid), para pedir ajuda quando o agente não resolve. Tudo o que lá se escreve precisa do sim do Emanuel. */
     primeflowChatJid: { type: String, default: "" },
+    /** Grupo da agência de anúncios (jid). Só recebe os pacotes enviados na Montagem. */
+    agencyChatJid: { type: String, default: "" },
     /** Quem se identifica com @ nesse grupo: escolhido na página, porque só se sabe o nome de quem já lá escreveu. */
     primeflowContact: { jid: { type: String, default: "" }, name: { type: String, default: "" } },
     /**

@@ -20,6 +20,7 @@ import { loadPauses } from "@/lib/automation-pause";
 import { recordRun, snapshotClaudeRuns } from "@/lib/automation-log";
 import { SENDS_PER_RUN } from "@/lib/whatsapp-outbox-core";
 import { configurePrimeflowGroup } from "@/lib/primeflow-group";
+import { warnUnreceived } from "@/lib/collection-flow/agency";
 import { claimForRun, reconcileEchoes, reportSend } from "@/lib/whatsapp-outbox";
 import { queueTeamReminders } from "@/lib/team-reminders";
 import { noteAsks, repliesEnabled, teamConversation } from "@/lib/team-asks";
@@ -182,7 +183,9 @@ export async function handleBridgeRequest(req: BridgeRequest, runId: string): Pr
     const mia = await claimForRun(b, runId, now, "mia").catch(() => []);
     // Para fora da equipa seguem no máximo SENDS_PER_RUN no total: o que não couber fica para a leitura seguinte.
     const primeflow = await claimForRun(b, runId, now, "primeflow", SENDS_PER_RUN - mia.length).catch(() => []);
-    return { enviar: [...team, ...mia, ...primeflow] };
+    const agency = await claimForRun(b, runId, now, "agencia", Math.max(0, SENDS_PER_RUN - mia.length - primeflow.length)).catch(() => []);
+    await warnUnreceived(new mongoose.Types.ObjectId(String(b.workspaceId)), now).catch((e) => console.error("[whatsapp-ponte] aviso da agência:", e?.message ?? e));
+    return { enviar: [...team, ...mia, ...primeflow, ...agency] };
   }
 
   if (req.acao === "conversa") return teamConversation(b, runId, now);
