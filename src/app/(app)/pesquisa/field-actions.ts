@@ -9,12 +9,14 @@ import { roleRank } from "@/lib/rbac";
 import { ResearchItem } from "@/models/ResearchItem";
 import { CompetitorStore } from "@/models/CompetitorStore";
 import { parseDateInput, startOfDay } from "@/lib/period";
+import { pageIdFrom } from "@/lib/radar/core";
 
 type FieldDef =
   | { type: "text"; max: number; required?: boolean }
   | { type: "int" }
   | { type: "url"; required?: boolean }
   | { type: "date"; required?: boolean }
+  | { type: "fbpage" }
   | { type: "enum"; options: readonly string[] };
 
 const ITEM_FIELDS: Record<string, FieldDef> = {
@@ -48,6 +50,7 @@ const STORE_FIELDS: Record<string, FieldDef> = {
   activeAds: { type: "int" },
   lastVerifiedAt: { type: "date" },
   recheckIn: { type: "text", max: 80 },
+  facebookPageId: { type: "fbpage" },
   trend: { type: "enum", options: ["", "up", "down", "flat"] },
   status: {
     type: "enum",
@@ -88,6 +91,12 @@ function parseValue(
         return { ok: false, error: "Link inválido." };
       }
       return { ok: true, value: normalizeLink(v) };
+    case "fbpage": {
+      const id = v ? pageIdFrom(v) : "";
+      return id == null
+        ? { ok: false, error: "Cole o número da página ou a ligação da Biblioteca de Anúncios da loja." }
+        : { ok: true, value: id };
+    }
     case "date": {
       if (!v) {
         return def.required

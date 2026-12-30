@@ -1,0 +1,23 @@
+import "server-only";
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+/**
+ * Selos das aprovações de coleções, pela mesma razão que os de approval-seal.ts: os agentes e as rotinas também escrevem
+ * na base de dados. Uma aprovação que não passou pela app, ou um conteúdo mudado depois do sim, não segue.
+ */
+function hmac(parts: unknown[]): string {
+  const key = process.env.ENCRYPTION_KEY;
+  if (!key) throw new Error("Falta ENCRYPTION_KEY: não é possível selar aprovações.");
+  return createHmac("sha256", `colecoes:${key}`).update(JSON.stringify(parts)).digest("hex");
+}
+
+export function sealOk(expected: string, seal: string | null | undefined): boolean {
+  const a = Buffer.from(expected);
+  const b = Buffer.from(seal ?? "");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : "");
+
+export type SealedSuggestion = { id: string; storeId: string; storeLink: string; fileId: string; mode: string; at: Date | null | undefined; by: string };
+export const suggestionSeal = (s: SealedSuggestion) => hmac(["sugestao", s.id, s.storeId, s.storeLink, s.fileId, s.mode, iso(s.at), s.by]);

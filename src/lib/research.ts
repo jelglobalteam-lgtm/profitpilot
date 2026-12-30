@@ -34,6 +34,7 @@ export type ResearchItemView = {
   statusLabel: string;
   activity: "active" | "inactive" | "";
   createdByName: string | null;
+  tags: string[];
   updatedAtIso: string;
 };
 
@@ -53,6 +54,7 @@ function toView(
     angle?: string | null;
     status?: string | null;
     activity?: string | null;
+    tags?: string[] | null;
     createdBy?: mongoose.Types.ObjectId | null;
     updatedAt?: Date;
   },
@@ -103,6 +105,7 @@ function toView(
       doc.activity === "active" || doc.activity === "inactive"
         ? doc.activity
         : "",
+    tags: doc.tags ?? [],
     createdByName: createdById ? (creatorNames.get(createdById) ?? null) : null,
     updatedAtIso: doc.updatedAt
       ? new Date(doc.updatedAt).toISOString()

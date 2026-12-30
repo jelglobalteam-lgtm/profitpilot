@@ -23,6 +23,7 @@ import {
   type ApplyResult,
 } from "@/lib/collection-build/service";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
+import { tagSchema } from "@/lib/collection-build/tag";
 import { ensureCollectionBuildIndexes } from "@/lib/collection-build/indexes";
 import { findOwnStore, resolveOwnCollection } from "@/lib/collection-build/direct-import";
 import { buildImportReport } from "@/lib/collection-build/import-report";
@@ -62,23 +63,6 @@ function refresh(id?: string) {
   revalidatePath("/operacao/montagem");
   if (id) revalidatePath(`/operacao/montagem/${id}`);
 }
-
-/** Igual ao formulário: tira acentos, troca espaços por _ e retira o resto. */
-function cleanTag(v: string) {
-  return v
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toUpperCase()
-    .trim()
-    .replace(/\s+/g, "_")
-    .replace(/[^A-Z0-9_-]/g, "");
-}
-
-const tagSchema = z
-  .string()
-  .transform(cleanTag)
-  .pipe(z.string().min(2, "A etiqueta precisa de pelo menos 2 caracteres.")
-  .max(30, "A etiqueta pode ter até 30 caracteres."));
 
 export async function createBuildAction(input: {
   tag: string;

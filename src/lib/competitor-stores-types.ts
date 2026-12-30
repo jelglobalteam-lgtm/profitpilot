@@ -40,6 +40,8 @@ export type CompetitorStoreView = {
   niche: string;
   notes: string;
   bestSellers: string;
+  facebookPageId: string;
+  tags: string[];
   authorName: string | null;
   activity: "active" | "inactive" | "";
 };

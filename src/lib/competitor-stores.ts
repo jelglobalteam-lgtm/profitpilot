@@ -71,6 +71,8 @@ export async function listCompetitorStores(
     niche: asText(d.niche),
     notes: asText(d.notes),
     bestSellers: asText(d.bestSellers),
+    facebookPageId: asText(d.facebookPageId),
+    tags: d.tags ?? [],
     activity:
       d.activity === "active" || d.activity === "inactive" ? d.activity : "",
     authorName: d.createdBy ? (names.get(String(d.createdBy)) ?? null) : null,

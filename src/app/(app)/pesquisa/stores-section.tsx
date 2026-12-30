@@ -1,5 +1,6 @@
 "use client";
 
+import { TagList } from "./tag-list";
 import { useRouter } from "next/navigation";
 import {
   Minus,
@@ -592,6 +593,7 @@ export function StoresSection({
               <th className="px-2 py-2.5">{colHeader("recheck")}</th>
               <th className="px-2 py-2.5">{colHeader("status")}</th>
               <th className="px-2 py-2.5">{colHeader("activity")}</th>
+              <th className="px-2 py-2.5" title="Para o radar ver os anúncios desta loja">Página Facebook</th>
               <th className="px-2 py-2.5">{colHeader("best")}</th>
               <th className="px-2 py-2.5">{colHeader("notes")}</th>
               {canEdit && <th className="px-2 py-2.5" />}
@@ -601,7 +603,7 @@ export function StoresSection({
             {rows.length === 0 && (
               <tr>
                 <td
-                  colSpan={canEdit ? 16 : 15}
+                  colSpan={canEdit ? 17 : 16}
                   className="px-4 py-8 text-center text-muted-foreground"
                 >
                   Sem lojas para estes filtros.
@@ -620,6 +622,7 @@ export function StoresSection({
                     {r.name || host(r.competitorLink)}
                     <ExternalLink className="h-3 w-3 shrink-0" />
                   </a>
+                  <TagList tags={r.tags} />
                   {r.authorName && (
                     <p className="mt-0.5 text-muted-foreground">
                       por {r.authorName}
@@ -781,6 +784,16 @@ export function StoresSection({
                     value={r.activity}
                     canEdit={canEdit}
                     compact
+                  />
+                </td>
+                <td className="max-w-[130px] px-2 py-2 tabular-nums">
+                  <EditableCell
+                    target="store"
+                    id={r.id}
+                    field="facebookPageId"
+                    type="text"
+                    raw={r.facebookPageId}
+                    canEdit={canEdit}
                   />
                 </td>
                 <td className="max-w-[150px] px-2 py-2 text-muted-foreground">
