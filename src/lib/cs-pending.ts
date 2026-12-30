@@ -39,7 +39,8 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const now = new Date();
   const [cases, waiting, confirmed, promised, miaAsks, outbox, quotes, cogs, invoices, backup, held, bridge] = await Promise.all([
-    CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } })
+    // Os que ele escalou também contam: continuam em «Pendentes de si» até os decidir (30/12/2026).
+    CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "escalar", "reembolso"] }, $or: [{ decision: null, proposedReply: { $not: /^\s*\[Sem resposta proposta/i } }, { status: "escalar", decision: "escalado" }] })
       .select("orderNumber decisionQuestion updatedAt")
       .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; decisionQuestion?: string; updatedAt?: Date }[]>(),
     // As mesmas perguntas que «Prazos e alertas» mostra em «Precisa de si» (computeCsAlerts).

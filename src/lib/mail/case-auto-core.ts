@@ -53,6 +53,8 @@ export type AutoContext = {
   lastOriginal: string;
   /** O caso já tem fotografias do cliente. */
   hasPhotos?: boolean;
+  /** O Emanuel escalou esta encomenda: nada sai sem ele decidir. */
+  escalated?: boolean;
   own: AutoCaseText;
   related: AutoCaseText[];
 };
@@ -194,6 +196,8 @@ export function autoTemplateBlocker(c: SendCase, t: AutoTemplate | null): string
   if (c.status !== "para_aprovar") return `está em «${c.status}».`;
   return null;
 }
+
+export const escalatedBlocker = (ctx: Pick<AutoContext, "escalated">): string | null => (ctx.escalated ? "a encomenda está escalada: decide o Emanuel." : null);
 
 /** A proposta foi rejeitada e o cliente não escreveu depois disso. */
 export function rejectedSince(c: SendCase, known: number): boolean {

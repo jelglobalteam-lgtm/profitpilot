@@ -1,0 +1,75 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { escalationOf, sameOrder, statusBefore, type EscalationSource } from "@/lib/cs-escalation";
+import { isEscalated, isPending } from "@/lib/cs-case-groups";
+import { escalatedBlocker } from "@/lib/mail/case-auto-core";
+import type { CsDecision, CsStatus } from "@/lib/cs-types";
+
+const at = new Date("2026-12-30T10:00:00Z");
+const after = new Date("2026-12-30T12:00:00Z");
+const src = (x: Partial<EscalationSource> = {}): EscalationSource => ({ id: "a", store: "rivasylt-it", orderNumber: "#1001", ...x });
+const marked = src({ escalation: { at, note: "Falar com a cliente", fromStatus: "para_aprovar" } });
+const view = (x: Partial<EscalationSource> & { status?: CsStatus; decision?: CsDecision | null; decidedAt?: Date | null; proposedReply?: string }, sources = [marked]) => {
+  const c = { ...src(), status: "para_aprovar" as CsStatus, decision: null as CsDecision | null, decidedAt: null, proposedReply: "Gentile cliente, ...", issueType: "qualidade" as const, threat: null, ...x };
+  return { ...c, escalated: escalationOf(c, sources) };
+};
+
+test("a mesma encomenda: loja e número, com ou sem cardinal, e casos com várias encomendas", () => {
+  assert.equal(sameOrder(src(), src({ id: "b", orderNumber: "1001" })), true);
+  assert.equal(sameOrder(src(), src({ id: "b", orderNumber: "#1002, #1001" })), true);
+  assert.equal(sameOrder(src(), src({ id: "b", store: "rivasylt-de" })), true, "as duas lojas RivaSylt são a mesma no Shopify");
+  assert.equal(sameOrder(src(), src({ id: "b", store: "marlow-and-co" })), false, "o mesmo número noutra loja é outra encomenda");
+  assert.equal(sameOrder(src(), src({ id: "b", orderNumber: "#10010" })), false);
+  assert.equal(sameOrder(src({ orderNumber: "" }), src({ id: "b", orderNumber: "" })), false, "sem encomenda, só o próprio caso");
+});
+
+test("o caso escalado fica nos escalados e nos pendentes", () => {
+  const c = view({ ...marked, status: "escalar", decision: "escalado", decidedAt: at });
+  assert.equal(c.escalated?.undecided, true);
+  assert.equal(c.escalated?.note, "Falar com a cliente");
+  assert.equal(isEscalated(c), true);
+  assert.equal(isPending(c), true);
+});
+
+test("outro caso e um email novo da mesma encomenda ficam escalados; o de outra encomenda não", () => {
+  const other = view({ id: "b" });
+  assert.equal(other.escalated?.undecided, false);
+  assert.equal(isEscalated(other), true);
+  assert.equal(view({ id: "c", orderNumber: "#1002" }).escalated, null);
+  // À espera do fornecedor leva a marca, mas não pede nada ao Emanuel.
+  const waiting = view({ id: "b", status: "a_aguardar_fornecedor" });
+  assert.ok(waiting.escalated);
+  assert.equal(isEscalated(waiting), false);
+});
+
+test("a rotina muda o estado ou limpa a decisão: continua escalado até ele decidir", () => {
+  assert.equal(isEscalated(view({ ...marked, status: "para_aprovar", decision: null, decidedAt: at })), true);
+  assert.equal(isEscalated(view({ ...marked, status: "a_aguardar_fornecedor", decision: null, decidedAt: at })), true);
+  assert.equal(isEscalated(view({ ...marked, status: "para_aprovar", decision: null, decidedAt: at, proposedReply: "[Sem resposta proposta: ler]" })), true);
+});
+
+test("depois de decidido sai da lista; se o cliente voltar a escrever, volta com a marca", () => {
+  assert.equal(isEscalated(view({ ...marked, decision: "aprovado", decidedAt: after })), false);
+  assert.equal(isEscalated(view({ ...marked, status: "a_aguardar_cliente", decidedAt: after })), false);
+  assert.equal(isEscalated(view({ ...marked, status: "para_aprovar", decidedAt: after })), true);
+});
+
+test("fechado não aparece nem mostra a marca, mas a encomenda continua escalada nos outros casos", () => {
+  for (const status of ["resolvido", "respondido"] as const) {
+    const c = view({ ...marked, status, decision: "escalado", decidedAt: at });
+    assert.equal(c.escalated, null);
+    assert.equal(isEscalated(c), false);
+  }
+  assert.equal(isEscalated(view({ id: "b" }, [marked])), true);
+});
+
+test("ao retirar a marca, o caso volta ao estado que tinha", () => {
+  assert.equal(statusBefore({ at, fromStatus: "escalar" }), "escalar");
+  assert.equal(statusBefore({ at, fromStatus: "reembolso" }), "reembolso");
+  assert.equal(statusBefore({ at }), "para_aprovar");
+});
+
+test("nada sai sem aprovação numa encomenda escalada", () => {
+  assert.match(escalatedBlocker({ escalated: true })!, /escalada/);
+  assert.equal(escalatedBlocker({}), null);
+});
