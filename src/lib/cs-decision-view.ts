@@ -34,16 +34,19 @@ export function afterDecision(c: CsCaseView, d: DecisionInput, now = new Date())
   return view;
 }
 
-/** Uma decisão desta página: `seen` é a versão do caso em que foi tomada. */
-export type LocalDecision = { seen: string; view: CsCaseView };
+/** Uma decisão desta página: `at` é a hora a que o servidor a gravou. */
+export type LocalDecision = { at: string; view: CsCaseView };
 
-/** A decisão vale até a página trazer uma versão mais nova do caso; daí em diante manda o servidor. */
+/**
+ * A decisão vale até a página trazer uma leitura do caso feita depois dela (gravar muda sempre o updatedAt); daí em diante
+ * manda o servidor. Uma leitura começada antes e chegada depois não a apaga, mesmo que o caso tenha mudado entretanto.
+ */
 export function withDecisions(cases: CsCaseView[], local: ReadonlyMap<string, LocalDecision>): { cases: CsCaseView[]; active: Set<string> } {
   const active = new Set<string>();
   if (!local.size) return { cases, active };
   const out = cases.map((c) => {
     const l = local.get(c.id);
-    if (!l || l.seen !== c.updatedAt) return c;
+    if (!l || c.updatedAt >= l.at) return c;
     active.add(c.id);
     return l.view;
   });

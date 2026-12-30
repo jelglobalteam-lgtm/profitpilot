@@ -1,7 +1,6 @@
 "use client";
 
 import { Check, ChevronLeft, ChevronRight, CircleHelp, ExternalLink, ImageOff, PackageCheck, Search, Undo2, X, type LucideIcon } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
 import { useEffect, useEffectEvent, useId, useRef, useState, useTransition, type ReactNode } from "react";
 import { TAP_PRESS } from "@/lib/ui-press";
@@ -19,6 +18,7 @@ import {
   type ComparePart,
   type DisputeLine,
   type DisputeSolution,
+  type PhotoCheck,
   type PhotoVerdict,
 } from "@/lib/photo-check-core";
 import { openDisputeAction, previewDisputeAction, savePhotoCheckAction, type DisputePreview, type DisputeRequest } from "./photo-check-actions";
@@ -111,16 +111,19 @@ function Loading({ children }: { children: ReactNode }) {
  * As fotografias do cliente ao lado das do site, antes de aprovar o email (pedido do Emanuel, 27/12/2026). Se não for o
  * mesmo artigo, segue-se a disputa na PrimeFlow, com reenvio ou reembolso. Nada chega à Mia sem o último passo.
  */
-export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtDispute, onClose }: {
+export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtDispute, onChecked, onChanged, onClose }: {
   c: CsCaseView;
   isOwner: boolean;
   /** Há uma proposta por decidir: a disputa pode levar também o pedido de um texto novo. */
   canRewrite: boolean;
   approvedWaiting: boolean;
   startAtDispute: boolean;
+  /** Resposta gravada: o cartão mostra-a logo, sem esperar pela página. */
+  onChecked: (check: PhotoCheck, at: string) => void;
+  /** Mudou mais do que a resposta: a página tem de voltar a ser lida. */
+  onChanged: () => void;
   onClose: () => void;
 }) {
-  const router = useRouter();
   const titleId = useId();
   const box = useRef<HTMLDivElement>(null);
   const [pending, start] = useTransition();
@@ -232,11 +235,11 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
         caseId: c.id,
         photoCount: photoCount(c),
         items: items.filter((i) => next[i.key]).map((i) => ({ key: i.key, title: [i.title, i.variant].filter(Boolean).join(" / ").slice(0, 300), verdict: next[i.key] })),
-      }).catch(() => ({ error: "Não foi possível guardar. Tente outra vez." }));
+      }).catch(() => ({ error: "Não foi possível guardar. Tente outra vez.", photoCheck: undefined, at: undefined }));
       if (r.error) return setError(r.error);
       setVerdicts(next);
       setPickedParts(null);
-      router.refresh();
+      if (r.photoCheck && r.at) onChecked(r.photoCheck, r.at);
       if (several) return;
       if (verdict === "diferente") goTo("disputa");
       else onClose();
@@ -325,7 +328,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
         return setError(r.error);
       }
       setWarning(r.warning ?? "");
-      router.refresh();
+      onChanged();
       goTo("feito");
     });
   };

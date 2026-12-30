@@ -31,13 +31,18 @@ export default async function AtendimentoPage({
   if (tab === "mia") redirect(MIA_APPROVAL_HREF);
   const user = await getCurrentUser();
   if (!user?.workspaceId) redirect("/login");
+  // O quadro «Para decidir» usa as mesmas leituras: sem isto, faziam-se duas vezes.
+  const quotesRead = loadQuotes(user, store);
+  const cogsRead = loadCogsChanges(user, store);
+  const invoicesRead = loadInvoices(user.workspaceId);
   const [data, quotes, cogsChanges, shipments, invoices, pending, reviewItems, changes, productSales, miaCoverage, miaCount, mailReads] = await Promise.all([
     loadCsData(user.workspaceId),
-    loadQuotes(user, store),
-    loadCogsChanges(user, store),
+    quotesRead,
+    cogsRead,
     loadShipments(user.workspaceId),
-    loadInvoices(user.workspaceId),
-    loadCsPending(user),
+    invoicesRead,
+    // Com uma loja escolhida, o quadro continua a contar todas.
+    loadCsPending(user, store ? { invoices: invoicesRead } : { quotes: quotesRead, cogs: cogsRead, invoices: invoicesRead }),
     loadReviewItems(user.workspaceId),
     loadChanges(user.workspaceId),
     loadProductSales(user.workspaceId),
