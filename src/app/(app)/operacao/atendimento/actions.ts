@@ -80,7 +80,7 @@ export async function decideCsCaseAction(
   const held = compensationHold(String(c._id), comp) !== null;
   if (held && wasApproved && !approving) return { error: "Reverta primeiro a aprovação: a compensação deste caso está confirmada." };
   // Já aprovado e ainda por enviar: aprovar outra vez não muda nada, só confunde. A rotina limpa a decisão quando escreve nova proposta.
-  if (approving && c.status === "para_aprovar" && wasApproved && !held) {
+  if (approving && (c.status === "para_aprovar" || c.status === "reembolso") && wasApproved && !held) {
     return { error: "Este caso já está aprovado e a aguardar envio pela rotina. Não é preciso aprovar outra vez." };
   }
   let check: ReturnType<typeof approvalCheck> | null = null;
@@ -196,7 +196,7 @@ export async function decideCsCaseAction(
     reply: replyRecord(decision, c.proposedReply ?? "", c.proposedReplyPt ?? "", editedReply),
     actorId: new mongoose.Types.ObjectId(user.id),
   });
-  revalidatePath("/operacao/atendimento");
+  // Sem revalidatePath: o cartão relê a página a seguir; os dois juntos liam-na duas vezes e atrasavam a resposta.
   return { ok: true };
 }
 
@@ -274,7 +274,6 @@ export async function revertCsDecisionAction(input: z.infer<typeof revertSchema>
   });
   // Depois do evento: um ensaio que ainda esteja a correr vê-o e não fica gravado.
   await dropTrial(c._id, c.decidedAt).catch(() => undefined);
-  revalidatePath("/operacao/atendimento");
   return { ok: true };
 }
 
@@ -312,7 +311,6 @@ export async function unescalateCsOrderAction(input: { caseId: string }): Promis
     await CsCase.updateOne({ _id: r._id, workspaceId: wid }, { $set: { escalation: null } }, { timestamps: false });
   }
   await CsEvent.create({ workspaceId: wid, caseId: c._id, type: "escalado:retirado", note: "", actorId: new mongoose.Types.ObjectId(user.id) });
-  revalidatePath("/operacao/atendimento");
   return { ok: true };
 }
 
@@ -340,7 +338,6 @@ export async function closeCsCaseAction(input: z.infer<typeof closeSchema>): Pro
     note: "",
     actorId: new mongoose.Types.ObjectId(user.id),
   });
-  revalidatePath("/operacao/atendimento");
   return { ok: true };
 }
 
