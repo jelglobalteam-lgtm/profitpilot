@@ -29,7 +29,7 @@ export type CsStatus = (typeof CS_STATUSES)[number];
 export const CS_STATUS_LABEL: Record<CsStatus, string> = {
   para_aprovar: "Para aprovar",
   reembolso: "Reembolsos",
-  escalar: "Escalar",
+  escalar: "Escalado",
   a_aguardar_cliente: "A aguardar cliente",
   a_aguardar_fornecedor: "A aguardar fornecedor",
   respondido: "Respondidos",

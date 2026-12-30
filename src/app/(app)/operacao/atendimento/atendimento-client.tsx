@@ -106,11 +106,11 @@ const TONE_CLASS = {
 } as const;
 
 /** Classificação da rotina (matriz de autonomia) dita por palavras, em vez de «verde», «amarelo», «vermelho». */
-const CLASS_LABEL = { verde: "Simples", amarelo: "Com regra", vermelho: "Decide o Emanuel" } as const;
+const CLASS_LABEL = { verde: "Simples", amarelo: "Com regra", vermelho: "Precisa de decisão" } as const;
 const CLASS_HINT = {
   verde: "Caso simples: candidato a seguir sozinho depois de validado.",
   amarelo: "Segue uma regra clara ou precisa de uma pergunta sua.",
-  vermelho: "Reembolsos e casos graves: decide sempre o Emanuel.",
+  vermelho: "Reembolsos e casos graves: precisam sempre de uma decisão sua ou da equipa.",
 } as const;
 
 /** Dias de calendário (Europe/Lisbon) entre a data indicada e hoje. */
@@ -167,34 +167,47 @@ function AgeSummary({
   );
 }
 
-/** Separa os casos em que o cliente espera resposta daqueles em que somos nós a escrever sem email novo dele. */
-function OriginSwitch({ client, us, active, onPick }: { client: number; us: number; active: "cliente" | "nos" | null; onPick: (o: "cliente" | "nos" | null) => void }) {
+type ListCut = "cliente" | "nos" | "escalados";
+
+/**
+ * Recortes da lista aberta: o cliente espera resposta, somos nós a escrever sem email novo dele, ou a encomenda foi escalada.
+ * Nos pendentes, os escalados contam-se sempre, mesmo a zero, para se saber se há algum (Emanuel, 30/12/2026).
+ */
+function OriginSwitch({ client, us, escalated, active, onPick }: { client: number; us: number; /** null: não se mostra neste filtro. */ escalated: number | null; active: ListCut | null; onPick: (o: ListCut | null) => void }) {
   const items = [
-    { key: "cliente" as const, label: "Cliente à espera", count: client, Icon: Inbox },
-    { key: "nos" as const, label: "Escrevemos nós", count: us, Icon: Send },
+    ...(us > 0
+      ? [
+          { key: "cliente" as const, label: "Cliente à espera", short: "À espera", count: client, Icon: Inbox },
+          { key: "nos" as const, label: "Escrevemos nós", short: "Escrevemos", count: us, Icon: Send },
+        ]
+      : []),
+    ...(escalated !== null ? [{ key: "escalados" as const, label: "Escalados", short: "Escalados", count: escalated, Icon: Flag }] : []),
   ];
   return (
-    <div className="flex items-center gap-1.5">
-      {items.map(({ key, label, count, Icon }) => (
+    <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+      {items.map(({ key, label, short, count, Icon }) => (
         <button
           key={key}
           type="button"
           onClick={() => onPick(active === key ? null : key)}
           aria-pressed={active === key}
           className={cn(
-            "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-colors",
+            "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[13px] font-medium transition-colors sm:px-3",
             FOCUS_RING,
             active === key ? "border-accent bg-accent/10 text-accent" : "border-border bg-surface hover:bg-muted",
           )}
         >
-          <Icon aria-hidden className="h-3.5 w-3.5" />
-          {label}
-          <span className="tabular-nums text-muted-foreground">{count}</span>
+          <Icon aria-hidden className="hidden h-3.5 w-3.5 sm:block" />
+          <span aria-hidden className="sm:hidden">{short}</span>
+          <span className="sr-only sm:not-sr-only">{label}</span>
+          <span className={cn("tabular-nums", key === "escalados" && count > 0 ? "rounded-full bg-foreground px-1.5 text-xs font-semibold text-background" : "text-muted-foreground")}>{count}</span>
         </button>
       ))}
-      <HelpTip label="Escrevemos nós" align="end">
-        O último email do cliente já foi respondido. Voltamos a escrever por outro motivo: rastreio prometido, entrega falhada, 2.ª resposta. Cada caso diz qual é.
-      </HelpTip>
+      {us > 0 && (
+        <HelpTip label="Escrevemos nós" align="end">
+          O último email do cliente já foi respondido. Voltamos a escrever por outro motivo: rastreio prometido, entrega falhada, 2.ª resposta. Cada caso diz qual é.
+        </HelpTip>
+      )}
     </div>
   );
 }
@@ -221,12 +234,14 @@ function ThreatBadge({ at, text }: { at: string; text: string }) {
   );
 }
 
-/** A encomenda foi escalada pelo Emanuel: aparece em todos os casos dela, em qualquer lista. */
-function EscalatedBadge({ e }: { e: NonNullable<CsCaseView["escalated"]> }) {
+/** Tem a marca: a encomenda foi escalada na app, ou foi a rotina que escalou este caso (Emanuel, 30/12/2026: é tudo «escalado»). */
+const showsEscalated = (c: CsCaseView) => !!c.escalated || isEscalated(c);
+
+function EscalatedBadge({ e }: { e: CsCaseView["escalated"] }) {
   return (
-    <span title={e.note || undefined} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold text-background">
+    <span title={e?.note || undefined} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold text-background">
       <Flag aria-hidden className="h-3 w-3" />
-      Escalada
+      Escalado
     </span>
   );
 }
@@ -387,7 +402,7 @@ const GROUPS: { key: CaseGroup; label: string }[] = [
   { key: "rejeitado", label: "Rejeitados, a rever" },
   { key: "conferir", label: "A conferir" },
   { key: "rotina", label: "Com a rotina (sem proposta)" },
-  ...CS_STATUSES.filter((s) => s !== "para_aprovar").map((s) => ({ key: s as CaseGroup, label: s === "escalar" ? "Só o Emanuel decide" : CS_STATUS_LABEL[s] })),
+  ...CS_STATUSES.filter((s) => s !== "para_aprovar").map((s) => ({ key: s as CaseGroup, label: CS_STATUS_LABEL[s] })),
 ];
 
 const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.key, g.label])) as Record<CaseGroup, string>;
@@ -395,7 +410,6 @@ const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.key, g.label])) as R
 /** Nomes curtos para o telemóvel: os filtros quebram a linha em vez de ficarem cortados ou a deslizar para o lado. */
 const GROUP_SHORT: Partial<Record<CaseGroup, string>> = {
   ameaca: "Ameaças",
-  escalar: "Só o Emanuel",
   aprovado: "A enviar",
   rejeitado: "A rever",
   rotina: "Sem proposta",
@@ -424,7 +438,7 @@ const GROUP_ICON: Record<CaseGroup, LucideIcon> = {
 
 /** Os filtros arrumados por pergunta: o que é meu, de que tema, quem está a tratar, o que já fechou. Só aspeto: os filtros são os mesmos. */
 const GROUP_SECTIONS: { title: string; short?: string; keys: CaseGroup[] }[] = [
-  { title: "Precisa de si", keys: ["pendente", "escalados", "para_aprovar", "escalar", "reembolso"] },
+  { title: "Precisa de si", keys: ["pendente", "escalados", "para_aprovar", "reembolso"] },
   { title: "Por tema", keys: ["ameaca", "moradas", "cancelamentos"] },
   { title: "Com a rotina ou à espera", short: "Rotina ou à espera", keys: ["conferir", "aprovado", "rejeitado", "rotina", "a_aguardar_cliente", "a_aguardar_fornecedor"] },
   { title: "Fechados", keys: ["respondido", "resolvido"] },
@@ -544,14 +558,12 @@ function SearchPlace({ c, found }: { c: CsCaseView; found: CaseSearchHit["found"
 }
 
 /** Grupos que esperam uma ação do Emanuel. */
-const YOURS = new Set<CaseGroup>(["pendente", "escalados", "para_aprovar", "escalar", "reembolso"]);
+const YOURS = new Set<CaseGroup>(["pendente", "escalados", "para_aprovar", "reembolso"]);
 
 /** O caso pertence a este filtro? */
 function inGroup(c: CsCaseView, group: CaseGroup): boolean {
   if (group === "pendente") return isPending(c);
   if (group === "escalados") return isEscalated(c);
-  // Os que a rotina pôs à decisão do Emanuel; os que ele escalou têm lista própria.
-  if (group === "escalar") return groupOf(c) === "escalar" && !isEscalated(c);
   if (group === "moradas") return isAddress(c);
   if (group === "cancelamentos") return isCancellation(c);
   if (group === "ameaca") return isThreat(c);
@@ -565,8 +577,8 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
   });
   const [store, setStore] = useState<CsStoreKey | "all">("all");
   const [ageFilter, setAgeFilter] = useState<number | null>(null);
-  /** Quem escreveu por último: o cliente à espera de resposta, ou nós a escrever sem email novo dele. */
-  const [origin, setOrigin] = useState<"cliente" | "nos" | null>(null);
+  /** Recorte da lista: quem escreveu por último (o cliente ou nós), ou só as encomendas escaladas. */
+  const [origin, setOrigin] = useState<ListCut | null>(null);
   const [selected, setSelected] = useState<string | null>(initialCase ?? null);
   const detailRef = useRef<HTMLDivElement>(null);
   // Ao abrir outro caso: o painel volta ao início; no telemóvel salta para o caso.
@@ -622,7 +634,9 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
   const byStatus = cases.filter(inScope);
   const fromClient = byStatus.filter((c) => !c.outreach);
   const fromUs = byStatus.filter((c) => c.outreach);
-  const byOrigin = origin === "nos" ? fromUs : origin === "cliente" ? fromClient : byStatus;
+  const escalatedHere = byStatus.filter(isEscalated);
+  const showEscalated = !!only || status === "pendente";
+  const byOrigin = origin === "nos" ? fromUs : origin === "cliente" ? fromClient : origin === "escalados" ? escalatedHere : byStatus;
   // Os dias contam desde o último email do cliente: só fazem sentido nos casos em que ele espera resposta.
   const filtered = ageFilter === null ? byOrigin : fromClient.filter((c) => daysAgoLisbon(c.lastCustomerAt) === ageFilter);
   const hits = everywhere ? allHits : ownHits.filter((h) => inScope(h.c));
@@ -741,10 +755,11 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
         </button>
       )}
       {help && <HelpFunnels onClose={() => setHelp(false)} />}
-      {!searching && fromUs.length > 0 && (
+      {!searching && (fromUs.length > 0 || showEscalated) && (
         <OriginSwitch
           client={fromClient.length}
           us={fromUs.length}
+          escalated={showEscalated ? escalatedHere.length : null}
           active={origin}
           onPick={(o) =>
             leaveUnsaved(() => {
@@ -755,7 +770,7 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
           }
         />
       )}
-      {!searching && fromClient.length > 0 && origin !== "nos" && status !== "respondido" && status !== "resolvido" && (
+      {!searching && fromClient.length > 0 && origin !== "nos" && origin !== "escalados" && status !== "respondido" && status !== "resolvido" && (
         <AgeSummary
           days={fromClient.map((c) => daysAgoLisbon(c.lastCustomerAt))}
           active={ageFilter}
@@ -775,7 +790,9 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
             <div className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground">
               <p role="status">
                 {!searching
-                  ? only ? "Já não há casos à espera nesta lista." : "Sem casos neste estado."
+                  ? origin === "escalados" || (!only && status === "escalados")
+                    ? "Nenhum caso escalado. Para escalar, abra um caso e carregue em «Escalar»: fica com a marca «Escalado»."
+                    : only ? "Já não há casos à espera nesta lista." : "Sem casos neste estado."
                   : elsewhere.size > 0
                     ? `Nada em ${scopeLabel}${store === "all" ? "" : `, ${CS_STORE_LABEL[store]}`}. Está em:`
                     : allHits.length > 0
@@ -815,7 +832,7 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
                 "group flex w-full items-center gap-3 rounded-xl border bg-surface p-3 text-left transition-colors sm:p-4",
                 FOCUS_RING,
                 selected === c.id ? "border-accent ring-1 ring-accent" : "border-border hover:bg-muted",
-                c.escalated && "border-l-4 border-l-foreground",
+                showsEscalated(c) && "border-l-4 border-l-foreground",
               )}
             >
               <span className="min-w-0 flex-1">
@@ -823,10 +840,11 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
                   <span className="min-w-0 flex-1 truncate text-base font-semibold">
                     {c.customerName || c.customerEmail || "Sem nome"}
                   </span>
-                  <Pill tone={c.classification} title={CLASS_HINT[c.classification]}>{CLASS_LABEL[c.classification]}</Pill>
+                  {/* Num caso escalado, a etiqueta vermelha repetia a marca e confundia-se com ela. */}
+                  {!(showsEscalated(c) && c.classification === "vermelho") && <Pill tone={c.classification} title={CLASS_HINT[c.classification]}>{CLASS_LABEL[c.classification]}</Pill>}
                 </span>
                 <span className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
-                  {c.escalated && <EscalatedBadge e={c.escalated} />}
+                  {showsEscalated(c) && <EscalatedBadge e={c.escalated} />}
                   <span className="min-w-0 truncate">
                     {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
                   </span>
@@ -1652,8 +1670,8 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
     <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold">{c.customerName || c.customerEmail}</h2>
-        {c.escalated && <EscalatedBadge e={c.escalated} />}
-        <Pill tone={c.classification} title={CLASS_HINT[c.classification]}>{CLASS_LABEL[c.classification]}</Pill>
+        {showsEscalated(c) && <EscalatedBadge e={c.escalated} />}
+        {!(showsEscalated(c) && c.classification === "vermelho") && <Pill tone={c.classification} title={CLASS_HINT[c.classification]}>{CLASS_LABEL[c.classification]}</Pill>}
         {c.decision === "nao_responder" && <NoReplyBadge />}
         <span className="rounded-full border border-border px-2 py-0.5 text-xs">{CS_ISSUE_LABEL[c.issueType]}</span>
         <span className="text-xs text-muted-foreground">
@@ -1843,7 +1861,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner }: { isOwner: boolean; c: 
             }}
             className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
           >
-            Escalar
+            {isEscalated(c) && c.orderNumber ? "Escalar a encomenda toda" : "Escalar"}
           </button>
           )}
           <button

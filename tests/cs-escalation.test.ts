@@ -84,3 +84,12 @@ test("nada sai sem aprovação numa encomenda escalada", () => {
   assert.match(escalatedBlocker({ escalated: true })!, /escalada/);
   assert.equal(escalatedBlocker({}), null);
 });
+
+test("o que a rotina escalou também está em «Escalados», sem marcar o resto da encomenda", () => {
+  const c = view({ id: "r", status: "escalar" }, []);
+  assert.equal(c.escalated, null);
+  assert.equal(isEscalated(c), true);
+  assert.equal(isPending(c), true);
+  assert.equal(isEscalated(view({ id: "s", status: "para_aprovar" }, [])), false);
+  assert.equal(isEscalated(view({ id: "r", status: "escalar", proposedReply: "[Sem resposta proposta: ler]" }, [])), false, "sem proposta está com a rotina");
+});
