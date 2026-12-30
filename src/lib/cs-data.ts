@@ -1,5 +1,5 @@
 import "server-only";
-import mongoose from "mongoose";
+import mongoose, { type PipelineStage } from "mongoose";
 import { isMiaAsk } from "@/lib/cs-mia-batch";
 import { connectToDatabase } from "@/lib/db";
 import { loadMiaAsks } from "@/lib/mia-asks-read";
@@ -12,7 +12,7 @@ import { CsMiaMessage, type CsMiaMessageDoc } from "@/models/CsMiaMessage";
 import { normalizeCompensationKind, type CompensationStatus } from "@/lib/cs-compensation";
 import { compensationHold } from "@/lib/compensation-hold";
 import { caseTexts, plainText } from "@/lib/cs-case-search";
-import { caseTextOf, isLite, LITE_FILTER, LITE_LEAVES_OUT, TEXTS_PER_PAGE, type CaseText } from "@/lib/cs-case-lite";
+import { caseTextOf, isLite, LITE_FILTER, LITE_LEAVES_OUT, MAX_CASES, olderFilter, olderReadFilter, TEXTS_PER_PAGE, type CaseText, type OlderRead } from "@/lib/cs-case-lite";
 import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 import { noticeWindow } from "@/lib/cs-address";
 import { latestCustomerAt } from "@/lib/cs-contact";
@@ -267,22 +267,25 @@ export async function ensureSeedTemplates(workspaceId: string): Promise<void> {
 
 const toSource = (d: Pick<CsCaseDoc, "_id" | "store" | "orderNumber" | "escalation">): EscalationSource => ({ id: String(d._id), store: d.store, orderNumber: plainText(d.orderNumber), escalation: d.escalation });
 
-const MAX_CASES = 500;
 /** Campos dos envios e das rotinas que a lista não usa. */
 const NOT_LISTED = ["workspaceId", "deletedAt", "sendState", "emailLink", "emailSubject", "decidedBy", "templateCountedAs", "costPromise", "disputeLockAt", "promiseClosed"];
 
-/** Os casos mais recentes. Os que não esperam decisão vêm sem a cronologia, os emails e a resposta (LITE_FILTER). */
-async function listCases(wid: mongoose.Types.ObjectId): Promise<ListedCase[]> {
+/** Casos sem a cronologia, os emails e a resposta. */
+const readLite = (match: PipelineStage.Match["$match"]) =>
+  CsCase.aggregate<ListedCase>([
+    { $match: match },
+    { $sort: { updatedAt: -1 } },
+    { $limit: MAX_CASES },
+    ...timelineFactsStages,
+    { $unset: ["timeline.emailOriginal", "timeline.emailPt", ...LITE_LEAVES_OUT, ...NOT_LISTED] },
+  ]);
+
+/** Os casos mais recentes, sem os resolvidos há dias (loadOlderCases). Os que não esperam decisão vêm leves (LITE_FILTER). */
+async function listCases(wid: mongoose.Types.ObjectId, now: number): Promise<ListedCase[]> {
   const base = { workspaceId: wid, deletedAt: null };
   const [full, lite] = await Promise.all([
     CsCase.find({ ...base, $nor: [LITE_FILTER] }).sort({ updatedAt: -1 }).limit(MAX_CASES).lean<CsCaseDoc[]>(),
-    CsCase.aggregate<ListedCase>([
-      { $match: { ...base, ...LITE_FILTER } },
-      { $sort: { updatedAt: -1 } },
-      { $limit: MAX_CASES },
-      ...timelineFactsStages,
-      { $unset: ["timeline.emailOriginal", "timeline.emailPt", ...LITE_LEAVES_OUT, ...NOT_LISTED] },
-    ]),
+    readLite({ ...base, ...LITE_FILTER, $nor: [olderFilter(now)] }),
   ]);
   // Um caso que mude de estado entre as duas leituras pode vir nas duas: fica a mais recente.
   const byId = new Map<string, ListedCase>();
@@ -291,6 +294,33 @@ async function listCases(wid: mongoose.Types.ObjectId): Promise<ListedCase[]> {
     if (!had || new Date(c.updatedAt) >= new Date(had.updatedAt)) byId.set(String(c._id), c);
   }
   return [...byId.values()].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, MAX_CASES);
+}
+
+/** As fotografias do cliente de cada caso. */
+async function imagesOf(wid: mongoose.Types.ObjectId, cases: ListedCase[]) {
+  const imgs = await CsCaseImage.find(
+    // Os anexos da nossa resposta mostram-se à parte, não nas fotografias do cliente.
+    { workspaceId: wid, caseId: { $in: cases.map((c) => c._id) }, purpose: { $ne: "resposta" } },
+    { name: 1, caseId: 1 },
+  )
+    .sort({ createdAt: 1 })
+    .lean<{ _id: mongoose.Types.ObjectId; name: string; caseId: mongoose.Types.ObjectId }[]>();
+  const byCase = new Map<string, { id: string; name: string }[]>();
+  for (const i of imgs) {
+    const k = String(i.caseId);
+    byCase.set(k, [...(byCase.get(k) ?? []), { id: String(i._id), name: i.name ?? "" }]);
+  }
+  return byCase;
+}
+
+/** Os casos resolvidos há dias, que a página lê depois de abrir. Fechados e sem perguntas: não têm marca de escalado nem avisos da Mia. */
+export async function loadOlderCases(workspaceId: string): Promise<OlderRead<CsCaseView>> {
+  await connectToDatabase();
+  const wid = new mongoose.Types.ObjectId(workspaceId);
+  const filter = olderReadFilter(Date.now());
+  const cases = await readLite({ workspaceId: wid, deletedAt: null, ...filter });
+  const byCase = await imagesOf(wid, cases);
+  return { workspaceId, before: filter.updatedAt.$lt.toISOString(), cases: cases.map((c) => ({ ...toCaseView(c, byCase.get(String(c._id)) ?? []), lite: isLite(c), miaNews: null, escalated: null })) };
 }
 
 /** O texto dos emails dos casos que a lista trouxe sem ele: de um caso, ao abri-lo, ou de todos, ao procurar, por partes (a Vercel limita o tamanho de cada resposta). */
@@ -309,8 +339,11 @@ export async function loadCsData(workspaceId: string, askedRead?: Promise<{ mia:
   await connectToDatabase();
   await ensureSeedTemplates(workspaceId);
   const wid = new mongoose.Types.ObjectId(workspaceId);
-  const [cases, templates, mia, escalated] = await Promise.all([
-    listCases(wid),
+  const now = Date.now();
+  const [cases, older, address, templates, mia, escalated] = await Promise.all([
+    listCases(wid, now),
+    CsCase.countDocuments({ workspaceId: wid, deletedAt: null, ...olderFilter(now) }),
+    CsCase.find({ workspaceId: wid, deletedAt: null, issueType: "alteracao_morada" }).select("_id").lean<Pick<CsCaseDoc, "_id">[]>(),
     CsTemplate.find({ workspaceId: wid, deletedAt: null })
       .sort({ number: 1 })
       .lean<CsTemplateDoc[]>(),
@@ -328,27 +361,20 @@ export async function loadCsData(workspaceId: string, askedRead?: Promise<{ mia:
     return new Map();
   });
   // A resposta da Mia só se mostra nos pedidos de alteração de morada.
-  const address = new Set(cases.filter((c) => c.issueType === "alteracao_morada").map((c) => String(c._id)));
-  const replied = mia.filter((m) => m.caseId && address.has(String(m.caseId))).map((m) => m._id);
+  const addressIds = new Set(address.map((c) => String(c._id)));
+  const replied = mia.filter((m) => m.caseId && addressIds.has(String(m.caseId))).map((m) => m._id);
   const replies = new Map((replied.length ? await CsMiaMessage.find({ _id: { $in: replied } }).select("reply").lean<Pick<CsMiaMessageDoc, "_id" | "reply">[]>() : []).map((m) => [String(m._id), m.reply]));
   // O ensaio é só informação: se não se conseguir ler, a página abre na mesma.
   const trials = await loadTrials(wid).catch((e): Map<number, TrialView> => {
     console.error("[atendimento] ensaio do envio automático:", e);
     return new Map();
   });
-  const imgs = await CsCaseImage.find(
-    // Os anexos da nossa resposta mostram-se à parte, não nas fotografias do cliente.
-    { workspaceId: wid, caseId: { $in: cases.map((c) => c._id) }, purpose: { $ne: "resposta" } },
-    { name: 1, caseId: 1 },
-  )
-    .sort({ createdAt: 1 })
-    .lean<{ _id: mongoose.Types.ObjectId; name: string; caseId: mongoose.Types.ObjectId }[]>();
-  const byCase = new Map<string, { id: string; name: string }[]>();
-  for (const i of imgs) {
-    const k = String(i.caseId);
-    byCase.set(k, [...(byCase.get(k) ?? []), { id: String(i._id), name: i.name ?? "" }]);
-  }
+  const byCase = await imagesOf(wid, cases);
   return {
+    /** De quem são os casos, para o ecrã não misturar contas, e que resolvidos faltam na lista: quantos e os que mudaram antes de quando. */
+    workspaceId,
+    olderCount: Math.min(older, MAX_CASES),
+    olderBefore: olderFilter(now).updatedAt.$lt.toISOString(),
     cases: cases.map((c) => ({ ...toCaseView(c, byCase.get(String(c._id)) ?? []), lite: isLite(c), miaNews: news.get(String(c._id)) ?? null, escalated: escalationOf({ ...toSource(c), status: c.status as CsStatus, decision: (c.decision as CsDecision | null) ?? null, decidedAt: c.decidedAt }, sources) })),
     templates: templates.map((t) => toTemplateView(t, trials.get(t.number) ?? null)),
     mia: mia.map((m) => toMiaView({ ...m, reply: replies.get(String(m._id)) ?? "" })),

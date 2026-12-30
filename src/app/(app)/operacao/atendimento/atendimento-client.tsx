@@ -93,6 +93,7 @@ import { DeadlinesTab } from "./deadlines-tab";
 import { groupOf, isAddress, isCancellation, isEscalated, isPending, isThreat, needsDecision, shownClass, type CaseGroup } from "@/lib/cs-case-groups";
 import { DECISION_DONE, afterDecision, withDecisions, type DecisionInput, type LocalDecision } from "@/lib/cs-decision-view";
 import { CaseTextState, useCaseTexts } from "./use-case-texts";
+import { useOlderCases } from "./use-older-cases";
 import { buildCaseSearch, searchCases, searchWords, type CaseSearchHit } from "@/lib/cs-case-search";
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
@@ -410,7 +411,10 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
   const [openingMia, openMia] = useTransition();
   // As decisões acabadas de gravar contam logo na lista e nos números, enquanto a página volta a ser lida.
   const [decided, setDecided] = useState<ReadonlyMap<string, LocalDecision>>(() => new Map(recentDecisions));
-  const { cases, active: justDecided } = useMemo(() => withDecisions(loaded.cases, decided), [loaded.cases, decided]);
+  // Os resolvidos há dias chegam depois de a página abrir.
+  const { cases: listed, olderMissing, olderFailed, retryOlder } = useOlderCases(loaded);
+  const older: OlderCases = { missing: olderMissing, failed: olderFailed, retry: retryOlder };
+  const { cases, active: justDecided } = useMemo(() => withDecisions(listed, decided), [listed, decided]);
   const data = useMemo(() => ({ ...loaded, cases }), [loaded, cases]);
   // Saem da lista do «Para decidir»; um escalado continua à espera dele, por isso fica.
   const settled = new Set(cases.filter((c) => justDecided.has(c.id) && !isPending(c)).map((c) => c.id));
@@ -550,9 +554,10 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
       />
       </div>
       <div ref={contentRef}>
-      {tab === "casos" && <CasesTab key={`${reopened}-${openedCase ?? "lista"}`} initialCase={openedCase} only={isPendingCaseList(only) ? { label: PENDING_CASE_LISTS[only], ids: (pendingLists[only] ?? []).filter((id) => !settled.has(id)) } : null} onDecided={onDecided} onChecked={onChecked} onChanged={() => reread(0)} onUndone={onUndone} onMissed={onMissed} onLeaveOnly={() => setTab("casos")} cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} isOwner={isOwner} />}
+      {tab === "casos" && <CasesTab key={`${reopened}-${openedCase ?? "lista"}`} initialCase={openedCase} only={isPendingCaseList(only) ? { label: PENDING_CASE_LISTS[only], ids: (pendingLists[only] ?? []).filter((id) => !settled.has(id)) } : null} onDecided={onDecided} onChecked={onChecked} onChanged={() => reread(0)} onUndone={onUndone} onMissed={onMissed} onLeaveOnly={() => setTab("casos")} cases={data.cases} older={older} mia={data.mia} changes={changes} canEdit={canEdit} isOwner={isOwner} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
-      {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
+      {(tab === "produtos" || tab === "geral" || tab === "alteracoes") && olderMissing > 0 && <OlderCasesLine older={older} />}
+      {tab === "produtos" && olderMissing === 0 && <ProductsTab cases={data.cases} sales={productSales} />}
       {tab === "precos" && <PricesTab key={reopened} initialFilter={only === "contrapropostas" ? "a_negociar" : undefined} products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
       {tab === "envios" && <ShipmentsTab shipments={shipments} canEdit={canEdit} />}
       {tab === "faturas" && <InvoicesTab only={only === "confirmar" || only === "pagamentos" ? only : null} onLeaveOnly={() => setTab("faturas")} data={invoices} canEdit={canEdit} />}
@@ -565,7 +570,7 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
         />
       )}
       {tab === "avaliar" && <ReviewTab items={reviewItems} canEdit={canEdit} />}
-      {tab === "geral" && <OverviewTab cases={data.cases} />}
+      {tab === "geral" && olderMissing === 0 && <OverviewTab cases={data.cases} />}
       </div>
     </div>
     </MiaSendGuard>
@@ -573,6 +578,28 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
 }
 
 /* ---------------------------------- Casos --------------------------------- */
+
+/** Os resolvidos há dias que ainda não chegaram: quantos faltam e se a leitura falhou. */
+type OlderCases = { missing: number; failed: boolean; retry: () => void };
+
+function OlderCasesLine({ older }: { older: OlderCases }) {
+  return (
+    <p role="status" className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+      {older.failed ? (
+        <>
+          Não foi possível carregar os casos resolvidos.
+          <button type="button" onClick={older.retry} className={cn("min-h-10 font-medium text-accent underline", FOCUS_RING)}>
+            Tentar de novo
+          </button>
+        </>
+      ) : (
+        <>
+          <LoaderCircle aria-hidden className="h-4 w-4 animate-spin" /> A carregar os casos resolvidos…
+        </>
+      )}
+    </p>
+  );
+}
 
 
 const GROUPS: { key: CaseGroup; label: string }[] = [
@@ -755,7 +782,7 @@ function inGroup(c: CsCaseView, group: CaseGroup): boolean {
   return groupOf(c) === group;
 }
 
-function CasesTab({ cases: listed, mia, changes, canEdit, isOwner, initialCase, only, onLeaveOnly, onDecided, onChecked, onChanged, onUndone, onMissed }: { onUndone: OnUndone; onDecided: OnDecided; onChecked: OnChecked; onChanged: () => void; onMissed: OnMissed; isOwner: boolean; /** Lista aberta por uma linha do «Para decidir»: só estes casos. */ only: { label: string; ids: string[] } | null; onLeaveOnly: () => void; initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
+function CasesTab({ cases: listed, older, mia, changes, canEdit, isOwner, initialCase, only, onLeaveOnly, onDecided, onChecked, onChanged, onUndone, onMissed }: { onUndone: OnUndone; onDecided: OnDecided; onChecked: OnChecked; onChanged: () => void; onMissed: OnMissed; isOwner: boolean; /** Lista aberta por uma linha do «Para decidir»: só estes casos. */ only: { label: string; ids: string[] } | null; onLeaveOnly: () => void; initialCase?: string | null; cases: CsCaseView[]; older: OlderCases; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const [status, setStatus] = useState<CaseGroup>(() => {
     const c = listed.find((x) => x.id === initialCase);
     return c && !isPending(c) ? groupOf(c) : "pendente";
@@ -815,8 +842,10 @@ function CasesTab({ cases: listed, mia, changes, canEdit, isOwner, initialCase, 
       if (isCancellation(c)) m.set("cancelamentos", (m.get("cancelamentos") ?? 0) + 1);
       if (isThreat(c)) m.set("ameaca", (m.get("ameaca") ?? 0) + 1);
     }
+    // Os que ainda não chegaram são todos resolvidos: o número está certo desde o início.
+    if (older.missing) m.set("resolvido", (m.get("resolvido") ?? 0) + older.missing);
     return m;
-  }, [cases]);
+  }, [cases, older.missing]);
 
   const scopeLabel = only ? only.label : GROUP_LABEL[status];
   const inScope = (c: CsCaseView) => (only ? only.ids.includes(c.id) : inGroup(c, status)) && (store === "all" || c.store === store);
@@ -840,6 +869,8 @@ function CasesTab({ cases: listed, mia, changes, canEdit, isOwner, initialCase, 
   const list = searching ? hits.map((h) => h.c) : filtered;
   const foundIn = new Map(searching ? hits.map((h) => [h.c.id, h.found]) : []);
   const current = cases.find((c) => c.id === selected) ?? null;
+  /** O que se está a ver pode ter mais casos, ainda a chegar. */
+  const waitsOlder = older.missing > 0 && (searching || (only ? only.ids.some((id) => !cases.some((c) => c.id === id)) : status === "resolvido"));
 
   // No telemóvel, com um caso aberto, só se vê o caso (com "Voltar à lista"); no computador, lista à esquerda e caso à direita.
   const hideOnPhone = current ? "hidden lg:block" : "";
@@ -959,6 +990,7 @@ function CasesTab({ cases: listed, mia, changes, canEdit, isOwner, initialCase, 
           )}
         </p>
       )}
+      {waitsOlder && <OlderCasesLine older={older} />}
       {help && <HelpFunnels onClose={() => setHelp(false)} />}
       {!searching && (fromUs.length > 0 || showEscalated) && (
         <OriginSwitch
@@ -994,7 +1026,9 @@ function CasesTab({ cases: listed, mia, changes, canEdit, isOwner, initialCase, 
           {list.length === 0 && (
             <div className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground">
               <p role="status">
-                {!searching
+                {waitsOlder
+                  ? older.failed ? "Faltam os casos resolvidos." : "Ainda a carregar…"
+                  : !searching
                   ? origin === "escalados" || (!only && status === "escalados")
                     ? "Nenhum escalado nesta lista. Para escalar, abra um caso e carregue em «Escalar»: fica com a marca «Escalado»."
                     : only ? "Já não há casos à espera nesta lista." : "Sem casos neste estado."
