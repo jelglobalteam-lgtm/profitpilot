@@ -11,11 +11,14 @@ import { agentDeliver, agentFinish, claimJob } from "@/lib/collection-flow/jobs"
 import { pendingImportCopies, saveImportCopies } from "@/lib/collection-build/direct-import";
 import { runImportInBackground } from "@/lib/collection-build/import-runner";
 import { cleanTexts, textProblems } from "@/lib/collection-flow/agency-core";
+import { resultOf } from "@/lib/collection-flow/results";
+import { CHECKPOINTS, MISSING, isCheckpoint, type Checkpoint } from "@/lib/collection-flow/results-core";
 import { readPublication } from "@/lib/collection-flow/publish";
 import { unsafeHtml } from "@/lib/collection-flow/publish-core";
 import { FOUND_BY_CLAUDE, adLibraryUrl, linkKind } from "@/lib/radar/core";
 import { REJECT_REASONS, type RejectReason } from "@/lib/radar/decision-core";
 import { loadRadarSettings } from "@/lib/radar/run";
+import { AgencyPackage, type AgencyPackageDoc } from "@/models/AgencyPackage";
 import { AgentJob } from "@/models/AgentJob";
 import { BuildPiece } from "@/models/BuildPiece";
 import { CollectionBuild } from "@/models/CollectionBuild";
@@ -45,20 +48,27 @@ function cleanLink(v: string): string {
   return `https://${u.hostname.toLowerCase().replace(/^www\./, "")}${u.pathname.replace(/\/+$/, "").toLowerCase()}`;
 }
 
+function resultFor(p: AgencyPackageDoc, days: Checkpoint) {
+  const r = resultOf(p, days);
+  return r && { days, from: r.from, to: r.to, units: r.units, revenue: r.revenue, spend: r.spend, profit: r.profit, roas: r.roas, currency: r.currency, missing: r.missing.map((m) => MISSING[m]) };
+}
+
 const HANDLERS: Record<string, Handler> = {
   async research_context(agent) {
     const { workspaceId } = agent;
-    const [settings, keywords, competitors, decided] = await Promise.all([
+    const [settings, keywords, competitors, decided, launched] = await Promise.all([
       loadRadarSettings(workspaceId),
       ResearchKeyword.find({ workspaceId, deletedAt: null }).select("text country").limit(200).lean(),
       CompetitorStore.find({ workspaceId, deletedAt: null, status: { $ne: "discarded" } }).select("name competitorLink country dataAt").limit(200).lean(),
       ResearchSuggestion.find({ workspaceId, status: { $ne: "por_aprovar" } }).sort({ updatedAt: -1 }).limit(50).select("title domain status decision tags").lean(),
+      AgencyPackage.find({ workspaceId, conclusion: { $ne: null } }).sort({ "conclusion.at": -1 }).limit(20).lean(),
     ]);
     return {
       countries: settings.countries,
       ignored: settings.ignored,
       keywords: keywords.map((k) => ({ text: k.text, country: k.country ?? "" })),
       competitors: competitors.map((c) => ({ id: String(c._id), name: c.name, link: c.competitorLink, country: c.country ?? "", fresh_data: isFresh(c.dataAt, new Date()) })),
+      results: launched.map((p) => ({ collection: p.title, countries: p.countries, conclusion: p.conclusion?.text ?? "", numbers: isCheckpoint(p.conclusion?.days) ? resultFor(p, p.conclusion.days) : null })),
       decisions: decided.map((d) => ({
         title: d.title, domain: d.domain, result: d.status, tags: d.tags,
         reason: d.status === "rejeitada" ? [REJECT_REASONS[d.decision?.reason as RejectReason], d.decision?.note].filter(Boolean).join(": ") : "",
@@ -219,6 +229,28 @@ const HANDLERS: Record<string, Handler> = {
     const id = String(a.build_id);
     const r = mongoose.isValidObjectId(id) ? await CollectionBuild.updateOne({ _id: id, workspaceId: agent.workspaceId, approvalFlow: true, "publication.status": "publicada", deletedAt: null }, { $set: { adTexts: { ...t, at: new Date() } } }) : null;
     if (!r?.matchedCount) throw new Error("Coleção não encontrada ou por publicar.");
+    return { ok: true };
+  },
+
+  async results_pending(agent) {
+    const rows = await AgencyPackage.find({ workspaceId: agent.workspaceId, results: { $ne: null } }).sort({ liveAt: -1 }).limit(50).lean();
+    return rows.flatMap((p) =>
+      CHECKPOINTS.filter((d) => resultOf(p, d)?.final && (p.conclusion?.days ?? 0) < d)
+        .slice(-1)
+        .map((d) => ({ package_id: String(p._id), collection: p.title, countries: p.countries, page: p.url, result: resultFor(p, d), before: d === 14 ? resultFor(p, 7) : null, previous_conclusion: p.conclusion?.text ?? "" })),
+    );
+  },
+
+  async results_conclude(agent, a) {
+    const id = String(a.package_id);
+    const conclusion = text(a.conclusion, 600);
+    if (!mongoose.isValidObjectId(id) || !isCheckpoint(a.days)) throw new Error("Falta o pacote ou o dia da medição (7 ou 14).");
+    if (!conclusion) throw new Error("Falta a conclusão.");
+    const r = await AgencyPackage.updateOne(
+      { _id: id, workspaceId: agent.workspaceId, [`results.d${a.days}.final`]: true, $or: [{ conclusion: null }, { "conclusion.days": { $lte: a.days } }] },
+      { $set: { conclusion: { days: a.days, text: conclusion, at: new Date() } } },
+    );
+    if (!r.matchedCount) throw new Error("Essa medição não existe ou já tem uma conclusão mais recente.");
     return { ok: true };
   },
 

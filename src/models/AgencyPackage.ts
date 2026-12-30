@@ -27,6 +27,10 @@ const AgencyPackageSchema = new Schema(
     receivedAt: { type: Date, default: null },
     liveAt: { type: Date, default: null },
     warnedAt: { type: Date, default: null },
+    /** Medições { d7, d14 } (results-core.ts). O que falta fica null, com o motivo em `missing`. */
+    results: { type: Schema.Types.Mixed, default: null },
+    /** Conclusão do Claude sobre a última medição: entra na pesquisa seguinte. */
+    conclusion: { type: new Schema({ days: Number, text: String, at: Date }, { _id: false }), default: null },
   },
   { timestamps: true, collection: "agency_packages" },
 );

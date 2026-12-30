@@ -5,6 +5,8 @@ import { canApprove } from "@/lib/collection-approval";
 import type { ImportItem } from "@/lib/collection-build/direct-import";
 import type { JobStatus } from "@/lib/collection-flow/creative-core";
 import { isCountry } from "@/lib/agency/launch-core";
+import { resultOf, type StoredResult } from "@/lib/collection-flow/results";
+import { CHECKPOINTS } from "@/lib/collection-flow/results-core";
 import { packageLink } from "@/lib/collection-flow/agency-link";
 import { AgencyPackage } from "@/models/AgencyPackage";
 import { CollectionBuildAsset } from "@/models/CollectionBuildAsset";
@@ -31,7 +33,7 @@ export type FlowJob = {
 export type DraftState = { total: number; done: number; waiting: number; errors: { title: string; error: string }[]; running: boolean; message: string; ready: boolean };
 export type AgencyView = {
   ready: boolean; groupChosen: boolean; countries: string[]; headlines: string[]; descriptions: string[]; chosen: number; creativesOk: boolean;
-  sent: { at: string; byName: string; link: string; expiresAt: string; message: string; messageError: string; receivedAt: string | null; liveAt: string | null; open: boolean } | null;
+  sent: { at: string; byName: string; link: string; expiresAt: string; message: string; messageError: string; receivedAt: string | null; liveAt: string | null; open: boolean; results: (StoredResult & { days: number })[]; conclusion: string } | null;
 };
 export type FlowView = {
   agency: AgencyView;
@@ -72,6 +74,7 @@ export async function loadFlow(user: CurrentUser, buildId: string): Promise<Flow
             // A ligação abre sem sessão: só a vê quem pode enviar.
             at: pkg.approvedAt.toISOString(), byName: pkg.approvedByName ?? "", link: approver ? packageLink(pkg) : "", expiresAt: pkg.expiresAt.toISOString(), message: message?.status ?? "", messageError: message?.error ?? "",
             receivedAt: pkg.receivedAt?.toISOString() ?? null, liveAt: pkg.liveAt?.toISOString() ?? null, open: pkg.expiresAt > now,
+            results: CHECKPOINTS.flatMap((days) => { const r = resultOf(pkg, days); return r ? [{ ...r, days }] : []; }), conclusion: pkg.conclusion?.text ?? "",
           }
         : null,
     },

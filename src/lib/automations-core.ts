@@ -415,6 +415,30 @@ export const ROUTINES: Routine[] = [
     stop: { withAll: true, resume: "O que ficou na fila volta a pedir o sim.", stops: "As mensagens para o grupo da agência.", keeps: "As ligações já enviadas continuam a abrir." },
   },
   {
+    key: "resultados",
+    group: G.lojas,
+    label: "Resultados das coleções",
+    does: "Aos 7 e aos 14 dias depois de a agência pôr a campanha no ar, guarda as vendas, o gasto e o lucro da coleção.",
+    unit: "medições",
+    every: "Todos os dias às 9:00 (10:00 no verão)",
+    schedule: { kind: "horas", times: ["09:00"], tz: "UTC" },
+    source: "registo",
+    graceMin: 90,
+    stop: { withAll: true, resume: NEXT_TIME, stops: "As medições aos 7 e aos 14 dias.", keeps: "Os resultados já guardados." },
+  },
+  {
+    key: "resumo_colecoes",
+    group: G.equipa,
+    label: "Resumo diário das coleções",
+    does: "Diz ao grupo da equipa o que no dia anterior se aprovou, publicou e enviou à agência. Sem movimento, não envia nada.",
+    unit: "resumos enviados",
+    every: "Todos os dias às 9:00 (10:00 no verão)",
+    schedule: { kind: "horas", times: ["09:00"], tz: "UTC" },
+    source: "registo",
+    graceMin: 90,
+    stop: { withAll: true, resume: DROPPED, stops: "O resumo diário das coleções no grupo da equipa.", keeps: "Os outros avisos do grupo têm o seu botão." },
+  },
+  {
     key: "conferencia",
     group: G.lojas,
     label: "Conferência do Claude",
@@ -516,6 +540,7 @@ export function outboxRoutine(destino: "mia" | "equipa" | "primeflow" | "agencia
   if (destino === "mia") return kind === "lista_diaria" ? "mia_lista" : "mia";
   if (kind === "resposta") return "equipa_respostas";
   if (kind === "ber") return "equipa_ber";
+  if (kind === "resumo") return "resumo_colecoes";
   return ["lembrete", "colecao", "casos"].includes(kind ?? "") ? "equipa_lembretes" : "equipa_avisos";
 }
 

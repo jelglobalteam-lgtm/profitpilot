@@ -88,6 +88,16 @@ export const AGENT_TOOLS: AgentTool[] = [
     inputSchema: obj({ piece_id: str("Id da peça"), offered_cost_eur: { type: "number" }, note: str("Referência do pedido ou resposta") }, ["piece_id"]),
   },
   {
+    name: "results_pending", scope: "cotacoes", writes: false,
+    description: "Coleções medidas aos 7 ou aos 14 dias de campanha, ainda sem conclusão: vendas, gasto, lucro e ROAS. Um valor null está em falta, e missing diz porquê: não é zero.",
+    inputSchema: obj({}),
+  },
+  {
+    name: "results_conclude", scope: "cotacoes", writes: true,
+    description: "Guarda a conclusão de uma medição, para a pesquisa seguinte: o que resultou, o que não resultou e o que procurar ou evitar. Não tirar conclusões de valores em falta.",
+    inputSchema: obj({ package_id: str("Id do pacote"), days: { type: "integer", enum: [7, 14] }, conclusion: str("Conclusão, até 600 caracteres") }, ["package_id", "days", "conclusion"]),
+  },
+  {
     name: "creative_job_next", scope: "gemini", writes: true,
     description: "Fica com o próximo pedido de criativos: texto do pedido, fotografias do fornecedor e formatos. null quando não há nenhum. Tem 30 minutos por entrega.",
     inputSchema: obj({}),
