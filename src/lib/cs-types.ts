@@ -157,7 +157,7 @@ export type CsCaseView = {
   /** A encomenda foi escalada pelo Emanuel (cs-escalation.ts). `undecided`: foi neste caso e ele ainda não decidiu. */
   escalated?: { at: string; note: string; undecided: boolean; } | null;
   compensation: CompensationView | null;
-  pfDispute: { status: string; openedAt: string | null; supplierReply: string; inOurInterest: boolean | null } | null;
+  pfDispute: { status: string; openedAt: string | null; /** "" quando não se sabe o que se pediu. */ solution: "" | "reembolso" | "reenviar"; supplierReply: string; inOurInterest: boolean | null } | null;
   /** Resposta à comparação das fotografias do cliente com as do site; null enquanto não a deu. */
   photoCheck: PhotoCheck | null;
   addressAdjusted: { done: boolean; at: string | null; orderName: string; address: string; customerNotifiedAt: string | null } | null;

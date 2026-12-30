@@ -178,6 +178,10 @@ export function newReplyNote(parts: string[], solution: DisputeSolution): string
   return (
     `Vi as fotografias: não é o mesmo artigo. Já abri a disputa na PrimeFlow (${parts.join(", ")}), a pedir ${solution === "reenviar" ? "o reenvio" : "o reembolso"}. Não abrir outra. ` +
     "Escrever um texto novo ao cliente: agradecer as fotografias e dizer que estamos a avaliar a situação e que voltamos a escrever com a resposta. " +
-    "Não falar de fornecedores nem de disputas, não dizer que o artigo corresponde ao encomendado, não prometer reenvio nem reembolso e não oferecer 10% nem 50%."
+    "Não falar de fornecedores nem de disputas, não dizer que o artigo corresponde ao encomendado, não prometer reenvio nem reembolso e não oferecer 10% nem 50%." +
+    (solution === "reenviar"
+      ? " O reenvio está decidido: não dar ao cliente a escolha entre reenvio e reembolso, nem pedir o artigo de volta. " +
+        "Quando a Mia confirmar o reenvio, propor outro email: vamos enviar-lhe o artigo novo, sem custos, e pode ficar com o que recebeu."
+      : "")
   );
 }

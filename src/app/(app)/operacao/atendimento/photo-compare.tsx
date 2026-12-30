@@ -29,6 +29,8 @@ import { PhotoViewer, type ViewerPhoto } from "./photo-viewer";
 type Goods = { items: CompareItem[]; others: ComparePart[]; partsError: string };
 /** undefined: ainda a carregar. */
 type Load<T> = { data?: T; error?: string } | undefined;
+/** Por onde a janela abre: a comparação, ou a disputa já com o pedido escolhido. */
+export type CompareStart = "comparar" | DisputeSolution;
 type Step = "comparar" | "disputa" | "confirmar" | "feito";
 
 const BTN = cn("inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-4 text-sm font-medium disabled:opacity-50", TAP_PRESS);
@@ -111,13 +113,13 @@ function Loading({ children }: { children: ReactNode }) {
  * As fotografias do cliente ao lado das do site, antes de aprovar o email (pedido do Emanuel, 27/12/2026). Se não for o
  * mesmo artigo, segue-se a disputa na PrimeFlow, com reenvio ou reembolso. Nada chega à Mia sem o último passo.
  */
-export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtDispute, onChecked, onChanged, onClose }: {
+export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAt, onChecked, onChanged, onClose }: {
   c: CsCaseView;
   isOwner: boolean;
   /** Há uma proposta por decidir: a disputa pode levar também o pedido de um texto novo. */
   canRewrite: boolean;
   approvedWaiting: boolean;
-  startAtDispute: boolean;
+  startAt: CompareStart;
   /** Resposta gravada: o cartão mostra-a logo, sem esperar pela página. */
   onChecked: (check: PhotoCheck, at: string) => void;
   /** Mudou mais do que a resposta: a página tem de voltar a ser lida. */
@@ -128,7 +130,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
   const box = useRef<HTMLDivElement>(null);
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
-  const [step, setStep] = useState<Step>(startAtDispute ? "disputa" : "comparar");
+  const [step, setStep] = useState<Step>(startAt === "comparar" ? "comparar" : "disputa");
   const [goods, setGoods] = useState<Load<Goods>>(undefined);
   /** As do email do caso, as mesmas do cartão. Só se procura nos outros emails quando não chegam. */
   const own = useEmailPhotos(c.id, c.photosLink?.url ?? null);
@@ -140,7 +142,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
   const [photoIndex, setPhotoIndex] = useState(0);
   const [zoom, setZoom] = useState<{ photos: ViewerPhoto[]; start: number } | null>(null);
   const [verdicts, setVerdicts] = useState<Record<string, PhotoVerdict>>(() => Object.fromEntries((c.photoCheck?.photoCount === photoCount(c) ? c.photoCheck.items : []).map((i) => [i.key, i.verdict])));
-  const [solution, setSolution] = useState<DisputeSolution | null>(null);
+  const [solution, setSolution] = useState<DisputeSolution | null>(startAt === "comparar" ? null : startAt);
   /** null: o que a app sugere, enquanto ele não mexer. */
   const [pickedParts, setPickedParts] = useState<string[] | null>(null);
   const [pickedPhotos, setPickedPhotos] = useState<string[] | null>(null);
@@ -493,7 +495,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                   <div className="grid gap-2 sm:grid-cols-2">
                     {(
                       [
-                        ["reenviar", PackageCheck, "Reenvio", "A Mia manda ao cliente o artigo certo."],
+                        ["reenviar", PackageCheck, "Reenvio", "A Mia manda o artigo certo e o cliente fica com o que recebeu. Só lhe escrevemos a dizê-lo depois de ela confirmar."],
                         ["reembolso", Undo2, "Reembolso", `A Mia devolve-nos o que lhe pagámos${paid ? ` (${eur(paid).replace(" ", "\u00a0")})` : ""}. Não reembolsa o cliente.`],
                       ] as const
                     ).map(([key, Icon, label, hint]) => (
@@ -653,6 +655,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                 </p>
                 <p>A Mia já tem o pedido de {preview.request.solution === "reenviar" ? "reenvio" : "reembolso"}. A resposta dela vê-se em Disputas, no site da PrimeFlow.</p>
                 {preview.request.newReply && !warning && <p>A rotina escreve um email novo para o cliente, que lhe volta para aprovar. Até lá, nada lhe é enviado.</p>}
+                {preview.request.solution === "reenviar" && <p>Quando a Mia confirmar, a rotina propõe-lhe o email a dizer que segue o artigo certo e que o cliente fica com o que recebeu.</p>}
                 {warning && <p className="rounded-lg border border-warning/60 bg-warning/10 p-3">{warning}</p>}
               </div>
             )}
@@ -738,7 +741,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
 }
 
 /** O que ele já respondeu, ou o convite a comparar, no cartão do caso. */
-export function PhotoCheckLine({ c, needed, canEdit, onOpen }: { c: CsCaseView; needed: boolean; canEdit: boolean; onOpen: (step: "comparar" | "disputa") => void }) {
+export function PhotoCheckLine({ c, needed, canEdit, onOpen }: { c: CsCaseView; needed: boolean; canEdit: boolean; onOpen: (start: CompareStart) => void }) {
   const items = c.photoCheck?.items ?? [];
   const wrong = items.some((i) => i.verdict === "diferente");
   const button = cn("inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted", TAP_PRESS);
@@ -773,13 +776,18 @@ export function PhotoCheckLine({ c, needed, canEdit, onOpen }: { c: CsCaseView; 
           </li>
         ))}
       </ul>
-      {wrong && !c.pfDispute && <p className="text-warning">Ainda não há disputa aberta.</p>}
+      {wrong && !c.pfDispute && <p className="text-warning">Ainda não há disputa aberta. No reenvio, o cliente fica com o artigo que recebeu.</p>}
       {canEdit && (
         <div className="flex flex-wrap gap-2">
           {wrong && !c.pfDispute && (
-            <button type="button" onClick={() => onOpen("disputa")} className={cn(button, "border-accent text-accent")}>
-              Abrir disputa
-            </button>
+            <>
+              <button type="button" onClick={() => onOpen("reenviar")} className={cn(button, "border-accent text-accent")}>
+                Assumir reenvio
+              </button>
+              <button type="button" onClick={() => onOpen("reembolso")} className={button}>
+                Pedir reembolso à Mia
+              </button>
+            </>
           )}
           <button type="button" onClick={() => onOpen("comparar")} className={button}>
             Voltar a comparar

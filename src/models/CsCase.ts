@@ -58,6 +58,8 @@ const PfDisputeSchema = new Schema(
   {
     status: { type: String, enum: ["aberta", "resposta_recebida", "resolvida", "recusada"], default: "aberta" },
     openedAt: { type: Date, default: null },
+    /** O que se pediu ao fornecedor. "" nas que a app não abriu ou são anteriores a 30/12/2026. */
+    solution: { type: String, enum: ["", "reembolso", "reenviar"], default: "" },
     lastCheckedAt: { type: Date, default: null },
     supplierReply: { type: String, default: "" },
     /** A resposta do fornecedor serve-nos (reembolso) ou não (alternativa que não aceitámos). */
