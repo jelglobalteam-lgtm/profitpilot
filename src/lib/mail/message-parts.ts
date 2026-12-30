@@ -77,7 +77,7 @@ async function openByParts(c: PartClient, meta: MailMeta): Promise<OpenedMail | 
     const head = raw.toString("latin1").replace(/[\r\n]+$/, "");
     if (isMultipart(n)) {
       const boundary = n.parameters?.boundary;
-      if (!boundary) throw new Error("Email sem separador entre as partes.");
+      if (!boundary || !head.includes(boundary)) throw new Error("Email sem separador entre as partes.");
       text(`${head}\r\n\r\n`);
       for (const child of n.childNodes ?? []) {
         text(`--${boundary}\r\n`);
@@ -87,10 +87,9 @@ async function openByParts(c: PartClient, meta: MailMeta): Promise<OpenedMail | 
       text(`--${boundary}--\r\n`);
       return;
     }
-    const body = got.bodyParts?.get(idOf(n));
-    if (body) {
+    if (/^(text|message)\//i.test(n.type || "")) {
       text(`${head}\r\n\r\n`);
-      chunks.push(body);
+      chunks.push(got.bodyParts?.get(idOf(n)) || Buffer.alloc(0));
       return;
     }
     // A marca vai em texto simples: a codificação do anexo já não se aplica.

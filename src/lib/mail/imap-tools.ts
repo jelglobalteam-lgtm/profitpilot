@@ -556,7 +556,8 @@ async function mailAttachment(cred: MailboxCred, args: Json): Promise<McpResult>
     try {
       const meta = await c.fetchOne(String(uid), { uid: true, size: true, bodyStructure: true }, { uid: true });
       const opened = meta ? await openMessage(c, meta, MAX_SOURCE_BYTES) : null;
-      if (!opened) throw new MailError(`uid ${uid} não existe em ${folder.path}.`);
+      if (!meta) throw new MailError(`uid ${uid} não existe em ${folder.path}.`);
+      if (!opened) throw new MailError(`Não foi possível descarregar o email uid ${uid}: abrir no webmail.`);
       const atts = opened.files;
       const wanted =
         index >= 0
@@ -614,7 +615,9 @@ async function pdfContent(data: Buffer, label: string, maxPx: number): Promise<M
     out.push({ type: "text", text: `Imagem da página ${img.page}` });
     out.push({ type: "image", data: img.data.toString("base64"), mimeType: img.mimeType });
   }
-  if (!pdf.text && !pdf.images.length) out.push({ type: "text", text: "Sem texto nem imagens que se consigam ler aqui; abrir no webmail." });
+  if (pdf.missing.length) {
+    out.push({ type: "text", text: `Atenção: página(s) ${pdf.missing.join(", ")} com pouco ou nenhum texto e sem imagem que se consiga mostrar aqui; se fizerem falta, abrir no webmail.` });
+  }
   return out;
 }
 

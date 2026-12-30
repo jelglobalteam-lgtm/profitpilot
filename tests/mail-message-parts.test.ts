@@ -176,6 +176,7 @@ describe("readPdf", () => {
     assert.equal(r.pages, 1);
     assert.match(r.text, /AB123456789IT/);
     assert.equal(r.images.length, 0);
+    assert.deepEqual(r.missing, []);
   });
 
   it("de um PDF digitalizado devolve a página como imagem, reduzida", async () => {
@@ -183,11 +184,18 @@ describe("readPdf", () => {
     const jpg = await sharp({ create: { width: 1500, height: 2000, channels: 3, background: "#c02020" } }).jpeg().toBuffer();
     const r = await readPdf(pdf("q 600 0 0 800 0 0 cm /I Do Q", "/XObject << /I 5 0 R >>", [stream("/Type /XObject /Subtype /Image /Width 1500 /Height 2000 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode", jpg)]), 800);
     assert.equal(r.text, "");
+    assert.deepEqual(r.missing, []);
     assert.equal(r.images.length, 1);
     const info = await sharp(r.images[0].data).metadata();
     assert.deepEqual([info.width, info.height], [600, 800]);
     const { channels } = await sharp(r.images[0].data).stats();
     assert.ok(channels[0].mean > 170 && channels[1].mean < 60);
+  });
+
+  it("diz que páginas ficaram por ler, mesmo que tragam um rodapé", async () => {
+    const r = await readPdf(pdf("BT /F1 12 Tf 40 20 Td (Scanned by App) Tj ET q 600 0 0 700 0 100 cm /I Do Q", "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /XObject << /I 5 0 R >>", [stream("/Type /XObject /Subtype /Image /Width 800 /Height 800 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode", Buffer.from("estragada"))]), 800);
+    assert.equal(r.text, "Scanned by App");
+    assert.deepEqual([r.images.length, r.missing], [0, [1]]);
   });
 
   it("lê as digitalizações a preto e branco, com as cores certas", async () => {

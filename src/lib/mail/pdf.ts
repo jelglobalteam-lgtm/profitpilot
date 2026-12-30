@@ -13,7 +13,8 @@ const MAX_IMAGE_PIXELS = 40_000_000;
 const IMAGE_WAIT_MS = 10_000;
 
 type PageImage = { page: number; data: Buffer; mimeType: "image/jpeg" };
-type PdfContent = { pages: number; text: string; images: PageImage[] };
+/** missing: páginas com pouco ou nenhum texto de que também não se conseguiu tirar a imagem, ou que passam do limite. */
+type PdfContent = { pages: number; text: string; images: PageImage[]; missing: number[] };
 type RawImage = { width: number; height: number; data?: Uint8Array | Uint8ClampedArray };
 
 export const isPdf = (type: string, filename: string | undefined, buf: Uint8Array) =>
@@ -75,7 +76,9 @@ export async function readPdf(bytes: Uint8Array, maxPx: number): Promise<PdfCont
       }
       page.cleanup();
     }
-    return { pages: pdf.numPages, text, images };
+    const seen = new Set(images.map((i) => i.page));
+    const missing = byPage.flatMap((t, i) => (seen.has(i + 1) || (i < MAX_PDF_PAGES && t.trim().length >= FEW_LETTERS) ? [] : [i + 1]));
+    return { pages: pdf.numPages, text, images, missing };
   } finally {
     await pdf.loadingTask.destroy();
   }
