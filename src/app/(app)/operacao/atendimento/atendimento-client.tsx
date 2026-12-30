@@ -2226,7 +2226,8 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
           </div>
         </div>
       )}
-      {confirming && (
+      {/* Se a rotina mudar o caso com a janela aberta, a janela fecha: já não há nada para aprovar. */}
+      {confirming && canDecide && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface p-4">
             <h3 className="text-base font-semibold">{needsConfirm ? "Confirmar compensação" : "Esta resposta pode custar dinheiro"}</h3>
