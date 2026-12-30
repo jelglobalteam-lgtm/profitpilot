@@ -187,6 +187,7 @@ const zoned = (d: Date, zone: string) => {
 
 /** O template tem o envio automático ligado e o caso ainda espera por uma decisão. */
 export function autoTemplateBlocker(c: SendCase, t: AutoTemplate | null): string | null {
+  if (c.mustChoose) return "falta a Laura escolher uma das opções deste caso.";
   if (!t || t.deleted) return "não está ligada a um template.";
   const state = templateAutoState(t);
   if (state === "nao_preparado") return `o template #${t.number} não tem envio automático preparado.`;

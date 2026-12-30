@@ -50,7 +50,7 @@ export async function miaSaid(wid: Wid, b: { miaChatJid: string; teamChatJid?: s
 type OpenQuestion = { _id: Wid; orderNumber?: unknown; decisionQuestion?: unknown; proposedReply?: unknown; status?: string; timeline?: { at?: Date | string | null; summary?: unknown; text?: unknown }[]; decision?: string | null; updatedAt?: Date | null; questionSeen?: { text?: string | null; at?: Date | null } | null };
 
 /** Os campos que miaAfterQuestions precisa de ler. */
-export const QUESTION_FIELDS = "orderNumber status decisionQuestion proposedReply decision updatedAt questionSeen timeline.at timeline.summary timeline.text";
+export const QUESTION_FIELDS = "orderNumber status decisionQuestion proposedReply decision updatedAt questionSeen lauraAsk timeline.at timeline.summary timeline.text";
 const TO_DECIDE: ("para_aprovar" | "escalar" | "reembolso")[] = ["para_aprovar", "escalar", "reembolso"];
 /** O que se pede ao Emanuel: a pergunta ou, num caso por aprovar sem pergunta, a resposta proposta. */
 const asked = (c: OpenQuestion) => plainText(c.decisionQuestion).trim() ? plainText(c.decisionQuestion) : TO_DECIDE.some((s) => s === c.status) ? plainText(c.proposedReply) : "";

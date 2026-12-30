@@ -16,6 +16,7 @@ import { pickLastCustomerEmail } from "@/lib/cs-card-format";
 import { addressNoticeWindow } from "@/lib/cs-address";
 import { customerWroteIn, lastCustomerAt, lastSentAt } from "@/lib/cs-contact";
 import { outreachOf } from "@/lib/cs-outreach";
+import { lauraOf } from "@/lib/cs-laura";
 import { escalationOf, type EscalationSource } from "@/lib/cs-escalation";
 import type { PhotoVerdict } from "@/lib/photo-check-core";
 
@@ -190,6 +191,7 @@ export function toCaseView(d: CsCaseDoc, images: { id: string; name: string }[] 
       templateLabel: plainText(d.templateLabel),
     }),
     promisedNews: promisedNews(d),
+    laura: lauraOf(d),
     addressNotice: noticeView(addressNoticeWindow(timeline)),
     openedAt: new Date(d.openedAt).toISOString(),
     createdAt: new Date(d.createdAt ?? d.openedAt).toISOString(),

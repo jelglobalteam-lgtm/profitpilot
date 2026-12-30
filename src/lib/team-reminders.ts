@@ -2,6 +2,7 @@ import "server-only";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { toCaseView } from "@/lib/cs-data";
+import { heldByLaura } from "@/lib/cs-laura";
 import { heldCases } from "@/lib/mia-review";
 import { outreachSince } from "@/lib/cs-outreach";
 import { listWorkspaceMembers } from "@/lib/members";
@@ -107,10 +108,11 @@ async function queuePendingCases(wid: Wid, now: Date, today: string) {
     .lean<CsCaseDoc[]>();
   // As mesmas datas e a mesma separação do ecrã Casos.
   const toCheck = await heldCases(wid, rows);
-  const cases = rows.filter((r) => !toCheck.has(String(r._id))).map((r) => {
+  const cases = rows.filter((r) => !toCheck.has(String(r._id))).flatMap((r) => {
     const v = toCaseView(r);
+    if (heldByLaura(v)) return [];
     const since = v.outreach && outreachSince(v.timeline, v.outreach);
-    return { lastCustomerAt: new Date(v.lastCustomerAt), fromUs: !!v.outreach, outreachAt: since ? new Date(since) : null, createdAt: new Date(v.createdAt) };
+    return [{ lastCustomerAt: new Date(v.lastCustomerAt), fromUs: !!v.outreach, outreachAt: since ? new Date(since) : null, createdAt: new Date(v.createdAt) }];
   });
   const text = pendingCasesDigest(cases, now, `${appPublicBaseUrl() ?? DEFAULT_APP_URL}/operacao/atendimento?tab=casos`);
   if (!text) return;

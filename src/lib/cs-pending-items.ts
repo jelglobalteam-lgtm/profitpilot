@@ -22,6 +22,7 @@ export type PendingItem = {
 export const PENDING_CASE_LISTS = {
   compensacoes: "Compensações paradas",
   casos: "Casos de clientes",
+  laura: "À espera da Laura",
   noticias: "À espera de notícias nossas",
 } as const;
 
@@ -54,6 +55,8 @@ export type PendingInput = {
   cases: { id?: string; ref: string; question: string; at: string | null }[];
   /** Casos à espera do cliente ou do fornecedor com uma pergunta da rotina ao Emanuel (separador «Prazos e alertas»). */
   waitingQuestions?: { id?: string; ref: string; question: string; at: string | null }[];
+  /** Casos que esperam uma resposta da Laura (30/12/2026). */
+  lauraAsks?: { id?: string; ref: string; question: string; at: string | null }[];
   /** Compensações aprovadas que não se executam até o Emanuel as confirmar de novo. */
   heldCompensations?: { id?: string; ref: string; amount: number; reason: string; at: string | null }[];
   /** Clientes a quem prometemos notícias, com o prazo passado e sem resposta preparada a tempo. */
@@ -137,6 +140,9 @@ export function pendingDecisions(i: PendingInput): PendingBoardData {
     "casos",
   );
   add("casos", cases, "caso de cliente", "casos de clientes", "aprovar a resposta ou escolher a opção", "casos");
+  // À parte dos dele. Um caso com uma resposta por aprovar e outra coisa pedida à Laura conta nas duas: são dois passos, de duas pessoas.
+  const laura = [...(i.lauraAsks ?? [])].sort(byAt).map((c) => ({ id: c.id, ref: c.ref, text: shortText(c.question), at: c.at }));
+  add("laura", laura, "pedido à Laura", "pedidos à Laura", "escolher a opção ou responder no caso", "casos");
   // Um caso conta numa só linha: se já espera uma decisão, não aparece também à espera de notícias.
   const listed = new Set([...i.cases, ...heldComp].flatMap((c) => c.id ?? []));
   const lateNews = (i.lateNews ?? []).filter((c) => !c.id || !listed.has(c.id)).sort(byAt);

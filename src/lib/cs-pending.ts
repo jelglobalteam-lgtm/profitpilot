@@ -16,6 +16,7 @@ import { loadCogsChanges } from "@/lib/cs-cogs-data";
 import { backupIsStale, ownsBackups } from "@/lib/db-backup/service";
 import { compensationHold } from "@/lib/compensation-hold";
 import { openPromise, promiseQuery, type PromiseCase } from "@/lib/cs-promise";
+import { heldByLaura, lauraOf, type LauraAsk } from "@/lib/cs-laura";
 import { pendingDecisions, type PendingBoardData, type PendingItem } from "@/lib/cs-pending-items";
 
 export type { PendingBoardData, PendingItem };
@@ -28,6 +29,13 @@ export function miaExportRange(coveredUntil: Date | null, now = new Date()) {
   const f = (d: Date) => d.toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit" });
   return { from: f(coveredUntil), to: f(now), staleDays: Math.floor((now.getTime() - coveredUntil.getTime()) / DAY) };
 }
+
+const WAITS_LAURA = /^\s*À ESPERA DA LAURA/i;
+type LauraRow = { _id: mongoose.Types.ObjectId; orderNumber?: string; status?: string; decision?: string | null; proposedReply?: string; decisionQuestion?: string; updatedAt?: Date; lauraAsk?: LauraAsk; timeline?: { at?: Date | null; summary?: string; text?: string }[] };
+const withLaura = (c: LauraRow) => {
+  const laura = lauraOf({ ...c, status: c.status ?? "" });
+  return { id: String(c._id), ref: c.orderNumber || "Caso", laura, held: heldByLaura({ status: c.status ?? "", decision: c.decision, proposedReply: c.proposedReply ?? "", decisionQuestion: c.decisionQuestion, laura }) };
+};
 
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
 
@@ -50,9 +58,9 @@ export async function loadCsPending(
       .select(QUESTION_FIELDS)
       .lean<({ orderNumber?: string; decisionQuestion?: string; updatedAt?: Date } & Parameters<typeof heldCases>[1][number])[]>(),
     // As mesmas perguntas que «Prazos e alertas» mostra em «Precisa de si» (computeCsAlerts).
-    CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["a_aguardar_cliente", "a_aguardar_fornecedor"] }, decisionQuestion: /\S/ })
-      .select("orderNumber decisionQuestion updatedAt")
-      .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; decisionQuestion?: string; updatedAt?: Date }[]>(),
+    CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["a_aguardar_cliente", "a_aguardar_fornecedor", "respondido"] }, $or: [{ decisionQuestion: /\S/ }, { "timeline.summary": WAITS_LAURA }, { "timeline.text": WAITS_LAURA }] })
+      .select("orderNumber status decision proposedReply decisionQuestion updatedAt lauraAsk timeline.at timeline.summary timeline.text")
+      .lean<LauraRow[]>(),
     CsCase.find({ workspaceId: wid, deletedAt: null, status: { $in: ["para_aprovar", "reembolso"] }, decision: { $in: ["aprovado", "aprovado_com_edicao"] }, "compensation.status": "confirmada" })
       .select("orderNumber decidedAt compensation")
       .lean<{ _id: mongoose.Types.ObjectId; orderNumber?: string; decidedAt?: Date; compensation?: { amount: number; status: string; confirmedAt?: Date | null } }[]>(),
@@ -76,6 +84,8 @@ export async function loadCsPending(
   ]);
   // O que a Mia escreveu depois confere-se primeiro (Emanuel, 30/12/2026).
   const toCheck = await heldCases(wid, cases, askedRead);
+  const asksOfLaura = [...cases, ...waiting].map((c) => withLaura(c as LauraRow)).filter((c) => c.laura?.waiting);
+  const onlyLaura = new Set(asksOfLaura.filter((c) => c.held).map((c) => c.id));
   const staleBackup = backup.stale && (await ownsBackups(user)) ? { at: backup.since } : null;
   const queued = queuedMiaIds(outbox.map((o) => ({ status: o.status, miaMessageIds: (o.miaMessageIds ?? []).map(String) })));
   const plan = planMiaBatch(miaAsks.map(toMiaView), now.getTime(), queued);
@@ -83,8 +93,9 @@ export async function loadCsPending(
   return pendingDecisions({
     staleBackup,
     casesToCheck: toCheck.size,
-    cases: cases.filter((c) => !toCheck.has(String(c._id))).map((c) => ({ id: String(c._id), ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
-    waitingQuestions: waiting.map((c) => ({ id: String(c._id), ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
+    lauraAsks: asksOfLaura.map((c) => ({ id: c.id, ref: c.ref, question: c.laura!.question, at: c.laura!.at })),
+    cases: cases.filter((c) => !toCheck.has(String(c._id)) && !onlyLaura.has(String(c._id))).map((c) => ({ id: String(c._id), ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
+    waitingQuestions: waiting.filter((c) => c.status !== "respondido").map((c) => ({ id: String(c._id), ref: c.orderNumber || "Caso", question: c.decisionQuestion ?? "", at: iso(c.updatedAt) })),
     heldCompensations: confirmed.flatMap((c) => {
       const reason = compensationHold(String(c._id), c.compensation);
       return reason ? [{ id: String(c._id), ref: c.orderNumber || "Caso", amount: c.compensation!.amount, reason, at: iso(c.decidedAt) }] : [];

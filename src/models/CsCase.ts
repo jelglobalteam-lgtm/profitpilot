@@ -102,6 +102,21 @@ const CsCaseSchema = new Schema(
     proposedReplyPt: { type: String, default: "" },
     managerNote: { type: String, default: "" },
     decisionQuestion: { type: String, default: "" },
+    /** Pedido à Laura com opções e o email de cada uma (src/lib/cs-laura.ts). A rotina grava a pergunta; a app, a escolha. */
+    lauraAsk: {
+      type: new Schema(
+        {
+          at: Date,
+          question: { type: String, default: "" },
+          options: { type: [new Schema({ label: String, reply: String, replyPt: String, cost: { type: Number, default: null }, costNote: String, recommended: Boolean }, { _id: false })], default: [] },
+          chosen: { type: Number, default: null },
+          chosenAt: { type: Date, default: null },
+          fromStatus: { type: String, default: "" },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
     /** Quando a app viu esta pergunta pela primeira vez (mia-review.ts): updatedAt muda por outras razões. */
     questionSeen: { type: new Schema({ text: String, at: Date }, { _id: false }), default: undefined },
     decision: { type: String, enum: [...CS_DECISIONS, null], default: null },

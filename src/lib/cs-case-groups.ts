@@ -1,3 +1,4 @@
+import { answeredByLaura, heldByLaura } from "@/lib/cs-laura";
 import type { CsCaseView, CsClass, CsStatus } from "@/lib/cs-types";
 
 /**
@@ -6,13 +7,14 @@ import type { CsCaseView, CsClass, CsStatus } from "@/lib/cs-types";
  * (Moradas, Cancelamentos, Ameaças de chargeback) mostram só o que ainda espera uma decisão dele.
  */
 
-export type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "conferir" | "pendente" | "moradas" | "cancelamentos" | "ameaca" | "escalados";
+export type CaseGroup = CsStatus | "aprovado" | "rejeitado" | "rotina" | "conferir" | "pendente" | "moradas" | "cancelamentos" | "ameaca" | "escalados" | "laura";
 
 type GroupCase = Pick<CsCaseView, "status" | "decision" | "proposedReply" | "issueType" | "threat"> & {
   compensation?: { hold: string | null } | null;
   decisionQuestion?: string;
   miaNews?: CsCaseView["miaNews"];
   escalated?: CsCaseView["escalated"];
+  laura?: CsCaseView["laura"];
 };
 
 /** Um estorno tem prazo no banco: nunca sai da vista do Emanuel. */
@@ -42,6 +44,9 @@ export function groupOf(c: GroupCase): CaseGroup {
     if (c.compensation?.hold) return c.status;
     return "aprovado";
   }
+  // Falta a resposta da Laura: a lista é dela até responder (30/12/2026). Respondida por escrito, é a rotina que escreve o email.
+  if (heldByLaura(c)) return "laura";
+  if (answeredByLaura(c)) return "rotina";
   if (decidable && c.decision === "rejeitado") return "rejeitado";
   if ((decidable || c.status === "escalar") && !c.decision && isPlaceholder(c)) return "rotina";
   if (heldForMia(c)) return "conferir";
@@ -52,7 +57,7 @@ export function groupOf(c: GroupCase): CaseGroup {
 export function isPending(c: GroupCase): boolean {
   const g = groupOf(c);
   // Rejeitados (a rotina reescreve), aprovados (a rotina envia), casos sem proposta e por conferir estão com a rotina.
-  if (g === "aprovado" || g === "rejeitado" || g === "rotina" || g === "conferir") return false;
+  if (g === "aprovado" || g === "rejeitado" || g === "rotina" || g === "conferir" || g === "laura") return false;
   // Moradas: só com proposta para aprovar ou escaladas; à espera do cliente são das rotinas (19/12/2026).
   return g === "para_aprovar" || g === "escalar" || g === "reembolso";
 }

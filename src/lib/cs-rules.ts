@@ -1,3 +1,4 @@
+import { answeredByLaura, heldByLaura } from "@/lib/cs-laura";
 import { groupOf, isPending } from "@/lib/cs-case-groups";
 import { shortText } from "@/lib/cs-pending-items";
 import type { CsCaseView, CsMiaMessageView } from "@/lib/cs-types";
@@ -118,6 +119,12 @@ export function computeCsAlerts(cases: CsCaseView[], mia: CsMiaMessageView[], no
     const add = (owner: CsAlertOwner, kind: CsAlertKind, detail: string, since: string) =>
       (owner === "emanuel" ? yours : routines).push({ id: `${c.id}:${kind}`, owner, kind, caseId: c.id, title: caseLabel(c), detail, since });
 
+    // À espera da Laura: tem lista própria. Se ela já respondeu na app, falta a rotina escrever o email.
+    if (heldByLaura(c)) continue;
+    if (answeredByLaura(c)) {
+      if (hours(c.updatedAt) > R.rotinaH) add("rotina", "rotina_atrasada", "A Laura já respondeu e falta a proposta de resposta.", c.updatedAt);
+      continue;
+    }
     if (c.status !== "a_aguardar_cliente" && c.status !== "a_aguardar_fornecedor") {
       const g = groupOf(c);
       if (g === "conferir" && c.miaNews) {

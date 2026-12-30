@@ -1,6 +1,7 @@
 import "server-only";
 import { promiseSealOk } from "@/lib/approval-seal";
 import mongoose from "mongoose";
+import { lauraOf, mustChoose } from "@/lib/cs-laura";
 import { connectToDatabase } from "@/lib/db";
 import { recordMailCheck } from "@/lib/automation-log";
 import { assertNotPaused, loadPause } from "@/lib/automation-pause";
@@ -101,6 +102,7 @@ function toSendCase(d: Json, resumedAt: Date | null): SendCase {
     sendState: (d.sendState as SendCase["sendState"]) ?? null,
     resumedAt,
     updatedAt: date(d.updatedAt),
+    mustChoose: mustChoose({ laura: lauraOf(d as Parameters<typeof lauraOf>[0]) }),
   };
 }
 

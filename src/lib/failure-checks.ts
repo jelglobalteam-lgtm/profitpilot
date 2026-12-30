@@ -1,5 +1,6 @@
 import "server-only";
 import mongoose from "mongoose";
+import { LAURA_ENTRY } from "@/lib/cs-laura";
 import { launchIssues, launchSeen } from "@/lib/automation-launch";
 import { launchPause } from "@/lib/automation-launch-core";
 import { recordRun } from "@/lib/automation-log";
@@ -90,7 +91,7 @@ async function readCases(wid: Wid, now: Date): Promise<Finding[]> {
         tail: { $map: { input: { $slice: [{ $ifNull: ["$timeline", []] }, -4] }, as: "t", in: entryText("$$t") } },
         laura: {
           $map: {
-            input: { $filter: { input: { $ifNull: ["$timeline", []] }, as: "t", cond: { $regexMatch: { input: entryText("$$t"), regex: "^\\s*(À ESPERA DA LAURA|Decisão da Laura)", options: "i" } } } },
+            input: { $filter: { input: { $ifNull: ["$timeline", []] }, as: "t", cond: { $regexMatch: { input: entryText("$$t"), regex: LAURA_ENTRY, options: "i" } } } },
             as: "t",
             in: entryText("$$t"),
           },

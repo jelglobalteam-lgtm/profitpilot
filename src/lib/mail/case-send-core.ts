@@ -56,6 +56,8 @@ export type SendCase = {
   /** Última vez que se retomou depois de «Parar tudo». */
   resumedAt?: Date | null;
   updatedAt?: Date | null;
+  /** Falta a Laura escolher uma opção: o email só existe depois disso. */
+  mustChoose?: boolean;
   /** Envio sem aprovação (case-auto-core.ts): a base de dados tem de continuar sem decisão e sem alterações. */
   auto?: boolean;
   /** Número do template, só no envio sem aprovação. */
@@ -179,6 +181,7 @@ export function caseBlocker(c: SendCase, now: Date, checked: ReadonlySet<string>
   const sender = senderOf(c.store);
   if (c.deletedAt) return "o caso foi apagado.";
   if (!sender) return `a loja «${CS_STORE_LABEL[c.store as CsStoreKey] ?? c.store}» não envia emails por aqui.`;
+  if (c.mustChoose) return "falta a Laura escolher uma das opções deste caso.";
   if (!isApproved(c.decision)) return "não tem aprovação do Emanuel (ou a aprovação foi revertida).";
   if (!SENDABLE_STATUSES.includes(c.status)) return `está em «${c.status}»: a resposta já foi enviada ou o caso mudou.`;
   if (c.sendState?.stage === "enviado" && time(c.sendState.at) >= time(c.decidedAt)) {

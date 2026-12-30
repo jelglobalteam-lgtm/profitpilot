@@ -5,6 +5,7 @@
  */
 import { isApproved, SENDABLE_STATUSES } from "@/lib/mail/case-send-core";
 import { goodsParts } from "@/lib/shipping-protection";
+import { lastLauraAsk } from "@/lib/cs-laura";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -50,15 +51,12 @@ const entry = (e: WorkEntry) => `${e.summary ?? ""}${e.text ?? ""}`.trim();
 
 /** A pergunta à Laura que o caso espera: por fazer, ou feita e quando. null = não espera por ela. */
 export function waitingForLaura(timeline: WorkEntry[]): { askedAt: number | null } | null {
-  let waiting: { askedAt: number | null } | null = null;
-  for (const e of timeline) {
-    const t = entry(e);
-    if (/^À ESPERA DA LAURA/i.test(t)) waiting = { askedAt: null };
-    else if (/^Decisão da Laura/i.test(t)) waiting = null;
-    else if (waiting && /^Pergunta feita no grupo/i.test(t)) waiting = { askedAt: ms(e.at) };
-  }
-  return waiting;
+  const ask = lastLauraAsk(timeline);
+  return ask?.waiting ? { askedAt: ask.askedAt } : null;
 }
+
+/** A Laura respondeu na app depois da última validação e ninguém tratou ainda da resposta. */
+const answeredInApp = (c: WorkCase, since: number): boolean => open(c) && Boolean(lastLauraAsk(c.timeline)?.answer) && ms(c.timeline.at(-1)?.at) > since;
 
 const list = (checks: [boolean, string][]): string[] => checks.filter(([yes]) => yes).map(([, why]) => why);
 
@@ -166,7 +164,7 @@ export function validationWork(f: ValidationFacts, now: Date): string[] {
     [f.runs.some((r) => ms(r.finishedAt) < ms(r.startedAt) && t - ms(r.startedAt) > 1.5 * HOUR), "execução de uma loja por acabar"],
     [ms(f.miaToApproveAt) > reviewed, "mensagens à Mia por aprovar alteradas"],
     [laura.some((l) => l.askedAt === null), "pergunta à Laura por fazer"],
-    [laura.some((l) => l.askedAt !== null && ms(f.lauraSaidAt) > l.askedAt), "resposta da Laura por tratar"],
+    [laura.some((l) => l.askedAt !== null && ms(f.lauraSaidAt) > l.askedAt) || f.cases.some((c) => answeredInApp(c, reviewed)), "resposta da Laura por tratar"],
     [f.cases.some((c) => isApproved(c.decision) && SENDABLE_STATUSES.includes(c.status) && t - ms(c.decidedAt) > 3 * HOUR && ms(c.sentAt) < ms(c.decidedAt) && ms(c.cancelSecondDueAt) <= t), "resposta aprovada por enviar há mais de 3 horas"],
     [lisbonDay(f.sweptAt) !== lisbonDay(now), "verificação diária por fazer"],
     [ms(f.fullReviewAt) < ms(f.fullReviewDueAt) - CLOCK_SLACK && (ms(f.miaToApproveAt) > 0 || f.cases.some((c) => c.decision === null && TO_DECIDE.has(c.status))), "respostas e mensagens por aprovar"],

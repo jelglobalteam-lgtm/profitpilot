@@ -1,3 +1,4 @@
+import type { LauraView } from "@/lib/cs-laura";
 import type { TemplateAutoState } from "@/lib/cs-auto-templates";
 import type { TrialView } from "@/lib/cs-auto-trial-core";
 import type { CompensationView } from "@/lib/cs-compensation";
@@ -147,6 +148,8 @@ export type CsCaseView = {
   decisionQuestion: string;
   /** A Mia escreveu sobre a encomenda depois de a pergunta (ou a resposta proposta) ser escrita e conferida. */
   miaNews?: { at: string; /** Desde quando há mensagens dela por conferir. */ readAt?: string; from: string; text: string } | null;
+  /** O que falta (ou já se sabe) da Laura neste caso (cs-laura.ts). */
+  laura?: LauraView | null;
   decision: CsDecision | null;
   /** A encomenda foi escalada pelo Emanuel (cs-escalation.ts). `undecided`: foi neste caso e ele ainda não decidiu. */
   escalated?: { at: string; note: string; undecided: boolean; } | null;
