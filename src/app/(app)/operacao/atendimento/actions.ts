@@ -26,7 +26,7 @@ import { beforeEscalation, isClosedCase, isEscalatedAt, sameOrder, stateBefore, 
 import { plainText } from "@/lib/cs-case-search";
 import { templateCountField, type TemplateCountField } from "@/lib/cs-template-count";
 
-type Result = { ok?: boolean; error?: string };
+type Result = { ok?: boolean; error?: string; /** Quando ficou gravado, pelo relógio do servidor. */ at?: string };
 
 async function editor() {
   const user = await getCurrentUser();
@@ -69,7 +69,14 @@ export async function decideCsCaseAction(
 
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
-  const c = await CsCase.findOne({ _id: p.data.caseId, workspaceId: wid });
+  const caseId = new mongoose.Types.ObjectId(p.data.caseId);
+  // Tudo o que se lê vai de uma vez: com a base de dados ocupada, cada leitura seguida esperava pela sua vez (30/12/2026: 7 a 15 s).
+  const [c, snapshot, rejections] = await Promise.all([
+    CsCase.findOne({ _id: caseId, workspaceId: wid }),
+    // Para o ensaio do envio automático: o caso como estava antes desta decisão.
+    caseSnapshot(caseId).catch(() => null),
+    p.data.decision === "aprovado" ? CsEvent.find({ workspaceId: wid, caseId, type: "decisao:rejeitado" }, { createdAt: 1 }).lean() : [],
+  ]);
   if (!c) return { error: "Caso não encontrado." };
 
   const { decision, note, editedReply, confirmCompensation, negotiatedCompensation, compensationAmount, compensationSeen, promiseMax } = p.data;
@@ -160,8 +167,8 @@ export async function decideCsCaseAction(
   const push = entries.length ? { $push: { timeline: { $each: entries.map((summary, i) => ({ at: now, n: count + 1 + i, summary })) } } } : {};
   // O valor entra no filtro: se a rotina mudar a compensação entre a leitura e a gravação, nada fica confirmado.
   const guard = check ? { "compensation.status": comp!.status, "compensation.amount": comp!.amount, "compensation.kind": comp!.kind, "compensation.percent": comp!.percent } : {};
-  // Para o ensaio do envio automático: o caso como estava antes desta decisão. Decidir outra vez a mesma proposta não conta.
-  const before = c.decision ? null : await caseSnapshot(c._id).catch(() => null);
+  // Decidir outra vez a mesma proposta não conta para o ensaio.
+  const before = c.decision ? null : snapshot;
   const saved = await CsCase.updateOne({ _id: c._id, workspaceId: wid, ...guard }, { $set: set, ...push });
   if (!saved.matchedCount) return { error: "A compensação mudou entretanto e nada foi aprovado. Atualize a página." };
 
@@ -171,7 +178,6 @@ export async function decideCsCaseAction(
   let field: TemplateCountField | null = null;
   if (c.templateId && oid(c.templateId) && !(held && wasApproved)) {
     if (decision === "aprovado") {
-      const rejections = await CsEvent.find({ workspaceId: wid, caseId: c._id, type: "decisao:rejeitado" }, { createdAt: 1 }).lean();
       field = templateCountField({
         decision,
         timeline: c.timeline as { at?: Date; role?: string; summary?: string }[] | undefined,
@@ -179,14 +185,16 @@ export async function decideCsCaseAction(
         rejectedAt: rejections.map((r) => r.createdAt as Date),
       });
     } else if (decision === "aprovado_com_edicao") field = "approvedEdited";
-    if (field) {
-      await CsTemplate.updateOne({ _id: c.templateId, workspaceId: wid }, { $inc: { [field]: 1 } });
-      // Guarda o contador usado, para a reversão descontar no mesmo.
-      await CsCase.updateOne({ _id: c._id, workspaceId: wid }, { $set: { templateCountedAs: field } });
-    }
   }
   if (before) after(() => recordTrial(before, { decision, counted: field, at: now }));
 
+  if (field) {
+    await Promise.all([
+      CsTemplate.updateOne({ _id: c.templateId, workspaceId: wid }, { $inc: { [field]: 1 } }),
+      // Guarda o contador usado, para a reversão descontar no mesmo.
+      CsCase.updateOne({ _id: c._id, workspaceId: wid }, { $set: { templateCountedAs: field } }),
+    ]);
+  }
   // Fica registado quando o Emanuel confirma uma compensação negociada fora do funil.
   await CsEvent.create({
     workspaceId: wid,
@@ -196,8 +204,8 @@ export async function decideCsCaseAction(
     reply: replyRecord(decision, c.proposedReply ?? "", c.proposedReplyPt ?? "", editedReply),
     actorId: new mongoose.Types.ObjectId(user.id),
   });
-  // Sem revalidatePath: o cartão relê a página a seguir; os dois juntos liam-na duas vezes e atrasavam a resposta.
-  return { ok: true };
+  // Sem revalidatePath: o ecrã mostra logo a decisão e relê a página um pouco depois.
+  return { ok: true, at: now.toISOString() };
 }
 
 const revertSchema = z.object({ caseId: z.string().min(1) });

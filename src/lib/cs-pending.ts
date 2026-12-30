@@ -35,7 +35,11 @@ const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : nul
  * Só o que precisa de uma decisão do Emanuel (quadro "Para decidir", em todas as páginas), com os primeiros
  * casos de cada linha. O resto (cotações, preços a esclarecer, faturas por importar) só aparece na explicação.
  */
-export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId" | "storeAccess">): Promise<PendingBoardData> {
+export async function loadCsPending(
+  user: Pick<CurrentUser, "id" | "workspaceId" | "storeAccess">,
+  /** Leituras que quem chama já está a fazer, de todas as lojas. */
+  reads: { quotes?: ReturnType<typeof loadQuotes>; cogs?: ReturnType<typeof loadCogsChanges>; invoices?: ReturnType<typeof loadInvoices> } = {},
+): Promise<PendingBoardData> {
   await connectToDatabase();
   const wid = new mongoose.Types.ObjectId(user.workspaceId);
   const now = new Date();
@@ -62,9 +66,9 @@ export async function loadCsPending(user: Pick<CurrentUser, "id" | "workspaceId"
     WhatsAppOutbox.find({ workspaceId: wid, status: { $nin: ["enviada", "cancelada"] } })
       .select("status chatJid miaMessageIds reason textPt text createdAt")
       .lean<{ _id: mongoose.Types.ObjectId; status: string; chatJid: string; miaMessageIds?: mongoose.Types.ObjectId[]; reason?: string; textPt?: string; text?: string; createdAt?: Date }[]>(),
-    loadQuotes(user),
-    loadCogsChanges(user),
-    loadInvoices(user.workspaceId),
+    reads.quotes ?? loadQuotes(user),
+    reads.cogs ?? loadCogsChanges(user),
+    reads.invoices ?? loadInvoices(user.workspaceId),
     backupIsStale(),
     heldKeys(wid, now),
     WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("primeflowChatJid").lean(),

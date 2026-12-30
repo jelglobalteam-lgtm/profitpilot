@@ -38,7 +38,7 @@ import {
   LoaderCircle,
   type LucideIcon,
 } from "lucide-react";
-import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState, useTransition } from "react";
 import { flushSync } from "react-dom";
 import { PageTabs } from "@/components/page-tabs";
 import { leaveUnsaved, useUnsavedText } from "@/components/unsaved-text";
@@ -78,7 +78,7 @@ import { HelpFunnels } from "./help-funnels";
 import { PhotoViewer } from "./photo-viewer";
 import { PhotoCheckLine, PhotoCompare } from "./photo-compare";
 import { useEmailPhotos } from "./use-email-photos";
-import { needsPhotoCheck, photoCount } from "@/lib/photo-check-core";
+import { needsPhotoCheck, photoCount, type PhotoCheck } from "@/lib/photo-check-core";
 import { ProductsTab } from "./products-tab";
 import { ReplyText, TablePreview } from "./reply-text";
 import { addressProven } from "@/lib/cs-address";
@@ -96,7 +96,7 @@ import { buildCaseSearch, searchCases, searchWords, type CaseSearchHit } from "@
 import { AUTONOMY_THRESHOLD } from "@/lib/cs-template-count";
 import {
   closeCsCaseAction,
-  decideCsCaseAction,
+  type decideCsCaseAction,
   revertCsDecisionAction,
   unescalateCsOrderAction,
   saveCsTemplateAction,
@@ -271,60 +271,159 @@ function NoReplyBadge() {
   );
 }
 
-function useRun() {
+/** Quanto tempo um botão espera pela página depois de gravar. A releitura às vezes nunca acaba (visto a 30/12/2026). */
+const MAX_WAIT_MS = 5_000;
+/** Decisões seguidas: a página, que é pesada, lê-se uma só vez, depois da última. Até lá mostra-se a decisão gravada. */
+const REREAD_AFTER_MS = 6_000;
+/** Sem leitura nova ao fim deste tempo, tenta-se outra vez e depois avisa-se. */
+const STALE_AFTER_MS = 20_000;
+
+type Saved = { error?: string; at?: string };
+
+/** Grava a decisão por um pedido próprio: não depende do router do Next e funciona numa página aberta antes de uma publicação. */
+async function postDecision({ caseId, ...input }: DecideInput): Promise<Saved> {
+  const r = await fetch(`/api/cs-cases/${caseId}/decidir`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    signal: AbortSignal.timeout(45_000),
+  });
+  const j = (await r.json()) as Saved;
+  if (!r.ok && !j.error) throw new Error(String(r.status));
+  return j;
+}
+
+/** `page`: quem relê a página e a versão que está à vista; sem isso, relê-se aqui e espera-se por essa leitura. */
+function useRun(page?: { reread: () => void; version: unknown }) {
   const router = useRouter();
-  const [pending, start] = useTransition();
-  /** Fora da transição: acaba quando o servidor confirma, sem esperar que a página toda volte a ser lida. */
+  const [refreshing, start] = useTransition();
   const [saving, setSaving] = useState(false);
+  /** Gravado, à espera da página atualizada, com limite. */
+  const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** Devolve o erro a mostrar, ou null se ficou gravado. */
-  async function save(fn: () => Promise<{ error?: string }>): Promise<string | null> {
+  const [version, setVersion] = useState(page?.version);
+  if (version !== page?.version) {
+    setVersion(page?.version);
+    setWaiting(false);
+  }
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setTimeout(() => setWaiting(false), MAX_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [waiting]);
+  /** Devolve o erro a mostrar, ou o que o servidor respondeu. */
+  async function save(fn: () => Promise<Saved>): Promise<Saved> {
     try {
-      return (await fn()).error ?? null;
+      return await fn();
     } catch (e) {
       unstable_rethrow(e);
-      return "Não foi possível confirmar se ficou gravado. Veja a ligação à internet e atualize a página antes de tentar de novo.";
+      return { error: "Não foi possível confirmar se ficou gravado. Veja a ligação à internet e atualize a página antes de tentar de novo." };
     }
   }
-  /** Os botões esperam pela página já atualizada. */
-  function run(fn: () => Promise<{ error?: string }>) {
-    setError(null);
-    start(async () => {
-      const failed = await save(fn);
-      if (failed) setError(failed);
-      else router.refresh();
-    });
-  }
-  /** Os botões esperam só pela gravação: quem chama mostra logo o resultado em `onSaved`. */
-  async function runNow(fn: () => Promise<{ error?: string }>, onSaved: () => void, onFailed: (message: string) => void) {
+  /** Os botões esperam pela página já atualizada, até ao limite. */
+  async function run(fn: () => Promise<Saved>, onSaved?: () => void) {
     setError(null);
     setSaving(true);
-    const failed = await save(fn).finally(() => setSaving(false));
-    if (failed) {
-      setError(failed);
-      onFailed(failed);
+    const r = await save(fn).finally(() => setSaving(false));
+    if (r.error) return setError(r.error);
+    onSaved?.();
+    setWaiting(true);
+    if (page) page.reread();
+    else start(() => router.refresh());
+  }
+  /** Os botões esperam só pela gravação: quem chama mostra logo o resultado em `onSaved`. */
+  async function runNow(fn: () => Promise<Saved>, onSaved: (at: string) => void, onFailed: (message: string) => void) {
+    setError(null);
+    setSaving(true);
+    const r = await save(fn).finally(() => setSaving(false));
+    if (r.error) {
+      setError(r.error);
+      onFailed(r.error);
       return;
     }
-    onSaved();
-    router.refresh();
+    onSaved(r.at ?? new Date().toISOString());
   }
-  return { run, runNow, pending: pending || saving, error };
+  return { run, runNow, pending: saving || (waiting && (!!page || refreshing)), error };
+}
+
+/**
+ * Relê a página pouco depois da última decisão. Se não chegar uma leitura que já a traga (`pending`: ainda há decisões só
+ * locais), tenta outra vez; à segunda, avisa (`stale`).
+ */
+function useReread(loaded: unknown, pending: boolean) {
+  const router = useRouter();
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [stale, setStale] = useState(false);
+  const [seen, setSeen] = useState(loaded);
+  if (seen !== loaded) {
+    setSeen(loaded);
+    setStale(false);
+  }
+  const waitingFor = useRef<unknown>(null);
+  const latest = useRef({ loaded, pending });
+  useEffect(() => {
+    latest.current = { loaded, pending };
+  }, [loaded, pending]);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(timer.current);
+    };
+  }, []);
+  const reread = (wait = REREAD_AFTER_MS) => {
+    // Já noutra página: ao voltar, esta relê-se sozinha.
+    if (!mounted.current) return;
+    const read = (tries: number) => {
+      waitingFor.current = latest.current.loaded;
+      router.refresh();
+      timer.current = setTimeout(() => {
+        if (latest.current.loaded !== waitingFor.current && !latest.current.pending) return;
+        if (tries < 2) read(tries + 1);
+        else setStale(true);
+      }, STALE_AFTER_MS);
+    };
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => read(1), wait);
+  };
+  return { reread, stale };
 }
 
 const TABS = ["casos", "templates", "produtos", "precos", "envios", "faturas", "prazos", "alteracoes", "avaliar", "geral"];
 
+/** Decisões gravadas nesta sessão do browser: ficam até a página as trazer, mesmo saindo e voltando ao Atendimento. */
+const recentDecisions = new Map<string, LocalDecision>();
+
 export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChanges, shipments, invoices, reviewItems, changes, attentionTabs, pendingLists, canEdit, miaCoverage, miaCount, mailReads, isOwner }: { isOwner: boolean; /** Os casos de cada linha do «Para decidir» (nas que não são de casos, só a contagem). */ pendingLists: Record<string, string[]>; productSales: ProductSalesData; miaCount: number; mailReads: MailboxReadSummary; data: CsData; quotes: QuoteProductView[]; cogsChanges: CogsChangeView[]; shipments: ShipmentView[]; invoices: InvoiceData; reviewItems: ReviewItemView[]; changes: ChangeView[]; attentionTabs: string[]; canEdit: boolean; miaCoverage: MiaCoverageView }) {
   const router = useRouter();
   // As decisões acabadas de gravar contam logo na lista e nos números, enquanto a página volta a ser lida.
-  const [decided, setDecided] = useState<ReadonlyMap<string, LocalDecision>>(() => new Map());
+  const [decided, setDecided] = useState<ReadonlyMap<string, LocalDecision>>(() => new Map(recentDecisions));
   const { cases, active: justDecided } = useMemo(() => withDecisions(loaded.cases, decided), [loaded.cases, decided]);
   const data = useMemo(() => ({ ...loaded, cases }), [loaded, cases]);
   // Saem da lista do «Para decidir»; um escalado continua à espera dele, por isso fica.
   const settled = new Set(cases.filter((c) => justDecided.has(c.id) && !isPending(c)).map((c) => c.id));
-  const onDecided = (c: CsCaseView, input: DecisionInput) => {
-    setDecided((m) => new Map(m).set(c.id, { seen: c.updatedAt, view: afterDecision(c, input) }));
+  const { reread, stale } = useReread(loaded, justDecided.size > 0);
+  // Voltou à página (também com «Retroceder», que mostra a leitura antiga) antes de se reler o que decidiu.
+  const missing = useEffectEvent(() => {
+    if (justDecided.size) reread(0);
+  });
+  useEffect(() => missing(), []);
+  /** Desfez-se no servidor: a decisão local já não vale. */
+  const onUndone: OnUndone = (id) => {
+    recentDecisions.delete(id);
+    setDecided((m) => new Map([...m].filter(([k]) => k !== id)));
+  };
+  const showNow = (view: CsCaseView, at: string) => {
+    recentDecisions.set(view.id, { at, view });
+    setDecided((m) => new Map(m).set(view.id, { at, view }));
+    reread();
+  };
+  const onDecided: OnDecided = (c, input, at) => {
+    showNow(afterDecision(c, input), at);
     setMissed((m) => (m.has(c.id) ? new Map([...m].filter(([id]) => id !== c.id)) : m));
   };
+  const onChecked: OnChecked = (c, photoCheck, at) => showNow({ ...c, photoCheck }, at);
   /** Decisões que falharam depois de ele passar a outro caso, por caso. */
   const [missed, setMissed] = useState<ReadonlyMap<string, string>>(() => new Map());
   const onMissed: OnMissed = (c, message) =>
@@ -406,6 +505,14 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
           </button>
         </div>
       )}
+      {stale && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">
+          <p>As suas decisões estão gravadas, mas esta página não conseguiu atualizar-se.</p>
+          <button type="button" onClick={() => leaveUnsaved(() => window.location.reload())} className={cn("min-h-10 shrink-0 rounded-lg border border-border bg-surface px-3 font-medium hover:bg-muted", FOCUS_RING)}>
+            Abrir de novo
+          </button>
+        </div>
+      )}
       <div ref={tabsRef} className="scroll-mt-28 lg:scroll-mt-20">
       <PageTabs
         active={tab}
@@ -428,7 +535,7 @@ export function AtendimentoClient({ productSales, data: loaded, quotes, cogsChan
       />
       </div>
       <div ref={contentRef}>
-      {tab === "casos" && <CasesTab key={`${reopened}-${openedCase ?? "lista"}`} initialCase={openedCase} only={isPendingCaseList(only) ? { label: PENDING_CASE_LISTS[only], ids: (pendingLists[only] ?? []).filter((id) => !settled.has(id)) } : null} onDecided={onDecided} onMissed={onMissed} onLeaveOnly={() => setTab("casos")} cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} isOwner={isOwner} />}
+      {tab === "casos" && <CasesTab key={`${reopened}-${openedCase ?? "lista"}`} initialCase={openedCase} only={isPendingCaseList(only) ? { label: PENDING_CASE_LISTS[only], ids: (pendingLists[only] ?? []).filter((id) => !settled.has(id)) } : null} onDecided={onDecided} onChecked={onChecked} onChanged={() => reread(0)} onUndone={onUndone} onMissed={onMissed} onLeaveOnly={() => setTab("casos")} cases={data.cases} mia={data.mia} changes={changes} canEdit={canEdit} isOwner={isOwner} />}
       {tab === "templates" && <TemplatesTab templates={data.templates} canEdit={canEdit} />}
       {tab === "produtos" && <ProductsTab cases={data.cases} sales={productSales} />}
       {tab === "precos" && <PricesTab key={reopened} initialFilter={only === "contrapropostas" ? "a_negociar" : undefined} products={quotes} cogsChanges={cogsChanges} canEdit={canEdit} />}
@@ -633,7 +740,7 @@ function inGroup(c: CsCaseView, group: CaseGroup): boolean {
   return groupOf(c) === group;
 }
 
-function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, onLeaveOnly, onDecided, onMissed }: { onDecided: OnDecided; onMissed: OnMissed; isOwner: boolean; /** Lista aberta por uma linha do «Para decidir»: só estes casos. */ only: { label: string; ids: string[] } | null; onLeaveOnly: () => void; initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
+function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, onLeaveOnly, onDecided, onChecked, onChanged, onUndone, onMissed }: { onUndone: OnUndone; onDecided: OnDecided; onChecked: OnChecked; onChanged: () => void; onMissed: OnMissed; isOwner: boolean; /** Lista aberta por uma linha do «Para decidir»: só estes casos. */ only: { label: string; ids: string[] } | null; onLeaveOnly: () => void; initialCase?: string | null; cases: CsCaseView[]; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
   const [status, setStatus] = useState<CaseGroup>(() => {
     const c = cases.find((x) => x.id === initialCase);
     return c && !isPending(c) ? groupOf(c) : "pendente";
@@ -982,7 +1089,7 @@ function CasesTab({ cases, mia, changes, canEdit, isOwner, initialCase, only, on
             </div>
           )}
           {current ? (
-            <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} isOwner={isOwner} onDecided={onDecided} onMissed={onMissed} />
+            <CaseCard key={current.id} c={current} mia={mia.filter((m) => m.caseId === current.id)} changes={changes.filter((ch) => ch.caseId === current.id)} canEdit={canEdit} isOwner={isOwner} onDecided={onDecided} onChecked={onChecked} onChanged={onChanged} onUndone={onUndone} onMissed={onMissed} />
           ) : (
             <p className="hidden rounded-xl border border-dashed border-border bg-surface p-6 text-center text-sm text-muted-foreground lg:block">
               Selecione um caso para ver o resumo e a resposta proposta.
@@ -1642,11 +1749,14 @@ function MoreDetails({ c }: { c: CsCaseView }) {
 /** Casos em que ele fechou a comparação sem responder: não volta a abrir sozinha até recarregar a página. */
 const compareLater = new Set<string>();
 
-type OnDecided = (c: CsCaseView, input: DecisionInput) => void;
+type DecideInput = Parameters<typeof decideCsCaseAction>[0];
+type OnDecided = (c: CsCaseView, input: DecisionInput, at: string) => void;
+type OnChecked = (c: CsCaseView, check: PhotoCheck, at: string) => void;
+type OnUndone = (id: string) => void;
 type OnMissed = (c: CsCaseView, message: string) => void;
 
-function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onMissed }: { onDecided: OnDecided; onMissed: OnMissed; isOwner: boolean; c: CsCaseView; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
-  const { run, runNow, pending, error } = useRun();
+function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onChanged, onUndone, onMissed }: { onUndone: OnUndone; onDecided: OnDecided; onChecked: OnChecked; onChanged: () => void; onMissed: OnMissed; isOwner: boolean; c: CsCaseView; mia: CsMiaMessageView[]; changes: ChangeView[]; canEdit: boolean }) {
+  const { run, runNow, pending, error } = useRun({ reread: onChanged, version: c });
   /** Decisão gravada agora neste cartão: confirma-se à vista, junto dos botões. */
   const [done, setDone] = useState<CsDecision | null>(null);
   const mounted = useRef(true);
@@ -1690,17 +1800,21 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onMissed }: { 
   // Lê em português, se a tradução tiver as mesmas frases.
   const promisesPt = edited ? [] : scanReplyPromises(c.proposedReplyPt, needsConfirm ? "confirmada" : (comp?.status ?? null));
   useUnsavedText(canEdit && !saved && (edited || !!decisionText.trim() || !!reason.trim()));
-  const decide = (input: Parameters<typeof decideCsCaseAction>[0]) => {
+  const decide = (input: DecideInput) => {
     setDone(null);
     return runNow(
-      () => decideCsCaseAction(input),
-      () => {
+      () => postDecision(input),
+      (at) => {
         setSaved(true);
         setDone(input.decision);
-        onDecided(c, input);
+        onDecided(c, input, at);
       },
-      // Já noutro caso: o erro deste cartão não se veria, por isso mostra-se no topo da página.
-      (message) => !mounted.current && onMissed(c, message),
+      (message) => {
+        // Pode ter ficado gravado sem a resposta chegar: relê-se, para o ecrã dizer a verdade.
+        onChanged();
+        // Já noutro caso: o erro deste cartão não se veria, por isso mostra-se no topo da página.
+        if (!mounted.current) onMissed(c, message);
+      },
     );
   };
   const approve = (confirmCompensation: boolean) =>
@@ -1767,7 +1881,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onMissed }: { 
             <button
               type="button"
               disabled={pending}
-              onClick={() => run(() => unescalateCsOrderAction({ caseId: c.id }))}
+              onClick={() => run(() => unescalateCsOrderAction({ caseId: c.id }), () => onUndone(c.id))}
               className={cn("inline-flex min-h-10 items-center rounded-full border border-border bg-surface px-3.5 text-[13px] font-medium hover:bg-muted disabled:opacity-50", TAP_PRESS, FOCUS_RING)}
             >
               Retirar de escalados
@@ -1920,9 +2034,10 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onMissed }: { 
             type="button"
             disabled={pending}
             onClick={() => (needsCheck && !compareLater.has(c.id) ? setComparing("comparar") : needsCheck || wrongUnresolved ? setAskingWrong(true) : goApprove())}
-            className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
+            className={cn("inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-medium text-accent-foreground disabled:opacity-60", TAP_PRESS, FOCUS_RING)}
           >
-            {approveLabel}
+            {pending && <LoaderCircle aria-hidden className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" />}
+            {pending ? "A gravar…" : approveLabel}
           </button>
           {!heldApproval && (<>
           <button
@@ -1963,7 +2078,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onMissed }: { 
             <button
               type="button"
               disabled={pending}
-              onClick={() => run(() => closeCsCaseAction({ caseId: c.id }))}
+              onClick={() => run(() => closeCsCaseAction({ caseId: c.id }), () => onUndone(c.id))}
               className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
             >
               Marcar como tratado
@@ -1976,7 +2091,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onMissed }: { 
           <button
             type="button"
             disabled={pending}
-            onClick={() => run(() => revertCsDecisionAction({ caseId: c.id }))}
+            onClick={() => run(() => revertCsDecisionAction({ caseId: c.id }), () => onUndone(c.id))}
             className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
           >
             {c.decision === "nao_responder" ? "Reverter «não responder»" : "Reverter aprovação"}
@@ -1991,6 +2106,8 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onMissed }: { 
           canRewrite={canDecide && !c.decision && !!c.proposedReply.trim()}
           approvedWaiting={groupOf(c) === "aprovado"}
           startAtDispute={comparing === "disputa"}
+          onChecked={(check, at) => onChecked(c, check, at)}
+          onChanged={onChanged}
           onClose={() => {
             compareLater.add(c.id);
             setComparing(null);
