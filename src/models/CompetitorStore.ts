@@ -39,6 +39,15 @@ const CompetitorStoreSchema = new Schema(
     activity: { type: String, enum: ["active", "inactive", ""], default: "" },
     /** Página de Facebook, para o radar ver os anúncios desta loja. */
     facebookPageId: { type: String, trim: true, default: "" },
+    /** Faturação estimada por mês, em euros (Winning Hunter). */
+    revenueMonthly: { type: Number, min: 0, default: null },
+    /** Os mais vendidos, por ordem. `bestSellers` continua a ser o texto livre. */
+    bestSellerItems: {
+      type: [new Schema({ title: String, link: String, imageUrl: String, price: Number, brand: { type: Boolean, default: false } }, { _id: false })],
+      default: [],
+    },
+    /** Quando estes dados foram lidos: reutilizam-se durante 14 dias. */
+    dataAt: { type: Date, default: null },
     radarSearchedAt: { type: Date, default: null },
     tags: { type: [String], default: [] },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

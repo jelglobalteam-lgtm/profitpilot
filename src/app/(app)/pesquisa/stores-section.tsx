@@ -1,5 +1,6 @@
 "use client";
 
+import { BestSellers } from "./best-sellers";
 import { TagList } from "./tag-list";
 import { useRouter } from "next/navigation";
 import {
@@ -216,9 +217,12 @@ function TrendIcon({ trend }: { trend: StoreTrend }) {
 
 export function StoresSection({
   stores,
+  approvalStores,
   canEdit,
 }: {
   stores: CompetitorStoreView[];
+  /** Lojas nossas onde esta pessoa pode aprovar coleções. */
+  approvalStores: { id: string; name: string }[];
   canEdit: boolean;
 }) {
   const router = useRouter();
@@ -810,6 +814,7 @@ export function StoresSection({
                     }
                     canEdit={canEdit}
                   />
+                  {approvalStores.length > 0 && <BestSellers competitor={r} stores={approvalStores} />}
                 </td>
                 <td className="max-w-[150px] px-2 py-2 text-muted-foreground">
                   <EditableCell

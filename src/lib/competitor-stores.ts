@@ -72,6 +72,9 @@ export async function listCompetitorStores(
     notes: asText(d.notes),
     bestSellers: asText(d.bestSellers),
     facebookPageId: asText(d.facebookPageId),
+    revenueMonthly: d.revenueMonthly ?? null,
+    bestSellerItems: (d.bestSellerItems ?? []).flatMap((b) => (b.link ? [{ title: b.title ?? "", link: b.link, imageUrl: b.imageUrl ?? "", price: b.price ?? 0, brand: Boolean(b.brand) }] : [])),
+    dataKey: asDateKey(d.dataAt),
     tags: d.tags ?? [],
     activity:
       d.activity === "active" || d.activity === "inactive" ? d.activity : "",

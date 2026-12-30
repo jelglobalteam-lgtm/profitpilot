@@ -22,6 +22,7 @@ import {
   removeTarget,
   type ApplyResult,
 } from "@/lib/collection-build/service";
+import { NO_APPROVAL, canApprove } from "@/lib/collection-approval";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
 import { tagSchema } from "@/lib/collection-build/tag";
 import { ensureCollectionBuildIndexes } from "@/lib/collection-build/indexes";
@@ -166,6 +167,7 @@ export async function setCreativesOkAction(input: { id: string; ok: boolean }): 
     const user = await editor();
     const build = await CollectionBuild.findOne({ _id: input.id, workspaceId: user.workspaceId, deletedAt: null }).lean();
     if (!build) return { error: "Montagem não encontrada." };
+    if (build.approvalFlow && !canApprove(user, String(build.storeId))) return { error: NO_APPROVAL };
     if (input.ok) {
       const chosen = await CollectionBuildAsset.countDocuments({
         buildId: build._id,

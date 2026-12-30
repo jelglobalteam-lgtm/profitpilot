@@ -13,6 +13,9 @@ export const metadata: Metadata = {
   title: "Pesquisa PR · ProfitPilot",
 };
 
+/** «Criar com best sellers» lê as peças na loja de origem. */
+export const maxDuration = 60;
+
 export default async function PesquisaPage({
   searchParams,
 }: {

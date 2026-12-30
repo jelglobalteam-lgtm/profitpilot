@@ -367,7 +367,7 @@ export function PesquisaClient({
         {tab === "radar" ? (
           <RadarPanel view={radar} keywords={keywords} competitors={stores} onlyClaude={onlyClaude} />
         ) : tab === "stores" ? (
-          <StoresSection stores={stores} canEdit={canEdit} />
+          <StoresSection stores={stores} approvalStores={radar.stores} canEdit={canEdit} />
         ) : (
           <>
             {error && (

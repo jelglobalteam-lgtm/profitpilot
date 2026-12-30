@@ -58,6 +58,8 @@ import { DropZone, LinkRows, MAX_BYTES, extFor, fitUnder1MB, kb, replaceFile, up
 import { startUpload } from "../upload-queue";
 import { DuplicateDialog } from "../duplicate-dialog";
 import { ImportReportPanel } from "./import-report-panel";
+import { FlowTab } from "./flow-tab";
+import type { FlowView } from "@/lib/collection-flow/view";
 
 /** Cor da estrela e do contorno dos criativos best seller. */
 /** Ícone do WinningHunter (o mesmo do site deles). */
@@ -66,7 +68,7 @@ const WH_TITLE = "Validado pelo WinningHunter: o criativo teve um gasto superior
 
 /** Antes de descarregar: avisa se há imagens fora de 1:1. true = continuar. */
 function confirmSquare(list: Array<{ width: number; height: number; originalName: string }>): boolean {
-  const bad = list.filter(isNotSquare);
+  const bad = list.filter((a) => !("generated" in a && a.generated) && isNotSquare(a));
   if (!bad.length) return true;
   const NL = String.fromCharCode(10);
   const names = bad
@@ -91,7 +93,7 @@ function downloadOne(a: { id: string; version: string; originalName: string; wid
 
 const GOLD = "#CA8A04";
 
-type Tab = "produtos" | "criativos" | "referencias";
+type Tab = "fluxo" | "produtos" | "criativos" | "referencias";
 type Asset = BuildView["assets"][number];
 
 const METHOD_LABEL: Record<string, string> = {
@@ -169,11 +171,11 @@ function downloadMessage(r: { count: number; reduced: number }) {
   return `${head}, ${r.reduced} ${r.reduced === 1 ? "ajustado" : "ajustados"} para menos de 1 MB.`;
 }
 
-export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: boolean }) {
+export function MontagemClient({ view, flow, canEdit }: { view: BuildView; flow: FlowView | null; canEdit: boolean }) {
   const router = useRouter();
   const creativesOnly = isCreativesOnly({ sourceCount: view.sources.length, planCount: view.plan.length });
   const [tab, setTab] = useState<Tab>(
-    !creativesOnly && !view.assets.some((a) => a.kind === "creative") ? "produtos" : "criativos",
+    flow ? "fluxo" : !creativesOnly && !view.assets.some((a) => a.kind === "creative") ? "produtos" : "criativos",
   );
   const [pending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
@@ -237,6 +239,7 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
       <div className="flex gap-1 overflow-x-auto border-b border-border">
         {(
           [
+            ...(flow ? ([["fluxo", "Peças e pedidos"]] as Array<[Tab, string]>) : []),
             ["criativos", `Criativos ${chosenCount}/${MAX_CHOSEN}`],
             ["referencias", `Referências (${references.length})`],
             ["produtos", creativesOnly ? "Produtos (opcional)" : `Produtos (${view.plan.length})`],
@@ -256,6 +259,7 @@ export function MontagemClient({ view, canEdit }: { view: BuildView; canEdit: bo
         ))}
       </div>
 
+      {tab === "fluxo" && flow && <FlowTab view={view} flow={flow} />}
       {tab === "produtos" && (
         <ProductsTab
           view={view}
@@ -1637,7 +1641,8 @@ function CreativesTab({
   /** Cópias a mais da mesma imagem (mesmo nome e tamanho). */
   const dupCount = items.length - new Set(items.map((a) => `${a.originalName}|${a.size}`)).size;
   /** Criativos que não estão em 1:1 (mais de 1% de diferença entre largura e altura). */
-  const notSquare = (a: LocalAsset) => isNotSquare(a);
+  // As do Gemini já vêm num dos formatos pedidos.
+  const notSquare = (a: LocalAsset) => !a.generated && isNotSquare(a);
   const wrongRatio = live.filter(notSquare);
   const wrongChosen = wrongRatio.filter((a) => a.state === "chosen").length;
   const filter: Show = locked ? "chosen" : show;
@@ -1702,6 +1707,11 @@ function CreativesTab({
                   loading="lazy"
                   className="aspect-square w-full bg-muted object-cover"
                 />
+                {(a.check === "passa" || a.check === "rever") && (
+                  <span title={a.checkNote || undefined} className={cn("absolute left-1.5 top-1.5 rounded-full border bg-surface px-2 py-0.5 text-xs font-medium", a.check === "rever" ? "border-warning/50 text-warning" : "border-border text-muted-foreground")}>
+                    {a.check === "rever" ? "Rever" : "Passa"}
+                  </span>
+                )}
                 {picked && (
                   <span
                     aria-hidden

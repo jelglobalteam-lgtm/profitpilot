@@ -1,13 +1,18 @@
 import "server-only";
 import mongoose from "mongoose";
-import { AGENT_TOOLS, callProblem } from "@/lib/agents/core";
+import { AGENT_TOOLS, SCOPE_ROUTINE, callProblem } from "@/lib/agents/core";
 import type { Agent } from "@/lib/agents/keys";
 import { loadPause } from "@/lib/automation-pause";
 import { pauseNotice } from "@/lib/automation-pause-core";
 import { connectToDatabase } from "@/lib/db";
-import { FOUND_BY_CLAUDE, RADAR_ROUTINE, adLibraryUrl, linkKind } from "@/lib/radar/core";
+import { MIN_REVENUE, isFresh } from "@/lib/collection-flow/best-sellers-core";
+import { agentDeliver, agentFinish, claimJob } from "@/lib/collection-flow/jobs";
+import { FOUND_BY_CLAUDE, adLibraryUrl, linkKind } from "@/lib/radar/core";
 import { REJECT_REASONS, type RejectReason } from "@/lib/radar/decision-core";
 import { loadRadarSettings } from "@/lib/radar/run";
+import { AgentJob } from "@/models/AgentJob";
+import { BuildPiece } from "@/models/BuildPiece";
+import { CollectionBuildAsset } from "@/models/CollectionBuildAsset";
 import { CompetitorStore } from "@/models/CompetitorStore";
 import { ResearchKeyword } from "@/models/ResearchKeyword";
 import { ResearchSuggestion } from "@/models/ResearchSuggestion";
@@ -15,6 +20,17 @@ import { ResearchSuggestion } from "@/models/ResearchSuggestion";
 type Args = Record<string, unknown>;
 type Handler = (agent: Agent, args: Args) => Promise<unknown>;
 const text = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
+
+const amount = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+function httpsLink(v: unknown): string | null {
+  try {
+    const u = new URL(text(v, 2000));
+    return u.protocol === "https:" && !u.username && u.hostname.includes(".") ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+const hostOf = (v: string) => (v ? new URL(v).hostname.toLowerCase().replace(/^www\./, "") : "");
 
 /** Endereço sem parâmetros nem barra final: a mesma peça partilhada com outro «utm» é a mesma peça. */
 function cleanLink(v: string): string {
@@ -28,14 +44,14 @@ const HANDLERS: Record<string, Handler> = {
     const [settings, keywords, competitors, decided] = await Promise.all([
       loadRadarSettings(workspaceId),
       ResearchKeyword.find({ workspaceId, deletedAt: null }).select("text country").limit(200).lean(),
-      CompetitorStore.find({ workspaceId, deletedAt: null, status: { $ne: "discarded" } }).select("name competitorLink country niche").limit(200).lean(),
+      CompetitorStore.find({ workspaceId, deletedAt: null, status: { $ne: "discarded" } }).select("name competitorLink country dataAt").limit(200).lean(),
       ResearchSuggestion.find({ workspaceId, status: { $ne: "por_aprovar" } }).sort({ updatedAt: -1 }).limit(50).select("title domain status decision tags").lean(),
     ]);
     return {
       countries: settings.countries,
       ignored: settings.ignored,
       keywords: keywords.map((k) => ({ text: k.text, country: k.country ?? "" })),
-      competitors: competitors.map((c) => ({ id: String(c._id), name: c.name, link: c.competitorLink, country: c.country ?? "" })),
+      competitors: competitors.map((c) => ({ id: String(c._id), name: c.name, link: c.competitorLink, country: c.country ?? "", fresh_data: isFresh(c.dataAt, new Date()) })),
       decisions: decided.map((d) => ({
         title: d.title, domain: d.domain, result: d.status, tags: d.tags,
         reason: d.status === "rejeitada" ? [REJECT_REASONS[d.decision?.reason as RejectReason], d.decision?.note].filter(Boolean).join(": ") : "",
@@ -77,14 +93,86 @@ const HANDLERS: Record<string, Handler> = {
     if (!r.matchedCount) throw new Error("Esta sugestão já foi decidida ou não existe.");
     return { ok: true };
   },
+
+  async competitor_save(agent, a) {
+    const link = httpsLink(a.link);
+    if (!link) throw new Error("O endereço da loja não é válido.");
+    const host = hostOf(link);
+    const revenue = amount(a.revenue_eur_month);
+    const visits = amount(a.visits_month);
+    const items = (Array.isArray(a.best_sellers) ? a.best_sellers : []).slice(0, 20).flatMap((x: Args) => {
+      const url = httpsLink(x?.link);
+      // Só produtos da própria loja: o resto não são os mais vendidos dela.
+      return url && linkKind(url) === "product" && hostOf(url) === host ? [{ title: text(x.title, 200), link: url, imageUrl: httpsLink(x.image) ?? "", price: amount(x.price) ?? 0, brand: x.brand === true }] : [];
+    });
+    const stores = await CompetitorStore.find({ workspaceId: agent.workspaceId, deletedAt: null }).select("competitorLink").lean();
+    const known = stores.find((s) => hostOf(httpsLink(s.competitorLink) ?? httpsLink(`https://${s.competitorLink}`) ?? "") === host);
+    const data = { ...(revenue != null ? { revenueMonthly: revenue } : {}), ...(visits != null ? { monthlyVisits: Math.round(visits) } : {}), ...(items.length ? { bestSellerItems: items } : {}), dataAt: new Date() };
+    if (known) {
+      await CompetitorStore.updateOne({ _id: known._id }, { $set: data });
+      return { ok: true, message: `Atualizado, com ${items.length} mais vendidos.` };
+    }
+    if ((revenue ?? 0) < MIN_REVENUE) throw new Error("Um concorrente novo tem de faturar pelo menos 100 mil euros por mês.");
+    await CompetitorStore.create({ workspaceId: agent.workspaceId, name: text(a.name, 120), competitorLink: link, country: text(a.country, 40), status: "to_analyze", tags: [FOUND_BY_CLAUDE], ...data });
+    return { ok: true, message: `Concorrente novo, com ${items.length} mais vendidos.` };
+  },
+
+  async creatives_pending(agent) {
+    const rows = await CollectionBuildAsset.find({ workspaceId: agent.workspaceId, kind: "creative", check: "por_conferir", state: { $ne: "discarded" }, deletedAt: null }).sort({ createdAt: 1 }).limit(20).lean();
+    const jobs = await AgentJob.find({ _id: { $in: rows.flatMap((r) => (r.jobId ? [r.jobId] : [])) } }).select("pieceIds").lean();
+    const pieces = await BuildPiece.find({ _id: { $in: jobs.flatMap((j) => j.pieceIds) } }).select("title photos").lean();
+    return rows.map((r) => {
+      const ids = new Set((jobs.find((j) => String(j._id) === String(r.jobId))?.pieceIds ?? []).map(String));
+      return { id: String(r._id), image: r.url || null, pieces: pieces.filter((p) => ids.has(String(p._id))).map((p) => ({ title: p.title, photos: p.photos.map((f) => f.url).filter(Boolean) })) };
+    });
+  },
+
+  async creative_check(agent, a) {
+    if (a.result !== "passa" && a.result !== "rever") throw new Error("O resultado é «passa» ou «rever».");
+    const note = text(a.note, 500);
+    if (a.result === "rever" && !note) throw new Error("Escreva o que está diferente.");
+    const id = String(a.id);
+    const r = mongoose.isValidObjectId(id) ? await CollectionBuildAsset.updateOne({ _id: id, workspaceId: agent.workspaceId, kind: "creative", check: { $in: ["por_conferir", "passa", "rever"] }, deletedAt: null }, { $set: { check: a.result, checkNote: note } }) : null;
+    if (!r?.matchedCount) throw new Error("Imagem não encontrada.");
+    return { ok: true };
+  },
+
+  async pieces_to_quote(agent) {
+    const rows = await BuildPiece.find({ workspaceId: agent.workspaceId, "quote.status": { $in: ["por_pedir", "pedida"] } }).sort({ createdAt: 1 }).limit(50).lean();
+    return rows.map((p) => ({ piece_id: String(p._id), title: p.title, link: p.link, image: p.imageUrl, status: p.quote?.status, offered_cost_eur: p.quote?.offeredEur ?? null, note: p.quote?.note ?? "" }));
+  },
+
+  async quote_record(agent, a) {
+    const id = String(a.piece_id);
+    const offered = amount(a.offered_cost_eur);
+    const r = mongoose.isValidObjectId(id)
+      ? await BuildPiece.updateOne(
+          { _id: id, workspaceId: agent.workspaceId, "quote.status": { $in: ["por_pedir", "pedida"] } },
+          { $set: { "quote.status": "pedida", "quote.requestedAt": new Date(), ...(offered ? { "quote.offeredEur": offered } : {}), ...(a.note ? { "quote.note": text(a.note, 500) } : {}) } },
+        )
+      : null;
+    if (!r?.matchedCount) throw new Error("Peça não encontrada ou já decidida.");
+    return { ok: true };
+  },
+
+  creative_job_next: (agent) => claimJob(agent),
+
+  creative_deliver(agent, a) {
+    const raw = String(a.image_base64).replace(/^data:[^,]*,/, "");
+    if (raw.length > 1_500_000) throw new Error("A imagem tem mais de 1 MB.");
+    return agentDeliver(agent, String(a.job_id), { bytes: Buffer.from(raw, "base64"), name: "gemini" });
+  },
+
+  creative_job_finish: (agent, a) => agentFinish(agent, String(a.job_id), text(a.error, 500)),
 };
 
 export async function callAgentTool(agent: Agent, name: string, args: Args): Promise<unknown> {
   const bad = callProblem(agent.scopes, name, args);
   if (bad) throw new Error(bad);
   await connectToDatabase();
-  if (AGENT_TOOLS.find((t) => t.name === name)?.writes) {
-    const pause = await loadPause(RADAR_ROUTINE);
+  const tool = AGENT_TOOLS.find((t) => t.name === name);
+  if (tool?.writes) {
+    const pause = await loadPause(SCOPE_ROUTINE[tool.scope]);
     if (pause.paused) throw new Error(pauseNotice(pause));
   }
   return HANDLERS[name](agent, args);

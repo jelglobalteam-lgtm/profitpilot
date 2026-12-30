@@ -21,3 +21,7 @@ const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : "")
 
 export type SealedSuggestion = { id: string; storeId: string; storeLink: string; fileId: string; mode: string; at: Date | null | undefined; by: string };
 export const suggestionSeal = (s: SealedSuggestion) => hmac(["sugestao", s.id, s.storeId, s.storeLink, s.fileId, s.mode, iso(s.at), s.by]);
+
+/** Custo aceite de uma peça. */
+export type SealedCost = { id: string; costEur: number; at: Date | null | undefined; by: string };
+export const pieceSeal = (p: SealedCost) => hmac(["custo", p.id, p.costEur, iso(p.at), p.by]);

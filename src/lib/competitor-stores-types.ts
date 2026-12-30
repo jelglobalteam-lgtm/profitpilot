@@ -41,6 +41,10 @@ export type CompetitorStoreView = {
   notes: string;
   bestSellers: string;
   facebookPageId: string;
+  revenueMonthly: number | null;
+  bestSellerItems: { title: string; link: string; imageUrl: string; price: number; brand: boolean }[];
+  /** Dia em que os números foram lidos (AAAA-MM-DD) ou "". */
+  dataKey: string;
   tags: string[];
   authorName: string | null;
   activity: "active" | "inactive" | "";
