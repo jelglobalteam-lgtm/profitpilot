@@ -1892,6 +1892,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
                 const mark = c.escalated!.at;
                 run(() => unescalateCsOrderAction({ caseId: c.id }), () => {
                   setRemovedMark(mark);
+                  setDone(null);
                   onUndone(c.id);
                 });
               }}
@@ -2218,7 +2219,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
             </h3>
             {dialog === "escalado" && (
               <p className="text-sm text-muted-foreground">
-                Fica em «Escalados», com toda a troca de emails deste cliente sobre {c.orderNumber || "o assunto"}, também os que chegarem depois.
+                Fica em «Escalados» enquanto não decidir, com {c.orderNumber ? `toda a troca de emails sobre ${c.orderNumber}, também os que chegarem depois` : "os emails deste caso"}.
               </p>
             )}
             <textarea
