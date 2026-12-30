@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { isPhotoAttachment, photoToJpeg } from "@/lib/mail/photos";
+import type { MessageStructureObject } from "imapflow";
+import { MIN_PHOTO_BYTES, isHeic, isPhotoAttachment, photoToJpeg } from "@/lib/mail/photos";
 import { MailError, isSelectable, parseSource, structureSummary, withClient, type MailboxCred } from "@/lib/mail/imap-tools";
 
 /**
@@ -38,26 +39,140 @@ export function parsePhotosLink(url: string | null | undefined): { folder: strin
 export type CasePhoto = { index: number; name: string; converted: boolean; dataUrl: string | null; hash: string };
 type PhotoClient = Parameters<Parameters<typeof withClient>[1]>[0];
 
+/** Quantas se convertem ao mesmo tempo: mais do que isto só gasta memória. */
+const CONVERT_AT_ONCE = 3;
+
+type RawPhoto = { index: number; filename?: string; type: string; content: Buffer };
+
+async function toCasePhoto(raw: RawPhoto, maxPx: number, fast = false): Promise<CasePhoto> {
+  const jpg = await photoToJpeg(raw.content, { type: raw.type, filename: raw.filename, maxPx, quality: 80, fast });
+  return {
+    index: raw.index,
+    name: raw.filename || `fotografia-${raw.index + 1}`,
+    converted: Boolean(jpg) && raw.type !== "image/jpeg",
+    dataUrl: jpg ? `data:image/jpeg;base64,${jpg.data.toString("base64")}` : null,
+    hash: createHash("sha1").update(raw.content).digest("hex"),
+  };
+}
+
+/** Faz `limit` de cada vez e devolve pela ordem de entrada. */
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    for (let i = next++; i < items.length; i = next++) out[i] = await fn(items[i]);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 /** Fotografias de um email da pasta já aberta. null se o email já lá não está. */
-async function photosAt(c: PhotoClient, uid: number, maxPx: number): Promise<{ photos: CasePhoto[]; files: number } | null> {
+async function photosAt(c: PhotoClient, uid: number, maxPx: number, fast = false): Promise<{ photos: CasePhoto[]; files: number } | null> {
   const msg = await c.fetchOne(String(uid), { uid: true, source: true, size: true }, { uid: true });
   if (!msg || !msg.source) return null;
   if ((msg.size ?? 0) > MAX_SOURCE_BYTES) throw new MailError("Email demasiado grande: ver no webmail.");
   const all = (await parseSource(msg.source)).attachments ?? [];
-  const atts = all.map((a, i) => ({ a, i })).filter(({ a }) => isPhotoAttachment(a));
-  const photos: CasePhoto[] = [];
-  for (const { a, i } of atts.slice(0, MAX_CASE_PHOTOS)) {
-    const type = (a.contentType || "").toLowerCase();
-    const jpg = await photoToJpeg(a.content, { type, filename: a.filename, maxPx, quality: 80 });
-    photos.push({
-      index: i,
-      name: a.filename || `fotografia-${i + 1}`,
-      converted: Boolean(jpg) && type !== "image/jpeg",
-      dataUrl: jpg ? `data:image/jpeg;base64,${jpg.data.toString("base64")}` : null,
-      hash: createHash("sha1").update(a.content).digest("hex"),
-    });
-  }
+  const raw = all
+    .map((a, index) => ({ a, index }))
+    .filter(({ a }) => isPhotoAttachment(a))
+    .slice(0, MAX_CASE_PHOTOS)
+    .map(({ a, index }): RawPhoto => ({ index, filename: a.filename, type: (a.contentType || "").toLowerCase(), content: a.content }));
+  // As HEIC abrem-se uma a uma: ocupam muita memória e o descodificador não anda mais depressa com várias.
+  const atOnce = raw.some((r) => isHeic(r.type, r.filename, r.content)) ? 1 : CONVERT_AT_ONCE;
+  const photos = await mapLimit(raw, atOnce, (r) => toCasePhoto(r, maxPx, fast));
   return { photos, files: all.filter((a) => a.contentType === "application/pdf").length };
+}
+
+export type PhotoPart = { part: string; /** Lugar entre todos os anexos, como em parseSource. */ index: number; filename?: string; type: string };
+
+/**
+ * As partes do email que são fotografias, pela ordem do email, e quantos PDF traz.
+ * whole: traz outro email aberto no texto, cujas fotografias só se apanham lendo o email inteiro.
+ */
+export function photoParts(root: MessageStructureObject | undefined): { parts: PhotoPart[]; pdfs: number; whole: boolean } {
+  const parts: PhotoPart[] = [];
+  let pdfs = 0;
+  let index = 0;
+  let whole = false;
+  const walk = (n: MessageStructureObject) => {
+    const type = (n.type || "").toLowerCase();
+    const disposition = (n.disposition || "").toLowerCase();
+    if (type === "message/rfc822") {
+      // Reencaminhado em anexo é outro email: as fotografias dele não contam, como em parseSource.
+      if (disposition === "inline") whole = true;
+      index++;
+      return;
+    }
+    if (n.childNodes?.length) return n.childNodes.forEach(walk);
+    if (/^text\/(plain|html)$/.test(type) && disposition !== "attachment") return;
+    const at = index++;
+    if (type === "application/pdf") pdfs++;
+    const filename = n.dispositionParameters?.filename || n.parameters?.name;
+    if (!n.part || !(type.startsWith("image/") || isHeic(type, filename))) return;
+    // O tamanho aqui é o codificado (base64 ocupa mais um terço): o corte certo faz-se depois de descarregar.
+    if ((n.size ?? 0) >= MIN_PHOTO_BYTES) parts.push({ part: n.part, index: at, filename, type });
+  };
+  if (root) walk(root);
+  return { parts, pdfs, whole };
+}
+
+/**
+ * As fotografias de um email, entregues uma a uma assim que ficam prontas: descarrega só as fotografias (não o email
+ * inteiro) e converte uma enquanto vem a seguinte. Devolve o número de PDF. Só leitura.
+ */
+export async function streamEmailPhotos(
+  cred: MailboxCred,
+  folder: string,
+  uid: number,
+  onPhoto: (p: CasePhoto) => void,
+  opts: { maxPx?: number; signal?: AbortSignal } = {},
+): Promise<{ pdfs: number }> {
+  const maxPx = opts.maxPx ?? 1600;
+  return withClient(cred, async (c) => {
+    const lock = await c.getMailboxLock(folder, { readOnly: true });
+    try {
+      const gone = () => new MailError("O email das fotografias já não está nesta pasta (foi movido?). Use a ligação do webmail.");
+      const msg = await c.fetchOne(String(uid), { uid: true, bodyStructure: true, size: true }, { uid: true });
+      if (!msg) throw gone();
+      // O mesmo limite de photosAt: a disputa volta a ler estas fotografias por lá.
+      if ((msg.size ?? 0) > MAX_SOURCE_BYTES) throw new MailError("Email demasiado grande: ver no webmail.");
+      const { parts, pdfs, whole } = photoParts(msg.bodyStructure);
+      if (whole || !msg.bodyStructure?.childNodes?.length) {
+        // Email de uma só parte, ou com outro aberto dentro (raros): lê-se inteiro, como antes.
+        const found = await photosAt(c, uid, maxPx, true);
+        if (!found) throw gone();
+        found.photos.forEach(onPhoto);
+        return { pdfs: found.files };
+      }
+      const converting: Promise<void>[] = [];
+      let failed: unknown;
+      let sent = Promise.resolve();
+      let found = 0;
+      try {
+        for (const p of parts) {
+          if (found >= MAX_CASE_PHOTOS || failed || opts.signal?.aborted) break;
+          const content = (await c.downloadMany(String(uid), [p.part], { uid: true }))[p.part]?.content;
+          if (!content) throw new MailError("Não foi possível descarregar uma das fotografias do email.");
+          if (content.length < MIN_PHOTO_BYTES) continue;
+          found++;
+          const ready = toCasePhoto({ index: p.index, filename: p.filename, type: p.type, content }, maxPx, true);
+          // Entregam-se pela ordem do email, mesmo que uma mais pequena acabe primeiro.
+          sent = Promise.all([ready, sent]).then(([photo]) => onPhoto(photo));
+          sent.catch((e) => (failed ??= e));
+          converting.push(sent);
+          const atOnce = isHeic(p.type, p.filename, content) ? 1 : CONVERT_AT_ONCE;
+          if (converting.length >= atOnce) await converting[converting.length - atOnce].catch(() => {});
+        }
+      } finally {
+        // Se uma descarga falhar, as que já vieram entregam-se na mesma.
+        await sent.catch(() => {});
+      }
+      if (failed) throw failed;
+      return { pdfs };
+    } finally {
+      lock.release();
+    }
+  });
 }
 
 export async function readEmailPhotos(cred: MailboxCred, folder: string, uid: number, maxPx = 1600): Promise<CasePhoto[]> {
@@ -87,8 +202,9 @@ export type ClientPhotos = {
 /**
  * Fotografias para comparar com o anúncio: as do email do caso e, se esse não tiver nenhuma (o último email traz muitas
  * vezes só um PDF ou texto), se trouxer menos do que as que o caso diz ter (expected) ou com all, as dos outros emails do mesmo cliente, dos mais recentes para os mais antigos.
+ * Com skipOwn, o email do caso já foi lido por quem chama (streamEmailPhotos): vêm só as dos outros.
  */
-export async function readClientPhotos(cred: MailboxCred, link: { folder: string; uid: number } | null, from: string, opts: { all?: boolean; maxPx?: number; expected?: number } = {}): Promise<ClientPhotos> {
+export async function readClientPhotos(cred: MailboxCred, link: { folder: string; uid: number } | null, from: string, opts: { all?: boolean; maxPx?: number; expected?: number; skipOwn?: boolean; fast?: boolean } = {}): Promise<ClientPhotos> {
   const maxPx = opts.maxPx ?? 1200;
   const sender = from.trim().toLowerCase();
   return withClient(cred, async (c) => {
@@ -101,7 +217,7 @@ export async function readClientPhotos(cred: MailboxCred, link: { folder: string
       }
     };
     // O email pode ter mudado de pasta depois de a ligação ser gravada: procura-se pelo remetente.
-    const own = link ? await inFolder(link.folder, () => photosAt(c, link.uid, maxPx)).catch(() => null) : null;
+    const own = link && !opts.skipOwn ? await inFolder(link.folder, () => photosAt(c, link.uid, maxPx, opts.fast)).catch(() => null) : null;
     let photos: ClientPhotos["photos"] = own?.photos ?? [];
     let pdfs = own?.files ?? 0;
     if ((photos.length && photos.length >= (opts.expected ?? 0) && !opts.all) || !sender.includes("@")) return { photos, fromOthers: false, pdfs };
@@ -126,9 +242,10 @@ export async function readClientPhotos(cred: MailboxCred, link: { folder: string
     const before = photos.length;
     for (const e of emails.slice(0, MAX_CLIENT_EMAILS)) {
       if (photos.length >= MAX_CASE_PHOTOS || Date.now() - started > SEARCH_BUDGET_MS) break;
-      const found = await inFolder(e.folder, () => photosAt(c, e.uid, maxPx)).catch(() => null);
+      const found = await inFolder(e.folder, () => photosAt(c, e.uid, maxPx, opts.fast)).catch(() => null);
       if (!found) continue;
-      photos = [...photos, ...found.photos.map((p) => ({ ...p, older: true }))];
+      // Sem repetidas antes de contar: o ecrã (skipOwn) e a disputa têm de chegar às mesmas fotografias.
+      photos = uniquePhotos([...photos, ...found.photos.map((p) => ({ ...p, older: true }))]);
       if (!own) pdfs += found.files;
     }
     photos = uniquePhotos(photos).slice(0, MAX_CASE_PHOTOS);

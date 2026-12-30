@@ -22,11 +22,11 @@ import {
   type PhotoVerdict,
 } from "@/lib/photo-check-core";
 import { openDisputeAction, previewDisputeAction, savePhotoCheckAction, type DisputePreview, type DisputeRequest } from "./photo-check-actions";
+import { mergePhotos, needsOtherEmails, sizedSiteImage, type ClientMail, type ShownPhoto } from "@/lib/email-photos-core";
+import { rereadEmailPhotos, useEmailPhotos } from "./use-email-photos";
 import { PhotoViewer, type ViewerPhoto } from "./photo-viewer";
 
-type Photo = { id: string; name: string; src: string; older?: boolean };
 type Goods = { items: CompareItem[]; others: ComparePart[]; partsError: string };
-type Mail = { photos: Photo[]; unreadable: number; fromOthers: boolean; pdfs: number };
 /** undefined: ainda a carregar. */
 type Load<T> = { data?: T; error?: string } | undefined;
 type Step = "comparar" | "disputa" | "confirmar" | "feito";
@@ -127,7 +127,9 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
   const [error, setError] = useState("");
   const [step, setStep] = useState<Step>(startAtDispute ? "disputa" : "comparar");
   const [goods, setGoods] = useState<Load<Goods>>(undefined);
-  const [mail, setMail] = useState<Load<Mail>>(undefined);
+  /** As do email do caso, as mesmas do cartão. Só se procura nos outros emails quando não chegam. */
+  const own = useEmailPhotos(c.id, c.photosLink?.url ?? null);
+  const [others, setOthers] = useState<Load<ClientMail>>(undefined);
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
   const [itemKey, setItemKey] = useState<string | null>(null);
@@ -148,19 +150,33 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
   useEffect(() => {
     let alive = true;
     void load<Goods>(`/api/cs-cases/${c.id}/comparar?parte=artigos`).then((r) => alive && setGoods(r));
-    void load<Mail>(`/api/cs-cases/${c.id}/comparar?parte=fotos`).then((r) => alive && setMail(r));
     return () => {
       alive = false;
     };
   }, [c.id]);
 
+  const needOthers = needsOtherEmails(own, c.photosLink?.count ?? 0);
+  // Se o email do caso falhou, o servidor volta a tentá-lo antes de procurar nos outros.
+  const ownRead = !!c.photosLink && !own.error;
+  useEffect(() => {
+    if (!needOthers) return;
+    let alive = true;
+    void load<ClientMail>(`/api/cs-cases/${c.id}/comparar?parte=fotos${ownRead ? "&sem=email" : ""}`).then((r) => alive && setOthers((now) => now ?? r));
+    return () => {
+      alive = false;
+    };
+  }, [c.id, needOthers, ownRead]);
+  const merged = mergePhotos(own, others?.data, ownRead);
+  /** undefined: ainda há fotografias a chegar (as que já vieram estão em merged). */
+  const mail: Load<ClientMail> = !own.done || (needOthers && !others) ? undefined : others?.error && !merged.photos.length ? { error: others.error } : { data: merged };
+
   // Sem o artigo (Shopify em baixo, encomenda por encontrar), responde-se pela encomenda: «Aprovar» não pode ficar preso.
   const whole: CompareItem = { key: WHOLE_ORDER, order: "", title: c.items || c.orderNumber, variant: "", quantity: 1, url: "", images: [], parts: [] };
   const items = !goods ? [] : goods.data?.items.length ? goods.data.items : [whole];
   const item = items.find((i) => i.key === itemKey) ?? items.find((i) => verdicts[i.key] === "diferente") ?? items[0];
-  const saved: Photo[] = c.images.map((im, i) => ({ id: im.id, name: im.name || `Fotografia ${i + 1}`, src: `/api/cs-images/${im.id}` }));
-  const photos = [...saved, ...(mail?.data?.photos ?? [])];
-  const sitePhotos: ViewerPhoto[] = (item?.images ?? []).map((src, i) => ({ src, name: `${item?.title ?? "Artigo"}, imagem ${i + 1} do site` }));
+  const saved: ShownPhoto[] = c.images.map((im, i) => ({ id: im.id, name: im.name || `Fotografia ${i + 1}`, src: `/api/cs-images/${im.id}` }));
+  const photos = [...saved, ...merged.photos];
+  const siteAt = (width: number): ViewerPhoto[] => (item?.images ?? []).map((src, i) => ({ src: sizedSiteImage(src, width), name: `${item?.title ?? "Artigo"}, imagem ${i + 1} do site` }));
   const several = items.length > 1;
   const wrong = items.filter((i) => verdicts[i.key] === "diferente");
 
@@ -229,11 +245,11 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
 
   const searchOthers = async () => {
     setSearching(true);
-    const r = await load<Mail>(`/api/cs-cases/${c.id}/comparar?parte=fotos&todas=1`);
+    const r = await load<ClientMail>(`/api/cs-cases/${c.id}/comparar?parte=fotos&todas=1${ownRead ? "&sem=email" : ""}`);
     setSearching(false);
     if (r.error) return setError(r.error);
     setSearched(true);
-    setMail(r);
+    setOthers(r);
   };
 
   /* ------------------------------------------------ A disputa */
@@ -264,11 +280,15 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
     setPickedParts([...parts.filter((x) => orderOfPart(x) === orderOfPart(n)), n]);
   };
   const togglePhoto = (id: string) => setPickedPhotos(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
+  // Uma escolha feita a meio deixava de fora as que ainda vêm a caminho.
+  const waiting = !mail && !!c.photosLink;
   const missing = !solution
     ? "Escolha reenvio ou reembolso."
     : !chosen.length
       ? "Marque o artigo que veio errado."
-      : !picked.length
+        : waiting
+          ? "Espere que as fotografias acabem de abrir."
+          : !picked.length
         ? "Escolha pelo menos uma fotografia do cliente."
         : "";
 
@@ -286,7 +306,10 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
     setError("");
     start(async () => {
       const r = await previewDisputeAction(request).catch(() => ({ error: "Não foi possível preparar a disputa. Tente outra vez." }));
-      if (r.error !== undefined) return setError(r.error);
+      if (r.error !== undefined) {
+        rereadEmailPhotos(c.id);
+        return setError(r.error);
+      }
       // Abre-se exatamente o texto que se viu.
       setPreview({ request: { ...request, message: r.preview.message }, view: r.preview, pt: text === null ? draft.pt : "" });
       goTo("confirmar");
@@ -297,7 +320,10 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
     setError("");
     start(async () => {
       const r = await openDisputeAction(preview.request).catch(() => ({ error: "Perdeu-se a ligação a meio. Veja no site da PrimeFlow se a disputa já lá está antes de repetir.", warning: undefined }));
-      if (r.error) return setError(r.error);
+      if (r.error) {
+        rereadEmailPhotos(c.id);
+        return setError(r.error);
+      }
       setWarning(r.warning ?? "");
       router.refresh();
       goTo("feito");
@@ -366,7 +392,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                           >
                             {i.images[0] ? (
                               // eslint-disable-next-line @next/next/no-img-element
-                              <img src={i.images[0]} alt="" className="size-12 shrink-0 rounded-md object-cover" />
+                              <img src={sizedSiteImage(i.images[0], 200)} alt="" className="size-12 shrink-0 rounded-md object-cover" />
                             ) : (
                               <ImageOff aria-hidden className="size-6 shrink-0 text-muted-foreground" />
                             )}
@@ -393,10 +419,10 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                   <Side
                     title="No nosso site"
                     short={several}
-                    photos={sitePhotos}
+                    photos={siteAt(1000)}
                     index={siteIndex}
                     onIndex={setSiteIndex}
-                    onZoom={() => setZoom({ photos: sitePhotos, start: siteIndex })}
+                    onZoom={() => setZoom({ photos: siteAt(2000), start: siteIndex })}
                     empty={!goods ? <Loading>A carregar o artigo…</Loading> : (goods.error ?? "Este artigo não tem imagem no site.")}
                   />
                   <Side
@@ -422,6 +448,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                   </p>
                 )}
                 <div className="space-y-1 text-sm text-muted-foreground">
+                  {!mail && photos.length > 0 && <Loading>A abrir as restantes…</Loading>}
                   {mail?.data?.fromOthers && !searched && <p>{current.length ? "Há aqui também fotografias de outros emails do mesmo cliente." : "O último email não traz fotografias. Estas são de outros emails do mesmo cliente."}</p>}
                   {mail?.data && photos.length > 0 && photos.length + mail.data.unreadable < photoCount(c) && <p>O caso fala em {photoCount(c)} fotografias e só encontrei {photos.length}.</p>}
                   {!!mail?.data?.unreadable && <p>{mail.data.unreadable === 1 ? "Uma fotografia não abriu. Está" : `${mail.data.unreadable} fotografias não abriram. Estão`} no email original.</p>}
@@ -492,7 +519,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                       <input type="checkbox" checked={parts.includes(p.number)} disabled={!!p.blocked} onChange={() => togglePart(p.number)} className="size-5 shrink-0 accent-accent" />
                       {i?.images[0] && (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={i.images[0]} alt="" className="size-10 shrink-0 rounded-md object-cover" />
+                        <img src={sizedSiteImage(i.images[0], 200)} alt="" className="size-10 shrink-0 rounded-md object-cover" />
                       )}
                       <span className="min-w-0">
                         <span className="line-clamp-2">{p.item}</span>
@@ -516,7 +543,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                     {siteItems.map((i) => (
                       <div key={i.key} className="relative size-24 overflow-hidden rounded-lg border border-border">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={i.images[0]} alt={`${i.title}, imagem do site`} className="size-full object-cover" />
+                        <img src={sizedSiteImage(i.images[0], 200)} alt={`${i.title}, imagem do site`} className="size-full object-cover" />
                         <span className="absolute inset-x-0 bottom-0 bg-black/70 px-1 py-0.5 text-center text-[11px] text-white">Do site</span>
                       </div>
                     ))}
@@ -529,7 +556,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAtD
                           type="button"
                           aria-pressed={on}
                           aria-label={`Fotografia ${i + 1} do cliente`}
-                          disabled={!on && picked.length >= room}
+                          disabled={waiting || (!on && picked.length >= room)}
                           onClick={() => togglePhoto(p.id)}
                           className={cn("relative size-24 overflow-hidden rounded-lg border-2 disabled:opacity-40", TAP_PRESS, on ? "border-accent" : "border-border")}
                         >
