@@ -76,7 +76,7 @@ import { ChangesTab, CaseChanges } from "./changes-tab";
 import type { ChangeView } from "@/lib/cs-change-data";
 import { HelpFunnels } from "./help-funnels";
 import { PhotoViewer } from "./photo-viewer";
-import { PhotoCheckLine, PhotoCompare } from "./photo-compare";
+import { PhotoCheckLine, PhotoCompare, type CompareStart } from "./photo-compare";
 import { useEmailPhotos } from "./use-email-photos";
 import { needsPhotoCheck, photoCount, type PhotoCheck } from "@/lib/photo-check-core";
 import { ProductsTab } from "./products-tab";
@@ -1855,7 +1855,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
   const [skipping, setSkipping] = useState(false);
   // Com fotografias e a queixa de não ser o anunciado, a comparação abre com o caso e responde-se antes de aprovar.
   const needsCheck = canEdit && needsPhotoCheck(c);
-  const [comparing, setComparing] = useState<"comparar" | "disputa" | null>(() => (needsCheck && !compareLater.has(c.id) ? "comparar" : null));
+  const [comparing, setComparing] = useState<CompareStart | null>(() => (needsCheck && !compareLater.has(c.id) ? "comparar" : null));
   // Disse que não é o mesmo artigo e não abriu disputa: o texto por aprovar pode dizer ao cliente o contrário.
   const wrongUnresolved = !c.pfDispute && !!c.photoCheck?.items.some((i) => i.verdict === "diferente");
   const [askingWrong, setAskingWrong] = useState(false);
@@ -1983,7 +1983,10 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
       )}
       {c.pfDispute && c.pfDispute.status !== "resolvida" && (
         <div className="rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">
-          <p className="font-medium">{c.pfDispute.status === "aberta" && !c.pfDispute.supplierReply ? "Disputa aberta na PrimeFlow, à espera da resposta da Mia" : `Disputa pendente do nosso lado no PrimeFlow (${c.pfDispute.status.replace(/_/g, " ")})`}</p>
+          <p className="font-medium">{c.pfDispute.status === "aberta" && !c.pfDispute.supplierReply ? `${{ reenviar: "Reenvio pedido", reembolso: "Reembolso pedido", "": "Disputa aberta" }[c.pfDispute.solution]} na PrimeFlow, à espera da resposta da Mia` : `Disputa pendente do nosso lado no PrimeFlow (${c.pfDispute.status.replace(/_/g, " ")})`}</p>
+          {c.pfDispute.solution === "reenviar" && c.pfDispute.status === "aberta" && !c.pfDispute.supplierReply && (
+            <p className="mt-1 text-muted-foreground">Quando ela confirmar, propõe-se o email ao cliente: segue o artigo certo e fica com o que recebeu.</p>
+          )}
           {c.pfDispute.supplierReply && (
             <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
               Resposta do fornecedor ({c.pfDispute.inOurInterest === false ? "não nos serve" : c.pfDispute.inOurInterest ? "serve-nos" : "por avaliar"}): {c.pfDispute.supplierReply}
@@ -2092,9 +2095,14 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
               : "Respondeu que não é o mesmo artigo e ainda não há disputa. Este email pode dizer ao cliente que o artigo está certo."}
           </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => setComparing(needsCheck ? "comparar" : "disputa")} className="min-h-11 rounded-lg border border-accent bg-surface px-3 font-medium text-accent hover:bg-muted">
-              {needsCheck ? "Comparar fotografias" : "Abrir disputa"}
+            <button type="button" onClick={() => setComparing(needsCheck ? "comparar" : "reenviar")} className="min-h-11 rounded-lg border border-accent bg-surface px-3 font-medium text-accent hover:bg-muted">
+              {needsCheck ? "Comparar fotografias" : "Assumir reenvio"}
             </button>
+            {!needsCheck && (
+              <button type="button" onClick={() => setComparing("reembolso")} className="min-h-11 rounded-lg border border-border bg-surface px-3 font-medium hover:bg-muted">
+                Pedir reembolso à Mia
+              </button>
+            )}
             <button
               type="button"
               disabled={pending}
@@ -2187,7 +2195,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
           isOwner={isOwner}
           canRewrite={canDecide && !c.decision && !!c.proposedReply.trim()}
           approvedWaiting={groupOf(c) === "aprovado"}
-          startAtDispute={comparing === "disputa"}
+          startAt={comparing}
           onChecked={(check, at) => onChecked(c, check, at)}
           onChanged={onChanged}
           onClose={() => {

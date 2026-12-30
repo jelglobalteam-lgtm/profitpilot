@@ -152,6 +152,13 @@ describe("texto da disputa", () => {
     assert.match(n, /Não abrir outra/);
     assert.doesNotMatch(n, /com o nosso fornecedor/);
     assert.match(n, /não prometer reenvio nem reembolso/);
+    assert.doesNotMatch(n, /reenvio está decidido/);
+  });
+  it("no reenvio, o cliente não escolhe nem devolve, e só se lhe diz depois de a Mia confirmar", () => {
+    const n = newReplyNote(["1001-A-1"], "reenviar");
+    assert.match(n, /não prometer reenvio nem reembolso/);
+    assert.match(n, /não dar ao cliente a escolha entre reenvio e reembolso, nem pedir o artigo de volta/);
+    assert.match(n, /Quando a Mia confirmar o reenvio, propor outro email.*pode ficar com o que recebeu/);
   });
 });
 

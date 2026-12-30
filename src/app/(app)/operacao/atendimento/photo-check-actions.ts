@@ -162,7 +162,7 @@ export async function openDisputeAction(input: DisputeRequest): Promise<{ error?
   try {
     const by = new mongoose.Types.ObjectId(user.id);
     const what = `Disputa aberta na PrimeFlow ${who(user)}, na app: ${numbers.join(", ")}, artigo errado, a pedir ${d.solution === "reenviar" ? "o reenvio" : "o reembolso"}.`;
-    await note(c._id, wid, { ...(r.seen ? { disputeLockAt: null } : {}), pfDispute: { status: "aberta", openedAt: now, lastCheckedAt: null, supplierReply: "", inOurInterest: null } }, `${what} Texto enviado: ${r.message}`);
+    await note(c._id, wid, { ...(r.seen ? { disputeLockAt: null } : {}), pfDispute: { status: "aberta", openedAt: now, solution: d.solution, lastCheckedAt: null, supplierReply: "", inOurInterest: null } }, `${what} Texto enviado: ${r.message}`);
     await CsEvent.create({ workspaceId: wid, caseId: c._id, type: "disputa:aberta", note: what, actorId: by });
     const fresh = await CsCase.findOne({ _id: c._id, workspaceId: wid }, { decision: 1, status: 1 }).lean<{ decision?: string | null; status: string }>();
     if (d.newReply && fresh && !fresh.decision && ["para_aprovar", "escalar", "reembolso"].includes(fresh.status)) {

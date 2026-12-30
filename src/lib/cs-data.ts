@@ -148,6 +148,7 @@ export function toCaseView(d: ListedCase, images: { id: string; name: string }[]
       ? {
           status: d.pfDispute.status ?? "aberta",
           openedAt: d.pfDispute.openedAt ? new Date(d.pfDispute.openedAt).toISOString() : null,
+          solution: d.pfDispute.solution ?? "",
           supplierReply: d.pfDispute.supplierReply ?? "",
           inOurInterest: d.pfDispute.inOurInterest ?? null,
         }
