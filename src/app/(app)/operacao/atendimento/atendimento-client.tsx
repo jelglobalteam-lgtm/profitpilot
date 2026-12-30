@@ -77,6 +77,7 @@ import type { ChangeView } from "@/lib/cs-change-data";
 import { HelpFunnels } from "./help-funnels";
 import { PhotoViewer } from "./photo-viewer";
 import { PhotoCheckLine, PhotoCompare } from "./photo-compare";
+import { useEmailPhotos } from "./use-email-photos";
 import { needsPhotoCheck, photoCount } from "@/lib/photo-check-core";
 import { ProductsTab } from "./products-tab";
 import { ReplyText, TablePreview } from "./reply-text";
@@ -1016,30 +1017,11 @@ function EmailBubble({ role, at, pt, original }: { role: "cliente" | "nos"; at: 
   );
 }
 
-type EmailPhoto = { index: number; name: string; converted: boolean; dataUrl: string | null };
-
-/** Mostra as fotografias do email do cliente já em JPG (a app converte as HEIC do iPhone). */
+/** Mostra as fotografias do email do cliente já em JPG (a app converte as HEIC do iPhone), à medida que chegam. */
 function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
-  const [state, setState] = useState<{ key: string; photos?: EmailPhoto[]; error?: string } | null>(null);
+  const { photos, done, error } = useEmailPhotos(caseId, url);
   const [open, setOpen] = useState<number | null>(null);
-  const key = `${caseId}|${url}`;
-  useEffect(() => {
-    let alive = true;
-    fetch(`/api/cs-cases/${caseId}/photos`)
-      .then(async (r) => {
-        const j = (await r.json().catch(() => ({}))) as { photos?: EmailPhoto[]; error?: string };
-        if (!alive) return;
-        setState(r.ok ? { key, photos: j.photos ?? [] } : { key, error: j.error || "Não foi possível carregar as fotografias." });
-      })
-      .catch(() => alive && setState({ key, error: "Não foi possível carregar as fotografias." }));
-    return () => {
-      alive = false;
-    };
-  }, [caseId, key]);
-  if (!state || state.key !== key) return <p className="mt-1 text-xs opacity-70">A carregar as fotografias do email…</p>;
-  if (state.error) return <p className="mt-1 text-xs opacity-70">{state.error}</p>;
-  const photos = state.photos ?? [];
-  if (!photos.length) return <p className="mt-1 text-xs opacity-70">O email não tem fotografias anexadas.</p>;
+  if (!photos.length) return <p className="mt-1 text-xs opacity-70">{!done ? "A carregar as fotografias do email…" : error || "O email não tem fotografias anexadas."}</p>;
   const viewable = photos.filter((p) => p.dataUrl);
   return (
     <div className="mt-2 flex flex-wrap gap-2">
@@ -1059,6 +1041,7 @@ function EmailPhotos({ caseId, url }: { caseId: string; url: string }) {
           <span key={p.index} className="text-xs opacity-70">{p.name}: não foi possível converter</span>
         ),
       )}
+      {(!done || error) && <p className="w-full text-xs opacity-70">{error || "A carregar as restantes…"}</p>}
       {open !== null && viewable.length > 0 ? (
         <PhotoViewer photos={viewable.map((p) => ({ src: p.dataUrl as string, name: p.name }))} start={open} onClose={() => setOpen(null)} />
       ) : null}

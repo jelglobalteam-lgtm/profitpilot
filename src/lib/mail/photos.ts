@@ -58,7 +58,14 @@ async function decodeHeic(buf: Buffer): Promise<{ width: number; height: number;
  */
 export async function photoToJpeg(
   buf: Buffer,
-  opts: { type?: string | null; filename?: string | null; maxPx?: number; quality?: number } = {},
+  opts: {
+    type?: string | null;
+    filename?: string | null;
+    maxPx?: number;
+    quality?: number;
+    /** Para o ecrã: grava cerca de três vezes mais depressa, com a mesma qualidade e um ficheiro um pouco maior. */
+    fast?: boolean;
+  } = {},
 ): Promise<JpegResult | null> {
   const maxPx = opts.maxPx ?? 1280;
   const quality = opts.quality ?? 78;
@@ -68,7 +75,7 @@ export async function photoToJpeg(
       // PNG transparente: fundo branco, senão o JPEG fica preto e o texto escuro não se lê.
       .flatten({ background: "#ffffff" })
       .resize({ width: maxPx, height: maxPx, fit: "inside", withoutEnlargement: true })
-      .jpeg({ quality, mozjpeg: true })
+      .jpeg({ quality, mozjpeg: !opts.fast })
       .toBuffer({ resolveWithObject: true });
     return { data, mimeType: "image/jpeg" as const, width: info.width, height: info.height };
   };

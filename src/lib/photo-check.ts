@@ -87,7 +87,7 @@ export async function loadComparison(c: CompareCase): Promise<Comparison> {
 }
 
 /** Fotografias do cliente nos emails. As que a rotina guardou na app leem-se à parte, por id. */
-export async function loadClientPhotos(c: CompareCase, opts: { all?: boolean; maxPx?: number } = {}): Promise<ClientPhotos> {
+export async function loadClientPhotos(c: CompareCase, opts: { all?: boolean; maxPx?: number; skipOwn?: boolean; fast?: boolean } = {}): Promise<ClientPhotos> {
   const sender = senderOf(c.store);
   if (!sender) throw new Error("Loja sem caixa de email conhecida.");
   return readClientPhotos(await resolveMailbox(sender.mailbox), parsePhotosLink(c.photosLink?.url), c.customerEmail, { expected: c.photosLink?.count ?? 0, ...opts });
