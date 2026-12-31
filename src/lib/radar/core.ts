@@ -10,7 +10,9 @@ export const RADAR_ROUTINE = "radar";
 /** Muda quando a conta do gasto mudar, para se saber como foi calculado um valor antigo. */
 export const SPEND_FORMULA = "alcance-ue/1000*cpm;v1";
 export const RADAR_LIMIT = 10;
-export const RADAR_DEFAULTS = { cpmEur: 10, minSpendEur: 1000, minDays: 7, countries: ["DE"], ignored: ["amazon", "breuninger", "zalando", "about you", "otto", "bestsecret", "temu", "shein"] };
+/** Quem põe a mesma peça em vários anúncios está a pôr-lhe mais dinheiro. Só se mostra: não deixa nada de fora. */
+export const STRONG_COPIES = 3;
+export const RADAR_DEFAULTS = { cpmEur: 10, minSpendEur: 1000, minDays: 14, countries: ["DE"], ignored: ["amazon", "breuninger", "zalando", "about you", "otto", "bestsecret", "temu", "shein"] };
 /** Países onde a Meta mostra o alcance dos anúncios comerciais. */
 export const EU_COUNTRIES = ["AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR", "HU", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK"] as const;
 

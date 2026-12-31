@@ -7,6 +7,7 @@ import {
   FOUND_BY_CLAUDE, RADAR_DEFAULTS, RADAR_LIMIT, RADAR_ROUTINE, RADAR_TAG, RUN_STALE_MS, SPEND_FORMULA,
   adMetrics, groupAds, planTargets, selectAds, type RadarAd, type RadarRules, type RunScope,
 } from "@/lib/radar/core";
+import { enrichSuggestions } from "@/lib/radar/enrich";
 import { MetaError, searchAds, tokenExpiry } from "@/lib/radar/meta";
 import { CompetitorStore } from "@/models/CompetitorStore";
 import { RadarSettings } from "@/models/RadarSettings";
@@ -17,6 +18,8 @@ import { ResearchSuggestion } from "@/models/ResearchSuggestion";
 type Id = mongoose.Types.ObjectId;
 /** A função pode correr 300 s: aos 200 já não se começa outra procura. */
 const BUDGET_MS = 200_000;
+/** E aos 220 já não se lê outra imagem. */
+const ENRICH_MS = 220_000;
 const PARALLEL = 3;
 const PAGES = 3;
 
@@ -95,7 +98,7 @@ export async function executeRun(id: Id): Promise<{ found: number; failed: boole
     if (!total) throw new Error("Não há nada para procurar: junte palavras ou a página de Facebook de um concorrente.");
 
     const today = new Date().toISOString().slice(0, 10);
-    // 7 dias contando o primeiro: o mais recente que serve começou há 6.
+    // O primeiro dia também conta: com 14 dias, o mais recente que serve começou há 13.
     const startedUntil = new Date(Date.now() - (settings.minDays - 1) * 86_400_000).toISOString().slice(0, 10);
     const ads: RadarAd[] = [];
     const problems = new Set<string>();
@@ -156,11 +159,13 @@ export async function executeRun(id: Id): Promise<{ found: number; failed: boole
       );
       out.found += r.upsertedCount;
     }
+    const warning = await enrichSuggestions(workspaceId, { until: started + ENRICH_MS, paused: async () => (await loadPause(RADAR_ROUTINE)).paused });
     if (!searched) throw new Error([...problems][0] ?? "A pesquisa parou antes de começar.");
     if (searched < total || problems.size) {
       status = "incompleta";
       out.error = [...problems][0] ?? "O tempo acabou. A próxima pesquisa começa pelo que ficou por ver.";
     }
+    if (warning) out.error = [out.error, warning].filter(Boolean).join(" ");
   } catch (e) {
     status = "falhou";
     out.failed = true;

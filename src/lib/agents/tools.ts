@@ -96,7 +96,7 @@ const HANDLERS: Record<string, Handler> = {
     const rows = await ResearchSuggestion.find({ workspaceId: agent.workspaceId, status: "por_aprovar", "check.status": "por_conferir" }).sort({ spendEur: -1 }).limit(30).lean();
     return rows.map((s) => ({
       id: String(s._id), title: s.title, text: s.body, page: s.pageName, domain: s.domain, country: s.country, estimated_spend_eur: s.spendEur, days: s.days,
-      ad: s.adId ? adLibraryUrl(s.adId) : null, store_link: s.storeLink || null, image: s.image?.url || null,
+      ad: s.adId ? adLibraryUrl(s.adId) : null, store_link: s.storeLink || null, image: s.image?.url || s.auto?.image?.sourceUrl || null,
     }));
   },
 

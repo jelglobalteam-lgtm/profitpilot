@@ -40,13 +40,14 @@ const approveSchema = z.object({
   id: z.string(),
   mode: z.enum(["refazer", "tal_como_esta"]),
   confirmed: z.boolean(),
+  storeId: z.string().max(24),
   to: z.union([z.object({ buildId: z.string().min(1) }).strict(), z.object({ tag: z.string(), title: z.string() }).strict()]),
 });
 
-export async function approveSuggestionAction(input: { id: string; mode: ApproveMode; confirmed: boolean; to: Destination }): Promise<Result<{ buildId: string }>> {
+export async function approveSuggestionAction(input: { id: string; mode: ApproveMode; confirmed: boolean; storeId: string; to: Destination }): Promise<Result<{ buildId: string }>> {
   return run(async (user) => {
     const d = approveSchema.parse(input);
-    const out = await approveSuggestion(user, d.id, d.mode, d.confirmed, d.to);
+    const out = await approveSuggestion(user, d.id, d.mode, d.confirmed, d.to, d.storeId);
     // A sugestão já está aprovada: se a loja de origem não responder, as peças leem-se depois na Montagem.
     await syncPieces(out.buildId, user.workspaceId).catch(() => undefined);
     revalidatePath("/operacao/montagem");

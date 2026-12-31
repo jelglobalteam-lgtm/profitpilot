@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { ExternalLink, Loader2, Radar } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
-import { LINK_KIND_LABEL, type LinkKind } from "@/lib/radar/core";
+import { LINK_KIND_LABEL, STRONG_COPIES, type LinkKind } from "@/lib/radar/core";
 import { REJECT_REASONS, type ApproveMode } from "@/lib/radar/decision-core";
 import type { RadarView, SuggestionView } from "@/lib/radar/suggestions";
 import type { CompetitorStoreView } from "@/lib/competitor-stores-types";
@@ -72,6 +72,7 @@ function SearchNow({ view, keywords, competitors }: { view: RadarView; keywords:
         </button>
       </div>
       {!view.ready && <p className="text-sm text-muted-foreground">Falta ligar a chave da Meta na Vercel (META_AD_LIBRARY_TOKEN).</p>}
+      {view.ready && !view.autoMaterial && <p className="text-sm text-muted-foreground">Sem a chave do ScrapeCreators na Vercel (SCRAPECREATORS_API_KEY), a imagem e a ligação da loja juntam-se à mão.</p>}
       {!view.canApprove && <p className="text-sm text-muted-foreground">Só consulta: precisa da permissão «Aprovar coleções».</p>}
       {view.warning && <p className="text-sm font-medium text-warning">{view.warning}</p>}
       <ErrorLine text={error} />
@@ -93,11 +94,17 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
   const [link, setLink] = useState(s.storeLink);
+  // A ligação pode chegar sozinha com o cartão já aberto: sem isto, sair do campo gravava-o vazio por cima.
+  const [savedLink, setSavedLink] = useState(s.storeLink);
+  if (savedLink !== s.storeLink) {
+    setSavedLink(s.storeLink);
+    setLink(s.storeLink);
+  }
   const [store, setStore] = useState(s.storeId || view.stores[0]?.id || "");
   const [uploading, setUploading] = useState(false);
   const [step, setStep] = useState<"" | ApproveMode | "rejeitar">("");
   const [sure, setSure] = useState(false);
-  const builds = view.builds.filter((b) => b.storeId === s.storeId);
+  const builds = view.builds.filter((b) => b.storeId === (s.hasImage ? s.storeId : store));
   const [build, setBuild] = useState("");
   const [tag, setTag] = useState("");
   const [title, setTitle] = useState(s.title.includes("{{") ? "" : s.title.slice(0, 120));
@@ -129,7 +136,7 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
     setUploading(false);
   }
 
-  const complete = s.hasImage && Boolean(s.storeLink);
+  const complete = (s.hasImage || (s.autoImage && Boolean(store))) && Boolean(s.storeLink);
   return (
     <li className="space-y-3 rounded-lg border border-border bg-surface p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -149,7 +156,7 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
           ["Gasto estimado", s.spendEur == null ? "—" : `${num(s.spendEur)} €`],
           ["Alcance por dia", s.perDay ? num(s.perDay) : "—"],
           ["Dias ativo", s.days ? num(s.days) : "—"],
-          ["Versões", num(s.versions)],
+          ["Cópias do anúncio", s.versions >= STRONG_COPIES ? `${num(s.versions)} · sinal forte` : num(s.versions)],
         ].map(([k, v]) => (
           <div key={k}>
             <dt className="text-xs text-muted-foreground">{k}</dt>
@@ -169,12 +176,12 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
             <div className="space-y-2">
               <label className="block text-xs font-medium text-muted-foreground">
                 Loja nossa
-                <select className={cn(input, "mt-1")} value={store} onChange={(e) => setStore(e.target.value)} disabled={s.hasImage}>
+                <select className={cn(input, "mt-1")} value={store} onChange={(e) => { setStore(e.target.value); setBuild(""); }} disabled={s.hasImage}>
                   {view.stores.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                 </select>
               </label>
               <label className="block text-xs font-medium text-muted-foreground">
-                Imagem do anúncio
+                {s.autoImage ? "Trocar a imagem do anúncio" : "Imagem do anúncio"}
                 <input type="file" accept="image/*" className="mt-1 block w-full text-sm" disabled={uploading || !store} onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ""; }} />
               </label>
               {uploading && <p className="text-sm text-muted-foreground">A guardar a imagem…</p>}
@@ -189,6 +196,9 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={s.imageUrl} alt="Imagem do anúncio" className="h-32 w-32 rounded-lg border border-border object-cover" />
               )}
+              {s.autoImage && <p className="text-xs text-muted-foreground">Imagem tirada do anúncio. Vai para a loja escolhida quando aprovar.</p>}
+              {s.autoLink && <p className="text-xs text-muted-foreground">Ligação tirada do anúncio. Confirme que abre a peça certa.</p>}
+              {!complete && s.autoNote && <p className="text-xs text-warning">{s.autoNote}</p>}
               {s.hasImage && !s.imageUrl && <p className="text-xs text-muted-foreground">Imagem guardada.</p>}
             </div>
           </div>
@@ -224,7 +234,7 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
                 </label>
               )}
               <div className="flex gap-2">
-                <button type="button" className={primary} disabled={pending || (!build && (!tag.trim() || !title.trim())) || (step === "tal_como_esta" && !sure)} onClick={() => act(() => approveSuggestionAction({ id: s.id, mode: step, confirmed: sure, to: build ? { buildId: build } : { tag, title } }))}>
+                <button type="button" className={primary} disabled={pending || (!build && (!tag.trim() || !title.trim())) || (step === "tal_como_esta" && !sure)} onClick={() => act(() => approveSuggestionAction({ id: s.id, mode: step, confirmed: sure, storeId: store, to: build ? { buildId: build } : { tag, title } }))}>
                   {pending ? "A aprovar…" : "Aprovar"}
                 </button>
                 <button type="button" className={secondary} disabled={pending} onClick={() => setStep("")}>Cancelar</button>

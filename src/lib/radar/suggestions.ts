@@ -10,10 +10,12 @@ import { suggestionSeal } from "@/lib/collection-flow/seal";
 import { connectToDatabase } from "@/lib/db";
 import { adLibraryUrl, linkKind, tokenWarning } from "@/lib/radar/core";
 import { approvalProblem, imageWarning, rejectProblem, type ApproveMode } from "@/lib/radar/decision-core";
+import { materialReady } from "@/lib/radar/enrich";
 import { loadRadarSettings, radarReady } from "@/lib/radar/run";
 import { canAccessStore } from "@/lib/store-access";
 import { CollectionBuild } from "@/models/CollectionBuild";
 import { CollectionBuildAsset } from "@/models/CollectionBuildAsset";
+import { RadarImage } from "@/models/RadarImage";
 import { ResearchItem } from "@/models/ResearchItem";
 import { ResearchRun } from "@/models/ResearchRun";
 import { ResearchSuggestion } from "@/models/ResearchSuggestion";
@@ -23,10 +25,12 @@ export type SuggestionView = {
   id: string; source: string; tags: string[]; title: string; body: string; pageName: string; domain: string; country: string; adUrl: string | null;
   spendEur: number | null; reach: number | null; perDay: number; days: number; versions: number;
   check: { status: string; note: string }; storeId: string; storeLink: string; kind: string; imageUrl: string; imageWarning: string | null; hasImage: boolean;
+  /** A imagem veio do anúncio e ainda não está em nenhuma loja. */
+  autoImage: boolean; autoLink: boolean; autoNote: string;
 };
 export type RunView = { id: string; running: boolean; status: string; found: number; searched: number; targets: number; error: string; at: string; by: string; trigger: string; label: string };
 export type RadarView = {
-  canApprove: boolean; ready: boolean; isOwner: boolean; warning: string | null;
+  canApprove: boolean; ready: boolean; autoMaterial: boolean; isOwner: boolean; warning: string | null;
   settings: { enabled: boolean; countries: string[]; cpmEur: number; ignored: string[] };
   suggestions: SuggestionView[]; lastRun: RunView | null;
   stores: { id: string; name: string }[]; builds: { id: string; label: string; storeId: string }[];
@@ -48,14 +52,20 @@ export async function loadRadar(user: CurrentUser): Promise<RadarView> {
     canApprove: canApprove(user),
     isOwner: user.role === "owner",
     ready: radarReady(),
+    autoMaterial: materialReady(),
     warning: tokenWarning(settings.tokenExpiresAt, new Date()),
     settings: { enabled: settings.enabled, countries: settings.countries, cpmEur: settings.cpmEur, ignored: settings.ignored },
-    suggestions: rows.map((r) => ({
+    suggestions: rows.map((r) => {
+      const image = r.image?.fileId ? r.image : (r.auto?.image ?? null);
+      const autoImage = !r.image?.fileId && Boolean(r.auto?.image);
+      return {
       id: String(r._id), source: r.source, tags: r.tags, title: r.title ?? "", body: r.body ?? "", pageName: r.pageName ?? "", domain: r.domain ?? "", country: r.country ?? "",
       adUrl: r.adId ? adLibraryUrl(r.adId) : null, spendEur: r.spendEur ?? null, reach: r.reach ?? null, perDay: r.perDay ?? 0, days: r.days ?? 0, versions: r.versions ?? 1,
       check: { status: r.check?.status ?? "por_conferir", note: r.check?.note ?? "" }, storeId: r.storeId ? String(r.storeId) : "", storeLink: r.storeLink ?? "", kind: r.kind ?? "",
-      imageUrl: r.image?.url ?? "", hasImage: Boolean(r.image?.fileId), imageWarning: imageWarning(r.image ? { width: r.image.width ?? 0, height: r.image.height ?? 0 } : null),
-    })),
+      imageUrl: autoImage ? `/api/radar/suggestions/${String(r._id)}/image` : (r.image?.url ?? ""), hasImage: Boolean(r.image?.fileId), autoImage, autoLink: Boolean(r.auto?.link),
+      autoNote: r.auto?.note ?? "", imageWarning: imageWarning(image ? { width: image.width ?? 0, height: image.height ?? 0 } : null),
+      };
+    }),
     lastRun: run
       ? { id: String(run._id), running: run.running && Date.now() - run.startedAt.getTime() < 10 * 60_000, status: run.status, found: run.found, searched: run.searched, targets: run.targets, error: run.error ?? "", at: run.startedAt.toISOString(), by: run.requestedByName ?? "", trigger: run.trigger, label: run.scope?.label ?? "" }
       : null,
@@ -83,13 +93,23 @@ export async function attachImage(user: CurrentUser, id: string, storeId: string
   if (!r.matchedCount) throw new Error("Esta sugestão já foi decidida.");
 }
 
+/** A imagem que veio sozinha do anúncio, para se ver antes de decidir. */
+export async function loadAutoImage(user: CurrentUser, id: string): Promise<{ bytes: Buffer; contentType: string } | null> {
+  if (!mongoose.isValidObjectId(id)) return null;
+  await connectToDatabase();
+  const r = await RadarImage.findOne({ suggestionId: id, workspaceId: user.workspaceId }).select("bytes contentType");
+  return r ? { bytes: Buffer.from(r.bytes), contentType: r.contentType } : null;
+}
+
+const dropAutoImage = (id: string) => RadarImage.deleteOne({ suggestionId: id }).then(() => undefined, () => undefined);
+
 export async function setStoreLink(user: CurrentUser, id: string, link: string): Promise<void> {
   if (!canApprove(user)) throw new Error(NO_APPROVAL);
   const url = link.trim();
   const kind = linkKind(url);
   if (url.length > 2000 || (url && !kind)) throw new Error("A ligação tem de ser de uma coleção, de um produto ou de uma página da loja.");
   await connectToDatabase();
-  const r = await ResearchSuggestion.updateOne(openFilter(user, id), { $set: { storeLink: url, kind: kind ?? "" } });
+  const r = await ResearchSuggestion.updateOne(openFilter(user, id), { $set: { storeLink: url, kind: kind ?? "", "auto.link": false } });
   if (!r.matchedCount) throw new Error("Esta sugestão já foi decidida.");
 }
 
@@ -102,16 +122,28 @@ export async function rejectSuggestion(user: CurrentUser, id: string, reason: st
     $set: { status: "rejeitada", decision: { mode: "rejeitar", reason, note: note.trim().slice(0, 500), at: new Date(), by: user.id, byName: user.name } },
   });
   if (!r.matchedCount) throw new Error("Esta sugestão já foi decidida.");
+  await dropAutoImage(id);
 }
 
 export type Destination = { buildId: string } | { tag: string; title: string };
 
 /** O sim: cria a Montagem (ou junta-se a uma do mesmo fluxo), leva a imagem e põe a peça na Pesquisa PR. */
-export async function approveSuggestion(user: CurrentUser, id: string, mode: ApproveMode, confirmed: boolean, to: Destination): Promise<{ buildId: string }> {
+export async function approveSuggestion(user: CurrentUser, id: string, mode: ApproveMode, confirmed: boolean, to: Destination, chosenStore = ""): Promise<{ buildId: string }> {
   await connectToDatabase();
   const filter = openFilter(user, id);
-  const s = await ResearchSuggestion.findOne(filter).lean();
+  let s = await ResearchSuggestion.findOne(filter).lean();
   if (!s) throw new Error("Esta sugestão já foi decidida.");
+  if (!s.image && s.auto?.image) {
+    // Tudo o resto confere-se antes de a imagem ir para os Ficheiros da loja.
+    const early = approvalProblem({ storeLink: s.storeLink ?? "", image: { width: s.auto.image.width ?? 0, height: s.auto.image.height ?? 0 } }, mode, confirmed);
+    if (early) throw new Error(early);
+    if (!mongoose.isValidObjectId(chosenStore)) throw new Error("Escolha a loja.");
+    const auto = await loadAutoImage(user, id);
+    if (!auto) throw new Error("A imagem do anúncio já não está guardada. Junte-a à mão.");
+    await attachImage(user, id, chosenStore, { bytes: auto.bytes, name: "anuncio.jpg", type: auto.contentType });
+    s = await ResearchSuggestion.findOne(filter).lean();
+    if (!s) throw new Error("Esta sugestão já foi decidida.");
+  }
   const storeId = s.storeId ? String(s.storeId) : "";
   const bad = approvalProblem({ storeLink: s.storeLink ?? "", image: s.image ? { width: s.image.width ?? 0, height: s.image.height ?? 0 } : null }, mode, confirmed);
   if (bad) throw new Error(bad);
@@ -169,6 +201,7 @@ export async function approveSuggestion(user: CurrentUser, id: string, mode: App
       );
       await ResearchSuggestion.updateOne({ _id: s._id }, { $set: { buildId } }, { session });
     });
+    await dropAutoImage(id);
     return { buildId };
   } catch (e) {
     // Nada foi criado: a sugestão volta a esperar.

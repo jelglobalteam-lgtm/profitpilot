@@ -39,6 +39,20 @@ const ResearchSuggestionSchema = new Schema(
       type: new Schema({ fileId: String, url: String, width: Number, height: Number, size: Number, contentType: String, name: String }, { _id: false }),
       default: null,
     },
+    /** Junto sozinho a partir do anúncio. A imagem espera em `radar_images` até haver loja. */
+    auto: {
+      type: new Schema(
+        {
+          done: { type: Boolean, default: false },
+          tries: { type: Number, default: 0 },
+          link: { type: Boolean, default: false },
+          note: { type: String, default: "" },
+          image: { type: new Schema({ width: Number, height: Number, sourceUrl: String }, { _id: false }), default: null },
+        },
+        { _id: false },
+      ),
+      default: () => ({}),
+    },
     status: { type: String, enum: ["por_aprovar", "aprovada", "rejeitada"], default: "por_aprovar" },
     decision: {
       type: new Schema({ mode: { type: String, enum: ["refazer", "tal_como_esta", "rejeitar"] }, reason: { type: String, default: "" }, note: { type: String, default: "" }, at: Date, by: { type: Schema.Types.ObjectId, ref: "User" }, byName: String }, { _id: false }),
