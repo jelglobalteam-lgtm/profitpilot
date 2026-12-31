@@ -8,7 +8,7 @@ import { tagSchema } from "@/lib/collection-build/tag";
 import { NO_APPROVAL, canApprove } from "@/lib/collection-approval";
 import { suggestionSeal } from "@/lib/collection-flow/seal";
 import { connectToDatabase } from "@/lib/db";
-import { adLibraryUrl, linkKind, tokenWarning } from "@/lib/radar/core";
+import { adLibraryUrl, linkKind, methodLabel, tokenWarning, type RadarFilters, type RadarMethod } from "@/lib/radar/core";
 import { approvalProblem, imageWarning, rejectProblem, type ApproveMode } from "@/lib/radar/decision-core";
 import { materialReady } from "@/lib/radar/enrich";
 import { loadRadarSettings, radarReady } from "@/lib/radar/run";
@@ -24,6 +24,7 @@ import { Store } from "@/models/Store";
 export type SuggestionView = {
   id: string; source: string; tags: string[]; title: string; body: string; pageName: string; domain: string; country: string; adUrl: string | null;
   spendEur: number | null; reach: number | null; perDay: number; days: number; versions: number;
+  method: string; countries: string[]; visits: number | null;
   check: { status: string; note: string }; storeId: string; storeLink: string; kind: string; imageUrl: string; imageWarning: string | null; hasImage: boolean;
   /** A imagem veio do anúncio e ainda não está em nenhuma loja. */
   autoImage: boolean; autoLink: boolean; autoNote: string;
@@ -31,7 +32,7 @@ export type SuggestionView = {
 export type RunView = { id: string; running: boolean; status: string; found: number; searched: number; targets: number; error: string; at: string; by: string; trigger: string; label: string };
 export type RadarView = {
   canApprove: boolean; ready: boolean; autoMaterial: boolean; isOwner: boolean; warning: string | null;
-  settings: { enabled: boolean; countries: string[]; cpmEur: number; ignored: string[] };
+  settings: { enabled: boolean; countries: string[]; cpmEur: number; ignored: string[]; filters: RadarFilters; methods: RadarMethod[]; limit: number };
   suggestions: SuggestionView[]; lastRun: RunView | null;
   stores: { id: string; name: string }[]; builds: { id: string; label: string; storeId: string }[];
 };
@@ -54,13 +55,14 @@ export async function loadRadar(user: CurrentUser): Promise<RadarView> {
     ready: radarReady(),
     autoMaterial: materialReady(),
     warning: tokenWarning(settings.tokenExpiresAt, new Date()),
-    settings: { enabled: settings.enabled, countries: settings.countries, cpmEur: settings.cpmEur, ignored: settings.ignored },
+    settings: { enabled: settings.enabled, countries: settings.countries, cpmEur: settings.cpmEur, ignored: settings.ignored, filters: settings.filters, methods: settings.methods, limit: settings.limit },
     suggestions: rows.map((r) => {
       const image = r.image?.fileId ? r.image : (r.auto?.image ?? null);
       const autoImage = !r.image?.fileId && Boolean(r.auto?.image);
       return {
       id: String(r._id), source: r.source, tags: r.tags, title: r.title ?? "", body: r.body ?? "", pageName: r.pageName ?? "", domain: r.domain ?? "", country: r.country ?? "",
       adUrl: r.adId ? adLibraryUrl(r.adId) : null, spendEur: r.spendEur ?? null, reach: r.reach ?? null, perDay: r.perDay ?? 0, days: r.days ?? 0, versions: r.versions ?? 1,
+      method: methodLabel(r.method ?? ""), countries: r.countries ?? [], visits: r.visits ?? null,
       check: { status: r.check?.status ?? "por_conferir", note: r.check?.note ?? "" }, storeId: r.storeId ? String(r.storeId) : "", storeLink: r.storeLink ?? "", kind: r.kind ?? "",
       imageUrl: autoImage ? `/api/radar/suggestions/${String(r._id)}/image` : (r.image?.url ?? ""), hasImage: Boolean(r.image?.fileId), autoImage, autoLink: Boolean(r.auto?.link),
       autoNote: r.auto?.note ?? "", imageWarning: imageWarning(image ? { width: image.width ?? 0, height: image.height ?? 0 } : null),

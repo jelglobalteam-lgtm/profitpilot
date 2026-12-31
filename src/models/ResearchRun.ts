@@ -8,7 +8,7 @@ const ResearchRunSchema = new Schema(
     requestedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     requestedByName: { type: String, default: "" },
     scope: {
-      type: new Schema({ kind: { type: String, enum: ["tudo", "pais", "palavra", "concorrente"], default: "tudo" }, value: { type: String, default: "" }, label: { type: String, default: "" } }, { _id: false }),
+      type: new Schema({ kind: { type: String, enum: ["tudo", "pais", "palavra", "concorrente", "metodo"], default: "tudo" }, value: { type: String, default: "" }, label: { type: String, default: "" } }, { _id: false }),
       default: () => ({ kind: "tudo" }),
     },
     /** true só enquanto corre: o índice único garante uma pesquisa de cada vez. */

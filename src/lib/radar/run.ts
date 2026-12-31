@@ -4,8 +4,8 @@ import { loadPause } from "@/lib/automation-pause";
 import { pauseNotice } from "@/lib/automation-pause-core";
 import { connectToDatabase } from "@/lib/db";
 import {
-  FOUND_BY_CLAUDE, RADAR_DEFAULTS, RADAR_LIMIT, RADAR_ROUTINE, RADAR_TAG, RUN_STALE_MS, SPEND_FORMULA,
-  adMetrics, groupAds, planTargets, selectAds, type RadarAd, type RadarRules, type RunScope,
+  FOUND_BY_CLAUDE, METHOD_KEYS, RADAR_DEFAULTS, RADAR_ROUTINE, RUN_STALE_MS, SPEND_FORMULA,
+  adMetrics, cleanFilters, groupAds, isMethod, planTargets, radarTag, selectAds, type RadarAd, type RadarMethod, type RadarRules, type RunScope,
 } from "@/lib/radar/core";
 import { enrichSuggestions } from "@/lib/radar/enrich";
 import { inParallel } from "@/lib/radar/parallel";
@@ -23,11 +23,13 @@ const BUDGET_MS = 200_000;
 const ENRICH_MS = 220_000;
 const PARALLEL = 3;
 const PAGES = 3;
+/** A Meta dá primeiro os mais recentes, e um método por link traz muitos mais anúncios do que uma palavra. */
+const METHOD_PAGES = 5;
 
 const metaToken = () => process.env.META_AD_LIBRARY_TOKEN?.trim() ?? "";
 export const radarReady = () => Boolean(metaToken());
 
-export async function loadRadarSettings(workspaceId: Id): Promise<RadarRules & { enabled: boolean; countries: string[]; tokenExpiresAt: Date | null }> {
+export async function loadRadarSettings(workspaceId: Id): Promise<RadarRules & { enabled: boolean; limit: number; methods: RadarMethod[]; methodSeen: Record<string, Date>; countries: string[]; tokenExpiresAt: Date | null }> {
   await connectToDatabase();
   const s = await RadarSettings.findOne({ workspaceId }).lean();
   return {
@@ -36,8 +38,10 @@ export async function loadRadarSettings(workspaceId: Id): Promise<RadarRules & {
     cpmEur: s?.cpmEur ?? RADAR_DEFAULTS.cpmEur,
     // Uma lista vazia guardada é uma escolha: não volta à de origem.
     ignored: s?.ignored ?? RADAR_DEFAULTS.ignored,
-    minSpendEur: RADAR_DEFAULTS.minSpendEur,
-    minDays: RADAR_DEFAULTS.minDays,
+    filters: cleanFilters(s?.filters),
+    methods: s?.methods ? s.methods.filter(isMethod) : METHOD_KEYS,
+    limit: s?.limit ?? RADAR_DEFAULTS.limit,
+    methodSeen: (s?.methodSeen as Record<string, Date> | undefined) ?? {},
     tokenExpiresAt: s?.tokenExpiresAt ?? null,
   };
 }
@@ -92,25 +96,31 @@ export async function executeRun(id: Id): Promise<{ found: number; failed: boole
     const targets = planTargets({
       scope: { kind: run.scope?.kind ?? "tudo", value: run.scope?.value ?? "" },
       countries: settings.countries,
+      methods: settings.methods,
+      methodSeen: settings.methodSeen,
       keywords: keywords.map((k) => ({ id: String(k._id), text: k.text, country: k.country ?? "", searchedAt: k.radarSearchedAt ?? null })),
       competitors: competitors.map((c) => ({ id: String(c._id), name: c.name || c.competitorLink, pageId: c.facebookPageId ?? "", country: String(c.country ?? ""), searchedAt: c.radarSearchedAt ?? null })),
     });
     total = targets.length;
-    if (!total) throw new Error("Não há nada para procurar: junte palavras ou a página de Facebook de um concorrente.");
+    if (!total) throw new Error("Não há nada para procurar: ligue um método, junte palavras ou a página de Facebook de um concorrente.");
 
     const today = new Date().toISOString().slice(0, 10);
     // O primeiro dia também conta: com 14 dias, o mais recente que serve começou há 13.
-    const startedUntil = new Date(Date.now() - (settings.minDays - 1) * 86_400_000).toISOString().slice(0, 10);
+    const startedUntil = new Date(Date.now() - ((settings.filters.minDays ?? 1) - 1) * 86_400_000).toISOString().slice(0, 10);
     const ads: RadarAd[] = [];
+    const methodOf = new Map<string, string>();
     const problems = new Set<string>();
     const halt = async () => Date.now() - started > BUDGET_MS || (await loadPause(RADAR_ROUTINE)).paused;
     await inParallel(targets, PARALLEL, halt, async (t) => {
       try {
-        const got = await searchAds({ country: t.country, terms: t.terms, pageId: t.pageId, startedUntil, pages: PAGES }, token);
+        const got = await searchAds({ country: t.country, terms: t.terms, exact: t.exact, pageId: t.pageId, startedUntil, pages: t.kind === "metodo" ? METHOD_PAGES : PAGES }, token);
         ads.push(...got);
+        const method = t.kind === "metodo" ? t.id.split("_")[0] : t.kind;
+        for (const a of got) if (!methodOf.has(a.id)) methodOf.set(a.id, method);
         searched++;
         const mark = { $set: { radarSearchedAt: new Date() } };
-        await (t.kind === "palavra" ? ResearchKeyword.updateOne({ _id: t.id }, mark) : CompetitorStore.updateOne({ _id: t.id }, mark));
+        if (t.kind === "metodo") await RadarSettings.updateOne({ workspaceId }, { $set: { [`methodSeen.${t.id}`]: new Date() } }, { upsert: true });
+        else await (t.kind === "palavra" ? ResearchKeyword.updateOne({ _id: t.id }, mark) : CompetitorStore.updateOne({ _id: t.id }, mark));
       } catch (e) {
         problems.add(e instanceof MetaError ? e.message : "Uma das procuras falhou.");
         if (e instanceof MetaError && e.fatal) return "stop";
@@ -124,16 +134,16 @@ export async function executeRun(id: Id): Promise<{ found: number; failed: boole
     const now = new Date();
     // Os que ainda esperam aprovação ficam com os números de hoje; os já decididos não se tocam.
     for (const k of known.filter((x) => x.status === "por_aprovar" && x.adId)) {
-      const g = grouped.find((x) => x.id === k.adId);
+      const g = grouped.find((x) => x.id === k.adId || x.piece === k.piece);
       if (g?.reach == null) continue;
       const m = adMetrics(g, today, settings.cpmEur);
       await ResearchSuggestion.updateOne(
         { _id: k._id, status: "por_aprovar" },
-        { $set: { reach: g.reach, spendEur: m.spendEur, days: m.days, perDay: m.perDay, versions: g.versions, formula: SPEND_FORMULA }, $push: { readings: { $each: [{ at: now, reach: g.reach }], $slice: -20 } } },
+        { $set: { reach: g.reach, spendEur: m.spendEur, days: m.days, perDay: m.perDay, versions: g.versions, formula: SPEND_FORMULA }, $addToSet: { countries: { $each: g.countries } }, $push: { readings: { $each: [{ at: now, reach: g.reach }], $slice: -20 } } },
       );
     }
     const hits = selectAds({
-      ads, today, settings, limit: RADAR_LIMIT,
+      ads, today, settings, limit: settings.limit,
       seenAds: new Set(known.map((k) => k.adId).filter((x): x is string => !!x)),
       seenPieces: new Set(known.map((k) => k.piece)),
     });
@@ -142,7 +152,7 @@ export async function executeRun(id: Id): Promise<{ found: number; failed: boole
         { workspaceId, piece: h.piece },
         {
           $setOnInsert: {
-            source: "radar", runId: id, tags: [RADAR_TAG, FOUND_BY_CLAUDE], adId: h.id, pageId: h.pageId, pageName: h.pageName, domain: h.domain, title: h.title, body: h.body,
+            source: "radar", runId: id, tags: [radarTag(settings.filters), FOUND_BY_CLAUDE], method: methodOf.get(h.id) ?? "", countries: h.countries, adId: h.id, pageId: h.pageId, pageName: h.pageName, domain: h.domain, title: h.title, body: h.body,
             country: h.country, adStart: h.start, adStop: h.stop, reach: h.reach, days: h.days, perDay: h.perDay, versions: h.versions, spendEur: h.spendEur, formula: SPEND_FORMULA,
             readings: [{ at: now, reach: h.reach! }],
           },

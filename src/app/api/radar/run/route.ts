@@ -8,7 +8,7 @@ import { AuthError, authErrorResponse, requireUser } from "@/lib/require-auth";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-const schema = z.object({ kind: z.enum(["tudo", "pais", "palavra", "concorrente"]), value: z.string().trim().max(60).default(""), label: z.string().trim().max(120).default("") });
+const schema = z.object({ kind: z.enum(["tudo", "pais", "palavra", "concorrente", "metodo"]), value: z.string().trim().max(60).default(""), label: z.string().trim().max(120).default("") });
 
 /** «Pesquisar agora»: reserva a pesquisa, responde logo e continua no servidor. */
 export async function POST(request: Request) {

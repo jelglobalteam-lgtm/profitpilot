@@ -25,6 +25,12 @@ const ResearchSuggestionSchema = new Schema(
     versions: { type: Number, default: 1 },
     spendEur: { type: Number, default: null },
     formula: { type: String, default: "" },
+    /** Como se encontrou: serve para comparar os métodos mais tarde. */
+    method: { type: String, default: "" },
+    /** Países pesquisados onde o mesmo anúncio apareceu. */
+    countries: { type: [String], default: [] },
+    /** Visitas da loja por mês, nos métodos que não são da Meta. */
+    visits: { type: Number, default: null },
     readings: { type: [new Schema({ at: Date, reach: Number }, { _id: false })], default: [] },
     /** Conferência do Claude: é roupa e não é repetido. */
     check: {

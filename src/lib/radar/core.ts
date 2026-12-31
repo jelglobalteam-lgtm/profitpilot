@@ -3,7 +3,6 @@
  * O gasto é sempre estimado: a Meta só mostra o alcance dos anúncios comerciais.
  */
 
-export const RADAR_TAG = "Radar de Anúncios (+1000€)";
 /** Só na app: nunca vai para a Shopify, onde as etiquetas dos produtos se podem ver por fora. */
 export const FOUND_BY_CLAUDE = "Found by Claude";
 const FOUND_BY: Record<string, string> = { codex: "Found by Codex", gemini: "Found by Gemini" };
@@ -11,11 +10,76 @@ export const foundBy = (assistant: string) => FOUND_BY[assistant] ?? FOUND_BY_CL
 export const isFoundByAi = (tags: readonly string[]) => tags.some((t) => t === FOUND_BY_CLAUDE || Object.values(FOUND_BY).includes(t));
 export const RADAR_ROUTINE = "radar";
 /** Muda quando a conta do gasto mudar, para se saber como foi calculado um valor antigo. */
-export const SPEND_FORMULA = "alcance-ue/1000*cpm;v1";
-export const RADAR_LIMIT = 10;
+export const SPEND_FORMULA = "soma(alcance-ue)/1000*cpm;v2";
+
+/** Filtros que se juntam, tiram e mudam na app. «lojas»: só para quem pesquisa lojas (o radar da Meta não vê visitas). */
+export const RADAR_FILTERS = {
+  minSpendEur: { label: "Gasto estimado mínimo", unit: "€", min: 1, max: 1_000_000, start: 1000, where: "anuncios", hint: "Soma das cópias do mesmo anúncio na mesma loja." },
+  minReach: { label: "Alcance mínimo", unit: "pessoas", min: 1, max: 100_000_000, start: 100_000, where: "anuncios", hint: "Alcance na UE, somando as cópias dentro da mesma loja." },
+  minPerDay: { label: "Alcance por dia mínimo", unit: "pessoas por dia", min: 1, max: 10_000_000, start: 5000, where: "anuncios", hint: "100 mil em 15 dias vale mais do que em 30." },
+  minDays: { label: "Dias ativo, no mínimo", unit: "dias", min: 1, max: 365, start: 14, where: "anuncios", hint: "" },
+  maxDays: { label: "Dias ativo, no máximo", unit: "dias", min: 1, max: 730, start: 60, where: "anuncios", hint: "Para ver só o que é recente." },
+  minCopies: { label: "Cópias do anúncio, no mínimo", unit: "cópias", min: 2, max: 100, start: 3, where: "anuncios", hint: "" },
+  minCountries: { label: "Países onde se repete, no mínimo", unit: "países", min: 2, max: 27, start: 2, where: "anuncios", hint: "O mesmo anúncio visto em vários dos países pesquisados." },
+  minVisits: { label: "Visitas por mês para sugerir uma loja", unit: "visitas", min: 1, max: 1_000_000_000, start: 50_000, where: "lojas", hint: "Para as lojas encontradas no Google e no Trustpilot." },
+  minTrackVisits: { label: "Visitas por mês para acompanhar uma loja", unit: "visitas", min: 1, max: 1_000_000_000, start: 20_000, where: "lojas", hint: "Guarda a loja nos concorrentes, sem sugerir nada." },
+} as const;
+export type FilterKey = keyof typeof RADAR_FILTERS;
+export type RadarFilters = Partial<Record<FilterKey, number>>;
+export const FILTER_KEYS = Object.keys(RADAR_FILTERS) as FilterKey[];
+type SavedFilter = { key?: string | null; value?: number | null };
+const isFilter = (k: unknown): k is FilterKey => typeof k === "string" && Object.hasOwn(RADAR_FILTERS, k);
+const inRange = (k: FilterKey, v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= RADAR_FILTERS[k].min && v <= RADAR_FILTERS[k].max;
+
+/** Os métodos de pesquisa por parte do link: a terminação do país e também .com. */
+export const RADAR_METHODS = {
+  colecoes: { label: "Meta, por coleção", path: "/collections" },
+  produtos: { label: "Meta, por produto", path: "/products" },
+  paginas: { label: "Meta, por página (advertorial)", path: "/pages" },
+} as const;
+export type RadarMethod = keyof typeof RADAR_METHODS;
+export const METHOD_KEYS = Object.keys(RADAR_METHODS) as RadarMethod[];
+export const isMethod = (v: unknown): v is RadarMethod => typeof v === "string" && Object.hasOwn(RADAR_METHODS, v);
+/** Os que não passam pela Biblioteca da Meta: quem os faz é o assistente. */
+export const ASSISTANT_METHODS = {
+  estacao_oposta: "Estação oposta",
+  lojas_google: "Lojas já identificadas (Google)",
+  trustpilot: "Trustpilot",
+  google_vpn: "Google noutro mercado",
+  concorrente: "Concorrente da lista",
+} as const;
+export type AssistantMethod = keyof typeof ASSISTANT_METHODS;
+export const isAssistantMethod = (v: unknown): v is AssistantMethod => typeof v === "string" && Object.hasOwn(ASSISTANT_METHODS, v);
+/** Nestes, o sinal são as visitas da loja, e não o alcance dos anúncios. */
+export const needsVisits = (m: AssistantMethod) => m === "lojas_google" || m === "trustpilot" || m === "google_vpn";
+export const methodLabel = (m: string) => (isMethod(m) ? RADAR_METHODS[m].label : isAssistantMethod(m) ? ASSISTANT_METHODS[m] : m === "palavra" ? "Meta, por palavra" : "");
+
+export const MAX_RESULTS = 50;
 /** Quem põe a mesma peça em vários anúncios está a pôr-lhe mais dinheiro. Só se mostra: não deixa nada de fora. */
 export const STRONG_COPIES = 3;
-export const RADAR_DEFAULTS = { cpmEur: 10, minSpendEur: 1000, minDays: 14, countries: ["DE"], ignored: ["amazon", "breuninger", "zalando", "about you", "otto", "bestsecret", "temu", "shein"] };
+export const RADAR_DEFAULTS = { cpmEur: 10, limit: 10, filters: { minSpendEur: 1000, minDays: 14, minVisits: 50_000, minTrackVisits: 20_000 } as RadarFilters, countries: ["DE"], ignored: ["amazon", "breuninger", "zalando", "about you", "otto", "bestsecret", "temu", "shein"] };
+
+/** O que está guardado, sem o que já não serve. Nada guardado: os de origem. Uma lista vazia é uma escolha. */
+export function cleanFilters(saved: readonly SavedFilter[] | null | undefined): RadarFilters {
+  if (!saved) return { ...RADAR_DEFAULTS.filters };
+  const out: RadarFilters = {};
+  for (const { key, value } of saved) if (isFilter(key) && inRange(key, value)) out[key] = value;
+  return out;
+}
+
+/** null = pode guardar-se. */
+export function filterProblem(rows: readonly SavedFilter[]): string | null {
+  for (const { key, value } of rows) {
+    if (!isFilter(key)) return "Filtro desconhecido.";
+    const f = RADAR_FILTERS[key];
+    if (!inRange(key, value)) return `${f.label}: escreva um número inteiro entre ${f.min} e ${f.max}.`;
+  }
+  const f = cleanFilters(rows);
+  return f.minDays && f.maxDays && f.minDays > f.maxDays ? "Os dias no mínimo não podem passar os dias no máximo." : null;
+}
+
+/** A etiqueta diz o gasto que se pediu nesse dia. */
+export const radarTag = (f: RadarFilters) => (f.minSpendEur ? `Radar de Anúncios (+${f.minSpendEur}€)` : "Radar de Anúncios");
 /** Países onde a Meta mostra o alcance dos anúncios comerciais. */
 export const EU_COUNTRIES = ["AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR", "HU", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK"] as const;
 
@@ -32,8 +96,9 @@ export type RadarAd = {
   body: string;
   domain: string;
 };
-export type RadarHit = RadarAd & { versions: number; days: number; perDay: number; spendEur: number; piece: string };
-export type RadarRules = { cpmEur: number; minSpendEur: number; minDays: number; ignored: string[] };
+type Grouped = RadarAd & { versions: number; piece: string; countries: string[] };
+export type RadarHit = Grouped & { days: number; perDay: number; spendEur: number };
+export type RadarRules = { cpmEur: number; filters: RadarFilters; ignored: string[] };
 export type LinkKind = "collection" | "product" | "page";
 
 export function estimatedSpend(reach: number | null, cpmEur: number): number | null {
@@ -60,18 +125,32 @@ export function pieceKey(ad: Pick<RadarAd, "pageId" | "title" | "body" | "id">):
   return `${ad.pageId}|${(title || plain(ad.body) || ad.id).slice(0, 160)}`;
 }
 
-/** Junta as versões da mesma peça e fica com a de maior alcance. */
-export function groupAds(ads: RadarAd[]): Array<RadarAd & { versions: number; piece: string }> {
-  const byId = new Map<string, RadarAd>();
-  for (const a of ads) if (a.id && !byId.has(a.id)) byId.set(a.id, a);
-  const out = new Map<string, RadarAd & { versions: number; piece: string }>();
-  for (const a of byId.values()) {
-    const piece = pieceKey(a);
-    const g = out.get(piece);
-    const versions = (g?.versions ?? 0) + 1;
-    out.set(piece, { ...(g && (g.reach ?? 0) >= (a.reach ?? 0) ? g : a), versions, piece });
+/**
+ * Junta as cópias da mesma peça dentro da mesma página: o alcance soma-se e conta-se desde a mais antiga.
+ * Fica com o número da cópia mais forte. Lojas diferentes nunca se somam.
+ */
+export function groupAds(ads: RadarAd[]): Grouped[] {
+  const byId = new Map<string, { ad: RadarAd; countries: Set<string> }>();
+  for (const a of ads) {
+    if (!a.id) continue;
+    const seen = byId.get(a.id);
+    if (seen) seen.countries.add(a.country);
+    else byId.set(a.id, { ad: a, countries: new Set([a.country]) });
   }
-  return [...out.values()];
+  const pieces = new Map<string, { ad: RadarAd; countries: Set<string> }[]>();
+  for (const x of byId.values()) {
+    const piece = pieceKey(x.ad);
+    pieces.set(piece, [...(pieces.get(piece) ?? []), x]);
+  }
+  return [...pieces].map(([piece, rows]) => {
+    const best = rows.reduce((g, x) => ((x.ad.reach ?? 0) > (g.ad.reach ?? 0) ? x : g)).ad;
+    const reaches = rows.flatMap((x) => (x.ad.reach == null ? [] : [x.ad.reach]));
+    const starts = rows.map((x) => x.ad.start).filter(Boolean).sort();
+    return {
+      ...best, piece, versions: rows.length, start: starts[0] ?? "", reach: reaches.length ? reaches.reduce((n, r) => n + r, 0) : null,
+      countries: [...new Set(rows.flatMap((x) => [...x.countries]))].sort(),
+    };
+  });
 }
 
 /** Uma entrada com ponto é um domínio (apanha subdomínios); sem ponto, é uma palavra no nome da página ou no domínio. */
@@ -91,7 +170,14 @@ export function selectAds(i: { ads: RadarAd[]; today: string; settings: RadarRul
   for (const g of groupAds(i.ads)) {
     if (i.seenAds.has(g.id) || i.seenPieces.has(g.piece) || isIgnored(g, i.settings.ignored)) continue;
     const m = adMetrics(g, i.today, i.settings.cpmEur);
-    if (m.spendEur == null || m.spendEur < i.settings.minSpendEur || m.days < i.settings.minDays) continue;
+    // Sem alcance não há nada que medir; sem data, não se sabe há quanto tempo corre.
+    if (m.spendEur == null || g.reach == null || !m.days) continue;
+    const f = i.settings.filters;
+    if (f.minSpendEur && m.spendEur < f.minSpendEur) continue;
+    if (f.minReach && g.reach < f.minReach) continue;
+    if (f.minPerDay && m.perDay < f.minPerDay) continue;
+    if ((f.minDays && m.days < f.minDays) || (f.maxDays && m.days > f.maxDays)) continue;
+    if ((f.minCopies && g.versions < f.minCopies) || (f.minCountries && g.countries.length < f.minCountries)) continue;
     hits.push({ ...g, days: m.days, perDay: m.perDay, spendEur: m.spendEur });
   }
   return hits.sort((a, b) => b.spendEur - a.spendEur || b.perDay - a.perDay || b.versions - a.versions).slice(0, i.limit);
@@ -121,8 +207,8 @@ export function pageIdFrom(v: string): string | null {
 
 export const adLibraryUrl = (adId: string) => `https://www.facebook.com/ads/library/?id=${encodeURIComponent(adId)}`;
 
-export type RunScope = { kind: "tudo" | "pais" | "palavra" | "concorrente"; value: string };
-export type Target = { kind: "palavra" | "concorrente"; id: string; label: string; country: string; terms?: string; pageId?: string };
+export type RunScope = { kind: "tudo" | "pais" | "palavra" | "concorrente" | "metodo"; value: string };
+export type Target = { kind: "palavra" | "concorrente" | "metodo"; id: string; label: string; country: string; terms?: string; exact?: boolean; pageId?: string };
 type Keyword = { id: string; text: string; country: string; searchedAt: Date | null };
 type Competitor = { id: string; name: string; pageId: string; country: string; searchedAt: Date | null };
 
@@ -147,18 +233,27 @@ function countriesOf(text: string, fallback: string[]): string[] {
   return own.length ? own : fallback;
 }
 
-/** O que procurar: concorrentes primeiro, e dentro de cada grupo o que não se vê há mais tempo. */
-export function planTargets(i: { scope: RunScope; keywords: Keyword[]; competitors: Competitor[]; countries: string[] }): Target[] {
+/** O que procurar: concorrentes primeiro; depois métodos e palavras, a começar pelo que não se vê há mais tempo. */
+export function planTargets(i: { scope: RunScope; keywords: Keyword[]; competitors: Competitor[]; countries: string[]; methods: RadarMethod[]; methodSeen: Record<string, Date> }): Target[] {
   const { scope } = i;
   const oldest = <T extends { searchedAt: Date | null }>(rows: T[]) => [...rows].sort((a, b) => (a.searchedAt?.getTime() ?? 0) - (b.searchedAt?.getTime() ?? 0));
   const country = scope.kind === "pais" ? countryCode(scope.value) : null;
   if (scope.kind === "pais" && !country) return [];
+  const all = scope.kind === "tudo" || scope.kind === "pais";
   const where = (text: string) => (country ? [country] : countriesOf(text, i.countries));
-  const comps = scope.kind === "palavra" ? [] : oldest(i.competitors).filter((c) => c.pageId && (scope.kind !== "concorrente" || c.id === scope.value));
-  const words = scope.kind === "concorrente" ? [] : oldest(i.keywords).filter((k) => k.text.trim() && (scope.kind !== "palavra" || k.id === scope.value));
+  const comps = all || scope.kind === "concorrente" ? oldest(i.competitors).filter((c) => c.pageId && (all || c.id === scope.value)) : [];
+  const words = all || scope.kind === "palavra" ? i.keywords.filter((k) => k.text.trim() && (all || k.id === scope.value)) : [];
+  const methods = scope.kind === "metodo" ? METHOD_KEYS.filter((m) => m === scope.value) : all ? i.methods : [];
+  const rest = oldest([
+    ...methods.flatMap((m) => where("").flatMap((cc) => [cc.toLowerCase(), "com"].map((tld) => {
+      const id = `${m}_${cc}_${tld}`;
+      return { searchedAt: i.methodSeen[id] ?? null, targets: [{ kind: "metodo", id, label: RADAR_METHODS[m].label, country: cc, terms: `.${tld}${RADAR_METHODS[m].path}`, exact: true } as Target] };
+    }))),
+    ...words.map((k) => ({ searchedAt: k.searchedAt, targets: where(k.country).map((cc): Target => ({ kind: "palavra", id: k.id, label: k.text, country: cc, terms: k.text })) })),
+  ]);
   return [
     ...comps.flatMap((c) => where(c.country).map((cc): Target => ({ kind: "concorrente", id: c.id, label: c.name, country: cc, pageId: c.pageId }))),
-    ...words.flatMap((k) => where(k.country).map((cc): Target => ({ kind: "palavra", id: k.id, label: k.text, country: cc, terms: k.text }))),
+    ...rest.flatMap((x) => x.targets),
   ];
 }
 

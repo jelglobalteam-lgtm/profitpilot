@@ -15,7 +15,7 @@ import { resultOf } from "@/lib/collection-flow/results";
 import { CHECKPOINTS, MISSING, isCheckpoint, type Checkpoint } from "@/lib/collection-flow/results-core";
 import { readPublication } from "@/lib/collection-flow/publish";
 import { unsafeHtml } from "@/lib/collection-flow/publish-core";
-import { foundBy, adLibraryUrl, linkKind } from "@/lib/radar/core";
+import { ASSISTANT_METHODS, FILTER_KEYS, RADAR_FILTERS, adLibraryUrl, countryCode, foundBy, isAssistantMethod, linkKind, methodLabel, needsVisits } from "@/lib/radar/core";
 import { REJECT_REASONS, type RejectReason } from "@/lib/radar/decision-core";
 import { loadRadarSettings } from "@/lib/radar/run";
 import { AgencyPackage, type AgencyPackageDoc } from "@/models/AgencyPackage";
@@ -59,18 +59,21 @@ const HANDLERS: Record<string, Handler> = {
     const [settings, keywords, competitors, decided, launched] = await Promise.all([
       loadRadarSettings(workspaceId),
       ResearchKeyword.find({ workspaceId, deletedAt: null }).select("text country").limit(200).lean(),
-      CompetitorStore.find({ workspaceId, deletedAt: null, status: { $ne: "discarded" } }).select("name competitorLink country dataAt").limit(200).lean(),
-      ResearchSuggestion.find({ workspaceId, status: { $ne: "por_aprovar" } }).sort({ updatedAt: -1 }).limit(50).select("title domain status decision tags").lean(),
+      CompetitorStore.find({ workspaceId, deletedAt: null, status: { $ne: "discarded" } }).select("name competitorLink country dataAt monthlyVisits").limit(200).lean(),
+      ResearchSuggestion.find({ workspaceId, status: { $ne: "por_aprovar" } }).sort({ updatedAt: -1 }).limit(50).select("title domain status decision tags method").lean(),
       AgencyPackage.find({ workspaceId, conclusion: { $ne: null } }).sort({ "conclusion.at": -1 }).limit(20).lean(),
     ]);
     return {
       countries: settings.countries,
       ignored: settings.ignored,
+      filters: FILTER_KEYS.flatMap((k) => (settings.filters[k] ? [{ key: k, meaning: RADAR_FILTERS[k].label, value: settings.filters[k], unit: RADAR_FILTERS[k].unit }] : [])),
+      // Os da Meta faz a app sozinha: aqui vão só para se saber o que já está coberto.
+      methods: { app: settings.methods.map(methodLabel), assistant: ASSISTANT_METHODS },
       keywords: keywords.map((k) => ({ text: k.text, country: k.country ?? "" })),
-      competitors: competitors.map((c) => ({ id: String(c._id), name: c.name, link: c.competitorLink, country: c.country ?? "", fresh_data: isFresh(c.dataAt, new Date()) })),
+      competitors: competitors.map((c) => ({ id: String(c._id), name: c.name, link: c.competitorLink, country: c.country ?? "", visits_month: c.monthlyVisits ?? null, fresh_data: isFresh(c.dataAt, new Date()) })),
       results: launched.map((p) => ({ collection: p.title, countries: p.countries, conclusion: p.conclusion?.text ?? "", numbers: isCheckpoint(p.conclusion?.days) ? resultFor(p, p.conclusion.days) : null })),
       decisions: decided.map((d) => ({
-        title: d.title, domain: d.domain, result: d.status, tags: d.tags,
+        title: d.title, domain: d.domain, result: d.status, tags: d.tags, method: methodLabel(d.method ?? ""),
         reason: d.status === "rejeitada" ? [REJECT_REASONS[d.decision?.reason as RejectReason], d.decision?.note].filter(Boolean).join(": ") : "",
       })),
     };
@@ -82,11 +85,18 @@ const HANDLERS: Record<string, Handler> = {
     if (!kind || kind === "page") throw new Error("A ligação tem de ser de uma coleção ou de um produto.");
     const clean = cleanLink(link);
     const domain = new URL(clean).hostname;
-    const { ignored } = await loadRadarSettings(agent.workspaceId);
+    if (!isAssistantMethod(a.method)) throw new Error(`O método tem de ser um destes: ${Object.keys(ASSISTANT_METHODS).join(", ")}.`);
+    const visits = amount(a.visits_month);
+    const { ignored, filters } = await loadRadarSettings(agent.workspaceId);
+    if (needsVisits(a.method) && filters.minVisits) {
+      if (visits == null) throw new Error("Falta visits_month: neste método a loja avalia-se pelas visitas. Sem o número, não sugerir.");
+      if (visits < filters.minVisits) throw new Error(`A loja tem menos de ${filters.minVisits} visitas por mês, o mínimo escolhido na app.`);
+    }
+    const countries = [...new Set((Array.isArray(a.countries) ? a.countries : []).map((c) => countryCode(text(c, 40)) ?? text(c, 40).toUpperCase()).filter(Boolean))].slice(0, 27);
     if (ignored.some((i) => domain === i || domain.endsWith(`.${i}`))) throw new Error("Essa loja está na lista «Ignorar».");
     const r = await ResearchSuggestion.updateOne(
       { workspaceId: agent.workspaceId, piece: `loja|${clean}` },
-      { $setOnInsert: { source: "concorrente", tags: [foundBy(agent.assistant)], title: text(a.title, 300), body: text(a.reason, 1000), country: text(a.country, 40), domain, pageName: domain, storeLink: link, kind } },
+      { $setOnInsert: { source: "concorrente", tags: [foundBy(agent.assistant)], title: text(a.title, 300), body: text(a.reason, 1000), country: text(a.country, 40), domain, pageName: domain, storeLink: link, kind, method: a.method, countries, visits: visits == null ? null : Math.round(visits) } },
       { upsert: true },
     );
     return r.upsertedCount ? { ok: true, message: "Ficou por aprovar." } : { ok: false, message: "Esta peça já tinha sido sugerida." };
@@ -129,7 +139,9 @@ const HANDLERS: Record<string, Handler> = {
       await CompetitorStore.updateOne({ _id: known._id }, { $set: data });
       return { ok: true, message: `Atualizado, com ${items.length} mais vendidos.` };
     }
-    if ((revenue ?? 0) < MIN_REVENUE) throw new Error("Um concorrente novo tem de faturar pelo menos 100 mil euros por mês.");
+    const { filters } = await loadRadarSettings(agent.workspaceId);
+    const worthTracking = Boolean(filters.minTrackVisits && visits != null && visits >= filters.minTrackVisits);
+    if ((revenue ?? 0) < MIN_REVENUE && !worthTracking) throw new Error(`Uma loja nova tem de faturar pelo menos 100 mil euros por mês${filters.minTrackVisits ? ` ou ter ${filters.minTrackVisits} visitas por mês` : ""}.`);
     await CompetitorStore.create({ workspaceId: agent.workspaceId, name: text(a.name, 120), competitorLink: link, country: text(a.country, 40), status: "to_analyze", tags: [foundBy(agent.assistant)], ...data });
     return { ok: true, message: `Concorrente novo, com ${items.length} mais vendidos.` };
   },
