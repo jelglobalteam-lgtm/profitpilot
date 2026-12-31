@@ -139,7 +139,7 @@ export async function executeRun(id: Id): Promise<{ found: number; failed: boole
       const m = adMetrics(g, today, settings.cpmEur);
       await ResearchSuggestion.updateOne(
         { _id: k._id, status: "por_aprovar" },
-        { $set: { reach: g.reach, spendEur: m.spendEur, days: m.days, perDay: m.perDay, versions: g.versions, countries: g.countries, formula: SPEND_FORMULA }, $push: { readings: { $each: [{ at: now, reach: g.reach }], $slice: -20 } } },
+        { $set: { reach: g.reach, spendEur: m.spendEur, days: m.days, perDay: m.perDay, versions: g.versions, formula: SPEND_FORMULA }, $addToSet: { countries: { $each: g.countries } }, $push: { readings: { $each: [{ at: now, reach: g.reach }], $slice: -20 } } },
       );
     }
     const hits = selectAds({
