@@ -145,6 +145,27 @@ export async function fetchSourceProducts(
   return out;
 }
 
+const storeCache = new Map<string, Promise<{ name: string; lang: string }>>();
+
+/** Nome e língua com que a loja de origem se apresenta. Vazio quando não se consegue ler. */
+export function fetchSourceStore(domain: string, prefix = ""): Promise<{ name: string; lang: string }> {
+  const key = `${domain}${prefix}`;
+  const hit = storeCache.get(key);
+  if (hit) return hit;
+  const get = (path: string) => fetch(`https://${domain}${path}`, { headers: { ...HEADERS, Accept: "*/*" }, cache: "no-store", redirect: "follow", signal: AbortSignal.timeout(10_000) });
+  const read = (async () => {
+    const [name, lang] = await Promise.all([
+      get("/meta.json").then(async (r) => (r.ok ? String(((await r.json()) as { name?: string }).name ?? "").trim() : "")).catch(() => ""),
+      get(`${prefix}/`).then(async (r) => (r.ok ? (/<html\b[^>]*\slang\s*=\s*["']?([a-z]{2})\b/i.exec(await r.text())?.[1] ?? "").toLowerCase() : "")).catch(() => ""),
+    ]);
+    // Uma falha não fica guardada: tenta-se outra vez no produto seguinte.
+    if (!name || !lang) storeCache.delete(key);
+    return { name, lang };
+  })();
+  storeCache.set(key, read);
+  return read;
+}
+
 /** Nome da coleção na loja de origem («Pulls d'hiver homme»). */
 export async function fetchSourceCollectionTitle(domain: string, handle: string, prefix = ""): Promise<string> {
   const path = `/collections/${encodeURIComponent(handle)}`;

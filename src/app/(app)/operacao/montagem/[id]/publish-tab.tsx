@@ -84,7 +84,7 @@ export function PublishTab({ buildId, flow }: { buildId: string; flow: FlowView 
       <section className={card}>
         <h2 className="text-sm font-semibold">Rascunhos: {d.done} de {d.total}</h2>
         <p className="text-sm text-muted-foreground" aria-live="polite">
-          {d.running ? d.message || "A criar os rascunhos…" : d.waiting ? `Faltam os textos de ${d.waiting} ${d.waiting === 1 ? "produto" : "produtos"}. Quando o Gemini os entregar, isto continua sozinho.` : "Ficam na loja sem ninguém os ver, com as fotografias do fornecedor."}
+          {d.running ? d.message || "A criar os rascunhos…" : d.waiting ? `${d.waiting} ${d.waiting === 1 ? "produto precisa" : "produtos precisam"} de tradução ou de tirar alguma coisa do texto. Quando o Gemini os entregar, isto continua sozinho.` : "Ficam na loja sem ninguém os ver, com as fotografias do fornecedor e o texto da origem, sem o nome da outra loja nem tabelas de tamanhos."}
         </p>
         {d.errors.map((e) => <p key={e.title} className="text-sm text-warning">{e.title}: {e.error}</p>)}
         {can && !pub && (!d.ready || d.done < d.total) && <button type="button" className={secondary} disabled={pending || d.running || !d.total} onClick={() => act(() => createDraftsAction(buildId))}>{d.done || d.errors.length || d.waiting ? "Continuar" : "Criar rascunhos"}</button>}

@@ -12,7 +12,7 @@ import { FORMATS, JOB_LABEL, MAX_IMAGES_PER_JOB, QUOTE_LABEL, requestProblem, ty
 import type { FlowJob, FlowPiece, FlowView } from "@/lib/collection-flow/view";
 import { cn } from "@/lib/utils";
 import { TagList } from "../../../pesquisa/tag-list";
-import { addPiecesAction, decideQuoteAction, jobAction, readPiecesAction, removePhotoAction, removePieceAction, requestCorrectionAction, requestCreativesAction, type FlowResult } from "../flow-actions";
+import { addPiecesAction, decideQuoteAction, jobAction, readPiecesAction, removePhotoAction, removePieceAction, requestCorrectionAction, requestCreativesAction, switchToManualAction, type FlowResult } from "../flow-actions";
 import { fitUnder1MB } from "../shared";
 
 const input = "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent";
@@ -290,6 +290,24 @@ export function FlowTab({ view, flow }: { view: BuildView; flow: FlowView }) {
           <h2 className="text-sm font-semibold">Imagens do Gemini</h2>
           <p className="text-sm text-muted-foreground">Escolha as que ficam no separador Criativos.</p>
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">{generated.map((a) => <Generated key={a.id} a={a} can={can && !view.creativesOkAt} busy={busy} act={act} />)}</ul>
+        </section>
+      )}
+
+      {can && !flow.publication && (
+        <section className={card}>
+          <h2 className="text-sm font-semibold">Prefere fazer à mão?</h2>
+          <p className="text-sm text-muted-foreground">Esta coleção passa para o processo de sempre: importar, escolher os criativos e marcar como publicada. As ligações e as imagens ficam cá.</p>
+          <button
+            type="button"
+            className={secondary}
+            disabled={busy || flow.drafts.running}
+            onClick={() => {
+              const drafts = flow.drafts.done ? ` Os ${flow.drafts.done} rascunhos já criados ficam na loja: tem de os ativar na Shopify.` : "";
+              if (window.confirm(`Fazer esta coleção à mão? Os pedidos ao Gemini por acabar são cancelados e deixa de haver aprovação final, custo mínimo e envio à agência pela app. A importação publica logo os produtos, e traz todos os das ligações, não só as peças escolhidas.${drafts} Não dá para voltar atrás.`)) act(() => switchToManualAction(view.id));
+            }}
+          >
+            Fazer à mão
+          </button>
         </section>
       )}
     </div>

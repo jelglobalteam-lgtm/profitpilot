@@ -8,6 +8,7 @@ import { revokePackage, sendPackage, type SendInput } from "@/lib/collection-flo
 import { approvableBuild } from "@/lib/collection-flow/access";
 import { createFromBestSellers } from "@/lib/collection-flow/best-sellers";
 import { cancelJob, finishByHand, requestCorrection, requestCreatives, takeByHand, type CreativeRequest } from "@/lib/collection-flow/jobs";
+import { switchToManual } from "@/lib/collection-flow/manual";
 import { loadPause } from "@/lib/automation-pause";
 import { eurToStore } from "@/lib/ber-pricing-core";
 import { runImportInBackground } from "@/lib/collection-build/import-runner";
@@ -72,6 +73,10 @@ export async function jobAction(jobId: string, what: "cancel" | "take" | "finish
 }
 export async function bestSellersAction(i: { competitorId: string; storeId: string; links: string[]; tag: string; title: string }): Promise<FlowResult & { buildId?: string; warning?: string }> {
   return run((user) => createFromBestSellers(user, { competitorId: String(i.competitorId), storeId: String(i.storeId), links: list(i.links), tag: String(i.tag), title: String(i.title) }));
+}
+
+export async function switchToManualAction(buildId: string): Promise<FlowResult> {
+  return run((user) => switchToManual(user, String(buildId)));
 }
 
 export async function createDraftsAction(buildId: string): Promise<FlowResult> {

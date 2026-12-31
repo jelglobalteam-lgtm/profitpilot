@@ -69,7 +69,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   },
   {
     name: "drafts_pending", scope: "conferencia", writes: false,
-    description: "Rascunhos por conferir, lidos na loja: preços, língua, tamanhos, imagens e promessas de envio.",
+    description: "Rascunhos por conferir, lidos na loja. Os textos são de coleções validadas: não se avalia o estilo nem se pede para reescrever. Conferir só o que não devia lá estar (nome da loja de origem, contactos, promessas de envio de outra loja, tabelas ou tamanhos de outro mercado), a língua, os preços e as imagens.",
     inputSchema: obj({}),
   },
   {
@@ -114,12 +114,12 @@ export const AGENT_TOOLS: AgentTool[] = [
   },
   {
     name: "texts_pending", scope: "gemini", writes: false,
-    description: "Produtos à espera de textos para o rascunho, com o texto de origem, a língua da loja e as regras.",
+    description: "Produtos validados cujo texto precisa de tradução ou de limpeza, com o texto de origem, o que falta tratar (`fix`), a língua da loja e as regras. Não é para reescrever.",
     inputSchema: obj({}),
   },
   {
     name: "texts_save", scope: "gemini", writes: true,
-    description: "Guarda os textos. products: [{ source_key, stores: { <store>: { title, descriptionHtml, productType, seoTitle, seoDescription, handle, options: [{ name, values }] } } }]. Quando ficam completos, a app cria os rascunhos.",
+    description: "Guarda os textos traduzidos ou limpos. Recusa os que ainda tenham o nome da loja de origem, ligações ou tabelas de tamanhos. products: [{ source_key, stores: { <store>: { title, descriptionHtml, productType, seoTitle, seoDescription, handle, options: [{ name, values }] } } }]. Quando ficam completos, a app cria os rascunhos.",
     inputSchema: obj({ build_id: str("Id da coleção"), products: { type: "array", maxItems: 20, items: { type: "object" } }, collection_titles: { type: "object" } }, ["build_id", "products"]),
   },
   {

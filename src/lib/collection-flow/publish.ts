@@ -38,6 +38,8 @@ export async function readPublication(build: CollectionBuildDoc): Promise<Readin
     const piece = pieces.find((p) => p.key === i.sourceKey);
     costs.set(i.baseProductId!, [...(costs.get(i.baseProductId!) ?? []), piece ? acceptedCost(piece) : null]);
   }
+  const brands = new Map<string, string[]>();
+  for (const i of items) if (!i.existing) brands.set(i.baseProductId!, [...(brands.get(i.baseProductId!) ?? []), ...(i.sourceBrands ?? [])]);
   const ids = [...costs.keys()];
   const nodes: Node[] = [];
   for (let i = 0; i < ids.length; i += 10) {
@@ -53,7 +55,8 @@ export async function readPublication(build: CollectionBuildDoc): Promise<Readin
       : `{ shop{ currencyCode primaryDomain{ url } } }`,
     build.collectionId ? { id: build.collectionId } : {},
   );
-  const rules = { currency: d.shop.currencyCode, feeEur };
+  const locale = ((build.importStoreInfo ?? {}) as Record<string, { locale?: string }>)[String(build.storeId)]?.locale ?? "";
+  const rules = { currency: d.shop.currencyCode, feeEur, lang: locale.slice(0, 2).toLowerCase() };
   const products = nodes.map((n): DraftProduct => {
     const c = costs.get(n.id)!;
     return {
@@ -62,6 +65,7 @@ export async function readPublication(build: CollectionBuildDoc): Promise<Readin
       variants: n.variants.nodes.map((v) => ({ id: v.id, title: v.title, price: Number(v.price), compareAt: v.compareAtPrice != null ? Number(v.compareAtPrice) : null })),
       media: n.media.nodes.map((m) => ({ id: m.id, ready: m.status === "READY" })),
       costEur: c.some((x) => x == null) ? null : Math.max(...(c as number[])),
+      brands: brands.get(n.id),
     };
   });
   const content = { collection: d.collection ? { id: d.collection.id, title: d.collection.title, descriptionHtml: d.collection.descriptionHtml ?? "" } : null, products };

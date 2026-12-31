@@ -19,5 +19,5 @@ export default async function MontagemPage({ params }: { params: Promise<{ id: s
   const view = await getBuildView(user, id).catch(() => null);
   if (!view) notFound();
   const flow = await loadFlow(user, id);
-  return <MontagemClient view={view} flow={flow} canEdit={roleRank(user.role) >= roleRank("editor")} />;
+  return <MontagemClient key={flow ? "fluxo" : "manual"} view={view} flow={flow} canEdit={roleRank(user.role) >= roleRank("editor")} />;
 }

@@ -1,4 +1,5 @@
 import { DEFAULT_MIN_MARGIN_EUR, DEFAULT_TARGET_BER, ceilToPriceEnding, eurToStore, minPriceForRule } from "@/lib/ber-pricing-core";
+import { mentionsBrand, unwantedText } from "@/lib/collection-build/validated-copy";
 import type { PricePair } from "@/lib/collection-build/pricing";
 
 /** Regras da publicação das coleções com aprovação (sem servidor, para testar). */
@@ -9,9 +10,12 @@ export type DraftProduct = {
   tags: string[]; status: string; options: { name: string; values: string[] }[]; variants: DraftVariant[]; media: { id: string; ready: boolean }[];
   /** Custo aceite, em euros. null = por aceitar. */
   costEur: number | null;
+  /** Nomes da loja de onde o texto veio. Falta nos produtos que já eram nossos. */
+  brands?: string[];
 };
 export type DraftContent = { collection: { id: string; title: string; descriptionHtml: string } | null; products: DraftProduct[] };
-export type PriceRules = { currency: string; feeEur: number };
+/** `lang`: língua da loja, para saber que tamanhos são do nosso mercado. */
+export type PriceRules = { currency: string; feeEur: number; lang?: string };
 
 /** Preço mais baixo permitido para um custo aceite: BER 1,7 e margem de 35 €, terminado em x4,95 ou x9,95. */
 export function floorPrice(costEur: number, r: PriceRules): number {
@@ -33,6 +37,7 @@ export function publishProblems(c: DraftContent, r: PriceRules, expected: number
   const out: string[] = [];
   if (!c.collection) out.push("A coleção ainda não existe na loja.");
   else if (unsafeHtml(c.collection.descriptionHtml)) out.push("A descrição da coleção tem código que não é permitido.");
+  if (c.collection && mentionsBrand(`${c.collection.title} ${c.collection.descriptionHtml.replace(/<[^>]+>/g, " ")}`, c.products.flatMap((p) => p.brands ?? []))) out.push("O nome ou a descrição da coleção tem o nome da loja de origem.");
   if (!c.products.length) out.push("Ainda não há produtos.");
   if (c.products.length < expected) out.push(`Faltam ${expected - c.products.length} de ${expected} produtos em rascunho.`);
   for (const p of c.products) {
@@ -40,6 +45,7 @@ export function publishProblems(c: DraftContent, r: PriceRules, expected: number
     if (!p.title.trim()) add("falta o título.");
     if (!p.descriptionHtml.trim()) add("falta a descrição.");
     if (unsafeHtml(p.descriptionHtml)) add("a descrição tem código que não é permitido.");
+    if (p.brands) unwantedText(p, p.brands, { currency: r.currency, lang: r.lang ?? "" }).forEach(add);
     if (!p.media.length) add("não tem fotografias.");
     else if (p.media.some((m) => !m.ready)) add("há fotografias por processar ou com erro.");
     if (!p.variants.length || p.variants.some((v) => !(v.price > 0))) add("há variantes sem preço.");

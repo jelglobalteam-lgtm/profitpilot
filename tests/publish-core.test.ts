@@ -31,6 +31,13 @@ describe("o que bloqueia a publicação", () => {
   it("preço abaixo do mínimo, mesmo só numa variante", () => {
     assert.match(bad({ variants: [{ id: "a", title: "M", price: 99.95, compareAt: null }, { id: "b", title: "L", price: 19.95, compareAt: null }] }), /19\.95 está abaixo do mínimo/);
   });
+  it("restos da loja de origem, só nos produtos que de lá vieram", () => {
+    const left = { title: "Casaco | Loja Exemplo", descriptionHtml: "<table><tr><th>Size</th><td>S</td></tr></table><p>Bom</p>" };
+    assert.match(bad({ ...left, brands: ["lojaexemplo"] }), /nome da loja de origem.*tabela de tamanhos/);
+    assert.equal(bad(left), "");
+    const c = content(product({ brands: ["casacos"] }));
+    assert.match(publishProblems(c, R, 1).join(" "), /nome ou a descrição da coleção/);
+  });
   it("sem fotografias, ou por processar", () => {
     assert.match(bad({ media: [] }), /não tem fotografias/);
     assert.match(bad({ media: [{ id: "m", ready: false }] }), /por processar/);

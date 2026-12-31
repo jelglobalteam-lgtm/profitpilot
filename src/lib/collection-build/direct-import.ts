@@ -16,7 +16,8 @@ import { isSizeOptionName, toUkSize } from "@/lib/collection-build/uk-sizes";
 import { jelCodeFromTags } from "@/lib/collection-build/jel-codes";
 import { buildFinalOrder } from "@/lib/collection-build/ordering";
 import { collectionInProductLink, collectionTagRule, parseSourceLink } from "@/lib/collection-build/source-links";
-import { fetchSourceProductJson } from "@/lib/collection-build/source-fetch";
+import { fetchSourceProductJson, fetchSourceStore } from "@/lib/collection-build/source-fetch";
+import { VALIDATED_RULES, cleanTitle, sourceBrands, unwantedText, validatedCopy } from "@/lib/collection-build/validated-copy";
 import {
   addTags,
   allocateJelCodes,
@@ -77,6 +78,9 @@ export type ImportItem = {
   /** Texto de partida para o Claude e lojas que ainda precisam de texto. */
   copySource?: CopySource;
   needStores?: string[];
+  /** Coleções validadas: nomes da loja de origem, que não podem ficar no texto, e o que falta tratar nele. */
+  sourceBrands?: string[];
+  copyFix?: string[];
   /** Produto criado ou encontrado em cada loja (ID da loja → ID do produto). */
   stores?: Record<string, string>;
 };
@@ -678,7 +682,19 @@ export async function importStep(
 
       if (!item.baseProductId) {
         // Novo: precisa do texto de todas as lojas.
-        const need = [base, ...others].filter((c) => !item.copies![c.id]);
+        let need = [base, ...others].filter((c) => !item.copies![c.id]);
+        if (flow && need.length) {
+          // Coleção validada: o texto da origem fica como está. Só espera pelo Gemini se for preciso traduzir ou tirar alguma coisa.
+          if (item.copySource?.kind !== "source" || !item.copyFix) {
+            const [full, from] = await Promise.all([fetchFull(src), fetchSourceStore(src.domain, src.prefix ?? "")]);
+            item.sourceBrands = sourceBrands(src.domain, from.name);
+            const { copy, fix } = validatedCopy({ ...sourceForCopy(full), descriptionHtml: full.body_html ?? "" }, item.sourceBrands, base, from.lang);
+            item.copyFix = fix;
+            item.copySource = { ...sourceForCopy(full), title: copy.title, descriptionHtml: copy.descriptionHtml.slice(0, 8000) };
+            if (!fix.length) item.copies[base.id] = copy;
+          }
+          need = need.filter((c) => !item.copies![c.id]);
+        }
         if (need.length) {
           const source =
             item.copySource?.kind === "source" ? item.copySource : sourceForCopy(await fetchFull(src));
@@ -819,7 +835,7 @@ export async function importStep(
       existingId,
       tag: collTag,
       draft: flow,
-      title: titles[c.id] || build.importCollectionTitle || sourceCollectionTitle(build) || build.title,
+      title: titles[c.id] || originTitle(build),
     });
     const notYet = await reorderCollection(c.gql, collectionId, ids);
     const url = await collectionPublicUrl(c.gql, collectionId);
@@ -891,6 +907,12 @@ async function collectionPublicUrl(gql: AdminGql, collectionId: string): Promise
   }
 }
 
+/** Nome da coleção de origem. Nas validadas, sem o nome da loja de onde veio. */
+function originTitle(build: { approvalFlow?: boolean | null; importCollectionTitle?: string | null; title: string; sources: Array<{ kind: string; title?: string | null }>; importItems?: unknown }): string {
+  const title = build.importCollectionTitle || sourceCollectionTitle(build) || build.title;
+  return build.approvalFlow ? cleanTitle(title, [...new Set(((build.importItems ?? []) as ImportItem[]).flatMap((i) => i.sourceBrands ?? []))]) : title;
+}
+
 async function reload(buildId: string) {
   const b = await CollectionBuild.findById(buildId);
   if (!b) throw new Error("Montagem não encontrada.");
@@ -942,18 +964,19 @@ export async function pendingImportCopies(tag?: string, limit = 6, only: { works
     return {
       build_id: String(b._id),
       tag: b.tag,
-      collection: b.importCollectionTitle || sourceCollectionTitle(b) || b.title,
+      collection: originTitle(b),
       collection_titles_rule:
         "collection_titles: o nome da coleção de origem («" +
-        (b.importCollectionTitle || sourceCollectionTitle(b) || b.title) +
+        originTitle(b) +
         "») traduzido para a língua de cada loja; numa loja com a mesma língua da origem fica igual.",
-      rules: COPY_RULES,
+      rules: b.approvalFlow ? VALIDATED_RULES : COPY_RULES,
       stores: Object.values(info).map((s) => ({
         store: s.key,
         name: s.name,
         locale: s.locale,
         currency: s.currency,
-        closingPhrase: s.closing,
+        // Os textos validados não levam frase de fecho.
+        closingPhrase: b.approvalFlow ? "" : s.closing,
         optionNames: s.optionNames ?? null,
         ukSizes: Boolean(s.ukSizes),
         exampleTitles: s.titles,
@@ -965,6 +988,7 @@ export async function pendingImportCopies(tag?: string, limit = 6, only: { works
         source_key: i.sourceKey,
         for_stores: i.needStores ?? [],
         source: i.copySource,
+        ...(b.approvalFlow ? { fix: i.copyFix ?? [] } : {}),
       })),
     };
   });
@@ -1010,7 +1034,13 @@ export async function saveImportCopies(
         errors.push(`${item.title} (${info[key].name}): ${err}`);
         continue;
       }
-      item.copies[key] = normalizeCopy(copy);
+      const clean = normalizeCopy(copy);
+      const left = build.approvalFlow ? unwantedText(clean, item.sourceBrands ?? [], { currency: info[key].currency, lang: info[key].locale.slice(0, 2).toLowerCase() }) : [];
+      if (left.length) {
+        errors.push(`${item.title} (${info[key].name}): ${left.join(" ")}`);
+        continue;
+      }
+      item.copies[key] = clean;
       saved += 1;
     }
     if ((item.needStores ?? []).every((k) => item.copies![k]) && item.status === "awaiting_copy") {
