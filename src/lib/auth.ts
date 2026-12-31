@@ -229,7 +229,10 @@ export type CurrentUser = {
   storeAccess: StoreAccess;
 };
 
-/** Devolve o utilizador da sessão atual, ou null. */
+/**
+ * Devolve o utilizador da sessão atual, ou null. Corre ao desenhar páginas, onde o Next não deixa mudar cookies:
+ * o cookie de uma sessão que já não vale fica no browser, sem dar entrada, até se entrar outra vez.
+ */
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE)?.value;
@@ -240,10 +243,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     tokenHash: hashToken(token),
     expiresAt: { $gt: new Date() },
   });
-  if (!session) {
-    cookieStore.delete(SESSION_COOKIE);
-    return null;
-  }
+  if (!session) return null;
 
   // Sliding expiration: prolonga a sessão enquanto o utilizador a usa.
   if (
@@ -258,7 +258,6 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const user = await User.findById(session.userId);
   if (!user) {
     await Session.deleteOne({ _id: session._id });
-    cookieStore.delete(SESSION_COOKIE);
     return null;
   }
 
@@ -280,10 +279,9 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     ? await Workspace.findById(membership.workspaceId)
     : null;
 
-  // Sessão órfã (sem membership/workspace) — apaga cookie para não loop login↔dashboard.
+  // Sessão órfã (sem membership/workspace) — deixa de valer.
   if (!membership || !workspace) {
     await Session.deleteOne({ _id: session._id });
-    cookieStore.delete(SESSION_COOKIE);
     return null;
   }
 
