@@ -1,16 +1,16 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { adMetrics, countryCode, estimatedSpend, groupAds, isIgnored, linkKind, pageIdFrom, pieceKey, planTargets, selectAds, tokenWarning, type RadarAd } from "@/lib/radar/core";
+import { adMetrics, cleanFilters, countryCode, estimatedSpend, filterProblem, radarTag, groupAds, isIgnored, linkKind, pageIdFrom, pieceKey, planTargets, selectAds, tokenWarning, type RadarAd, type RadarFilters, type RadarMethod } from "@/lib/radar/core";
 
 const today = "2026-06-30";
-const settings = { cpmEur: 10, minSpendEur: 1000, minDays: 7, ignored: ["amazon", "grande.test"] };
+const settings = { cpmEur: 10, filters: { minSpendEur: 1000, minDays: 7 } as RadarFilters, ignored: ["amazon", "grande.test"] };
 let n = 0;
 const ad = (o: Partial<RadarAd> = {}): RadarAd => ({
   id: String(++n), pageId: "10", pageName: "Loja Exemplo", country: "DE", start: "2026-06-01", stop: null,
   reach: 200_000, title: `Casaco ${n}`, body: `Texto ${n}`, domain: "loja.test", ...o,
 });
-const pick = (ads: RadarAd[], o: { seenAds?: string[]; seenPieces?: string[]; limit?: number } = {}) =>
-  selectAds({ ads, today, settings, seenAds: new Set(o.seenAds), seenPieces: new Set(o.seenPieces), limit: o.limit ?? 10 });
+const pick = (ads: RadarAd[], o: { seenAds?: string[]; seenPieces?: string[]; limit?: number; filters?: RadarFilters } = {}) =>
+  selectAds({ ads, today, settings: o.filters ? { ...settings, filters: o.filters } : settings, seenAds: new Set(o.seenAds), seenPieces: new Set(o.seenPieces), limit: o.limit ?? 10 });
 
 describe("radar: gasto estimado", () => {
   it("100 mil de alcance a 10 € por mil são 1000 €", () => assert.equal(estimatedSpend(100_000, 10), 1000));
@@ -46,6 +46,48 @@ describe("radar: filtro", () => {
   });
 });
 
+describe("radar: filtros que se escolhem", () => {
+  const one = (o: Partial<RadarAd>, filters: RadarFilters) => pick([ad(o)], { filters }).length;
+  it("500 € deixa passar o que 1000 € recusava, e sem o filtro passa tudo", () => {
+    assert.equal(one({ reach: 60_000 }, { minSpendEur: 1000 }), 0);
+    assert.equal(one({ reach: 60_000 }, { minSpendEur: 500 }), 1);
+    assert.equal(one({ reach: 10 }, {}), 1);
+  });
+  it("alcance, alcance por dia e dias máximos", () => {
+    assert.equal(one({ reach: 99_999 }, { minReach: 100_000 }), 0);
+    assert.equal(one({ reach: 100_000, start: "2026-06-21" }, { minPerDay: 10_000 }), 1);
+    assert.equal(one({ reach: 100_000, start: "2026-06-20" }, { minPerDay: 10_000 }), 0);
+    assert.equal(one({ start: "2026-06-16" }, { maxDays: 15 }), 1);
+    assert.equal(one({ start: "2026-06-15" }, { maxDays: 15 }), 0);
+  });
+  it("cópias e países onde se repete", () => {
+    const a = ad({ title: "Capa" });
+    assert.equal(pick([a, ad({ title: "Capa" })], { filters: { minCopies: 2 } }).length, 1);
+    assert.equal(pick([a], { filters: { minCopies: 2 } }).length, 0);
+    const [h] = pick([a, { ...a, country: "IT" }], { filters: { minCountries: 2 } });
+    assert.deepEqual(h.countries, ["DE", "IT"]);
+    assert.equal(pick([a], { filters: { minCountries: 2 } }).length, 0);
+  });
+  it("sem nada guardado valem os de origem; uma lista vazia é uma escolha", () => {
+    assert.equal(cleanFilters(null).minSpendEur, 1000);
+    assert.equal(cleanFilters(null).minDays, 14);
+    assert.deepEqual(cleanFilters([]), {});
+    assert.deepEqual(cleanFilters([{ key: "minSpendEur", value: 500 }, { key: "inventado", value: 3 }, { key: "minDays", value: -1 }]), { minSpendEur: 500 });
+  });
+  it("recusa valores fora dos limites e dias trocados", () => {
+    assert.equal(filterProblem([{ key: "minSpendEur", value: 500 }]), null);
+    assert.match(filterProblem([{ key: "minSpendEur", value: NaN }])!, /Gasto/);
+    assert.match(filterProblem([{ key: "minDays", value: 1.5 }])!, /Dias/);
+    assert.match(filterProblem([{ key: "toString", value: 1 }])!, /desconhecido/);
+    assert.match(filterProblem([{ key: "minDays", value: 30 }, { key: "maxDays", value: 15 }])!, /mínimo/);
+  });
+  it("a etiqueta acompanha o valor", () => {
+    assert.equal(radarTag({ minSpendEur: 1000 }), "Radar de Anúncios (+1000€)");
+    assert.equal(radarTag({ minSpendEur: 500 }), "Radar de Anúncios (+500€)");
+    assert.equal(radarTag({}), "Radar de Anúncios");
+  });
+});
+
 describe("radar: repetidos", () => {
   it("o mesmo anúncio em duas pesquisas conta uma vez", () => {
     const a = ad();
@@ -53,10 +95,14 @@ describe("radar: repetidos", () => {
     assert.equal(r.length, 1);
     assert.equal(r[0].versions, 1);
   });
-  it("versões da mesma peça juntam-se e fica a mais forte", () => {
+  it("versões da mesma peça na mesma loja somam o alcance e contam desde a mais antiga", () => {
     const [g] = groupAds([ad({ title: "Casaco Azul", reach: 5 }), ad({ title: " casaco azul ", reach: 9 })]);
     assert.equal(g.versions, 2);
-    assert.equal(g.reach, 9);
+    assert.equal(g.reach, 14);
+    const [h] = groupAds([ad({ id: "forte", title: "Saia", reach: 9, start: "2026-06-10" }), ad({ title: "Saia", reach: 5, start: "2026-06-02" })]);
+    assert.equal(h.id, "forte");
+    assert.equal(h.start, "2026-06-02");
+    assert.equal(groupAds([ad({ title: "Saia", pageId: "1" }), ad({ title: "Saia", pageId: "2" })]).length, 2);
   });
   it("sem título distingue pelo texto", () => assert.equal(groupAds([ad({ title: "", body: "um" }), ad({ title: "", body: "dois" })]).length, 2));
   it("título do catálogo não junta peças diferentes", () => assert.equal(groupAds([ad({ title: "{{product.name}}", body: "um" }), ad({ title: "{{product.name}}", body: "dois" })]).length, 2));
@@ -85,8 +131,8 @@ describe("radar: ligações", () => {
 describe("radar: o que procurar", () => {
   const kw = (id: string, o = {}) => ({ id, text: `palavra ${id}`, country: "", searchedAt: null, ...o });
   const cp = (id: string, o = {}) => ({ id, name: `Loja ${id}`, pageId: "12345", country: "", searchedAt: null, ...o });
-  const plan = (scope: Parameters<typeof planTargets>[0]["scope"], o: { keywords?: ReturnType<typeof kw>[]; competitors?: ReturnType<typeof cp>[] } = {}) =>
-    planTargets({ scope, countries: ["DE", "AT"], keywords: o.keywords ?? [kw("k")], competitors: o.competitors ?? [cp("c")] });
+  const plan = (scope: Parameters<typeof planTargets>[0]["scope"], o: { keywords?: ReturnType<typeof kw>[]; competitors?: ReturnType<typeof cp>[]; methods?: RadarMethod[]; methodSeen?: Record<string, Date> } = {}) =>
+    planTargets({ scope, countries: ["DE", "AT"], keywords: o.keywords ?? [kw("k")], competitors: o.competitors ?? [cp("c")], methods: o.methods ?? [], methodSeen: o.methodSeen ?? {} });
 
   it("concorrentes primeiro, em cada país das definições", () =>
     assert.deepEqual(plan({ kind: "tudo", value: "" }).map((t) => `${t.kind}-${t.country}`), ["concorrente-DE", "concorrente-AT", "palavra-DE", "palavra-AT"]));
@@ -96,6 +142,17 @@ describe("radar: o que procurar", () => {
     assert.ok(plan({ kind: "concorrente", value: "c" }).every((t) => t.kind === "concorrente"));
     assert.ok(plan({ kind: "pais", value: "FR" }).every((t) => t.country === "FR"));
     assert.equal(plan({ kind: "pais", value: "US" }).length, 0);
+  });
+  it("métodos do Emanuel: a parte do link, com a terminação do país e .com", () => {
+    const only = { keywords: [], competitors: [] };
+    assert.deepEqual(plan({ kind: "pais", value: "IT" }, { ...only, methods: ["colecoes"] }).map((t) => [t.kind, t.country, t.terms]), [["metodo", "IT", ".it/collections"], ["metodo", "IT", ".com/collections"]]);
+    assert.deepEqual(plan({ kind: "metodo", value: "paginas" }).map((t) => t.terms), [".de/pages", ".com/pages", ".at/pages", ".com/pages"]);
+    assert.equal(plan({ kind: "tudo", value: "" }, only).length, 0);
+    assert.equal(plan({ kind: "palavra", value: "k" }, { methods: ["colecoes"] }).every((t) => t.kind === "palavra"), true);
+  });
+  it("métodos e palavras alternam: primeiro o que não se vê há mais tempo", () => {
+    const r = plan({ kind: "pais", value: "DE" }, { competitors: [], keywords: [kw("k", { searchedAt: new Date(100) })], methods: ["colecoes"], methodSeen: { colecoes_DE_de: new Date(200) } });
+    assert.deepEqual(r.map((t) => t.id), ["colecoes_DE_com", "k", "colecoes_DE_de"]);
   });
   it("o país escrito na palavra manda", () => assert.deepEqual(plan({ kind: "tudo", value: "" }, { competitors: [], keywords: [kw("k", { country: "Alemanha / FR" })] }).map((t) => t.country), ["DE", "FR"]));
   it("começa pelo que não se vê há mais tempo", () => {

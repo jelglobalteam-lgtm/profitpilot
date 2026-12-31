@@ -20,7 +20,7 @@ const ad = (snapshot: object, id: unknown = 123) => ({ success: true, adArchiveI
 const fatal = (is: boolean, text: RegExp) => (e: unknown) => e instanceof MaterialError && e.fatal === is && text.test(e.message) && !e.message.includes(KEY);
 
 describe("Material do anúncio", () => {
-  it("o radar pede 14 dias", () => assert.equal(RADAR_DEFAULTS.minDays, 14));
+  it("o radar pede 14 dias", () => assert.equal(RADAR_DEFAULTS.filters.minDays, 14));
 
   it("lê a imagem e a ligação, sem pôr a chave no endereço", async () => {
     const f = fake(reply(ad({ images: [{ original_image_url: IMG }], link_url: "https://loja.example/products/casaco?utm_source=fb&variant=7&fbclid=x#a" })));

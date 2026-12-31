@@ -1,3 +1,5 @@
+import { ASSISTANT_METHODS } from "@/lib/radar/core";
+
 /**
  * O que cada agente pode fazer. Nenhuma ferramenta aprova, publica, envia mensagens, lê clientes ou encomendas,
  * nem fala diretamente com a Shopify: isso fica sempre para uma pessoa na app.
@@ -48,15 +50,20 @@ const obj = (properties: Record<string, unknown>, required: string[] = []): Sche
 export const AGENT_TOOLS: AgentTool[] = [
   {
     name: "research_context", scope: "pesquisa", writes: false,
-    description: "Palavras, concorrentes, países, lojas a ignorar e as últimas decisões com o motivo. Ler antes de sugerir, para não repetir o que já foi rejeitado.",
+    description: "Palavras, concorrentes, países, filtros em uso, métodos, lojas a ignorar e as últimas decisões com o motivo. Ler antes de sugerir, para não repetir o que já foi rejeitado. Os filtros são os que a equipa escolheu na app: respeitar os valores de `filters`; um filtro que não venha na lista não se aplica.",
     inputSchema: obj({}),
   },
   {
     name: "suggestion_propose", scope: "pesquisa", writes: true,
-    description: "Sugere uma coleção ou um produto de um concorrente. Fica «Por aprovar» com a etiqueta de quem a encontrou; quem aprova é uma pessoa na app.",
+    description: "Sugere uma coleção ou um produto de um concorrente. Em lojas_google, trustpilot e google_vpn é preciso visits_month, e a app recusa abaixo do filtro minVisits. Fica «Por aprovar» com a etiqueta de quem a encontrou; quem aprova é uma pessoa na app.",
     inputSchema: obj(
-      { title: str("Nome da peça ou da coleção"), store_link: str("Ligação da coleção ou do produto do concorrente"), reason: str("Porque vale a pena, com as provas encontradas e a data"), country: str("País, por exemplo DE") },
-      ["title", "store_link", "reason"],
+      {
+        title: str("Nome da peça ou da coleção"), store_link: str("Ligação da coleção ou do produto do concorrente"), reason: str("Porque vale a pena, com as provas encontradas e a data"), country: str("País, por exemplo DE"),
+        method: { type: "string", enum: Object.keys(ASSISTANT_METHODS), description: "Como se encontrou" },
+        visits_month: { type: "number", description: "Visitas da loja por mês, tal como a fonte as mostra. Não estimar." },
+        countries: { type: "array", maxItems: 27, items: { type: "string" }, description: "Países onde a mesma peça foi vista, por código" },
+      },
+      ["title", "store_link", "reason", "method"],
     ),
   },
   {
@@ -66,12 +73,12 @@ export const AGENT_TOOLS: AgentTool[] = [
   },
   {
     name: "suggestion_check", scope: "conferencia", writes: true,
-    description: "Regista a conferência de uma sugestão: é roupa, serve para as lojas e não é repetida. É só um aviso: não aprova nem rejeita.",
+    description: "Regista a conferência de uma sugestão: é roupa, a loja é de dropshipping, serve para as nossas lojas e não é repetida. É só um aviso: não aprova nem rejeita.",
     inputSchema: obj({ id: str("Id da sugestão"), result: { type: "string", enum: ["passa", "rever"] }, note: str("O que foi visto. Obrigatório quando é «rever».") }, ["id", "result"]),
   },
   {
     name: "competitor_save", scope: "pesquisa", writes: true,
-    description: "Guarda os números e os mais vendidos de um concorrente (Winning Hunter). Um concorrente novo tem de faturar pelo menos 100 mil euros por mês. research_context diz quais têm dados com menos de 14 dias: esses não se voltam a consultar. Marcar brand=true nas peças com marca ou desenho próprio da loja.",
+    description: "Guarda os números e os mais vendidos de um concorrente (Winning Hunter). Uma loja nova tem de faturar pelo menos 100 mil euros por mês ou ter as visitas do filtro minTrackVisits. research_context diz quais têm dados com menos de 14 dias: esses não se voltam a consultar. Marcar brand=true nas peças com marca ou desenho próprio da loja.",
     inputSchema: obj(
       {
         link: str("Endereço da loja"), name: str("Nome"), country: str("País, por exemplo DE"), revenue_eur_month: { type: "number" }, visits_month: { type: "number" },
@@ -80,7 +87,7 @@ export const AGENT_TOOLS: AgentTool[] = [
           items: { type: "object", properties: { title: { type: "string" }, link: { type: "string" }, image: { type: "string" }, price: { type: "number" }, brand: { type: "boolean" } }, required: ["title", "link"], additionalProperties: false },
         },
       },
-      ["link", "revenue_eur_month"],
+      ["link"],
     ),
   },
   {

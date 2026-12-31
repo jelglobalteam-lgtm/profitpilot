@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { ExternalLink, Loader2, Radar } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
-import { LINK_KIND_LABEL, STRONG_COPIES, isFoundByAi, type LinkKind } from "@/lib/radar/core";
+import { LINK_KIND_LABEL, METHOD_KEYS, RADAR_METHODS, STRONG_COPIES, isFoundByAi, type LinkKind } from "@/lib/radar/core";
 import { REJECT_REASONS, type ApproveMode } from "@/lib/radar/decision-core";
 import type { RadarView, SuggestionView } from "@/lib/radar/suggestions";
 import type { CompetitorStoreView } from "@/lib/competitor-stores-types";
@@ -11,6 +11,7 @@ import type { ResearchKeywordView } from "@/lib/research-keywords";
 import { cn } from "@/lib/utils";
 import { fitUnder1MB } from "../operacao/montagem/shared";
 import { approveSuggestionAction, rejectSuggestionAction, saveIgnoredAction, saveRadarSettingsAction, setStoreLinkAction } from "./radar-actions";
+import { RadarFilters } from "./radar-filters";
 import { TagList } from "./tag-list";
 
 const input = "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent";
@@ -43,7 +44,7 @@ function SearchNow({ view, keywords, competitors }: { view: RadarView; keywords:
     setBusy(true);
     setError("");
     const [kind, value] = scope.split("|");
-    const label = kind === "palavra" ? keywords.find((k) => k.id === value)?.text : kind === "concorrente" ? competitors.find((c) => c.id === value)?.name : value;
+    const label = kind === "palavra" ? keywords.find((k) => k.id === value)?.text : kind === "concorrente" ? competitors.find((c) => c.id === value)?.name : kind === "metodo" ? METHOD_KEYS.filter((m) => m === value).map((m) => RADAR_METHODS[m].label)[0] : value;
     try {
       const r = await fetch("/api/radar/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, value, label: (label ?? "").slice(0, 120) }) });
       if (!r.ok) setError(((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? "Não foi possível começar.");
@@ -62,6 +63,7 @@ function SearchNow({ view, keywords, competitors }: { view: RadarView; keywords:
           <select className={cn(input, "mt-1")} value={scope} onChange={(e) => setScope(e.target.value)} disabled={running}>
             <option value="tudo|">Tudo</option>
             <optgroup label="Só um país">{view.settings.countries.map((c) => <option key={c} value={`pais|${c}`}>{c}</option>)}</optgroup>
+            <optgroup label="Só um método">{METHOD_KEYS.map((m) => <option key={m} value={`metodo|${m}`}>{RADAR_METHODS[m].label}</option>)}</optgroup>
             <optgroup label="Só um concorrente">{competitors.filter((c) => c.facebookPageId).map((c) => <option key={c.id} value={`concorrente|${c.id}`}>{c.name || c.competitorLink}</option>)}</optgroup>
             <optgroup label="Só uma palavra">{keywords.map((k) => <option key={k.id} value={`palavra|${k.id}`}>{k.text}</option>)}</optgroup>
           </select>
@@ -151,6 +153,11 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
         )}
       </div>
       <TagList tags={s.tags} />
+      {(s.method || s.countries.length > 1 || s.visits != null) && (
+        <p className="text-xs text-muted-foreground">
+          {[s.method, s.countries.length > 1 && `Visto em ${s.countries.length} países: ${s.countries.join(", ")}`, s.visits != null && `${num(s.visits)} visitas por mês`].filter(Boolean).join(" · ")}
+        </p>
+      )}
       <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
         {[
           ["Gasto estimado", s.spendEur == null ? "—" : `${num(s.spendEur)} €`],
@@ -312,6 +319,7 @@ export function RadarPanel({ view, keywords, competitors, onlyAi }: { view: Rada
   return (
     <div className="space-y-4">
       <SearchNow view={view} keywords={keywords} competitors={competitors} />
+      {view.canApprove && <RadarFilters view={view} />}
       {view.canApprove && <Settings view={view} />}
       {rows.length ? (
         <ul className="space-y-3">{rows.map((s) => <Card key={s.id} s={s} view={view} />)}</ul>

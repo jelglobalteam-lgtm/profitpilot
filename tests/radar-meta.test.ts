@@ -28,6 +28,14 @@ describe("Biblioteca de Anúncios", () => {
     assert.match(f.urls[1], /after=abc/);
     for (const u of f.urls) assert.ok(!u.includes(TOKEN));
   });
+  it("a parte de um link procura-se como frase exata; as palavras não", async () => {
+    const f = fake(() => reply({ data: [] }));
+    await searchAds({ ...q, terms: ".it/collections", exact: true }, TOKEN, f.deps);
+    await searchAds(q, TOKEN, f.deps);
+    assert.equal(new URL(f.urls[0]).searchParams.get("search_type"), "KEYWORD_EXACT_PHRASE");
+    assert.equal(new URL(f.urls[0]).searchParams.get("search_terms"), ".it/collections");
+    assert.equal(new URL(f.urls[1]).searchParams.get("search_type"), null);
+  });
   it("pára no número de páginas pedido", async () => {
     const f = fake(() => reply({ data: [row("1")], paging: { next: "x", cursors: { after: "a" } } }));
     await searchAds({ ...q, pages: 2 }, TOKEN, f.deps);

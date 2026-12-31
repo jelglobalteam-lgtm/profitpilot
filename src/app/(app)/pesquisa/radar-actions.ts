@@ -6,7 +6,7 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
-import { countryCode } from "@/lib/radar/core";
+import { MAX_RESULTS, countryCode, filterProblem, isMethod } from "@/lib/radar/core";
 import type { ApproveMode } from "@/lib/radar/decision-core";
 import { approveSuggestion, rejectSuggestion, setStoreLink, type Destination } from "@/lib/radar/suggestions";
 import { syncPieces } from "@/lib/collection-flow/pieces";
@@ -62,6 +62,29 @@ export async function saveIgnoredAction(text: string): Promise<Result> {
     const ignored = [...new Set(String(text).split(/[\n,]+/).map((s) => s.trim().toLowerCase().slice(0, 100)).filter(Boolean))].slice(0, 300);
     await connectToDatabase();
     await RadarSettings.updateOne({ workspaceId: new mongoose.Types.ObjectId(user.workspaceId) }, { $set: { ignored } }, { upsert: true });
+  });
+}
+
+const filtersSchema = z.object({
+  filters: z.array(z.object({ key: z.string().max(40), value: z.number("Escreva um número em cada filtro.") })).max(20),
+  methods: z.array(z.string().max(40)).max(10),
+  limit: z.number("Máximo de sugestões inválido.").int("O máximo de sugestões é um número inteiro.").min(1, "Pelo menos 1 sugestão por pesquisa.").max(MAX_RESULTS, `No máximo ${MAX_RESULTS} sugestões por pesquisa.`),
+});
+
+/** Filtros e métodos da pesquisa: muda quem aprova coleções. Valem para o radar e para o assistente. */
+export async function saveFiltersAction(input: { filters: { key: string; value: number }[]; methods: string[]; limit: number }): Promise<Result> {
+  return run(async (user) => {
+    if (!canApprove(user)) throw new Error(NO_APPROVAL);
+    const d = filtersSchema.parse(input);
+    const bad = filterProblem(d.filters);
+    if (bad) throw new Error(bad);
+    if (new Set(d.filters.map((f) => f.key)).size !== d.filters.length) throw new Error("Há um filtro repetido.");
+    await connectToDatabase();
+    await RadarSettings.updateOne(
+      { workspaceId: new mongoose.Types.ObjectId(user.workspaceId) },
+      { $set: { filters: d.filters, methods: [...new Set(d.methods.filter(isMethod))], limit: d.limit } },
+      { upsert: true },
+    );
   });
 }
 

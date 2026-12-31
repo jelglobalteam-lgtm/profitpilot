@@ -11,6 +11,14 @@ const RadarSettingsSchema = new Schema(
     cpmEur: { type: Number, min: 1, max: 100, default: null },
     /** Nomes ou domínios a deixar de fora. */
     ignored: { type: [String], default: undefined },
+    /** Filtros em uso. Sem o campo, os de origem; lista vazia, nenhum. */
+    filters: { type: [new Schema({ key: { type: String, required: true }, value: { type: Number, required: true } }, { _id: false })], default: undefined },
+    /** Métodos por parte do link que entram na pesquisa completa. */
+    methods: { type: [String], default: undefined },
+    /** Máximo de sugestões por pesquisa. */
+    limit: { type: Number, min: 1, max: 50, default: null },
+    /** Quando se procurou cada método em cada país, para começar pelo que ficou por ver. */
+    methodSeen: { type: Schema.Types.Mixed, default: undefined },
     /** Até quando a chave da Meta funciona (null = não se sabe). */
     tokenExpiresAt: { type: Date, default: null },
   },

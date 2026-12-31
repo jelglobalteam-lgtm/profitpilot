@@ -18,7 +18,7 @@ export class MetaError extends Error {
   }
 }
 
-export type MetaQuery = { country: string; terms?: string; pageId?: string; startedUntil: string; pages: number };
+export type MetaQuery = { country: string; terms?: string; /** As palavras seguidas, tal como estão. */ exact?: boolean; pageId?: string; startedUntil: string; pages: number };
 type Raw = Record<string, unknown>;
 type Deps = { fetch?: typeof fetch; wait?: (ms: number) => Promise<void> };
 
@@ -88,7 +88,7 @@ export async function searchAds(q: MetaQuery, token: string, deps: Deps = {}): P
         ad_delivery_date_max: q.startedUntil,
         fields: FIELDS,
         limit: "100",
-        ...(q.pageId ? { search_page_ids: JSON.stringify([q.pageId]) } : { search_terms: (q.terms ?? "").slice(0, 100) }),
+        ...(q.pageId ? { search_page_ids: JSON.stringify([q.pageId]) } : { search_terms: (q.terms ?? "").slice(0, 100), ...(q.exact ? { search_type: "KEYWORD_EXACT_PHRASE" } : {}) }),
         ...(after ? { after } : {}),
       },
       token,
