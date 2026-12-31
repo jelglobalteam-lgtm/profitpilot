@@ -8,6 +8,7 @@ import {
   adMetrics, groupAds, planTargets, selectAds, type RadarAd, type RadarRules, type RunScope,
 } from "@/lib/radar/core";
 import { enrichSuggestions } from "@/lib/radar/enrich";
+import { inParallel } from "@/lib/radar/parallel";
 import { MetaError, searchAds, tokenExpiry } from "@/lib/radar/meta";
 import { CompetitorStore } from "@/models/CompetitorStore";
 import { RadarSettings } from "@/models/RadarSettings";
@@ -102,28 +103,19 @@ export async function executeRun(id: Id): Promise<{ found: number; failed: boole
     const startedUntil = new Date(Date.now() - (settings.minDays - 1) * 86_400_000).toISOString().slice(0, 10);
     const ads: RadarAd[] = [];
     const problems = new Set<string>();
-    let stop = false;
-    let next = 0;
-    const worker = async () => {
-      while (!stop && next < targets.length) {
-        if (Date.now() - started > BUDGET_MS || (await loadPause(RADAR_ROUTINE)).paused) {
-          stop = true;
-          break;
-        }
-        const t = targets[next++];
-        try {
-          const got = await searchAds({ country: t.country, terms: t.terms, pageId: t.pageId, startedUntil, pages: PAGES }, token);
-          ads.push(...got);
-          searched++;
-          const mark = { $set: { radarSearchedAt: new Date() } };
-          await (t.kind === "palavra" ? ResearchKeyword.updateOne({ _id: t.id }, mark) : CompetitorStore.updateOne({ _id: t.id }, mark));
-        } catch (e) {
-          problems.add(e instanceof MetaError ? e.message : "Uma das procuras falhou.");
-          if (e instanceof MetaError && e.fatal) stop = true;
-        }
+    const halt = async () => Date.now() - started > BUDGET_MS || (await loadPause(RADAR_ROUTINE)).paused;
+    await inParallel(targets, PARALLEL, halt, async (t) => {
+      try {
+        const got = await searchAds({ country: t.country, terms: t.terms, pageId: t.pageId, startedUntil, pages: PAGES }, token);
+        ads.push(...got);
+        searched++;
+        const mark = { $set: { radarSearchedAt: new Date() } };
+        await (t.kind === "palavra" ? ResearchKeyword.updateOne({ _id: t.id }, mark) : CompetitorStore.updateOne({ _id: t.id }, mark));
+      } catch (e) {
+        problems.add(e instanceof MetaError ? e.message : "Uma das procuras falhou.");
+        if (e instanceof MetaError && e.fatal) return "stop";
       }
-    };
-    await Promise.all(Array.from({ length: PARALLEL }, worker));
+    });
     adsRead = ads.length;
 
     const grouped = groupAds(ads);

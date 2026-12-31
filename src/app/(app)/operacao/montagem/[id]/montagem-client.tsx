@@ -495,7 +495,7 @@ function Header({
           )
         )}
       </div>
-      <OwnCollection view={view} run={run} disabled={disabled || !canEdit} setNotice={setNotice} />
+      <OwnCollection view={view} flow={flow} run={run} disabled={disabled || !canEdit} setNotice={setNotice} />
     </div>
   );
 }
@@ -594,11 +594,13 @@ function ProductTagField({ view, run, disabled }: { view: BuildView; run: RunFn;
 
 function OwnCollection({
   view,
+  flow,
   run,
   disabled,
   setNotice,
 }: {
   view: BuildView;
+  flow: boolean;
   run: RunFn;
   disabled: boolean;
   setNotice: (s: string | null) => void;
@@ -651,8 +653,8 @@ function OwnCollection({
           </>
         ) : (
           <>
-            Se a coleção já existe numa das suas lojas, cole aqui o link dela ou de um dos seus produtos. Sem link, a importação cria «
-            {view.sources.find((s) => s.kind === "collection" && s.title)?.title || view.title}» com a etiqueta {view.tag}.
+            Se a coleção já existe numa das suas lojas, cole aqui o link dela ou de um dos seus produtos. Sem link, a importação cria{" "}
+            {flow ? "a coleção, sem o nome da loja de origem," : `«${view.sources.find((s) => s.kind === "collection" && s.title)?.title || view.title}»`} com a etiqueta {view.tag}.
           </>
         )}
       </p>

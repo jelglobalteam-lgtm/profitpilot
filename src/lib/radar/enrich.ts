@@ -2,6 +2,7 @@ import "server-only";
 import type mongoose from "mongoose";
 import { MAX_IMAGE_BYTES } from "@/lib/collection-build/assets";
 import { linkKind } from "@/lib/radar/core";
+import { inParallel } from "@/lib/radar/parallel";
 import { MaterialError, downloadAdImage, readAdMaterial } from "@/lib/radar/material";
 import { RadarImage } from "@/models/RadarImage";
 import { ResearchSuggestion } from "@/models/ResearchSuggestion";
@@ -36,48 +37,37 @@ export async function enrichSuggestions(workspaceId: mongoose.Types.ObjectId, i:
   try {
     const rows = await ResearchSuggestion.find({ workspaceId, status: "por_aprovar", source: "radar", adId: { $type: "string" }, "auto.done": { $ne: true }, "auto.tries": { $not: { $gte: MAX_TRIES } } })
       .sort({ spendEur: -1 }).limit(PER_RUN).select("adId storeLink image").lean();
-    let next = 0;
-    let stop = false;
-    const worker = async () => {
-      while (!stop && next < rows.length) {
-        if (Date.now() > i.until || (await i.paused())) {
-          stop = true;
-          break;
+    await inParallel(rows, PARALLEL, async () => Date.now() > i.until || (await i.paused()), async (s) => {
+      const open = { _id: s._id, status: "por_aprovar" as const };
+      try {
+        if (s.storeLink && s.image) {
+          await ResearchSuggestion.updateOne(open, { $set: { "auto.done": true } });
+          return;
         }
-        const s = rows[next++];
-        const open = { _id: s._id, status: "por_aprovar" as const };
-        try {
-          if (s.storeLink && s.image) {
-            await ResearchSuggestion.updateOne(open, { $set: { "auto.done": true } });
-            continue;
-          }
-          const m = await readAdMaterial(s.adId!, key);
-          if (m.storeLink) await ResearchSuggestion.updateOne({ ...open, storeLink: "" }, { $set: { storeLink: m.storeLink, kind: linkKind(m.storeLink) ?? "", "auto.link": true } });
-          if (m.imageUrl && !s.image) {
-            const file = await fit(await downloadAdImage(m.imageUrl));
-            await RadarImage.updateOne(
-              { suggestionId: s._id },
-              { $set: { workspaceId, bytes: file.bytes, contentType: "image/jpeg", width: file.width, height: file.height } },
-              { upsert: true },
-            );
-            const r = await ResearchSuggestion.updateOne(open, { $set: { "auto.image": { width: file.width, height: file.height, sourceUrl: m.imageUrl } } });
-            // Decidida enquanto se descarregava: não fica uma imagem perdida.
-            if (!r.matchedCount) await RadarImage.deleteOne({ suggestionId: s._id });
-          }
-          const missing = [!m.imageUrl && "a imagem", !m.storeLink && "a ligação da loja"].filter(Boolean).join(" e ");
-          await ResearchSuggestion.updateOne(open, { $set: { "auto.done": true, "auto.note": missing ? `O anúncio não traz ${missing}.` : "" } });
-        } catch (e) {
-          const known = e instanceof MaterialError;
-          if (known && e.fatal) {
-            stop = true;
-            warning = `${e.message} Junte as imagens e as ligações à mão.`;
-            break;
-          }
-          await ResearchSuggestion.updateOne(open, { $inc: { "auto.tries": 1 }, $set: { "auto.note": known ? e.message : "A imagem não ficou guardada." } });
+        const m = await readAdMaterial(s.adId!, key);
+        if (m.storeLink) await ResearchSuggestion.updateOne({ ...open, storeLink: "" }, { $set: { storeLink: m.storeLink, kind: linkKind(m.storeLink) ?? "", "auto.link": true } });
+        if (m.imageUrl && !s.image) {
+          const file = await fit(await downloadAdImage(m.imageUrl));
+          await RadarImage.updateOne(
+            { suggestionId: s._id },
+            { $set: { workspaceId, bytes: file.bytes, contentType: "image/jpeg", width: file.width, height: file.height } },
+            { upsert: true },
+          );
+          const r = await ResearchSuggestion.updateOne(open, { $set: { "auto.image": { width: file.width, height: file.height, sourceUrl: m.imageUrl } } });
+          // Decidida enquanto se descarregava: não fica uma imagem perdida.
+          if (!r.matchedCount) await RadarImage.deleteOne({ suggestionId: s._id });
         }
+        const missing = [!m.imageUrl && "a imagem", !m.storeLink && "a ligação da loja"].filter(Boolean).join(" e ");
+        await ResearchSuggestion.updateOne(open, { $set: { "auto.done": true, "auto.note": missing ? `O anúncio não traz ${missing}.` : "" } });
+      } catch (e) {
+        const known = e instanceof MaterialError;
+        if (known && e.fatal) {
+          warning = `${e.message} Junte as imagens e as ligações à mão.`;
+          return "stop";
+        }
+        await ResearchSuggestion.updateOne(open, { $inc: { "auto.tries": 1 }, $set: { "auto.note": known ? e.message : "A imagem não ficou guardada." } });
       }
-    };
-    await Promise.all(Array.from({ length: PARALLEL }, worker));
+    });
   } catch {
     warning = "Não foi possível juntar as imagens. Junte-as à mão.";
   }
