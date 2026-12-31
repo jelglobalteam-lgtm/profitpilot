@@ -64,7 +64,7 @@ export default async function WhatsAppPage() {
     const name = c.name || "(sem nome)";
     const n = countBy.get(c.jid) ?? 0;
     if (n === 0) continue;
-    const role = c.jid === bridge?.miaChatJid ? "mia" : c.jid === bridge?.teamChatJid ? "equipa" : bridge?.primeflowChatJid && c.jid === bridge.primeflowChatJid ? "primeflow" : "";
+    const role = c.jid === bridge?.miaChatJid ? "mia" : c.jid === bridge?.teamChatJid ? "equipa" : bridge?.primeflowChatJid && c.jid === bridge.primeflowChatJid ? "primeflow" : bridge?.agencyChatJid && c.jid === bridge.agencyChatJid ? "agencia" : "";
     const prev = byName.get(name.toLowerCase());
     if (!prev || role || n > prev.messages) byName.set(name.toLowerCase(), { jid: c.jid, name, messages: (prev?.messages ?? 0) + n, role });
   }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { PesquisaClient } from "./pesquisa-client";
+import { loadRadar } from "@/lib/radar/suggestions";
 import { getCurrentUser } from "@/lib/auth";
 import { roleRank } from "@/lib/rbac";
 import { listResearchItems } from "@/lib/research";
@@ -12,6 +13,9 @@ export const metadata: Metadata = {
   title: "Pesquisa PR · ProfitPilot",
 };
 
+/** «Criar com best sellers» lê as peças na loja de origem. */
+export const maxDuration = 60;
+
 export default async function PesquisaPage({
   searchParams,
 }: {
@@ -19,6 +23,7 @@ export default async function PesquisaPage({
     q?: string;
     kind?: string;
     status?: string;
+    tab?: string;
   }>;
 }) {
   const user = await getCurrentUser();
@@ -35,9 +40,12 @@ export default async function PesquisaPage({
     ? (sp.status as ResearchStatus)
     : "all";
 
-  const rows = await listResearchItems(user, {});
-  const keywords = await listResearchKeywords(user);
-  const stores = await listCompetitorStores(user);
+  const [rows, keywords, stores, radar] = await Promise.all([
+    listResearchItems(user, {}),
+    listResearchKeywords(user),
+    listCompetitorStores(user),
+    loadRadar(user),
+  ]);
   const canEdit = roleRank(user.role) >= roleRank("editor");
 
   return (
@@ -45,10 +53,12 @@ export default async function PesquisaPage({
       rows={rows}
       keywords={keywords}
       stores={stores}
+      radar={radar}
       canEdit={canEdit}
       initialQ={sp.q ?? ""}
       initialKind={kind}
       initialStatus={status}
+      initialTab={sp.tab === "radar" ? "radar" : "items"}
     />
   );
 }

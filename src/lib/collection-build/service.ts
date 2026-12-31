@@ -333,7 +333,8 @@ export async function addTags(gql: AdminGql, items: Array<{ id: string; tags: st
 /** Garante a coleção inteligente (etiqueta = tag, ordem manual) e publica-a. */
 export async function ensureSmartCollection(
   gql: AdminGql,
-  opts: { existingId: string; tag: string; title: string; handle?: string },
+  /** `draft`: cria e ordena, mas não publica (coleções com aprovação). */
+  opts: { existingId: string; tag: string; title: string; handle?: string; draft?: boolean },
 ): Promise<string> {
   let id = opts.existingId;
   if (id) {
@@ -394,7 +395,7 @@ export async function ensureSmartCollection(
     if (err || !d.collectionCreate.collection) throw new Error(err ?? "Não foi possível criar a coleção.");
     id = d.collectionCreate.collection.id;
   }
-  await publishEverywhere(gql, [id], await publicationIds(gql));
+  if (!opts.draft) await publishEverywhere(gql, [id], await publicationIds(gql));
   return id;
 }
 
@@ -435,6 +436,9 @@ export async function reorderCollection(gql: AdminGql, collectionId: string, ord
   return ordered.length - present.length;
 }
 
+/** Estes dois caminhos publicam logo: as coleções com aprovação só saem pelo sim final. */
+const APPROVAL_ONLY = "Esta coleção só se publica no separador «Publicar», depois do sim final.";
+
 export type ApplyResult = {
   tagged: number;
   newCodes: string[];
@@ -446,6 +450,7 @@ export type ApplyResult = {
 /** Etiqueta, código JEL, publicação, coleção inteligente e ordem na loja principal. */
 export async function applyToMainStore(buildId: string, workspaceId?: string): Promise<ApplyResult> {
   const build = await loadBuild(buildId, workspaceId);
+  if (build.approvalFlow) throw new Error(APPROVAL_ONLY);
   if (!build.plan.length) throw new Error("Ainda não há produtos correspondidos. Use primeiro «Procurar correspondências».");
   const store = await loadStore(build.storeId);
   const gql = adminGqlFor(store);
@@ -732,6 +737,7 @@ export async function applyTargetStep(
 ): Promise<{ more: boolean; created: number; status: string; error?: string }> {
   const started = Date.now();
   const build = await loadBuild(buildId, workspaceId);
+  if (build.approvalFlow) throw new Error(APPROVAL_ONLY);
   const target = build.targets.find((t) => String(t.storeId) === storeId);
   if (!target) throw new Error("Loja não escolhida.");
   if (target.status === "awaiting_translation" || target.status === "pending") {

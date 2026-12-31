@@ -14,6 +14,14 @@
       "schedule": "0 6 * * *"
     },
     {
+      "path": "/api/cron/radar",
+      "schedule": "0 12 * * 1,4"
+    },
+    {
+      "path": "/api/cron/resultados",
+      "schedule": "0 9 * * *"
+    },
+    {
       "path": "/api/cron/aviso-ber",
       "schedule": "30 8 * * *"
     },

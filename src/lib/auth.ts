@@ -227,6 +227,8 @@ export type CurrentUser = {
   workspaceName: string;
   role: string;
   storeAccess: StoreAccess;
+  /** Lojas onde pode aprovar coleções (ver collection-approval.ts). */
+  collectionApproval: StoreAccess;
 };
 
 /**
@@ -297,6 +299,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     workspaceName: workspace.name,
     role,
     storeAccess: normalizeStoreAccess(membership.storeAccess ?? "all"),
+    collectionApproval: normalizeStoreAccess(membership.collectionApproval),
   };
 });
 

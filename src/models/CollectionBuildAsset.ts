@@ -14,6 +14,16 @@ const CollectionBuildAssetSchema = new Schema(
     bestSeller: { type: Boolean, default: false },
     /** Validado no WinningHunter: o criativo teve um gasto superior a 1000 €. */
     winningHunter: { type: Boolean, default: false },
+    /** Etiquetas da origem, como «Radar de Anúncios (+1000€)». Só na app. */
+    tags: { type: [String], default: [] },
+    suggestionId: { type: Schema.Types.ObjectId, ref: "ResearchSuggestion", default: null },
+    /** Pedido de criativos de onde veio. */
+    jobId: { type: Schema.Types.ObjectId, ref: "AgentJob", default: null },
+    /** Correção: a primeira imagem da série. */
+    rootAssetId: { type: Schema.Types.ObjectId, ref: "CollectionBuildAsset", default: null },
+    /** Conferência do Claude com as fotografias do fornecedor. "" = não se confere. */
+    check: { type: String, enum: ["", "por_conferir", "passa", "rever"], default: "" },
+    checkNote: { type: String, default: "" },
     note: { type: String, default: "" },
     originalName: { type: String, default: "" },
     contentType: { type: String, default: "image/jpeg" },

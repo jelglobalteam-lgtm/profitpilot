@@ -13,8 +13,8 @@ export const PREFIX = "copias/";
 export const MANIFEST = "manifesto.json";
 export const PROOFS = "registos.json";
 
-/** As sessões abertas não se guardam: repô-las voltaria a dar entrada a quem já saiu. O registo dos índices criados (db-indexes.ts) também não: numa base de dados reposta, criam-se de novo. */
-const SKIPPED = new Set(["sessions", "app_indexes"]);
+/** As sessões abertas e as chaves dos agentes não se guardam: repô-las voltaria a dar entrada a quem já saiu. O registo dos índices criados (db-indexes.ts) também não: numa base de dados reposta, criam-se de novo. */
+const SKIPPED = new Set(["sessions", "app_indexes", "agent_keys"]);
 
 export const isBackedUp = (name: string) => !name.startsWith("system.") && !SKIPPED.has(name);
 
@@ -66,6 +66,13 @@ const READ_ONLY_LABELS: Record<string, string> = {
   operationtasks: "Tarefas",
   stores: "Lojas",
   whatsapp_messages: "Mensagens do WhatsApp",
+  radar_suggestions: "Sugestões do radar",
+  radar_runs: "Pesquisas do radar",
+  radar_settings: "Definições do radar",
+  build_pieces: "Peças e cotações das coleções",
+  agent_jobs: "Pedidos de criativos",
+  agent_settings: "Quem faz cada tarefa",
+  agency_packages: "Pacotes para a agência",
   theme_backups: "Cópias de ficheiros dos temas",
 };
 

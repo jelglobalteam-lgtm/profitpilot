@@ -21,6 +21,10 @@ import { cn } from "@/lib/utils";
 import type { ResearchKeywordView } from "@/lib/research-keywords";
 import { KeywordsPanel } from "./keywords-panel";
 import { StoresSection } from "./stores-section";
+import { RadarPanel } from "./radar-panel";
+import { TagList } from "./tag-list";
+import { isFoundByAi } from "@/lib/radar/core";
+import type { RadarView } from "@/lib/radar/suggestions";
 import { ImportBox } from "./import-box";
 import { ActivityToggle } from "./activity-toggle";
 import { GlobalSearch } from "./global-search";
@@ -168,22 +172,27 @@ export function PesquisaClient({
   rows: allRows,
   keywords,
   stores,
+  radar,
   canEdit,
   initialQ,
   initialKind,
   initialStatus,
+  initialTab,
 }: {
   rows: ResearchItemView[];
   keywords: ResearchKeywordView[];
   stores: CompetitorStoreView[];
+  radar: RadarView;
   canEdit: boolean;
   initialQ: string;
   initialKind: ResearchKind | "all";
   initialStatus: ResearchStatus | "all";
+  initialTab: "items" | "radar";
 }) {
   const router = useRouter();
-  const [tab, setTab] = useState<"items" | "stores">("items");
-  const [kwOpen, setKwOpen] = useState(true);
+  const [tab, setTab] = useState<"items" | "radar" | "stores">(initialTab);
+  const [onlyAi, setOnlyAi] = useState(false);
+  const [kwOpen, setKwOpen] = useState(initialTab === "items");
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(() => emptyForm());
@@ -293,6 +302,7 @@ export function PesquisaClient({
   const rows = useMemo(() => {
     const term = norm(q);
     const base = allRows.filter((r) => {
+      if (onlyAi && !isFoundByAi(r.tags)) return false;
       if (activityFilter && r.activity !== activityFilter) return false;
       if (kindFilter !== "all" && r.kind !== kindFilter) return false;
       if (statusFilter !== "all" && r.status !== statusFilter) return false;
@@ -304,7 +314,7 @@ export function PesquisaClient({
       ).includes(term);
     });
     return applyColFilters(base, ITEM_COLS, colFilters);
-  }, [allRows, activityFilter, kindFilter, statusFilter, q, colFilters]);
+  }, [allRows, onlyAi, activityFilter, kindFilter, statusFilter, q, colFilters]);
 
   return (
     <div className="mx-auto max-w-[1600px] lg:flex lg:items-start lg:gap-6">
@@ -314,10 +324,11 @@ export function PesquisaClient({
         </h1>
         <GlobalSearch items={allRows} stores={stores} keywords={keywords} />
 
-        <div className="flex w-fit gap-1 rounded-lg border border-border bg-surface p-1 text-sm">
+        <div className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-lg border border-border bg-surface p-1 text-sm">
           {(
             [
               ["items", "Produtos & Coleções"],
+              ["radar", `Por aprovar${radar.suggestions.length ? ` (${radar.suggestions.length})` : ""}`],
               ["stores", "Lojas concorrentes"],
             ] as const
           ).map(([k, l]) => (
@@ -346,9 +357,17 @@ export function PesquisaClient({
             {kwOpen ? "Esconder keywords" : "Mostrar keywords"}
           </button>
         </div>
-        {canEdit && <ImportBox />}
-        {tab === "stores" ? (
-          <StoresSection stores={stores} canEdit={canEdit} />
+        {tab !== "stores" && (
+          <label className="flex w-fit items-center gap-2 text-sm">
+            <input type="checkbox" checked={onlyAi} onChange={(e) => setOnlyAi(e.target.checked)} />
+            Só encontrados por IA
+          </label>
+        )}
+        {canEdit && tab !== "radar" && <ImportBox />}
+        {tab === "radar" ? (
+          <RadarPanel view={radar} keywords={keywords} competitors={stores} onlyAi={onlyAi} />
+        ) : tab === "stores" ? (
+          <StoresSection stores={stores} approvalStores={radar.stores} canEdit={canEdit} />
         ) : (
           <>
             {error && (
@@ -699,6 +718,7 @@ export function PesquisaClient({
                           }
                           canEdit={canEdit}
                         />
+                        <TagList tags={row.tags} />
                         <EditableCell
                           target="item"
                           id={row.id}
@@ -907,6 +927,7 @@ export function PesquisaClient({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="font-medium">{row.name}</p>
+                      <TagList tags={row.tags} />
                       <p className="mt-0.5 text-xs text-muted-foreground">
                         {row.kindLabel} · {row.researchedAtLabel}
                         {row.market ? ` · ${row.market}` : ""}

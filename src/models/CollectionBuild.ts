@@ -87,6 +87,22 @@ const TargetSchema = new Schema(
   { _id: false },
 );
 
+/** Sim final e publicação de uma coleção com aprovação. */
+const PublicationSchema = new Schema(
+  {
+    status: { type: String, enum: ["a_publicar", "falhou", "publicada"], required: true },
+    at: { type: Date, required: true },
+    by: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    byName: { type: String, default: "" },
+    digest: { type: String, required: true },
+    seal: { type: String, required: true },
+    error: { type: String, default: "" },
+    lockedUntil: { type: Date, default: null },
+    pageUrl: { type: String, default: "" },
+  },
+  { _id: false },
+);
+
 const CollectionBuildSchema = new Schema(
   {
     workspaceId: { type: Schema.Types.ObjectId, ref: "Workspace", required: true, index: true },
@@ -144,6 +160,15 @@ const CollectionBuildSchema = new Schema(
     importReport: { type: Schema.Types.Mixed, default: null },
     /** Validação do Emanuel: { status: "ok" | "changes", note, at, by }. null = por validar. */
     importReview: { type: Schema.Types.Mixed, default: null },
+    /** Veio de uma sugestão aprovada: produtos em rascunho até ao sim final (ver collection-flow). As outras pastas não mudam. */
+    approvalFlow: { type: Boolean, default: false },
+    /** «Found by Claude» e a origem. Só na app. */
+    flowTags: { type: [String], default: [] },
+    publication: { type: PublicationSchema, default: null },
+    /** Títulos e textos de anúncio propostos por um assistente: { headlines, descriptions, at }. Quem envia pode mudá-los. */
+    adTexts: { type: Schema.Types.Mixed, default: null },
+    /** Conferência dos rascunhos pelo Claude: { result: "passa" | "rever", note, digest, at }. Só avisa. */
+    draftCheck: { type: Schema.Types.Mixed, default: null },
     /** Marcada à mão como publicada (anúncios no ar). */
     publishedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

@@ -201,6 +201,11 @@ export type BuildView = {
     state: "candidate" | "chosen" | "discarded";
     bestSeller: boolean;
     winningHunter: boolean;
+    /** Feita num pedido de criativos: tem conferência e aceita correções. */
+    generated: boolean;
+    check: string;
+    checkNote: string;
+    tags: string[];
     note: string;
     originalName: string;
     size: number;
@@ -332,6 +337,10 @@ export async function getBuildView(user: CurrentUser, id: string): Promise<Build
       state: a.state as "candidate" | "chosen" | "discarded",
       bestSeller: Boolean(a.bestSeller),
       winningHunter: Boolean(a.winningHunter),
+      generated: Boolean(a.jobId),
+      check: a.check ?? "",
+      checkNote: a.checkNote ?? "",
+      tags: a.tags ?? [],
       note: a.note ?? "",
       originalName: a.originalName ?? "",
       size: a.size ?? 0,

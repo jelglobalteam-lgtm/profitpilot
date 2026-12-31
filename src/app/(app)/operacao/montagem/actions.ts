@@ -22,7 +22,9 @@ import {
   removeTarget,
   type ApplyResult,
 } from "@/lib/collection-build/service";
+import { NO_APPROVAL, canApprove } from "@/lib/collection-approval";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
+import { tagSchema } from "@/lib/collection-build/tag";
 import { ensureCollectionBuildIndexes } from "@/lib/collection-build/indexes";
 import { findOwnStore, resolveOwnCollection } from "@/lib/collection-build/direct-import";
 import { buildImportReport } from "@/lib/collection-build/import-report";
@@ -62,23 +64,6 @@ function refresh(id?: string) {
   revalidatePath("/operacao/montagem");
   if (id) revalidatePath(`/operacao/montagem/${id}`);
 }
-
-/** Igual ao formulário: tira acentos, troca espaços por _ e retira o resto. */
-function cleanTag(v: string) {
-  return v
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toUpperCase()
-    .trim()
-    .replace(/\s+/g, "_")
-    .replace(/[^A-Z0-9_-]/g, "");
-}
-
-const tagSchema = z
-  .string()
-  .transform(cleanTag)
-  .pipe(z.string().min(2, "A etiqueta precisa de pelo menos 2 caracteres.")
-  .max(30, "A etiqueta pode ter até 30 caracteres."));
 
 export async function createBuildAction(input: {
   tag: string;
@@ -182,6 +167,7 @@ export async function setCreativesOkAction(input: { id: string; ok: boolean }): 
     const user = await editor();
     const build = await CollectionBuild.findOne({ _id: input.id, workspaceId: user.workspaceId, deletedAt: null }).lean();
     if (!build) return { error: "Montagem não encontrada." };
+    if (build.approvalFlow && !canApprove(user, String(build.storeId))) return { error: NO_APPROVAL };
     if (input.ok) {
       const chosen = await CollectionBuildAsset.countDocuments({
         buildId: build._id,
@@ -350,6 +336,7 @@ export async function deleteProductReferenceAction(id: string): Promise<Result> 
 export async function setPublishedAction(input: { id: string; published: boolean }): Promise<Result> {
   try {
     const user = await editor();
+    if (await CollectionBuild.exists({ _id: input.id, workspaceId: user.workspaceId, approvalFlow: true })) return { error: "Esta coleção publica-se no separador «Publicar», depois do sim final." };
     const r = await CollectionBuild.updateOne(
       { _id: input.id, workspaceId: user.workspaceId, deletedAt: null },
       { $set: { publishedAt: input.published ? new Date() : null } },
@@ -410,6 +397,9 @@ export async function duplicateBuildAction(input: {
       title,
       storeId: store._id,
       notes: src.notes ?? "",
+      // A cópia de uma coleção com aprovação continua a precisar do sim final.
+      approvalFlow: src.approvalFlow,
+      flowTags: src.flowTags,
       sources: (src.sources ?? []).map((l) => {
         const { _id, ...rest } = l as typeof l & { _id?: unknown };
         void _id;

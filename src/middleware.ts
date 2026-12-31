@@ -65,6 +65,10 @@ export function middleware(request: NextRequest) {
   if (
     pathname.startsWith("/api/cron/") ||
     pathname.startsWith("/api/mcp/") ||
+    // Agentes: chave própria no cabeçalho, verificada na route.
+    pathname === "/api/agents" ||
+    // Pacote da agência: a ligação privada é a chave, verificada na página e na route.
+    pathname.startsWith("/api/entrega/") ||
     pathname.startsWith("/api/webhooks/") ||
     // Ponte WhatsApp no GitHub Actions (token OIDC do GitHub verificado na route).
     pathname === "/api/whatsapp/ponte" ||
@@ -72,6 +76,15 @@ export function middleware(request: NextRequest) {
     pathname === "/api/cs-images"
   ) {
     return applySecurityHeaders(NextResponse.next());
+  }
+
+  if (pathname.startsWith("/entrega/")) {
+    const response = applySecurityHeaders(NextResponse.next());
+    // A ligação é secreta: não vai no «referer» nem fica em motores de busca.
+    response.headers.set("Referrer-Policy", "no-referrer");
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    response.headers.set("Cache-Control", "no-store");
+    return response;
   }
 
   const authed = hasSession(request);

@@ -40,6 +40,10 @@ const ResearchItemSchema = new Schema(
     },
     /** Ativa / Desativa (manual); "" = por definir. */
     activity: { type: String, enum: ["active", "inactive", ""], default: "" },
+    /** «Found by Claude» e a origem. Só na app: não vão para a Shopify. */
+    tags: { type: [String], default: [] },
+    suggestionId: { type: Schema.Types.ObjectId, ref: "ResearchSuggestion", default: null },
+    buildId: { type: Schema.Types.ObjectId, ref: "CollectionBuild", default: null },
     createdBy: {
       type: Schema.Types.ObjectId,
       ref: "User",

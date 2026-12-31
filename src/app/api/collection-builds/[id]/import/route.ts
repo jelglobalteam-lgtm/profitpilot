@@ -25,7 +25,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     if (!mongoose.isValidObjectId(id)) return NextResponse.json({ error: "Montagem inválida." }, { status: 400 });
     await connectToDatabase();
     const build = await CollectionBuild.findOne({ _id: id, workspaceId: user.workspaceId, deletedAt: null })
-      .select("storeId importRun importConfirmedAt")
+      .select("storeId importRun importConfirmedAt approvalFlow")
       .lean();
     if (!build || !canAccessStore(user.storeAccess, String(build.storeId))) {
       return NextResponse.json({ error: "Montagem não encontrada." }, { status: 404 });
@@ -54,7 +54,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
       canAccessStore(user.storeAccess, storeId),
     );
     // Relatório das alterações e verificação contra as regras (fica na montagem).
-    if (progress.phase === "finished") {
+    if (progress.phase === "finished" && !build.approvalFlow) {
       after(() => buildImportReport(id, { resetReview: true }).catch(() => undefined));
     }
     return NextResponse.json({ ok: true, ...progress });

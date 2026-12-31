@@ -6,7 +6,7 @@ import { toolRunsWhilePaused, type PauseState } from "@/lib/automation-pause-cor
 
 type Zone = "Europe/Lisbon" | "UTC";
 export type Schedule =
-  | { kind: "horas"; times: string[]; tz: Zone; /** 0 = domingo; sem isto, todos os dias. */ weekday?: number }
+  | { kind: "horas"; times: string[]; tz: Zone; /** 0 = domingo; sem isto, todos os dias. */ weekday?: number | number[] }
   | { kind: "hora_a_hora"; minute: number }
   /** De 15 em 15 minutos, com a leitura do WhatsApp. */
   | { kind: "ponte" }
@@ -379,6 +379,78 @@ export const ROUTINES: Routine[] = [
     stop: { withAll: true, resume: NEXT_TIME, stops: "As decisões, as alterações nas campanhas e os lançamentos feitos pela Agência.", keeps: "As campanhas ficam no Google como estão, a correr e a gastar." },
   },
   {
+    key: "radar",
+    group: G.lojas,
+    label: "Radar de Anúncios",
+    does: "Procura na Biblioteca de Anúncios da Meta anúncios fortes dos concorrentes e das palavras da Pesquisa PR e põe-nos por aprovar.",
+    unit: "sugestões novas",
+    every: "Às segundas e quintas às 12:00 (13:00 no verão)",
+    schedule: { kind: "horas", times: ["12:00"], tz: "UTC", weekday: [1, 4] },
+    source: "registo",
+    graceMin: 90,
+    stop: { withAll: true, resume: NEXT_TIME, stops: "As pesquisas marcadas e o botão «Pesquisar agora».", keeps: "As sugestões que já existem continuam por aprovar." },
+  },
+  {
+    key: "criativos",
+    group: G.lojas,
+    label: "Criativos e textos",
+    does: "Recebe os pedidos de criativos aprovados e entrega as imagens na Montagem. Também traduz e limpa textos.",
+    unit: "imagens",
+    every: "Quando há um pedido",
+    schedule: { kind: "quando", when: "Quando há um pedido" },
+    source: "nenhuma",
+    graceMin: 0,
+    stop: { withAll: true, resume: "Os pedidos em fila seguem.", stops: "Pedidos novos e entregas de imagens e textos pelos assistentes.", keeps: "As imagens já entregues ficam na Montagem." },
+  },
+  {
+    key: "agencia_envio",
+    group: G.lojas,
+    label: "Envio à agência",
+    does: "Leva para o grupo da agência a ligação dos pacotes enviados na Montagem.",
+    unit: "pacotes",
+    every: "Na leitura do WhatsApp a seguir ao envio",
+    schedule: { kind: "quando", when: "Quando alguém envia um pacote" },
+    source: "nenhuma",
+    graceMin: 0,
+    stop: { withAll: true, resume: "O que ficou na fila volta a pedir o sim.", stops: "As mensagens para o grupo da agência.", keeps: "As ligações já enviadas continuam a abrir." },
+  },
+  {
+    key: "resultados",
+    group: G.lojas,
+    label: "Resultados das coleções",
+    does: "Aos 7 e aos 14 dias depois de a agência pôr a campanha no ar, guarda as vendas, o gasto e o lucro da coleção.",
+    unit: "medições",
+    every: "Todos os dias às 9:00 (10:00 no verão)",
+    schedule: { kind: "horas", times: ["09:00"], tz: "UTC" },
+    source: "registo",
+    graceMin: 90,
+    stop: { withAll: true, resume: NEXT_TIME, stops: "As medições aos 7 e aos 14 dias.", keeps: "Os resultados já guardados." },
+  },
+  {
+    key: "resumo_colecoes",
+    group: G.equipa,
+    label: "Resumo diário das coleções",
+    does: "Diz ao grupo da equipa o que no dia anterior se aprovou, publicou e enviou à agência. Sem movimento, não envia nada.",
+    unit: "resumos enviados",
+    every: "Todos os dias às 9:00 (10:00 no verão)",
+    schedule: { kind: "horas", times: ["09:00"], tz: "UTC" },
+    source: "registo",
+    graceMin: 90,
+    stop: { withAll: true, resume: DROPPED, stops: "O resumo diário das coleções no grupo da equipa.", keeps: "Os outros avisos do grupo têm o seu botão." },
+  },
+  {
+    key: "conferencia",
+    group: G.lojas,
+    label: "Conferência",
+    does: "Compara as sugestões e os criativos com o que é preciso e diz «Passa» ou «Rever».",
+    unit: "conferências",
+    every: "Quando há imagens ou sugestões por conferir",
+    schedule: { kind: "quando", when: "Quando há imagens ou sugestões por conferir" },
+    source: "nenhuma",
+    graceMin: 0,
+    stop: { withAll: true, resume: "A conferência continua com o que estiver por ver.", stops: "As conferências do assistente.", keeps: "Quem aprova continua a poder decidir sem elas." },
+  },
+  {
     key: "controlo_falhas",
     group: G.lojas,
     label: "Procura de falhas",
@@ -462,11 +534,13 @@ export function effectivePause(key: string, all: PauseState, own: PauseState): P
 }
 
 /** A que rotina pertence uma mensagem da fila do WhatsApp. */
-export function outboxRoutine(destino: "mia" | "equipa" | "primeflow", kind: string | null | undefined): string {
+export function outboxRoutine(destino: "mia" | "equipa" | "primeflow" | "agencia", kind: string | null | undefined): string {
+  if (destino === "agencia") return "agencia_envio";
   if (destino === "primeflow") return "primeflow_grupo";
   if (destino === "mia") return kind === "lista_diaria" ? "mia_lista" : "mia";
   if (kind === "resposta") return "equipa_respostas";
   if (kind === "ber") return "equipa_ber";
+  if (kind === "resumo") return "resumo_colecoes";
   return ["lembrete", "colecao", "casos"].includes(kind ?? "") ? "equipa_lembretes" : "equipa_avisos";
 }
 
@@ -520,7 +594,7 @@ function occurrences(s: Extract<Schedule, { kind: "horas" }>, now: Date): Date[]
   const out: Date[] = [];
   for (let i = -8; i <= 8; i++) {
     const day = Date.UTC(today.y, today.m - 1, today.d) + i * DAY;
-    if (s.weekday !== undefined && new Date(day).getUTCDay() !== s.weekday) continue;
+    if (s.weekday !== undefined && ![s.weekday].flat().includes(new Date(day).getUTCDay())) continue;
     for (const t of s.times) {
       const [h, m] = t.split(":").map(Number);
       const wall = day + (h * 60 + m) * MIN;

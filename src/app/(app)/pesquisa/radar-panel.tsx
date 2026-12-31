@@ -1,0 +1,324 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { ExternalLink, Loader2, Radar } from "lucide-react";
+import { useEffect, useState, useTransition } from "react";
+import { LINK_KIND_LABEL, STRONG_COPIES, isFoundByAi, type LinkKind } from "@/lib/radar/core";
+import { REJECT_REASONS, type ApproveMode } from "@/lib/radar/decision-core";
+import type { RadarView, SuggestionView } from "@/lib/radar/suggestions";
+import type { CompetitorStoreView } from "@/lib/competitor-stores-types";
+import type { ResearchKeywordView } from "@/lib/research-keywords";
+import { cn } from "@/lib/utils";
+import { fitUnder1MB } from "../operacao/montagem/shared";
+import { approveSuggestionAction, rejectSuggestionAction, saveIgnoredAction, saveRadarSettingsAction, setStoreLinkAction } from "./radar-actions";
+import { TagList } from "./tag-list";
+
+const input = "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent";
+const primary = "inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50";
+const secondary = "inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50";
+const num = (n: number) => n.toLocaleString("pt-PT", { maximumFractionDigits: 0 });
+const CHECK: Record<string, string> = { por_conferir: "Ainda não conferida", passa: "Conferida", rever: "Conferência: é preciso rever" };
+const RUN_STATUS: Record<string, string> = { a_correr: "A pesquisar…", feita: "Pesquisa feita", incompleta: "Pesquisa incompleta", falhou: "A pesquisa falhou" };
+
+function ErrorLine({ text }: { text: string }) {
+  return text ? <p role="alert" className="rounded-lg border border-negative/30 bg-negative/10 px-3 py-2 text-sm text-negative">{text}</p> : null;
+}
+
+function SearchNow({ view, keywords, competitors }: { view: RadarView; keywords: ResearchKeywordView[]; competitors: CompetitorStoreView[] }) {
+  const router = useRouter();
+  const [scope, setScope] = useState("tudo|");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const run = view.lastRun;
+  const running = Boolean(run?.running);
+
+  // Enquanto corre, vai ver se já acabou.
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => router.refresh(), 5000);
+    return () => clearInterval(t);
+  }, [running, router]);
+
+  async function start() {
+    setBusy(true);
+    setError("");
+    const [kind, value] = scope.split("|");
+    const label = kind === "palavra" ? keywords.find((k) => k.id === value)?.text : kind === "concorrente" ? competitors.find((c) => c.id === value)?.name : value;
+    try {
+      const r = await fetch("/api/radar/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, value, label: (label ?? "").slice(0, 120) }) });
+      if (!r.ok) setError(((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? "Não foi possível começar.");
+    } catch {
+      setError("Sem ligação. Tente outra vez.");
+    }
+    setBusy(false);
+    router.refresh();
+  }
+
+  return (
+    <div className="space-y-3 rounded-lg border border-border bg-surface p-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        <label className="flex-1 text-xs font-medium text-muted-foreground">
+          O que pesquisar
+          <select className={cn(input, "mt-1")} value={scope} onChange={(e) => setScope(e.target.value)} disabled={running}>
+            <option value="tudo|">Tudo</option>
+            <optgroup label="Só um país">{view.settings.countries.map((c) => <option key={c} value={`pais|${c}`}>{c}</option>)}</optgroup>
+            <optgroup label="Só um concorrente">{competitors.filter((c) => c.facebookPageId).map((c) => <option key={c.id} value={`concorrente|${c.id}`}>{c.name || c.competitorLink}</option>)}</optgroup>
+            <optgroup label="Só uma palavra">{keywords.map((k) => <option key={k.id} value={`palavra|${k.id}`}>{k.text}</option>)}</optgroup>
+          </select>
+        </label>
+        <button type="button" className={primary} onClick={start} disabled={!view.canApprove || !view.ready || running || busy}>
+          {running || busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Radar className="h-4 w-4" />}
+          {running ? "A pesquisar…" : "Pesquisar agora"}
+        </button>
+      </div>
+      {!view.ready && <p className="text-sm text-muted-foreground">Falta ligar a chave da Meta na Vercel (META_AD_LIBRARY_TOKEN).</p>}
+      {view.ready && !view.autoMaterial && <p className="text-sm text-muted-foreground">Sem a chave do ScrapeCreators na Vercel (SCRAPECREATORS_API_KEY), a imagem e a ligação da loja juntam-se à mão.</p>}
+      {!view.canApprove && <p className="text-sm text-muted-foreground">Só consulta: precisa da permissão «Aprovar coleções».</p>}
+      {view.warning && <p className="text-sm font-medium text-warning">{view.warning}</p>}
+      <ErrorLine text={error} />
+      {run && (
+        <p className="text-sm text-muted-foreground" aria-live="polite">
+          {RUN_STATUS[run.status] ?? run.status}
+          {run.label && ` (${run.label})`} · {new Date(run.at).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} ·{" "}
+          {run.trigger === "botao" ? `pedida por ${run.by || "alguém"}` : "no horário"}
+          {!run.running && ` · ${run.found} ${run.found === 1 ? "sugestão nova" : "sugestões novas"} em ${run.searched} de ${run.targets} procuras`}
+          {run.error && `. ${run.error}`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [error, setError] = useState("");
+  const [link, setLink] = useState(s.storeLink);
+  // A ligação pode chegar sozinha com o cartão já aberto: sem isto, sair do campo gravava-o vazio por cima.
+  const [savedLink, setSavedLink] = useState(s.storeLink);
+  if (savedLink !== s.storeLink) {
+    setSavedLink(s.storeLink);
+    setLink(s.storeLink);
+  }
+  const [store, setStore] = useState(s.storeId || view.stores[0]?.id || "");
+  const [uploading, setUploading] = useState(false);
+  const [step, setStep] = useState<"" | ApproveMode | "rejeitar">("");
+  const [sure, setSure] = useState(false);
+  const builds = view.builds.filter((b) => b.storeId === (s.hasImage ? s.storeId : store));
+  const [build, setBuild] = useState("");
+  const [tag, setTag] = useState("");
+  const [title, setTitle] = useState(s.title.includes("{{") ? "" : s.title.slice(0, 120));
+  const [reason, setReason] = useState("");
+  const [note, setNote] = useState("");
+
+  const act = (work: () => Promise<{ ok?: boolean; error?: string }>) =>
+    start(async () => {
+      setError("");
+      const r = await work();
+      if (r.error) setError(r.error);
+      else router.refresh();
+    });
+
+  async function upload(file: File) {
+    setUploading(true);
+    setError("");
+    try {
+      const small = await fitUnder1MB(file, file.name);
+      const form = new FormData();
+      form.set("file", small);
+      form.set("storeId", store);
+      const r = await fetch(`/api/radar/suggestions/${s.id}/image`, { method: "POST", body: form });
+      if (!r.ok) setError(((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? "A imagem não foi guardada.");
+      else router.refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "A imagem não foi guardada.");
+    }
+    setUploading(false);
+  }
+
+  const complete = (s.hasImage || (s.autoImage && Boolean(store))) && Boolean(s.storeLink);
+  return (
+    <li className="space-y-3 rounded-lg border border-border bg-surface p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="font-medium">{s.title && !s.title.includes("{{") ? s.title : s.pageName || "Sem título"}</h3>
+          <p className="text-sm text-muted-foreground">{[s.pageName, s.domain, s.country].filter(Boolean).join(" · ")}</p>
+        </div>
+        {s.adUrl && (
+          <a href={s.adUrl} target="_blank" rel="noopener noreferrer" className={secondary}>
+            Ver na Meta <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        )}
+      </div>
+      <TagList tags={s.tags} />
+      <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+        {[
+          ["Gasto estimado", s.spendEur == null ? "—" : `${num(s.spendEur)} €`],
+          ["Alcance por dia", s.perDay ? num(s.perDay) : "—"],
+          ["Dias ativo", s.days ? num(s.days) : "—"],
+          ["Cópias do anúncio", s.versions >= STRONG_COPIES ? `${num(s.versions)} · sinal forte` : num(s.versions)],
+        ].map(([k, v]) => (
+          <div key={k}>
+            <dt className="text-xs text-muted-foreground">{k}</dt>
+            <dd className="font-medium tabular-nums">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {s.body && <p className="line-clamp-2 text-sm text-muted-foreground">{s.body}</p>}
+      <p className={cn("text-xs", s.check.status === "rever" ? "font-medium text-warning" : "text-muted-foreground")}>
+        {CHECK[s.check.status] ?? s.check.status}
+        {s.check.note && `: ${s.check.note}`}
+      </p>
+
+      {view.canApprove && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-muted-foreground">
+                Loja nossa
+                <select className={cn(input, "mt-1")} value={store} onChange={(e) => { setStore(e.target.value); setBuild(""); }} disabled={s.hasImage}>
+                  {view.stores.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </select>
+              </label>
+              <label className="block text-xs font-medium text-muted-foreground">
+                {s.autoImage ? "Trocar a imagem do anúncio" : "Imagem do anúncio"}
+                <input type="file" accept="image/*" className="mt-1 block w-full text-sm" disabled={uploading || !store} onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ""; }} />
+              </label>
+              {uploading && <p className="text-sm text-muted-foreground">A guardar a imagem…</p>}
+              {s.imageWarning && <p className="text-xs text-warning">{s.imageWarning}</p>}
+            </div>
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-muted-foreground">
+                Ligação da loja {s.kind && `(${LINK_KIND_LABEL[s.kind as LinkKind]})`}
+                <input className={cn(input, "mt-1")} type="url" value={link} placeholder="https://…/products/…" onChange={(e) => setLink(e.target.value)} onBlur={() => { if (link.trim() !== s.storeLink) act(() => setStoreLinkAction(s.id, link)); }} />
+              </label>
+              {s.imageUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={s.imageUrl} alt="Imagem do anúncio" className="h-32 w-32 rounded-lg border border-border object-cover" />
+              )}
+              {s.autoImage && <p className="text-xs text-muted-foreground">Imagem tirada do anúncio. Vai para a loja escolhida quando aprovar.</p>}
+              {s.autoLink && <p className="text-xs text-muted-foreground">Ligação tirada do anúncio. Confirme que abre a peça certa.</p>}
+              {!complete && s.autoNote && <p className="text-xs text-warning">{s.autoNote}</p>}
+              {s.hasImage && !s.imageUrl && <p className="text-xs text-muted-foreground">Imagem guardada.</p>}
+            </div>
+          </div>
+
+          {!step && (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={primary} disabled={!complete || pending} onClick={() => setStep("refazer")}>Aprovar e refazer os criativos</button>
+              <button type="button" className={secondary} disabled={!complete || pending} onClick={() => setStep("tal_como_esta")}>Aprovar tal como está</button>
+              <button type="button" className={secondary} disabled={pending} onClick={() => setStep("rejeitar")}>Rejeitar</button>
+              {!complete && <p className="w-full text-xs text-muted-foreground">Para aprovar, junte a imagem e a ligação da loja.</p>}
+            </div>
+          )}
+
+          {(step === "refazer" || step === "tal_como_esta") && (
+            <div className="space-y-3 rounded-lg border border-border bg-background p-3">
+              <label className="block text-xs font-medium text-muted-foreground">
+                Coleção
+                <select className={cn(input, "mt-1")} value={build} onChange={(e) => setBuild(e.target.value)}>
+                  <option value="">Criar uma nova</option>
+                  {builds.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                </select>
+              </label>
+              {!build && (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="text-xs font-medium text-muted-foreground">Etiqueta<input className={cn(input, "mt-1")} value={tag} placeholder="AC040" onChange={(e) => setTag(e.target.value)} /></label>
+                  <label className="text-xs font-medium text-muted-foreground">Nome<input className={cn(input, "mt-1")} value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+                </div>
+              )}
+              {step === "tal_como_esta" && (
+                <label className="flex items-start gap-2 text-sm">
+                  <input type="checkbox" className="mt-1" checked={sure} onChange={(e) => setSure(e.target.checked)} />
+                  Sei que a imagem é de outra marca e quero usá-la tal como está.
+                </label>
+              )}
+              <div className="flex gap-2">
+                <button type="button" className={primary} disabled={pending || (!build && (!tag.trim() || !title.trim())) || (step === "tal_como_esta" && !sure)} onClick={() => act(() => approveSuggestionAction({ id: s.id, mode: step, confirmed: sure, storeId: store, to: build ? { buildId: build } : { tag, title } }))}>
+                  {pending ? "A aprovar…" : "Aprovar"}
+                </button>
+                <button type="button" className={secondary} disabled={pending} onClick={() => setStep("")}>Cancelar</button>
+              </div>
+            </div>
+          )}
+
+          {step === "rejeitar" && (
+            <div className="space-y-3 rounded-lg border border-border bg-background p-3">
+              <label className="block text-xs font-medium text-muted-foreground">
+                Motivo
+                <select className={cn(input, "mt-1")} value={reason} onChange={(e) => setReason(e.target.value)}>
+                  <option value="">Escolher…</option>
+                  {Object.entries(REJECT_REASONS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                </select>
+              </label>
+              <input aria-label="Nota" className={input} value={note} placeholder={reason === "outro" ? "Escreva o motivo" : "Nota (opcional)"} onChange={(e) => setNote(e.target.value)} />
+              <div className="flex gap-2">
+                <button type="button" className={primary} disabled={pending || !reason || (reason === "outro" && !note.trim())} onClick={() => act(() => rejectSuggestionAction(s.id, reason, note))}>{pending ? "A rejeitar…" : "Rejeitar"}</button>
+                <button type="button" className={secondary} disabled={pending} onClick={() => setStep("")}>Cancelar</button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      <ErrorLine text={error} />
+    </li>
+  );
+}
+
+function Settings({ view }: { view: RadarView }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [ignored, setIgnored] = useState(view.settings.ignored.join("\n"));
+  const [enabled, setEnabled] = useState(view.settings.enabled);
+  const [countries, setCountries] = useState(view.settings.countries.join(", "));
+  const [cpm, setCpm] = useState(String(view.settings.cpmEur));
+  const save = (work: () => Promise<{ ok?: boolean; error?: string }>) =>
+    start(async () => {
+      const r = await work();
+      setError(r.error ?? "");
+      setMessage(r.error ? "" : "Guardado.");
+      router.refresh();
+    });
+  return (
+    <details className="rounded-lg border border-border bg-surface p-4">
+      <summary className="cursor-pointer text-sm font-medium">Definições do radar</summary>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <div className="space-y-2">
+          <label className="block text-xs font-medium text-muted-foreground">
+            Ignorar (um nome ou domínio por linha)
+            <textarea className={cn(input, "mt-1 min-h-32")} value={ignored} onChange={(e) => setIgnored(e.target.value)} />
+          </label>
+          <button type="button" className={secondary} disabled={pending} onClick={() => save(() => saveIgnoredAction(ignored))}>Guardar lista</button>
+        </div>
+        {view.isOwner && (
+          <div className="space-y-2">
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />Pesquisar às segundas e quintas</label>
+            <label className="block text-xs font-medium text-muted-foreground">Países<input className={cn(input, "mt-1")} value={countries} onChange={(e) => setCountries(e.target.value)} /></label>
+            <label className="block text-xs font-medium text-muted-foreground">Custo por mil pessoas (€)<input className={cn(input, "mt-1")} inputMode="decimal" value={cpm} onChange={(e) => setCpm(e.target.value)} /></label>
+            <button type="button" className={secondary} disabled={pending} onClick={() => save(() => saveRadarSettingsAction({ enabled, countries, cpmEur: Number(cpm.replace(",", ".")) }))}>Guardar definições</button>
+          </div>
+        )}
+      </div>
+      {message && <p className="mt-3 text-sm text-positive">{message}</p>}
+      <div className="mt-3"><ErrorLine text={error} /></div>
+    </details>
+  );
+}
+
+export function RadarPanel({ view, keywords, competitors, onlyAi }: { view: RadarView; keywords: ResearchKeywordView[]; competitors: CompetitorStoreView[]; onlyAi: boolean }) {
+  const rows = onlyAi ? view.suggestions.filter((s) => isFoundByAi(s.tags)) : view.suggestions;
+  return (
+    <div className="space-y-4">
+      <SearchNow view={view} keywords={keywords} competitors={competitors} />
+      {view.canApprove && <Settings view={view} />}
+      {rows.length ? (
+        <ul className="space-y-3">{rows.map((s) => <Card key={s.id} s={s} view={view} />)}</ul>
+      ) : (
+        <p className="rounded-lg border border-border bg-surface px-4 py-8 text-center text-sm text-muted-foreground">Não há sugestões por aprovar.</p>
+      )}
+      <p className="text-xs text-muted-foreground">O gasto é sempre estimado pelo alcance na UE. A Meta não mostra o gasto real destes anúncios.</p>
+    </div>
+  );
+}

@@ -114,6 +114,8 @@ export async function runImportInBackground(buildId: string): Promise<RunState |
         message: p.message,
       };
       await setRun(buildId, state);
+      // Com aprovação, quem confere os rascunhos é o ecrã «Publicar».
+      if (p.phase === "finished" && lock.approvalFlow) break;
       if (p.phase === "finished") {
         await buildImportReport(buildId, { resetReview: true }).catch(async (e) => {
           state.message = `Importação concluída, mas o relatório falhou: ${e instanceof Error ? e.message : "erro"}.`;
