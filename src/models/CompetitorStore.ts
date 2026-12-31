@@ -48,6 +48,8 @@ const CompetitorStoreSchema = new Schema(
     },
     /** Quando estes dados foram lidos: reutilizam-se durante 14 dias. */
     dataAt: { type: Date, default: null },
+    /** Assistente que os leu. */
+    dataBy: { type: String, default: "" },
     radarSearchedAt: { type: Date, default: null },
     tags: { type: [String], default: [] },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

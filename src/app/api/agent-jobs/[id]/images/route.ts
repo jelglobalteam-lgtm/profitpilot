@@ -6,7 +6,7 @@ import { AuthError, authErrorResponse, requireUser } from "@/lib/require-auth";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-/** Imagem feita no Gemini por uma pessoa, para um pedido que ela está a tratar. */
+/** Imagem feita por uma pessoa, para um pedido que ela está a tratar. */
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const user = await requireUser();

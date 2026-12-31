@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { ExternalLink, Loader2, Radar } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
-import { LINK_KIND_LABEL, STRONG_COPIES, type LinkKind } from "@/lib/radar/core";
+import { LINK_KIND_LABEL, STRONG_COPIES, isFoundByAi, type LinkKind } from "@/lib/radar/core";
 import { REJECT_REASONS, type ApproveMode } from "@/lib/radar/decision-core";
 import type { RadarView, SuggestionView } from "@/lib/radar/suggestions";
 import type { CompetitorStoreView } from "@/lib/competitor-stores-types";
@@ -17,7 +17,7 @@ const input = "w-full rounded-lg border border-border bg-surface px-3 py-2 text-
 const primary = "inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50";
 const secondary = "inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50";
 const num = (n: number) => n.toLocaleString("pt-PT", { maximumFractionDigits: 0 });
-const CHECK: Record<string, string> = { por_conferir: "Ainda não conferida pelo Claude", passa: "Conferida pelo Claude", rever: "O Claude pede para rever" };
+const CHECK: Record<string, string> = { por_conferir: "Ainda não conferida", passa: "Conferida", rever: "Conferência: é preciso rever" };
 const RUN_STATUS: Record<string, string> = { a_correr: "A pesquisar…", feita: "Pesquisa feita", incompleta: "Pesquisa incompleta", falhou: "A pesquisa falhou" };
 
 function ErrorLine({ text }: { text: string }) {
@@ -205,7 +205,7 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
 
           {!step && (
             <div className="flex flex-wrap gap-2">
-              <button type="button" className={primary} disabled={!complete || pending} onClick={() => setStep("refazer")}>Aprovar e refazer com o Gemini</button>
+              <button type="button" className={primary} disabled={!complete || pending} onClick={() => setStep("refazer")}>Aprovar e refazer os criativos</button>
               <button type="button" className={secondary} disabled={!complete || pending} onClick={() => setStep("tal_como_esta")}>Aprovar tal como está</button>
               <button type="button" className={secondary} disabled={pending} onClick={() => setStep("rejeitar")}>Rejeitar</button>
               {!complete && <p className="w-full text-xs text-muted-foreground">Para aprovar, junte a imagem e a ligação da loja.</p>}
@@ -307,8 +307,8 @@ function Settings({ view }: { view: RadarView }) {
   );
 }
 
-export function RadarPanel({ view, keywords, competitors, onlyClaude }: { view: RadarView; keywords: ResearchKeywordView[]; competitors: CompetitorStoreView[]; onlyClaude: boolean }) {
-  const rows = onlyClaude ? view.suggestions.filter((s) => s.tags.includes("Found by Claude")) : view.suggestions;
+export function RadarPanel({ view, keywords, competitors, onlyAi }: { view: RadarView; keywords: ResearchKeywordView[]; competitors: CompetitorStoreView[]; onlyAi: boolean }) {
+  const rows = onlyAi ? view.suggestions.filter((s) => isFoundByAi(s.tags)) : view.suggestions;
   return (
     <div className="space-y-4">
       <SearchNow view={view} keywords={keywords} competitors={competitors} />

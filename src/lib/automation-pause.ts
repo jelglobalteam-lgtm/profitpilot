@@ -59,7 +59,7 @@ export async function pauseAutomations(byName: string, routine?: string): Promis
   const key = routine ?? ALL;
   await connectToDatabase();
   // Os pedidos do agente ficam cancelados: ao retomar, nada recomeça sozinho. Os que uma pessoa está a fazer ficam.
-  if (!routine || routine === "gemini") await AgentJob.updateMany({ status: { $in: ["em_fila", "a_trabalhar"] }, manual: false }, { $set: { status: "cancelado", error: "Cancelado ao parar os automatismos.", lockedUntil: null, finishedAt: new Date() } });
+  if (!routine || routine === "criativos") await AgentJob.updateMany({ status: { $in: ["em_fila", "a_trabalhar"] }, manual: false }, { $set: { status: "cancelado", error: "Cancelado ao parar os automatismos.", lockedUntil: null, finishedAt: new Date() } });
   const set = { $set: { paused: true, pausedAt: new Date(), pausedByName: byName } };
   // Carregar outra vez não muda quem parou nem quando.
   const r = await AutomationPause.updateOne({ key, paused: { $ne: true } }, set);

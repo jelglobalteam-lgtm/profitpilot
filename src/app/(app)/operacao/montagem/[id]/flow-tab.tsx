@@ -100,7 +100,7 @@ function Job({ j, view, flow, busy, act, upload, setError }: { j: FlowJob; view:
   const open = j.status === "em_fila" || j.status === "falhou" || (j.status === "a_trabalhar" && j.manual);
   const byHand = j.status === "a_trabalhar" && j.manual;
 
-  /** Fotografias do fornecedor e referência num só ficheiro, para anexar no Gemini. */
+  /** Fotografias do fornecedor e referência num só ficheiro, para anexar no assistente. */
   async function photos() {
     try {
       const files: Record<string, Uint8Array> = {};
@@ -120,7 +120,7 @@ function Job({ j, view, flow, busy, act, upload, setError }: { j: FlowJob; view:
       const url = URL.createObjectURL(new Blob([zipSync(files) as BlobPart], { type: "application/zip" }));
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${view.tag}-para-o-gemini.zip`;
+      a.download = `${view.tag}-fotografias.zip`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) {
@@ -132,13 +132,13 @@ function Job({ j, view, flow, busy, act, upload, setError }: { j: FlowJob; view:
     <li className={card}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="font-medium">{j.correction ? "Correção" : `${j.count} ${j.count === 1 ? "imagem" : "imagens"}`} · {j.formats.join(", ")}</p>
-        <p className="text-sm text-muted-foreground">{JOB_LABEL[j.status]} · {j.delivered} de {j.count}{j.by && ` · ${j.by}`}</p>
+        <p className="text-sm text-muted-foreground">{JOB_LABEL[j.status]} · {j.delivered} de {j.count}{j.by && ` · pedido por ${j.by}`}{j.doneBy && ` · feito por ${j.doneBy}`}</p>
       </div>
       {j.note && <p className="text-sm text-muted-foreground">{j.note}</p>}
       {j.error && <p className="text-sm text-warning">{j.error}</p>}
       {flow.canApprove && open && (
         <div className="flex flex-wrap gap-2">
-          {!byHand && <button type="button" className={secondary} disabled={busy} onClick={() => act(() => jobAction(j.id, "take"))}>Fazer eu no Gemini</button>}
+          {!byHand && <button type="button" className={secondary} disabled={busy} onClick={() => act(() => jobAction(j.id, "take"))}>Fazer eu</button>}
           {byHand && (
             <>
               <button type="button" className={secondary} onClick={() => navigator.clipboard.writeText(j.prompt).then(() => setCopied(true), () => setError("Não foi possível copiar o pedido."))}><Copy className="h-3.5 w-3.5" />{copied ? "Copiado" : "Copiar pedido"}</button>
@@ -159,7 +159,7 @@ function Generated({ a, can, busy, act }: { a: BuildView["assets"][number]; can:
   return (
     <li className="space-y-2 rounded-lg border border-border bg-surface p-2">
       <img src={assetSrc(a, 400)} alt={a.originalName} className="aspect-square w-full rounded-md bg-muted object-contain" />
-      <p className={cn("text-xs", a.check === "rever" ? "font-medium text-warning" : "text-muted-foreground")}>Claude: {CHECK[a.check] ?? "—"}{a.checkNote && `. ${a.checkNote}`}</p>
+      <p className={cn("text-xs", a.check === "rever" ? "font-medium text-warning" : "text-muted-foreground")}>Conferência: {CHECK[a.check] ?? "—"}{a.checkNote && `. ${a.checkNote}`}</p>
       {can && note == null && <button type="button" className={cn(secondary, "w-full")} onClick={() => setNote(a.checkNote)}>Pedir correção</button>}
       {can && note != null && (
         <div className="space-y-2">
@@ -208,13 +208,14 @@ function RequestForm({ view, flow, busy, act }: { view: BuildView; flow: FlowVie
         <label className={label}>Estilo<input className={cn(input, "mt-1")} value={style} maxLength={500} placeholder="Rua, luz natural, homem de 40 anos" onChange={(e) => setStyle(e.target.value)} /></label>
         <label className={label}>Notas<input className={cn(input, "mt-1")} value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} /></label>
       </div>
-      <button type="button" className={primary} disabled={busy || Boolean(bad)} onClick={() => act(() => requestCreativesAction({ buildId: view.id, pieceIds: picked, referenceAssetId: reference, formats, count: Number(count), style, note }))}>Pedir ao Gemini</button>
+      <button type="button" className={primary} disabled={busy || Boolean(bad)} onClick={() => act(() => requestCreativesAction({ buildId: view.id, pieceIds: picked, referenceAssetId: reference, formats, count: Number(count), style, note }))}>{flow.creativeBy.name ? `Pedir ao ${flow.creativeBy.name}` : "Criar pedido"}</button>
+      {!flow.creativeBy.connected && <p className="text-sm text-muted-foreground">{flow.creativeBy.name ? `O ${flow.creativeBy.name} ainda não está ligado à app.` : "Nenhum assistente está escolhido para os criativos."} Crie o pedido e carregue em «Fazer eu».</p>}
       {bad && <p className="text-sm text-muted-foreground">{bad}</p>}
     </div>
   );
 }
 
-/** Coleção com aprovação: peças, cotações, fotografias e pedidos ao Gemini. */
+/** Coleção com aprovação: peças, cotações, fotografias e pedidos de criativos. */
 export function FlowTab({ view, flow }: { view: BuildView; flow: FlowView }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -280,14 +281,14 @@ export function FlowTab({ view, flow }: { view: BuildView; flow: FlowView }) {
 
       {flow.jobs.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold">Pedidos ao Gemini</h2>
+          <h2 className="text-sm font-semibold">Pedidos de criativos</h2>
           <ul className="space-y-3">{flow.jobs.map((j) => <Job key={j.id} j={j} view={view} flow={flow} busy={busy} act={act} upload={upload} setError={setError} />)}</ul>
         </section>
       )}
 
       {generated.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold">Imagens do Gemini</h2>
+          <h2 className="text-sm font-semibold">Imagens dos pedidos</h2>
           <p className="text-sm text-muted-foreground">Escolha as que ficam no separador Criativos.</p>
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">{generated.map((a) => <Generated key={a.id} a={a} can={can && !view.creativesOkAt} busy={busy} act={act} />)}</ul>
         </section>
@@ -303,7 +304,7 @@ export function FlowTab({ view, flow }: { view: BuildView; flow: FlowView }) {
             disabled={busy || flow.drafts.running}
             onClick={() => {
               const drafts = flow.drafts.done ? ` Os ${flow.drafts.done} rascunhos já criados ficam na loja: tem de os ativar na Shopify.` : "";
-              if (window.confirm(`Fazer esta coleção à mão? Os pedidos ao Gemini por acabar são cancelados e deixa de haver aprovação final, custo mínimo e envio à agência pela app. A importação publica logo os produtos, e traz todos os das ligações, não só as peças escolhidas.${drafts} Não dá para voltar atrás.`)) act(() => switchToManualAction(view.id));
+              if (window.confirm(`Fazer esta coleção à mão? Os pedidos de criativos por acabar são cancelados e deixa de haver aprovação final, custo mínimo e envio à agência pela app. A importação publica logo os produtos, e traz todos os das ligações, não só as peças escolhidas.${drafts} Não dá para voltar atrás.`)) act(() => switchToManualAction(view.id));
             }}
           >
             Fazer à mão

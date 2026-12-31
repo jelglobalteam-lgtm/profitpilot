@@ -1,6 +1,6 @@
 import mongoose, { Schema } from "mongoose";
 
-/** Trabalho pedido ao Gemini. Pode ser feito pelo agente ligado ou à mão, por uma pessoa. */
+/** Trabalho pedido a um assistente. Pode ser feito pelo agente ligado ou à mão, por uma pessoa. */
 const AgentJobSchema = new Schema(
   {
     workspaceId: { type: Schema.Types.ObjectId, ref: "Workspace", required: true },
@@ -21,6 +21,8 @@ const AgentJobSchema = new Schema(
     manual: { type: Boolean, default: false },
     lockedUntil: { type: Date, default: null },
     keyId: { type: Schema.Types.ObjectId, ref: "AgentKey", default: null },
+    /** Quem o fez por último: "claude", "codex" ou "gemini". */
+    assistant: { type: String, default: "" },
     error: { type: String, default: "" },
     requestedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     requestedByName: { type: String, default: "" },

@@ -15,7 +15,7 @@ import { resultOf } from "@/lib/collection-flow/results";
 import { CHECKPOINTS, MISSING, isCheckpoint, type Checkpoint } from "@/lib/collection-flow/results-core";
 import { readPublication } from "@/lib/collection-flow/publish";
 import { unsafeHtml } from "@/lib/collection-flow/publish-core";
-import { FOUND_BY_CLAUDE, adLibraryUrl, linkKind } from "@/lib/radar/core";
+import { foundBy, adLibraryUrl, linkKind } from "@/lib/radar/core";
 import { REJECT_REASONS, type RejectReason } from "@/lib/radar/decision-core";
 import { loadRadarSettings } from "@/lib/radar/run";
 import { AgencyPackage, type AgencyPackageDoc } from "@/models/AgencyPackage";
@@ -86,7 +86,7 @@ const HANDLERS: Record<string, Handler> = {
     if (ignored.some((i) => domain === i || domain.endsWith(`.${i}`))) throw new Error("Essa loja está na lista «Ignorar».");
     const r = await ResearchSuggestion.updateOne(
       { workspaceId: agent.workspaceId, piece: `loja|${clean}` },
-      { $setOnInsert: { source: "concorrente", tags: [FOUND_BY_CLAUDE], title: text(a.title, 300), body: text(a.reason, 1000), country: text(a.country, 40), domain, pageName: domain, storeLink: link, kind } },
+      { $setOnInsert: { source: "concorrente", tags: [foundBy(agent.assistant)], title: text(a.title, 300), body: text(a.reason, 1000), country: text(a.country, 40), domain, pageName: domain, storeLink: link, kind } },
       { upsert: true },
     );
     return r.upsertedCount ? { ok: true, message: "Ficou por aprovar." } : { ok: false, message: "Esta peça já tinha sido sugerida." };
@@ -124,13 +124,13 @@ const HANDLERS: Record<string, Handler> = {
     });
     const stores = await CompetitorStore.find({ workspaceId: agent.workspaceId, deletedAt: null }).select("competitorLink").lean();
     const known = stores.find((s) => hostOf(httpsLink(s.competitorLink) ?? httpsLink(`https://${s.competitorLink}`) ?? "") === host);
-    const data = { ...(revenue != null ? { revenueMonthly: revenue } : {}), ...(visits != null ? { monthlyVisits: Math.round(visits) } : {}), ...(items.length ? { bestSellerItems: items } : {}), dataAt: new Date() };
+    const data = { ...(revenue != null ? { revenueMonthly: revenue } : {}), ...(visits != null ? { monthlyVisits: Math.round(visits) } : {}), ...(items.length ? { bestSellerItems: items } : {}), dataAt: new Date(), dataBy: agent.assistant };
     if (known) {
       await CompetitorStore.updateOne({ _id: known._id }, { $set: data });
       return { ok: true, message: `Atualizado, com ${items.length} mais vendidos.` };
     }
     if ((revenue ?? 0) < MIN_REVENUE) throw new Error("Um concorrente novo tem de faturar pelo menos 100 mil euros por mês.");
-    await CompetitorStore.create({ workspaceId: agent.workspaceId, name: text(a.name, 120), competitorLink: link, country: text(a.country, 40), status: "to_analyze", tags: [FOUND_BY_CLAUDE], ...data });
+    await CompetitorStore.create({ workspaceId: agent.workspaceId, name: text(a.name, 120), competitorLink: link, country: text(a.country, 40), status: "to_analyze", tags: [foundBy(agent.assistant)], ...data });
     return { ok: true, message: `Concorrente novo, com ${items.length} mais vendidos.` };
   },
 
@@ -259,7 +259,7 @@ const HANDLERS: Record<string, Handler> = {
   creative_deliver(agent, a) {
     const raw = String(a.image_base64).replace(/^data:[^,]*,/, "");
     if (raw.length > 1_500_000) throw new Error("A imagem tem mais de 1 MB.");
-    return agentDeliver(agent, String(a.job_id), { bytes: Buffer.from(raw, "base64"), name: "gemini" });
+    return agentDeliver(agent, String(a.job_id), { bytes: Buffer.from(raw, "base64"), name: agent.assistant });
   },
 
   creative_job_finish: (agent, a) => agentFinish(agent, String(a.job_id), text(a.error, 500)),

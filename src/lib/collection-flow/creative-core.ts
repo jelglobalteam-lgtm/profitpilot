@@ -1,6 +1,6 @@
 import { imageSlot, type ImageSlot } from "@/lib/agency/launch-core";
 
-/** Regras dos pedidos de criativos ao Gemini (sem base de dados, para se poderem testar). */
+/** Regras dos pedidos de criativos (sem base de dados, para se poderem testar). */
 export const FORMATS = {
   "1:1": { slot: "squareMarketingImages", size: "1200×1200" },
   "4:5": { slot: "portraitMarketingImages", size: "1200×1500" },
@@ -25,7 +25,7 @@ export function formatOf(width: number, height: number): Format | null {
 
 export type PieceState = { title: string; quote: string; photos: number };
 
-/** O que impede o Gemini de começar. Uma peça sozinha só com um anúncio de referência para refazer. */
+/** O que impede o pedido de começar. Uma peça sozinha só com um anúncio de referência para refazer. */
 export function requestProblem(r: { pieces: PieceState[]; formats: string[]; count: number; hasReference: boolean }): string | null {
   const n = r.pieces.length;
   if (n > MAX_PIECES) return `No máximo ${MAX_PIECES} peças por pedido.`;
@@ -50,7 +50,7 @@ const line = (v: string, max: number) => v.replace(/\s+/g, " ").trim().slice(0, 
 
 export type PromptInput = { pieces: { title: string; photos: number }[]; style: string; note: string; formats: string[]; count: number; hasReference: boolean; correction: boolean };
 
-/** O pedido em texto, igual para o agente e para quem o copia para o Gemini. */
+/** O pedido em texto, igual para o agente e para quem o copia para fazer à mão. */
 export function creativePrompt(p: PromptInput): string {
   const sizes = p.formats.filter(isFormat).map((f) => `${f} (${FORMATS[f].size})`).join(", ");
   return [

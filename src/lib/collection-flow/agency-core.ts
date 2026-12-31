@@ -27,7 +27,7 @@ const clean = (list: unknown, max: number) => (Array.isArray(list) ? list : []).
 /** Um a mais do que o máximo fica, para as regras se queixarem em vez de o texto desaparecer. */
 export const cleanTexts = (headlines: unknown, descriptions: unknown) => ({ headlines: clean(headlines, DELIVERY.headlines), descriptions: clean(descriptions, DELIVERY.descriptions) });
 
-/** Só os títulos e os textos, para a proposta do Gemini. */
+/** Só os títulos e os textos, para a proposta do assistente. */
 export function textProblems(t: { headlines: string[]; descriptions: string[] }): string[] {
   return packageProblems({ title: "-", url: "https://x.example/", countries: ["IT"], images: [{ id: "", name: "", width: 1000, height: 1000, contentType: "image/jpeg" }], headlines: t.headlines, descriptions: t.descriptions });
 }

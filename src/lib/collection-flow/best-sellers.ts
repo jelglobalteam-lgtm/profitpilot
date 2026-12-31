@@ -9,7 +9,7 @@ import { tagSchema } from "@/lib/collection-build/tag";
 import { bestSellerProblem } from "@/lib/collection-flow/best-sellers-core";
 import { syncPieces } from "@/lib/collection-flow/pieces";
 import { connectToDatabase } from "@/lib/db";
-import { FOUND_BY_CLAUDE } from "@/lib/radar/core";
+import { foundBy } from "@/lib/radar/core";
 import { CollectionBuild } from "@/models/CollectionBuild";
 import { CompetitorStore } from "@/models/CompetitorStore";
 import { ResearchItem } from "@/models/ResearchItem";
@@ -32,9 +32,9 @@ export async function createFromBestSellers(user: CurrentUser, i: { competitorId
   if (bad) throw new Error(bad);
   const tag = tagSchema.parse(i.tag);
   const title = z.string().trim().min(1, "Escreva o nome da coleção.").max(120).parse(i.title);
-  // «Found by Claude» só nas peças que o Claude encontrou, não nas coladas à mão.
+  // «Found by Claude» só (ou outro assistente) nas peças que ele encontrou, não nas coladas à mão.
   const found = links.every((l) => competitor.bestSellerItems.some((b) => b.link === l));
-  const tags = found ? [FOUND_BY_CLAUDE] : [];
+  const tags = found ? [foundBy(competitor.dataBy ?? "")] : [];
   const build = await CollectionBuild.create({
     workspaceId: user.workspaceId, tag, title, storeId: store._id, sources: links.map(newSourceLink), approvalFlow: true, flowTags: tags, importStoresChosen: true, importStoreIds: [], createdBy: user.id,
   });

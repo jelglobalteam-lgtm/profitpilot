@@ -23,7 +23,7 @@ import { KeywordsPanel } from "./keywords-panel";
 import { StoresSection } from "./stores-section";
 import { RadarPanel } from "./radar-panel";
 import { TagList } from "./tag-list";
-import { FOUND_BY_CLAUDE } from "@/lib/radar/core";
+import { isFoundByAi } from "@/lib/radar/core";
 import type { RadarView } from "@/lib/radar/suggestions";
 import { ImportBox } from "./import-box";
 import { ActivityToggle } from "./activity-toggle";
@@ -191,7 +191,7 @@ export function PesquisaClient({
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<"items" | "radar" | "stores">(initialTab);
-  const [onlyClaude, setOnlyClaude] = useState(false);
+  const [onlyAi, setOnlyAi] = useState(false);
   const [kwOpen, setKwOpen] = useState(initialTab === "items");
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -302,7 +302,7 @@ export function PesquisaClient({
   const rows = useMemo(() => {
     const term = norm(q);
     const base = allRows.filter((r) => {
-      if (onlyClaude && !r.tags.includes(FOUND_BY_CLAUDE)) return false;
+      if (onlyAi && !isFoundByAi(r.tags)) return false;
       if (activityFilter && r.activity !== activityFilter) return false;
       if (kindFilter !== "all" && r.kind !== kindFilter) return false;
       if (statusFilter !== "all" && r.status !== statusFilter) return false;
@@ -314,7 +314,7 @@ export function PesquisaClient({
       ).includes(term);
     });
     return applyColFilters(base, ITEM_COLS, colFilters);
-  }, [allRows, onlyClaude, activityFilter, kindFilter, statusFilter, q, colFilters]);
+  }, [allRows, onlyAi, activityFilter, kindFilter, statusFilter, q, colFilters]);
 
   return (
     <div className="mx-auto max-w-[1600px] lg:flex lg:items-start lg:gap-6">
@@ -359,13 +359,13 @@ export function PesquisaClient({
         </div>
         {tab !== "stores" && (
           <label className="flex w-fit items-center gap-2 text-sm">
-            <input type="checkbox" checked={onlyClaude} onChange={(e) => setOnlyClaude(e.target.checked)} />
-            Só «Found by Claude»
+            <input type="checkbox" checked={onlyAi} onChange={(e) => setOnlyAi(e.target.checked)} />
+            Só encontrados por IA
           </label>
         )}
         {canEdit && tab !== "radar" && <ImportBox />}
         {tab === "radar" ? (
-          <RadarPanel view={radar} keywords={keywords} competitors={stores} onlyClaude={onlyClaude} />
+          <RadarPanel view={radar} keywords={keywords} competitors={stores} onlyAi={onlyAi} />
         ) : tab === "stores" ? (
           <StoresSection stores={stores} approvalStores={radar.stores} canEdit={canEdit} />
         ) : (

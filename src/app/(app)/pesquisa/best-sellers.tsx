@@ -49,7 +49,7 @@ export function BestSellers({ competitor: c, stores }: { competitor: CompetitorS
           <h2 className="text-base font-semibold">{c.name || c.competitorLink}</h2>
           <p className="mt-1 text-muted-foreground">
             {c.revenueMonthly != null ? `Fatura cerca de ${c.revenueMonthly.toLocaleString("pt-PT", { maximumFractionDigits: 0 })} € por mês (estimado). ` : ""}
-            {c.dataKey ? `Dados de ${c.dataKey.split("-").reverse().join("/")}.` : "O Claude ainda não leu os números desta loja."}
+            {c.dataKey ? `Dados de ${c.dataKey.split("-").reverse().join("/")}.` : "Ainda não há números desta loja."}
           </p>
           {c.bestSellerItems.length > 0 && (
             <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">

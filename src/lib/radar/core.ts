@@ -6,6 +6,9 @@
 export const RADAR_TAG = "Radar de Anúncios (+1000€)";
 /** Só na app: nunca vai para a Shopify, onde as etiquetas dos produtos se podem ver por fora. */
 export const FOUND_BY_CLAUDE = "Found by Claude";
+const FOUND_BY: Record<string, string> = { codex: "Found by Codex", gemini: "Found by Gemini" };
+export const foundBy = (assistant: string) => FOUND_BY[assistant] ?? FOUND_BY_CLAUDE;
+export const isFoundByAi = (tags: readonly string[]) => tags.some((t) => t === FOUND_BY_CLAUDE || Object.values(FOUND_BY).includes(t));
 export const RADAR_ROUTINE = "radar";
 /** Muda quando a conta do gasto mudar, para se saber como foi calculado um valor antigo. */
 export const SPEND_FORMULA = "alcance-ue/1000*cpm;v1";

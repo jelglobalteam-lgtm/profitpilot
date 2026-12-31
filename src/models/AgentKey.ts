@@ -1,11 +1,11 @@
 import mongoose, { Schema } from "mongoose";
 
-/** Chave de um agente (Claude ou Gemini). Só se guarda o resumo da chave: a chave mostra-se uma única vez. */
+/** Chave de um agente (Claude, Codex ou Gemini). Só se guarda o resumo da chave: a chave mostra-se uma única vez. */
 const AgentKeySchema = new Schema(
   {
     workspaceId: { type: Schema.Types.ObjectId, ref: "Workspace", required: true, index: true },
-    name: { type: String, required: true, trim: true },
-    scopes: { type: [String], default: [] },
+    /** As tarefas não estão na chave: escolhem-se nas Definições. */
+    assistant: { type: String, enum: ["claude", "codex", "gemini"], required: true },
     keyHash: { type: String, required: true, unique: true },
     /** Últimos 4 caracteres, para a reconhecer na lista. */
     ending: { type: String, default: "" },

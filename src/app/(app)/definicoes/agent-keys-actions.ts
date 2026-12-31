@@ -2,8 +2,8 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { isScope } from "@/lib/agents/core";
-import { createAgentKey, revokeAgentKey } from "@/lib/agents/keys";
+import { isAssistant, isScope } from "@/lib/agents/core";
+import { assignTask, createAgentKey, revokeAgentKey } from "@/lib/agents/keys";
 import { getCurrentUser } from "@/lib/auth";
 import { isWorkspaceOwner } from "@/lib/workspace-ownership";
 
@@ -14,16 +14,26 @@ async function owner() {
 }
 const DENIED = "Só o proprietário gere as chaves dos agentes.";
 
-export async function createAgentKeyAction(input: { name: string; scopes: string[] }): Promise<{ key?: string; error?: string }> {
+export async function createAgentKeyAction(assistant: string): Promise<{ key?: string; error?: string }> {
   const user = await owner();
   if (!user) return { error: DENIED };
-  const name = String(input.name ?? "").trim().slice(0, 60);
-  const scopes = Array.isArray(input.scopes) ? [...new Set(input.scopes.filter(isScope))] : [];
-  if (!name) return { error: "Escreva o nome do agente." };
-  if (!scopes.length) return { error: "Escolha pelo menos um acesso." };
-  const key = await createAgentKey(user.workspaceId, user.id, name, scopes);
+  if (!isAssistant(assistant)) return { error: "Assistente desconhecido." };
+  const key = await createAgentKey(user.workspaceId, user.id, assistant);
   revalidatePath("/definicoes");
   return { key };
+}
+
+export async function assignTaskAction(task: string, to: string): Promise<{ error?: string }> {
+  const user = await owner();
+  if (!user) return { error: DENIED };
+  if (!isScope(task) || (to !== "" && !isAssistant(to))) return { error: "Escolha inválida." };
+  try {
+    await assignTask(user.workspaceId, task, to);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Erro inesperado." };
+  }
+  revalidatePath("/definicoes");
+  return {};
 }
 
 export async function revokeAgentKeyAction(id: string): Promise<{ error?: string }> {

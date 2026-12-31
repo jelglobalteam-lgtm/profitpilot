@@ -14,7 +14,7 @@ import { CollectionBuildAsset } from "@/models/CollectionBuildAsset";
 
 const isId = (v: string) => /^[a-f0-9]{24}$/i.test(v);
 const OPEN = ["em_fila", "a_trabalhar"] as const;
-export const GEMINI_ROUTINE = "gemini";
+export const CREATIVE_ROUTINE = "criativos";
 
 const stateOf = (p: BuildPieceDoc) => ({ title: p.title || p.key, quote: acceptedCost(p) == null ? "por_aceitar" : "aceite", photos: p.photos.length });
 
@@ -23,7 +23,7 @@ export type CreativeRequest = { buildId: string; pieceIds: string[]; referenceAs
 export async function requestCreatives(user: CurrentUser, r: CreativeRequest): Promise<void> {
   const build = await approvableBuild(user, r.buildId);
   if (build.creativesOkAt) throw new Error("Os criativos já estão marcados como OK. Reabra-os para pedir mais.");
-  await assertNotPaused(GEMINI_ROUTINE);
+  await assertNotPaused(CREATIVE_ROUTINE);
   const pieces = await BuildPiece.find({ buildId: build._id, _id: { $in: r.pieceIds.filter(isId) } }).lean();
   const reference = isId(r.referenceAssetId) ? await CollectionBuildAsset.findOne({ _id: r.referenceAssetId, buildId: build._id, kind: "reference", deletedAt: null }).select("_id").lean() : null;
   const bad = requestProblem({ pieces: pieces.map(stateOf), formats: r.formats, count: r.count, hasReference: Boolean(reference) });
@@ -36,14 +36,14 @@ export async function requestCreatives(user: CurrentUser, r: CreativeRequest): P
   });
 }
 
-/** Pede ao Gemini que corrija uma imagem. Ao fim de 3 correções da mesma imagem, tem de ser uma pessoa. */
+/** Pede que se corrija uma imagem. Ao fim de 3 correções da mesma imagem, tem de ser uma pessoa. */
 export async function requestCorrection(user: CurrentUser, assetId: string, note: string): Promise<void> {
   const a = isId(assetId) ? await CollectionBuildAsset.findOne({ _id: assetId, workspaceId: user.workspaceId, kind: "creative", deletedAt: null }).lean() : null;
-  if (!a?.jobId) throw new Error("Só se pedem correções a imagens feitas pelo Gemini.");
+  if (!a?.jobId) throw new Error("Só se pedem correções a imagens feitas a partir de um pedido.");
   if (!note.trim()) throw new Error("Escreva o que é preciso mudar.");
   const build = await approvableBuild(user, String(a.buildId));
   if (build.creativesOkAt) throw new Error("Os criativos já estão marcados como OK. Reabra-os para pedir correções.");
-  await assertNotPaused(GEMINI_ROUTINE);
+  await assertNotPaused(CREATIVE_ROUTINE);
   const root = a.rootAssetId ?? a._id;
   const before = await AgentJob.find({ buildId: build._id, rootAssetId: root, status: { $ne: "cancelado" } }).select("status").lean();
   if (before.some((j) => (OPEN as readonly string[]).includes(j.status))) throw new Error("Já há uma correção desta imagem por acabar.");
@@ -67,10 +67,10 @@ export async function cancelJob(user: CurrentUser, jobId: string): Promise<void>
   await AgentJob.updateOne({ _id: job._id, status: { $in: [...OPEN, "falhou"] } }, { $set: { status: "cancelado", lockedUntil: null, finishedAt: new Date() } });
 }
 
-/** Uma pessoa faz o pedido no Gemini: o agente deixa de lhe pegar. */
+/** Uma pessoa faz o pedido: o agente deixa de lhe pegar. */
 export async function takeByHand(user: CurrentUser, jobId: string): Promise<void> {
   const { job } = await jobOf(user, jobId);
-  const r = await AgentJob.updateOne({ _id: job._id, status: { $in: ["em_fila", "falhou"] } }, { $set: { status: "a_trabalhar", manual: true, lockedUntil: null, error: "" } });
+  const r = await AgentJob.updateOne({ _id: job._id, status: { $in: ["em_fila", "falhou"] } }, { $set: { status: "a_trabalhar", manual: true, assistant: "", lockedUntil: null, error: "" } });
   if (!r.modifiedCount) throw new Error("O agente já está a tratar deste pedido.");
 }
 
@@ -93,7 +93,7 @@ async function deliver(filter: Record<string, unknown>, job: AgentJobDoc, build:
   const slot = await AgentJob.findOneAndUpdate({ ...filter, _id: job._id, status: "a_trabalhar", delivered: { $lt: job.count } }, { $inc: { delivered: 1 } }, { returnDocument: "after" }).lean();
   if (!slot) throw new Error("Este pedido já tem as imagens todas ou já não está aberto.");
   try {
-    const name = safeImageName(`${build.tag}-gemini-${String(job._id).slice(-6)}-${slot.delivered}.${type === "image/png" ? "png" : "jpg"}`, `${build.tag}-gemini`);
+    const name = safeImageName(`${build.tag}-ia-${String(job._id).slice(-6)}-${slot.delivered}.${type === "image/png" ? "png" : "jpg"}`, `${build.tag}-ia`);
     const up = await uploadImageToStore((await mainStore(build)) as never, { bytes: file.bytes, filename: name, contentType: type });
     const position = await CollectionBuildAsset.countDocuments({ buildId: build._id, kind: "creative" });
     const [root, reference] = [job.rootAssetId, job.referenceAssetId ? await CollectionBuildAsset.findById(job.referenceAssetId).select("tags").lean() : null];
@@ -129,7 +129,7 @@ export async function jobBrief(job: AgentJobDoc) {
 
 /* ---------- Agente ligado por chave ---------- */
 
-type AgentRef = { keyId: mongoose.Types.ObjectId; workspaceId: mongoose.Types.ObjectId };
+type AgentRef = { keyId: mongoose.Types.ObjectId; assistant: string; workspaceId: mongoose.Types.ObjectId };
 
 /** Fica com o pedido mais antigo. Um que outro agente tenha largado a meio volta a contar como tentativa. */
 export async function claimJob(agent: AgentRef, now = new Date()) {
@@ -137,7 +137,7 @@ export async function claimJob(agent: AgentRef, now = new Date()) {
   await AgentJob.updateMany({ workspaceId: agent.workspaceId, ...stale, attempts: { $gte: MAX_ATTEMPTS } }, { $set: { status: "falhou", error: "O agente parou a meio 3 vezes.", lockedUntil: null, finishedAt: now } });
   const job = await AgentJob.findOneAndUpdate(
     { workspaceId: agent.workspaceId, attempts: { $lt: MAX_ATTEMPTS }, $or: [{ status: "em_fila" }, stale] },
-    { $set: { status: "a_trabalhar", manual: false, keyId: agent.keyId, lockedUntil: new Date(now.getTime() + JOB_LOCK_MS), error: "" }, $inc: { attempts: 1 } },
+    { $set: { status: "a_trabalhar", manual: false, keyId: agent.keyId, assistant: agent.assistant, lockedUntil: new Date(now.getTime() + JOB_LOCK_MS), error: "" }, $inc: { attempts: 1 } },
     { sort: { createdAt: 1 }, returnDocument: "after" },
   ).lean();
   if (!job) return null;

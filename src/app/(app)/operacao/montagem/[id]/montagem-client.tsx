@@ -1651,7 +1651,7 @@ function CreativesTab({
   /** Cópias a mais da mesma imagem (mesmo nome e tamanho). */
   const dupCount = items.length - new Set(items.map((a) => `${a.originalName}|${a.size}`)).size;
   /** Criativos que não estão em 1:1 (mais de 1% de diferença entre largura e altura). */
-  // As do Gemini já vêm num dos formatos pedidos.
+  // As dos pedidos já vêm num dos formatos pedidos.
   const notSquare = (a: LocalAsset) => !a.generated && isNotSquare(a);
   const wrongRatio = live.filter(notSquare);
   const wrongChosen = wrongRatio.filter((a) => a.state === "chosen").length;

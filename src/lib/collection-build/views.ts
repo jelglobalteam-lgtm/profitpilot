@@ -201,7 +201,7 @@ export type BuildView = {
     state: "candidate" | "chosen" | "discarded";
     bestSeller: boolean;
     winningHunter: boolean;
-    /** Feita pelo Gemini num pedido: tem conferência e aceita correções. */
+    /** Feita num pedido de criativos: tem conferência e aceita correções. */
     generated: boolean;
     check: string;
     checkNote: string;

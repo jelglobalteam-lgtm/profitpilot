@@ -17,7 +17,7 @@ const CollectionBuildAssetSchema = new Schema(
     /** Etiquetas da origem, como «Radar de Anúncios (+1000€)». Só na app. */
     tags: { type: [String], default: [] },
     suggestionId: { type: Schema.Types.ObjectId, ref: "ResearchSuggestion", default: null },
-    /** Pedido ao Gemini de onde veio. */
+    /** Pedido de criativos de onde veio. */
     jobId: { type: Schema.Types.ObjectId, ref: "AgentJob", default: null },
     /** Correção: a primeira imagem da série. */
     rootAssetId: { type: Schema.Types.ObjectId, ref: "CollectionBuildAsset", default: null },

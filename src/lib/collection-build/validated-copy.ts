@@ -137,7 +137,7 @@ export function unwantedText(c: CopyText, brands: string[], market: { currency: 
   return out;
 }
 
-/** O texto da origem já limpo, e o que ainda falta tratar à mão ou pelo Gemini. */
+/** O texto da origem já limpo, e o que ainda falta tratar à mão ou por um assistente. */
 export function validatedCopy(source: CopySource, brands: string[], store: { currency: string; lang: string }, sourceLang: string): { copy: ProductCopy; fix: string[] } {
   const title = cleanTitle(source.title, brands);
   const descriptionHtml = cleanDescription(source.descriptionHtml);

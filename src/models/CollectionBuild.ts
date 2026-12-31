@@ -165,7 +165,7 @@ const CollectionBuildSchema = new Schema(
     /** «Found by Claude» e a origem. Só na app. */
     flowTags: { type: [String], default: [] },
     publication: { type: PublicationSchema, default: null },
-    /** Títulos e textos de anúncio propostos pelo Gemini: { headlines, descriptions, at }. Quem envia pode mudá-los. */
+    /** Títulos e textos de anúncio propostos por um assistente: { headlines, descriptions, at }. Quem envia pode mudá-los. */
     adTexts: { type: Schema.Types.Mixed, default: null },
     /** Conferência dos rascunhos pelo Claude: { result: "passa" | "rever", note, digest, at }. Só avisa. */
     draftCheck: { type: Schema.Types.Mixed, default: null },

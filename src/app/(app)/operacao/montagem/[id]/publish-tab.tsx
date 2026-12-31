@@ -84,7 +84,7 @@ export function PublishTab({ buildId, flow }: { buildId: string; flow: FlowView 
       <section className={card}>
         <h2 className="text-sm font-semibold">Rascunhos: {d.done} de {d.total}</h2>
         <p className="text-sm text-muted-foreground" aria-live="polite">
-          {d.running ? d.message || "A criar os rascunhos…" : d.waiting ? `${d.waiting} ${d.waiting === 1 ? "produto precisa" : "produtos precisam"} de tradução ou de tirar alguma coisa do texto. Quando o Gemini os entregar, isto continua sozinho.` : "Ficam na loja sem ninguém os ver, com as fotografias do fornecedor e o texto da origem, sem o nome da outra loja nem tabelas de tamanhos."}
+          {d.running ? d.message || "A criar os rascunhos…" : d.waiting ? `${d.waiting} ${d.waiting === 1 ? "produto precisa" : "produtos precisam"} de tradução ou de tirar alguma coisa do texto. Quando os textos estiverem prontos, isto continua sozinho.` : "Ficam na loja sem ninguém os ver, com as fotografias do fornecedor e o texto da origem, sem o nome da outra loja nem tabelas de tamanhos."}
         </p>
         {d.errors.map((e) => <p key={e.title} className="text-sm text-warning">{e.title}: {e.error}</p>)}
         {can && !pub && (!d.ready || d.done < d.total) && <button type="button" className={secondary} disabled={pending || d.running || !d.total} onClick={() => act(() => createDraftsAction(buildId))}>{d.done || d.errors.length || d.waiting ? "Continuar" : "Criar rascunhos"}</button>}
@@ -114,7 +114,7 @@ export function PublishTab({ buildId, flow }: { buildId: string; flow: FlowView 
                 </div>
               )}
               <p className={cn("text-sm", preview.check?.result === "rever" ? "text-warning" : "text-muted-foreground")}>
-                {!preview.check ? "O Claude ainda não conferiu estes rascunhos." : `Claude: ${preview.check.result === "passa" ? "passa" : "rever"}${preview.check.note ? `. ${preview.check.note}` : ""}${preview.check.current ? "" : " (o conteúdo mudou desde essa conferência)"}`}
+                {!preview.check ? "Estes rascunhos ainda não foram conferidos." : `Conferência: ${preview.check.result === "passa" ? "passa" : "rever"}${preview.check.note ? `. ${preview.check.note}` : ""}${preview.check.current ? "" : " (o conteúdo mudou desde essa conferência)"}`}
               </p>
               <ul className="grid gap-3 lg:grid-cols-2">{preview.products.map((p) => <Product key={p.id} p={p} money={money} />)}</ul>
               <div className="flex flex-wrap items-center gap-3">

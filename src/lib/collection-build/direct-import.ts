@@ -684,7 +684,7 @@ export async function importStep(
         // Novo: precisa do texto de todas as lojas.
         let need = [base, ...others].filter((c) => !item.copies![c.id]);
         if (flow && need.length) {
-          // Coleção validada: o texto da origem fica como está. Só espera pelo Gemini se for preciso traduzir ou tirar alguma coisa.
+          // Coleção validada: o texto da origem fica como está. Só espera por um assistente se for preciso traduzir ou tirar alguma coisa.
           if (item.copySource?.kind !== "source" || !item.copyFix) {
             const [full, from] = await Promise.all([fetchFull(src), fetchSourceStore(src.domain, src.prefix ?? "")]);
             item.sourceBrands = sourceBrands(src.domain, from.name);

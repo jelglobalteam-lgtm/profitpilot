@@ -1,6 +1,8 @@
 import "server-only";
 import mongoose from "mongoose";
 import type { CurrentUser } from "@/lib/auth";
+import { ASSISTANT_SHORT, isAssistant } from "@/lib/agents/core";
+import { creativeAssistant } from "@/lib/agents/keys";
 import { canApprove } from "@/lib/collection-approval";
 import type { ImportItem } from "@/lib/collection-build/direct-import";
 import type { JobStatus } from "@/lib/collection-flow/creative-core";
@@ -27,7 +29,7 @@ export type FlowPiece = {
   photos: { id: string; name: string }[];
 };
 export type FlowJob = {
-  id: string; status: JobStatus; manual: boolean; correction: boolean; attempts: number; count: number; delivered: number; formats: string[]; note: string; error: string; by: string; at: string;
+  id: string; status: JobStatus; manual: boolean; correction: boolean; attempts: number; count: number; delivered: number; formats: string[]; note: string; error: string; by: string; /** Assistente que o fez. */ doneBy: string; at: string;
   prompt: string; pieceIds: string[]; referenceAssetId: string | null;
 };
 export type DraftState = { total: number; done: number; waiting: number; errors: { title: string; error: string }[]; running: boolean; message: string; ready: boolean };
@@ -39,6 +41,8 @@ export type FlowView = {
   agency: AgencyView;
   drafts: DraftState;
   publication: { status: string; byName: string; at: string; error: string; pageUrl: string; busy: boolean } | null;
+  /** Quem está escolhido para fazer os criativos. */
+  creativeBy: { name: string; connected: boolean };
   canApprove: boolean; tags: string[]; unread: boolean;
   pieces: FlowPiece[]; available: { key: string; title: string; imageUrl: string; price: number }[]; jobs: FlowJob[];
 };
@@ -97,10 +101,11 @@ export async function loadFlow(user: CurrentUser, buildId: string): Promise<Flow
       };
     }),
     available,
+    creativeBy: await creativeAssistant(user.workspaceId),
     jobs: await Promise.all(
       jobs.map(async (j) => ({
         id: String(j._id), status: j.status, manual: j.manual, correction: Boolean(j.rootAssetId), attempts: j.attempts, count: j.count, delivered: j.delivered, formats: j.formats, note: j.note ?? "", error: j.error ?? "",
-        by: j.requestedByName ?? "", at: j.createdAt.toISOString(), pieceIds: j.pieceIds.map(String), referenceAssetId: j.referenceAssetId ? String(j.referenceAssetId) : null,
+        by: j.requestedByName ?? "", doneBy: j.status !== "em_fila" && isAssistant(j.assistant) ? ASSISTANT_SHORT[j.assistant] : "", at: j.createdAt.toISOString(), pieceIds: j.pieceIds.map(String), referenceAssetId: j.referenceAssetId ? String(j.referenceAssetId) : null,
         prompt: ["em_fila", "a_trabalhar", "falhou"].includes(j.status) ? (await jobBrief(j)).prompt : "",
       })),
     ),
