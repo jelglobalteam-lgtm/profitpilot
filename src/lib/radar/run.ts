@@ -7,6 +7,7 @@ import {
   FOUND_BY_CLAUDE, METHOD_KEYS, RADAR_DEFAULTS, RADAR_ROUTINE, RUN_STALE_MS, SPEND_FORMULA,
   adMetrics, cleanFilters, groupAds, isMethod, planTargets, radarTag, selectAds, type RadarAd, type RadarMethod, type RadarRules, type RunScope,
 } from "@/lib/radar/core";
+import { clothesFilter } from "@/lib/radar/clothes";
 import { enrichSuggestions } from "@/lib/radar/enrich";
 import { inParallel } from "@/lib/radar/parallel";
 import { MetaError, searchAds, tokenExpiry } from "@/lib/radar/meta";
@@ -22,6 +23,8 @@ const BUDGET_MS = 200_000;
 /** E aos 220 já não se lê outra imagem. */
 const ENRICH_MS = 220_000;
 const PARALLEL = 3;
+/** Quantos dos que ficaram de fora se guardam para mostrar. */
+const LEFT_OUT = 30;
 const PAGES = 3;
 /** A Meta dá primeiro os mais recentes, e um método por link traz muitos mais anúncios do que uma palavra. */
 const METHOD_PAGES = 5;
@@ -29,7 +32,7 @@ const METHOD_PAGES = 5;
 const metaToken = () => process.env.META_AD_LIBRARY_TOKEN?.trim() ?? "";
 export const radarReady = () => Boolean(metaToken());
 
-export async function loadRadarSettings(workspaceId: Id): Promise<RadarRules & { enabled: boolean; limit: number; methods: RadarMethod[]; methodSeen: Record<string, Date>; countries: string[]; tokenExpiresAt: Date | null }> {
+export async function loadRadarSettings(workspaceId: Id): Promise<RadarRules & { enabled: boolean; limit: number; onlyClothes: boolean; methods: RadarMethod[]; methodSeen: Record<string, Date>; countries: string[]; tokenExpiresAt: Date | null }> {
   await connectToDatabase();
   const s = await RadarSettings.findOne({ workspaceId }).lean();
   return {
@@ -40,6 +43,7 @@ export async function loadRadarSettings(workspaceId: Id): Promise<RadarRules & {
     ignored: s?.ignored ?? RADAR_DEFAULTS.ignored,
     filters: cleanFilters(s?.filters),
     methods: s?.methods ? s.methods.filter(isMethod) : METHOD_KEYS,
+    onlyClothes: s?.onlyClothes ?? false,
     limit: s?.limit ?? RADAR_DEFAULTS.limit,
     methodSeen: (s?.methodSeen as Record<string, Date> | undefined) ?? {},
     tokenExpiresAt: s?.tokenExpiresAt ?? null,
@@ -142,11 +146,15 @@ export async function executeRun(id: Id): Promise<{ found: number; failed: boole
         { $set: { reach: g.reach, spendEur: m.spendEur, days: m.days, perDay: m.perDay, versions: g.versions, formula: SPEND_FORMULA }, $addToSet: { countries: { $each: g.countries } }, $push: { readings: { $each: [{ at: now, reach: g.reach }], $slice: -20 } } },
       );
     }
-    const hits = selectAds({
-      ads, today, settings, limit: settings.limit,
+    const passed = selectAds({
+      ads, today, settings, limit: Infinity,
       seenAds: new Set(known.map((k) => k.adId).filter((x): x is string => !!x)),
       seenPieces: new Set(known.map((k) => k.piece)),
     });
+    const isClothes = settings.onlyClothes ? clothesFilter(ads) : () => true;
+    const hits = passed.filter(isClothes).slice(0, settings.limit);
+    const leftOut = passed.filter((h) => !isClothes(h));
+    await ResearchRun.updateOne({ _id: id }, { $set: { leftOutTotal: leftOut.length, leftOut: leftOut.slice(0, LEFT_OUT).map((h) => ({ adId: h.id, name: h.domain || h.pageName, spendEur: Math.round(h.spendEur) })) } });
     for (const h of hits) {
       const r = await ResearchSuggestion.updateOne(
         { workspaceId, piece: h.piece },

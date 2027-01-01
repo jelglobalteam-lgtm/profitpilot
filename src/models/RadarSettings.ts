@@ -13,6 +13,8 @@ const RadarSettingsSchema = new Schema(
     ignored: { type: [String], default: undefined },
     /** Filtros em uso. Sem o campo, os de origem; lista vazia, nenhum. */
     filters: { type: [new Schema({ key: { type: String, required: true }, value: { type: Number, required: true } }, { _id: false })], default: undefined },
+    /** Deixar de fora o que não parece roupa, calçado, malas ou lenços. */
+    onlyClothes: { type: Boolean, default: false },
     /** Métodos por parte do link que entram na pesquisa completa. */
     methods: { type: [String], default: undefined },
     /** Máximo de sugestões por pesquisa. */

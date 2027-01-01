@@ -67,6 +67,7 @@ const HANDLERS: Record<string, Handler> = {
       countries: settings.countries,
       ignored: settings.ignored,
       filters: FILTER_KEYS.flatMap((k) => (settings.filters[k] ? [{ key: k, meaning: RADAR_FILTERS[k].label, value: settings.filters[k], unit: RADAR_FILTERS[k].unit }] : [])),
+      only_clothes: settings.onlyClothes,
       // Os da Meta faz a app sozinha: aqui vão só para se saber o que já está coberto.
       methods: { app: settings.methods.map(methodLabel), assistant: ASSISTANT_METHODS },
       keywords: keywords.map((k) => ({ text: k.text, country: k.country ?? "" })),

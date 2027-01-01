@@ -18,6 +18,9 @@ const ResearchRunSchema = new Schema(
     targets: { type: Number, default: 0 },
     adsRead: { type: Number, default: 0 },
     found: { type: Number, default: 0 },
+    /** Passaram nos filtros, mas não parecem roupa: mostram-se, porque o texto pode enganar. Os mais fortes, e quantos foram ao todo. */
+    leftOut: { type: [new Schema({ adId: String, name: String, spendEur: Number }, { _id: false })], default: [] },
+    leftOutTotal: { type: Number, default: 0 },
     error: { type: String, default: "" },
     startedAt: { type: Date, required: true },
     finishedAt: { type: Date, default: null },

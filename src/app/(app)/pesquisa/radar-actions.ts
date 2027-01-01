@@ -68,11 +68,12 @@ export async function saveIgnoredAction(text: string): Promise<Result> {
 const filtersSchema = z.object({
   filters: z.array(z.object({ key: z.string().max(40), value: z.number("Escreva um número em cada filtro.") })).max(20),
   methods: z.array(z.string().max(40)).max(10),
+  onlyClothes: z.boolean(),
   limit: z.number("Máximo de sugestões inválido.").int("O máximo de sugestões é um número inteiro.").min(1, "Pelo menos 1 sugestão por pesquisa.").max(MAX_RESULTS, `No máximo ${MAX_RESULTS} sugestões por pesquisa.`),
 });
 
 /** Filtros e métodos da pesquisa: muda quem aprova coleções. Valem para o radar e para o assistente. */
-export async function saveFiltersAction(input: { filters: { key: string; value: number }[]; methods: string[]; limit: number }): Promise<Result> {
+export async function saveFiltersAction(input: { filters: { key: string; value: number }[]; methods: string[]; onlyClothes: boolean; limit: number }): Promise<Result> {
   return run(async (user) => {
     if (!canApprove(user)) throw new Error(NO_APPROVAL);
     const d = filtersSchema.parse(input);
@@ -82,7 +83,7 @@ export async function saveFiltersAction(input: { filters: { key: string; value: 
     await connectToDatabase();
     await RadarSettings.updateOne(
       { workspaceId: new mongoose.Types.ObjectId(user.workspaceId) },
-      { $set: { filters: d.filters, methods: [...new Set(d.methods.filter(isMethod))], limit: d.limit } },
+      { $set: { filters: d.filters, methods: [...new Set(d.methods.filter(isMethod))], onlyClothes: d.onlyClothes, limit: d.limit } },
       { upsert: true },
     );
   });
