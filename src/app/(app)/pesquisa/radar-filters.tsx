@@ -18,6 +18,7 @@ export function RadarFilters({ view }: { view: RadarView }) {
   const [pending, start] = useTransition();
   const [rows, setRows] = useState(() => FILTER_KEYS.flatMap((key) => (view.settings.filters[key] ? [{ key, value: String(view.settings.filters[key]) }] : [])));
   const [methods, setMethods] = useState(view.settings.methods);
+  const [onlyClothes, setOnlyClothes] = useState(view.settings.onlyClothes);
   const [limit, setLimit] = useState(String(view.settings.limit));
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const free = FILTER_KEYS.filter((k) => !rows.some((r) => r.key === k));
@@ -33,7 +34,7 @@ export function RadarFilters({ view }: { view: RadarView }) {
     if (bad) return setResult({ ok: false, text: `${RADAR_FILTERS[bad.key].label}: escreva um número, ou tire o filtro.` });
     if (!Number.isFinite(number(limit))) return setResult({ ok: false, text: "Escreva o máximo de sugestões por pesquisa." });
     start(async () => {
-      const r = await saveFiltersAction({ filters: rows.map((x) => ({ key: x.key, value: number(x.value) })), methods, limit: number(limit) });
+      const r = await saveFiltersAction({ filters: rows.map((x) => ({ key: x.key, value: number(x.value) })), methods, onlyClothes, limit: number(limit) });
       setResult("error" in r && r.error ? { ok: false, text: r.error } : { ok: true, text: "Guardado. Vale a partir da próxima pesquisa." });
       router.refresh();
     });
@@ -43,6 +44,13 @@ export function RadarFilters({ view }: { view: RadarView }) {
     <details className="rounded-lg border border-border bg-surface p-4">
       <summary className="cursor-pointer text-sm font-medium">Filtros e métodos da pesquisa</summary>
       <div className="mt-4 space-y-5">
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={onlyClothes} onChange={(e) => change(() => setOnlyClothes(e.target.checked))} />
+          <span>
+            Só roupa, calçado, malas e lenços
+            <span className="block text-xs text-muted-foreground">Pelas palavras dos anúncios e da loja. O que ficar de fora aparece por baixo da pesquisa.</span>
+          </span>
+        </label>
         {GROUPS.map(([where, title]) => {
           const mine = rows.filter((r) => RADAR_FILTERS[r.key].where === where);
           return (

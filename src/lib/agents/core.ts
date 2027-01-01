@@ -50,7 +50,7 @@ const obj = (properties: Record<string, unknown>, required: string[] = []): Sche
 export const AGENT_TOOLS: AgentTool[] = [
   {
     name: "research_context", scope: "pesquisa", writes: false,
-    description: "Palavras, concorrentes, países, filtros em uso, métodos, lojas a ignorar e as últimas decisões com o motivo. Ler antes de sugerir, para não repetir o que já foi rejeitado. Os filtros são os que a equipa escolheu na app: respeitar os valores de `filters`; um filtro que não venha na lista não se aplica.",
+    description: "Palavras, concorrentes, países, filtros em uso, métodos, lojas a ignorar e as últimas decisões com o motivo. Ler antes de sugerir, para não repetir o que já foi rejeitado. Os filtros são os que a equipa escolheu na app: respeitar os valores de `filters`; um filtro que não venha na lista não se aplica. Com only_clothes=true, só roupa, calçado, malas e lenços.",
     inputSchema: obj({}),
   },
   {

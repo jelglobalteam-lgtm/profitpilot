@@ -87,6 +87,20 @@ function SearchNow({ view, keywords, competitors }: { view: RadarView; keywords:
           {run.error && `. ${run.error}`}
         </p>
       )}
+      {run && !run.running && run.leftOutTotal > 0 && (
+        <details className="text-sm">
+          <summary className="cursor-pointer text-muted-foreground">{run.leftOutTotal} {run.leftOutTotal === 1 ? "anúncio ficou de fora: não parece" : "anúncios ficaram de fora: não parecem"} roupa</summary>
+          <p className="mt-2 text-xs text-muted-foreground">Se algum for de roupa, abra-o na Meta.{run.leftOutTotal > run.leftOut.length && ` Estes são os ${run.leftOut.length} com mais gasto.`}</p>
+          <ul className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+            {run.leftOut.map((x) => (
+              <li key={x.url} className="flex justify-between gap-2">
+                <a href={x.url} target="_blank" rel="noopener noreferrer" className="min-w-0 truncate underline-offset-2 hover:underline">{x.name || "Sem nome"}</a>
+                <span className="shrink-0 tabular-nums text-muted-foreground">{num(x.spendEur)} €</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

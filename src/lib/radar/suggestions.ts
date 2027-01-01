@@ -29,10 +29,10 @@ export type SuggestionView = {
   /** A imagem veio do anúncio e ainda não está em nenhuma loja. */
   autoImage: boolean; autoLink: boolean; autoNote: string;
 };
-export type RunView = { id: string; running: boolean; status: string; found: number; searched: number; targets: number; error: string; at: string; by: string; trigger: string; label: string };
+export type RunView = { id: string; running: boolean; status: string; found: number; searched: number; targets: number; error: string; at: string; by: string; trigger: string; label: string; leftOut: { url: string; name: string; spendEur: number }[]; leftOutTotal: number };
 export type RadarView = {
   canApprove: boolean; ready: boolean; autoMaterial: boolean; isOwner: boolean; warning: string | null;
-  settings: { enabled: boolean; countries: string[]; cpmEur: number; ignored: string[]; filters: RadarFilters; methods: RadarMethod[]; limit: number };
+  settings: { enabled: boolean; countries: string[]; cpmEur: number; ignored: string[]; filters: RadarFilters; methods: RadarMethod[]; limit: number; onlyClothes: boolean };
   suggestions: SuggestionView[]; lastRun: RunView | null;
   stores: { id: string; name: string }[]; builds: { id: string; label: string; storeId: string }[];
 };
@@ -55,7 +55,7 @@ export async function loadRadar(user: CurrentUser): Promise<RadarView> {
     ready: radarReady(),
     autoMaterial: materialReady(),
     warning: tokenWarning(settings.tokenExpiresAt, new Date()),
-    settings: { enabled: settings.enabled, countries: settings.countries, cpmEur: settings.cpmEur, ignored: settings.ignored, filters: settings.filters, methods: settings.methods, limit: settings.limit },
+    settings: { enabled: settings.enabled, countries: settings.countries, cpmEur: settings.cpmEur, ignored: settings.ignored, filters: settings.filters, methods: settings.methods, limit: settings.limit, onlyClothes: settings.onlyClothes },
     suggestions: rows.map((r) => {
       const image = r.image?.fileId ? r.image : (r.auto?.image ?? null);
       const autoImage = !r.image?.fileId && Boolean(r.auto?.image);
@@ -69,7 +69,8 @@ export async function loadRadar(user: CurrentUser): Promise<RadarView> {
       };
     }),
     lastRun: run
-      ? { id: String(run._id), running: run.running && Date.now() - run.startedAt.getTime() < 10 * 60_000, status: run.status, found: run.found, searched: run.searched, targets: run.targets, error: run.error ?? "", at: run.startedAt.toISOString(), by: run.requestedByName ?? "", trigger: run.trigger, label: run.scope?.label ?? "" }
+      ? { id: String(run._id), running: run.running && Date.now() - run.startedAt.getTime() < 10 * 60_000, status: run.status, found: run.found, searched: run.searched, targets: run.targets, error: run.error ?? "", at: run.startedAt.toISOString(), by: run.requestedByName ?? "", trigger: run.trigger, label: run.scope?.label ?? "",
+          leftOut: (run.leftOut ?? []).map((x) => ({ url: adLibraryUrl(x.adId ?? ""), name: x.name ?? "", spendEur: x.spendEur ?? 0 })), leftOutTotal: run.leftOutTotal ?? 0 }
       : null,
     stores: mine.map((s) => ({ id: String(s._id), name: s.name })),
     builds: builds.filter((b) => ids.has(String(b.storeId))).map((b) => ({ id: String(b._id), label: `${b.tag} · ${b.title}`, storeId: String(b.storeId) })),
