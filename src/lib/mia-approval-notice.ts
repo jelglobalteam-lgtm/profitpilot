@@ -1,6 +1,10 @@
 import "server-only";
 import mongoose from "mongoose";
-import { loadAsked } from "@/lib/mia-asked";
+import { loadAsked, type AskedRow } from "@/lib/mia-asked";
+import { scanMiaCost } from "@/lib/cost-guard-core";
+import { checkCost } from "@/lib/mia-cost";
+import { subjects } from "@/lib/mia-asked-core";
+import { alreadyTold, costNotice } from "@/lib/mia-cost-core";
 import { approvalNotice, noticeHours } from "@/lib/mia-approval-notice-core";
 import { appPublicBaseUrl } from "@/lib/shopify-webhook";
 import { DEFAULT_APP_URL } from "@/lib/team-reminders";
@@ -20,10 +24,15 @@ export async function queueApprovalNotice(b: { workspaceId: unknown; teamChatJid
   if (!noticeHours(now)) {
     // Um que tenha ficado por sair também não sai de noite: cancelado, as mensagens dele contam outra vez de manhã.
     await cancelWaiting("De noite não se avisa: segue de manhã.");
+    await WhatsAppOutbox.updateMany({ workspaceId: wid, kind: "custo", status: { $in: ["por_aprovar", "aprovada"] } }, { $set: { status: "cancelada", error: "De noite não se avisa: segue de manhã." } });
     return;
   }
   // As que saem sem aprovação não entram nesta lista; as seguradas ainda não se podem aprovar.
-  const waiting = (await loadAsked(wid, now)).items.filter((i) => i.blocking.length === 0 && (i.reminder || ["rascunho", "por_aprovar"].includes(i.status)));
+  const ready = (await loadAsked(wid, now)).items.filter((i) => i.blocking.length === 0 && (i.reminder || ["rascunho", "por_aprovar"].includes(i.status)));
+  // Um pedido retido por um custo tem aviso próprio, com o valor e quem o pode autorizar. Uma falha nele não trava o outro.
+  const costly = ready.filter((i) => i.key.startsWith("m:") && scanMiaCost(i.text, i.textPt).accepts.length > 0);
+  if (costly.length) await queueCostNotice(wid, b.teamChatJid, costly, now).catch((e) => console.error("[whatsapp-ponte] aviso de custo:", e?.message ?? e));
+  const waiting = ready.filter((i) => !costly.includes(i));
   // Os envios em conjunto saem sem aprovação; os que voltaram a precisar dela já contam. A lista diária tem aviso próprio.
   const own = await WhatsAppOutbox.find({ workspaceId: wid, chatJid: b.miaChatJid, status: "por_aprovar", kind: "envio_junto" }).select("_id").lean();
   if (!waiting.length && !own.length) return;
@@ -45,5 +54,26 @@ export async function queueApprovalNotice(b: { workspaceId: unknown; teamChatJid
   // Um aviso anterior que ainda não saiu fica substituído por este, que já o inclui.
   await cancelWaiting("Substituído por um aviso mais recente.");
   const r = await requestOutbox({ workspaceId: wid, destino: "equipa", text: notice.text, requestedBy: "avisos", reason: "Mensagens novas para a Mia por aprovar", kind: "por_aprovar", noticeKeys: notice.keys });
+  if (!r.ok) throw new Error(r.error);
+}
+
+/** Um aviso por pedido retido, mesmo que ele volte como lembrete (Emanuel, 02/01/2027: «de outra forma não aparece na app»). */
+async function queueCostNotice(wid: mongoose.Types.ObjectId, teamChatJid: string, costly: AskedRow[], now: Date): Promise<void> {
+  const since = new Date(now.getTime() - LOOK_BACK_MS);
+  const [told, byHand] = await Promise.all([
+    WhatsAppOutbox.distinct("orderKeys", { workspaceId: wid, kind: "custo", status: { $nin: LOST }, createdAt: { $gt: since } }),
+    WhatsAppOutbox.find({ workspaceId: wid, chatJid: teamChatJid, kind: { $ne: "custo" }, status: { $nin: LOST }, text: { $regex: "custo à espera", $options: "i" }, createdAt: { $gt: since } }).select("text createdAt").lean(),
+  ]);
+  const checks: Awaited<ReturnType<typeof checkCost>>[] = [];
+  const keys: string[] = [];
+  for (const i of costly) {
+    if (told.map(String).includes(i.key)) continue;
+    if (alreadyTold(byHand.filter((m) => m.createdAt > i.createdAt).map((m) => m.text), subjects(i.text).orders)) continue;
+    checks.push(await checkCost(wid, i, now));
+    keys.push(i.key);
+  }
+  if (!checks.length) return;
+  const link = `${appPublicBaseUrl() ?? DEFAULT_APP_URL}/operacao/whatsapp#custos`;
+  const r = await requestOutbox({ workspaceId: wid, destino: "equipa", text: costNotice(checks, link), requestedBy: "avisos", reason: "Custo da Mia à espera de autorização", kind: "custo", noticeKeys: keys });
   if (!r.ok) throw new Error(r.error);
 }

@@ -10,6 +10,7 @@ import { loadMiaPanel } from "@/lib/mia-panel-data";
 import { planMiaBatch, queuedMiaIds } from "@/lib/cs-mia-batch";
 import { releaseProof, restoreAsked } from "@/lib/mia-asked-save";
 import { buildJoint, jointItems } from "@/lib/mia-joint-message";
+import { authorizeMiaCost, viewMiaCost, type CostView } from "@/lib/mia-cost";
 
 type Result = { ok?: boolean; error?: string; status?: string };
 
@@ -46,6 +47,27 @@ export async function decideOutboxAction(input: { id: string; approve: boolean; 
   const { user, error } = await owner();
   if (error) return { error };
   const r = await decideOutbox(new mongoose.Types.ObjectId(user.workspaceId), String(input.id ?? ""), user.id, Boolean(input.approve), input.confirm);
+  revalidatePath("/operacao/whatsapp");
+  revalidatePath("/operacao/atendimento");
+  return r;
+}
+
+/** O custo de um pedido retido e se o cliente já o pagou. Só lê. */
+export async function viewMiaCostAction(id: string): Promise<CostView | { error: string }> {
+  const user = await getCurrentUser();
+  if (!user?.workspaceId) redirect("/login");
+  if (!mongoose.isValidObjectId(id)) return { error: "Pedido inválido." };
+  return viewMiaCost(new mongoose.Types.ObjectId(user.workspaceId), user, String(id));
+}
+
+/** Autoriza o custo de um novo envio que o cliente já pagou. Não é só do proprietário: quem confere é o servidor (mia-cost.ts). */
+export async function authorizeMiaCostAction(input: { id: string; text: string; textPt: string; amount: string }): Promise<Result> {
+  const user = await getCurrentUser();
+  if (!user?.workspaceId) redirect("/login");
+  if (!mongoose.isValidObjectId(input?.id)) return { error: "Pedido inválido." };
+  const r = await authorizeMiaCost(new mongoose.Types.ObjectId(user.workspaceId), user, {
+    id: String(input.id), text: String(input.text ?? ""), textPt: String(input.textPt ?? ""), amount: String(input.amount ?? ""),
+  });
   revalidatePath("/operacao/whatsapp");
   revalidatePath("/operacao/atendimento");
   return r;

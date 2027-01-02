@@ -23,6 +23,11 @@ export type SealedMessage = { id: string; chatJid: string; text: string; textPt?
 export const sealMessage = (m: SealedMessage) => hmac(["mensagem", m.id, m.chatJid, m.text, m.textPt ?? "", m.maxEur ?? null, iso(m.approvedAt)]);
 export const messageSealOk = (m: SealedMessage, seal: string | null | undefined) => same(sealMessage(m), seal ?? "");
 
+/** Custo autorizado na app com o pagamento do cliente: se o texto ou o valor mudarem, não se volta a aprovar. */
+export type SealedAppCost = { id: string; authId: string; text: string; textPt?: string | null; maxEur: number | null | undefined };
+export const sealAppCost = (c: SealedAppCost) => hmac(["custo", c.id, c.authId, c.text, c.textPt ?? "", c.maxEur ?? null]);
+export const appCostSealOk = (c: SealedAppCost, seal: string | null | undefined) => same(sealAppCost(c), seal ?? "");
+
 export type SealedCompensation = { caseId: string; kind: string; percent: number; amount: number; baseAmount?: number | null; confirmedAt: Date | null | undefined };
 export const sealCompensation = (c: SealedCompensation) => hmac(["compensacao", c.caseId, c.kind, c.percent, c.amount, c.baseAmount ?? null, iso(c.confirmedAt)]);
 export const compensationSealOk = (c: SealedCompensation, seal: string | null | undefined) => same(sealCompensation(c), seal ?? "");

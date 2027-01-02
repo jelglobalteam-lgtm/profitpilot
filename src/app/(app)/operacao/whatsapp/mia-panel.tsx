@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { HelpTip } from "@/components/help-tip";
-import { orderNums, planMiaBatch, queuedMiaIds, sharedOrders } from "@/lib/cs-mia-batch";
+import { orderNums, planMiaBatch, queuedMiaIds, reminderText, sharedOrders } from "@/lib/cs-mia-batch";
 import type { CsMiaMessageView } from "@/lib/cs-types";
 import { miaUninterpreted } from "@/lib/mia-coverage";
 import { buildJoint, costHeld, isJoinable, isMoneyAsk, jointGroups, jointItems, type OpenPoint } from "@/lib/mia-joint-message";
@@ -10,6 +10,7 @@ import { isJoined, isServerWritten } from "@/lib/whatsapp-outbox-limits";
 import type { AskedPanel } from "@/lib/mia-panel-data";
 import { MiaAskedHeld, MiaRemovedCard } from "../atendimento/mia-asked-cards";
 import { MiaJointCard, MiaOutboxCard, MiaPolicySelect, when, type MiaChange, type MiaMessageKind, type MiaWhatsAppSend } from "../atendimento/mia-whatsapp-send";
+import { MiaCostCard } from "../atendimento/mia-cost-card";
 import { MiaSendGuard, type MiaCoverageView } from "../atendimento/mia-send-guard";
 
 type PanelProps = { messages: CsMiaMessageView[]; whatsapp: MiaWhatsAppSend; coverage: MiaCoverageView; unanswered: OpenPoint[]; asked: AskedPanel; now: string };
@@ -122,12 +123,14 @@ function MiaPanelBody({ messages, whatsapp, coverage, unanswered, asked, now }: 
       )}
       <MiaAskedHeld asked={asked} canRelease={whatsapp.canApprove} />
       {costly.length > 0 && (
-        <div className="space-y-1 rounded-lg border-2 border-negative bg-negative/10 p-3 text-sm">
-          <p className="font-semibold text-negative">Retidos: aceitam um custo que não autorizou</p>
-          {costly.map((m) => (
-            <p key={m.id} className="break-words">{m.textPt || m.textEn}</p>
-          ))}
-          <p className="text-muted-foreground">Não seguem para a Mia. O Chefe tem de lhe pedir a autorização, com o valor.</p>
+        <div id="custos" className="scroll-mt-20 space-y-2 rounded-lg border-2 border-negative p-3 text-sm">
+          <h3 className="text-base font-semibold text-negative">Retidos: aceitam um custo por autorizar</h3>
+          <p className="text-muted-foreground">Não seguem para a Mia sem autorização. Um novo envio que o cliente já pagou autoriza-se aqui; os outros custos, só o Emanuel.</p>
+          <ul className="space-y-3">
+            {costly.map((m) => (
+              <MiaCostCard key={m.id} id={m.id} text={plan.reminders.includes(m) ? reminderText(m) : m.textEn} textPt={m.textPt} available={whatsapp.available} held={held.has(`m:${m.id}`)} />
+            ))}
+          </ul>
         </div>
       )}
       {/* Só os que precisam de uma decisão sua; os que a rotina tem de reescrever ficam com a rotina. */}

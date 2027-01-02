@@ -1,13 +1,13 @@
 import "server-only";
 import mongoose from "mongoose";
-import { messageSealOk, sealMessage } from "@/lib/approval-seal";
+import { appCostSealOk, messageSealOk, sealAppCost, sealMessage } from "@/lib/approval-seal";
 import { checkCostAuthorization, miaApprovalBlocker, scanMiaCost, spokenAmount, type CostAuthorization, type MiaConfirmation } from "@/lib/cost-guard-core";
 import { markCaseAskedMia } from "@/lib/cs-mia-sent";
 import { packageText } from "@/lib/collection-flow/agency-link";
 import { connectToDatabase } from "@/lib/db";
 import { loadPauses } from "@/lib/automation-pause";
 import { outboxRoutine } from "@/lib/automations-core";
-import { heldKeys, loadAsked, seenUntil } from "@/lib/mia-asked";
+import { heldKeys, loadAsked, seenUntil, type AskedState } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash } from "@/lib/mia-asked-core";
 import { proofNeeds } from "@/lib/mia-proof-core";
 import { loadRules } from "@/lib/mia-rules";
@@ -76,6 +76,9 @@ export function destinoOf(b: BridgeChats | null, chatJid: string): OutboxDestino
   return b?.primeflowChatJid && chatJid === b.primeflowChatJid ? "primeflow" : "mia";
 }
 
+/** Custo autorizado na app: o valor, o que se paga e a encomenda em que o cliente o pagou. */
+export type AppCost = { maxEur: number; what: string; orders: string[]; app: { authId: string; at: Date; payment: string } };
+
 /**
  * Pede uma mensagem para um dos grupos. Para a PrimeFlow fica sempre "por aprovar". Para a Mia fica "por aprovar", exceto com a política do Emanuel
  * "sensiveis_com_sim" para mensagens operacionais (limite diário). Devolve o estado e o porquê.
@@ -92,7 +95,7 @@ export async function requestOutbox(input: {
   category?: string | null;
   miaMessageIds?: string[];
   /** Lembrete, tarefa criada ou contagem da coleção (só no grupo da equipa). */
-  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta" | "ber" | "por_aprovar" | "resumo";
+  kind?: "" | "lembrete" | "tarefa" | "colecao" | "casos" | "envio_junto" | "lista_diaria" | "resposta" | "ber" | "por_aprovar" | "custo" | "resumo";
   /** Só com kind "resposta": o tipo, até onde o grupo foi lido e a mensagem a citar. */
   reply?: { type: ReplyType; seenAt: Date; quote: { msgId: string; participant: string; text: string } };
   /**
@@ -100,7 +103,7 @@ export async function requestOutbox(input: {
    * Nunca passar aqui nada que venha de quem pede.
    */
   verifiedOrderKeys?: string[];
-  /** Só com kind "por_aprovar": as mensagens de que o aviso fala, para não avisar duas vezes. */
+  /** Só com kind "por_aprovar" ou "custo": as mensagens de que o aviso fala, para não avisar duas vezes. */
   noticeKeys?: string[];
   ref?: string;
   mentions?: string[];
@@ -110,6 +113,8 @@ export async function requestOutbox(input: {
   joins?: mongoose.Types.ObjectId[];
   /** Custo que o texto aceita, com a autorização do Emanuel. Sem ele, um texto que aceite um custo é recusado. */
   cost?: CostAuthorization | null;
+  /** Só para authorizeMiaCost, que confirmou o pagamento do cliente. Nunca passar aqui nada que venha de quem pede. */
+  appCost?: AppCost;
 }): Promise<{ ok: true; id: string; status: OutboxStatus; category: OutboxCategory; why: string } | { ok: false; error: string }> {
   await connectToDatabase();
   const destino: OutboxDestino = input.destino ?? "mia";
@@ -137,9 +142,10 @@ export async function requestOutbox(input: {
   const written = destino === "mia" && isServerWritten(input.kind) && Boolean(input.verifiedOrderKeys?.length);
   const dailyList = written && input.kind === "lista_diaria" ? (orderOfKey(input.verifiedOrderKeys?.[0] ?? "")?.store ?? "?") : undefined;
   const shipTogether = written && !dailyList;
-  const cost = outside ? (input.cost ?? null) : null;
-  if (outside && !written) {
-    const bad = await costBlocker(input.workspaceId, clean.text, textPt, cost);
+  const appCost = toMia ? input.appCost : undefined;
+  const cost = outside ? (appCost ?? input.cost ?? null) : null;
+  if (outside && !written && !appCost) {
+    const bad = await costBlocker(input.workspaceId, clean.text, textPt, input.cost ?? null);
     if (bad) return { ok: false, error: bad };
   }
   // O texto do pedido de juntar partes fala de pagamento ("once B is paid"), mas é do servidor e operacional.
@@ -205,7 +211,11 @@ export async function requestOutbox(input: {
     set.approvalSeal = sealMessage({ id: String(_id), chatJid, text: clean.text, textPt, maxEur: cost?.maxEur, approvedAt: now });
   const doc = await WhatsAppOutbox.create({
     _id,
-    cost: cost ? { ...cost, quote: cost.quote.trim().slice(0, 500), what: cost.what.trim().slice(0, 200), saidAt: new Date(cost.saidAt) } : null,
+    cost: appCost
+      ? { maxEur: appCost.maxEur, what: appCost.what, orders: appCost.orders, app: { ...appCost.app, seal: sealAppCost({ id: String(_id), authId: appCost.app.authId, text: clean.text, textPt, maxEur: appCost.maxEur }) } }
+      : input.cost && cost
+        ? { ...input.cost, quote: input.cost.quote.trim().slice(0, 500), what: input.cost.what.trim().slice(0, 200), saidAt: new Date(input.cost.saidAt) }
+        : null,
     workspaceId: input.workspaceId,
     chatJid,
     text: clean.text,
@@ -284,6 +294,7 @@ export async function decideOutbox(
   userId: string,
   approve: boolean,
   confirm: MiaConfirmation = {},
+  how: "emanuel" | "custo_app" = "emanuel",
 ): Promise<{ ok?: boolean; error?: string }> {
   if (!mongoose.isValidObjectId(id)) return { error: "Mensagem inválida." };
   await connectToDatabase();
@@ -307,21 +318,38 @@ export async function decideOutbox(
   const outside = destinoOf(b, row.chatJid) !== "equipa";
   const blocked = outside ? miaApprovalBlocker({ ...row, cost: storedCost(row.cost) }, confirm) : null;
   if (blocked) return { error: blocked };
+  if (!appCostValid(id, row)) return { error: APP_COST_CHANGED };
   if (outside && (await heldKeys(workspaceId)).has(`f:${id}`)) return { error: `${ASKED_WAIT} Não precisa de fazer nada.` };
   const approvedAt = new Date();
   const r = await WhatsAppOutbox.updateOne(
     // O texto e o custo entram no filtro: se mudarem entre a leitura e a gravação, não aprova.
     { _id: id, workspaceId, status: { $in: ["por_aprovar", "falhou"] }, text: row.text, textPt: row.textPt, ...costFilter(row.cost) },
-    { $set: { status: "aprovada", approvedBy: uid, approvedHow: "emanuel", approvedAt, approvalSeal: sealRow(id, row, approvedAt), error: "" } },
+    { $set: { status: "aprovada", approvedBy: uid, approvedHow: how, approvedAt, approvalSeal: sealRow(id, row, approvedAt), error: "" } },
   );
   return r.modifiedCount ? { ok: true } : changed;
 }
 
-type StoredCost = { maxEur?: number | null } | null | undefined;
+type StoredCost = { maxEur?: number | null; app?: { authId?: string | null; seal?: string | null } | null } | null | undefined;
+const APP_COST_CHANGED = "O texto ou o valor mudou depois de o custo ser autorizado, e nada foi enviado. Cancele esta mensagem: o pedido volta à lista.";
+/** Um custo autorizado na app só vale para o texto e o valor de então. Os autorizados por palavras não passam por aqui. */
+const appCostValid = (id: string, r: { text: string; textPt?: string | null; cost?: StoredCost }) =>
+  !r.cost?.app || appCostSealOk({ id, authId: r.cost.app.authId ?? "", text: r.text, textPt: r.textPt, maxEur: r.cost.maxEur }, r.cost.app.seal);
 const storedCost = (c: StoredCost) => (c ? { maxEur: Number(c.maxEur) } : null);
 const costFilter = (c: StoredCost) => (c ? { "cost.maxEur": c.maxEur } : { cost: null });
 const sealRow = (id: string, r: { chatJid: string; text: string; textPt?: string | null; cost?: StoredCost }, approvedAt: Date) =>
   sealMessage({ id, chatJid: r.chatJid, text: r.text, textPt: r.textPt, maxEur: r.cost?.maxEur, approvedAt });
+
+/** A mensagem `id` fica conferida com o que já se conferiu dos pedidos que leva (`parts`). Só para pedidos que não estão segurados. */
+export async function carryChecks(asked: AskedState, parts: ReadonlySet<string>, id: string) {
+  const own = await WhatsAppOutbox.findById(id).select("text textPt").lean();
+  if (!own) return;
+  const hash = askedHash(own);
+  const at = new Date();
+  // As provas de cada pedido passam para a mensagem que os leva; nenhum chega aqui segurado.
+  const note = asked.items.flatMap((i) => (parts.has(i.key) && i.check?.proof?.note ? [i.check.proof.note] : [])).join("\n");
+  const proof = { hash, kinds: proofNeeds(own), note, by: "app", at };
+  await WhatsAppOutbox.updateOne({ _id: id }, { $set: { asked: { until: seenUntil(asked), at, by: "app", hash, proof } } });
+}
 
 /** Desfaz a mensagem única `id`: o que ela juntou da fila volta à lista. */
 export async function releaseJoined(workspaceId: Wid, id: string) {
@@ -358,16 +386,7 @@ export async function approveJoint(
   });
   if (!made.ok) return { error: made.error };
   // Cada pedido que leva está conferido: a mensagem única só volta a esperar pelo que se escrever a partir daqui.
-  const own = await WhatsAppOutbox.findById(made.id).select("text textPt").lean();
-  const until = seenUntil(asked);
-  if (own) {
-    const hash = askedHash(own);
-    const at = new Date();
-    // As provas de cada pedido passam para a mensagem que os junta; nenhum chega aqui segurado.
-    const note = asked.items.flatMap((i) => (parts.has(i.key) && i.check?.proof?.note ? [i.check.proof.note] : [])).join("\n");
-    const proof = { hash, kinds: proofNeeds(own), note, by: "app", at };
-    await WhatsAppOutbox.updateOne({ _id: made.id }, { $set: { asked: { until, at, by: "app", hash, proof } } });
-  }
+  await carryChecks(asked, parts, made.id);
   const taken = await WhatsAppOutbox.updateMany(
     { _id: { $in: joins }, workspaceId, status: "por_aprovar" },
     { $set: { status: "cancelada", error: joinedInto(made.id) } },
@@ -411,6 +430,7 @@ export async function approveSpoken(
   if (!can.ok) return can;
   // Com um custo, as palavras dele têm de trazer o valor; se só pode haver um custo, vê-se e confirma-se na app.
   const blocked = miaApprovalBlocker({ ...row, cost: storedCost(row.cost) }, { amount: spokenAmount(approval.quote, row.cost?.maxEur) });
+  if (!appCostValid(id, row)) return { ok: false, error: APP_COST_CHANGED };
   if (blocked) return { ok: false, error: `${blocked} Por palavras, só com o valor escrito por ele; o resto aprova-se na app.` };
   if ((await heldKeys(workspaceId)).has(`f:${id}`))
     return { ok: false, error: `${ASKED_WAIT} Correr whatsapp_mia_check_pending, comparar e gravar com whatsapp_mia_check_save; se continuar a fazer sentido, aprovar a seguir.` };
@@ -761,7 +781,7 @@ export type OutboxView = {
   /** Pedidos à Mia (cs_mia_messages) que a mensagem leva. */
   miaMessageIds: string[];
   /** Custo que a mensagem aceita, com as palavras dele que o autorizam. */
-  cost: CostAuthorization | null;
+  cost: (CostAuthorization & { app?: { at: string; payment: string } }) | null;
 };
 
 /** Últimas mensagens da fila, para a app e para o conector. */
@@ -798,6 +818,7 @@ export async function listOutbox(workspaceId: Wid, limit = 30, destino?: OutboxD
           quote: r.cost.quote ?? "",
           saidAt: r.cost.saidAt ? r.cost.saidAt.toISOString() : "",
           messageId: r.cost.messageId ?? "",
+          ...(r.cost.app ? { app: { at: r.cost.app.at ? r.cost.app.at.toISOString() : "", payment: r.cost.app.payment ?? "" } } : {}),
         }
       : null,
     id: String(r._id),
