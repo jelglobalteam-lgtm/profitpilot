@@ -25,7 +25,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     await connectToDatabase();
     const c = await CsCase.findOne(
       { _id: id, workspaceId: new mongoose.Types.ObjectId(user.workspaceId) },
-      { store: 1, photosLink: 1 },
+      { store: 1, photosLink: 1, customerEmail: 1 },
     ).lean();
     if (!c) return NextResponse.json({ error: "Caso não encontrado." }, { status: 404 });
     const link = parsePhotosLink((c as { photosLink?: { url?: string } }).photosLink?.url);
@@ -41,7 +41,11 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
         };
         try {
           const cred = await resolveMailbox(sender.mailbox);
-          const { pdfs } = await streamEmailPhotos(cred, link.folder, link.uid, (photo) => send({ photo }), { signal: request.signal });
+          const { pdfs } = await streamEmailPhotos(cred, link.folder, link.uid, (photo) => send({ photo }), {
+            signal: request.signal,
+            from: String(c.customerEmail ?? ""),
+            expected: c.photosLink?.count ?? 0,
+          });
           send({ done: true, pdfs });
         } catch (e) {
           send({ error: e instanceof MailError ? e.message : "Não foi possível ler as fotografias na caixa de email." });
