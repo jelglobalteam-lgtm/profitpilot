@@ -126,6 +126,12 @@ describe("o que já se perguntou", () => {
     assert.deepEqual(state(past({ status: "enviada" }), past({ id: "p2", updatedAt: NOW })), { kind: "pedida", id: "p1", sent: true, alone: true });
     assert.equal(state(past({ notes: ["They are on their way."] })).kind, "respondida");
   });
+  it("a mesma pergunta por outras palavras já conta", () => {
+    for (const ask of ["Please confirm whether the parcel has left the warehouse.", "Did it leave the warehouse?", "Please confirm if it has shipped and the expected date.", "Has the parcel shipped?"])
+      assert.equal(state(past({ status: "enviada", textEn: `Order #1001-A (RivaSylt DE). ${ask}` })).kind, "pedida", ask);
+    for (const ask of ["If it has not left the warehouse, can you correct the address?", "Please confirm the new address if it has not left the warehouse."])
+      assert.equal(state(past({ status: "enviada", textEn: `Order #1001-A (RivaSylt IT). ${ask}` })).kind, "nova", ask);
+  });
   it("outro assunto, outra encomenda ou outro rastreio não contam", () => {
     assert.equal(state(past({ textEn: "Order #1001 (RivaSylt IT). Please change the address." })).kind, "nova");
     assert.equal(state(past({ textEn: "Order #1001-A (RivaSylt IT). If it has not left the warehouse yet, please correct the address." })).kind, "nova");

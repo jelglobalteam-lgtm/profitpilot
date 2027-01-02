@@ -182,7 +182,12 @@ export function labelAsks(p: LabelParcel, label: (part: Part) => string): LabelA
 export type PastAsk = { id: string; status: string; textEn: string; followUp: string; notes: string[]; updatedAt: Date };
 
 /** Pergunta se o pacote saiu. «If it has not left the warehouse, please correct the address» é outro assunto. */
-const ABOUT_LABEL = /label information|since the label|\bha(?:s|ve)\b[^.?!]*\b(?:left the warehouse|shipped)\b[^.?!]*\?|\bwhen will (?:it|they|each one) (?:ship|be handed)/i;
+const ABOUT = [
+  /label information|since the label|\bwhen will (?:it|they|each one) (?:ship|be handed)/i,
+  /(?<!\bif\b[^.?!]{0,40})\bha(?:s|ve)\b[^.?!]*\b(?:left the warehouse|shipped)\b[^.?!]*\?/i,
+  /\bdid\b[^.?!]*\b(?:leave the warehouse|ship)\b[^.?!]*\?/i,
+  /\b(?:confirm|check|know|tell us)\b[^.?!]{0,40}\b(?:if|whether)\b(?:(?!\bnot\b)[^.?!])*\b(?:left the warehouse|shipped)\b/i,
+];
 const BACK = /VOLTA A (\d{2})\/(\d{2})(?:\/(\d{4}))?/;
 
 /** «VOLTA A dd/mm/aaaa» → AAAA-MM-DD. Sem ano, é o que der a data mais próxima do dia em que se escreveu. */
@@ -209,16 +214,19 @@ export type AskState =
   /** Já houve resposta, sem data: a pergunta tem de contar com ela. */
   | { kind: "respondida"; id: string };
 
+/** A RivaSylt IT e a DE são a mesma Shopify, com a mesma numeração. */
+const shopOf = (label: string) => label.replace(/ (?:IT|DE)$/, "");
+
 /** O que já se fez sobre este pacote, pelo pedido mais recente. `store`: o nome da loja, porque o mesmo número existe em várias. */
 export function askState(order: string, store: string, tracking: string, asks: PastAsk[], now: Date): AskState {
   const last = asks
     .filter((a) => {
       const text = `${a.textEn}\n${a.followUp}`;
-      if (!ABOUT_LABEL.test(text) || !new RegExp(`(?<!\\d)${order}(?!\\d)`).test(text)) return false;
+      if (!ABOUT.some((re) => re.test(text)) || !new RegExp(`(?<!\\d)${order}(?!\\d)`).test(text)) return false;
       if (text.includes(tracking)) return true;
       // O rastreio muda num reenvio: se o pedido cita rastreios, tem de ser este. Sem nenhum, não pode dizer só outra loja.
       const stores = Object.values(CS_STORE_LABEL).filter((l) => text.toLowerCase().includes(l.toLowerCase()));
-      return !/\b(?=[A-Z0-9]*\d{6})[A-Z0-9]{12,}\b/.test(text) && (!stores.length || stores.includes(store));
+      return !/\b(?=[A-Z0-9]*\d{6})[A-Z0-9]{12,}\b/.test(text) && (!stores.length || stores.some((l) => shopOf(l) === shopOf(store)));
     })
     .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
   const open = last.find((a) => a.status !== "respondida");
