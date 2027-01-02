@@ -1,5 +1,6 @@
 import { scanMiaCost } from "@/lib/cost-guard-core";
 import { orderNums, reminderText, type MiaBatchPlan } from "@/lib/cs-mia-batch";
+import { isLabelAsk, labelListText } from "@/lib/mia-label-list";
 import { formatMiaItem, withoutGreeting } from "@/lib/mia-message-format";
 import { classifyOutbox } from "@/lib/whatsapp-outbox-core";
 import { OUTBOX_MAX_CHARS, isServerWritten } from "@/lib/whatsapp-outbox-limits";
@@ -121,17 +122,23 @@ function compose(items: JointItem[], lang: Lang): string {
   const parts: string[] = [];
   let n = 0;
   let last = -1;
+  // Os pacotes só com etiqueta de cada secção vão num ponto, no lugar do primeiro.
+  const labels = (s: number) => items.filter((i) => section(i) === s && i.from !== "fila" && isLabelAsk(i));
+  const single = items.length < 2 || (items.every((i) => section(i) === section(items[0])) && labels(section(items[0])).length === items.length);
   for (const i of items) {
     const s = section(i);
+    const list = labels(s);
+    const listed = list.length > 1 && list.includes(i);
+    if (listed && i !== list[0]) continue;
     if (s !== last) {
       if (s === 3) parts.push(w.reminder);
       else if (items.length > 1 && s === 0) parts.push(w.urgent);
       else if (last !== -1 && s === 2) parts.push(w.other);
     }
     last = s;
-    const text = pointText(i, lang);
+    const text = listed ? labelListText(list, lang) : pointText(i, lang);
     if (i.points) parts.push(scoped(text, n + 1, n + i.points, lang).split("\n").map((l) => (POINT.test(l) ? l.replace(POINT, `${++n}. `) : l)).join("\n"));
-    else parts.push(items.length > 1 ? `${++n}. ${text}` : text);
+    else parts.push(single ? text : `${++n}. ${text}`);
   }
   return parts.length ? `${parts.join("\n\n")}\n\n${w.thanks}` : "";
 }
