@@ -3,10 +3,11 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { Copy, Download, ExternalLink, X } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { zipSync } from "fflate";
-import { assetSrc } from "@/lib/collection-build/creatives";
+import { assetSrc, sizedImage } from "@/lib/collection-build/creatives";
 import type { BuildView } from "@/lib/collection-build/views";
 import { FORMATS, JOB_LABEL, MAX_IMAGES_PER_JOB, QUOTE_LABEL, requestProblem, type Format } from "@/lib/collection-flow/creative-core";
 import type { FlowJob, FlowPiece, FlowView } from "@/lib/collection-flow/view";
@@ -56,7 +57,7 @@ function Piece({ p, can, busy, act, upload }: { p: FlowPiece; can: boolean; busy
   return (
     <li className={card}>
       <div className="flex gap-3">
-        {p.imageUrl && <img src={p.imageUrl} alt="" className="h-20 w-16 shrink-0 rounded-md object-cover" />}
+        {p.imageUrl && <img src={sizedImage(p.imageUrl, 160)} alt="" loading="lazy" className="h-20 w-16 shrink-0 rounded-md object-cover" />}
         <div className="min-w-0 flex-1">
           <p className="font-medium">{p.title}</p>
           <p className="text-sm text-muted-foreground">
@@ -72,7 +73,7 @@ function Piece({ p, can, busy, act, upload }: { p: FlowPiece; can: boolean; busy
         <ul className="flex flex-wrap gap-2">
           {p.photos.map((f) => (
             <li key={f.id} className="relative">
-              <img src={photoSrc(p.id, f.id, 160)} alt={`Fotografia do fornecedor de ${p.title}`} className="h-16 w-16 rounded-md border border-border object-cover" />
+              <img src={f.url && sizedImage(f.url, 160) !== f.url ? sizedImage(f.url, 160) : photoSrc(p.id, f.id, 160)} alt={`Fotografia do fornecedor de ${p.title}`} loading="lazy" className="h-16 w-16 rounded-md border border-border object-cover" />
               {can && (
                 <button type="button" aria-label="Tirar fotografia" disabled={busy} onClick={() => act(() => removePhotoAction(p.id, f.id))} className="absolute -right-1.5 -top-1.5 rounded-full border border-border bg-surface p-0.5">
                   <X className="h-3 w-3" />
@@ -158,7 +159,7 @@ function Generated({ a, can, busy, act }: { a: BuildView["assets"][number]; can:
   const [note, setNote] = useState<string | null>(null);
   return (
     <li className="space-y-2 rounded-lg border border-border bg-surface p-2">
-      <img src={assetSrc(a, 400)} alt={a.originalName} className="aspect-square w-full rounded-md bg-muted object-contain" />
+      <img src={assetSrc(a, 400)} alt={a.originalName} loading="lazy" className="aspect-square w-full rounded-md bg-muted object-contain" />
       <p className={cn("text-xs", a.check === "rever" ? "font-medium text-warning" : "text-muted-foreground")}>Conferência: {CHECK[a.check] ?? "—"}{a.checkNote && `. ${a.checkNote}`}</p>
       {can && note == null && <button type="button" className={cn(secondary, "w-full")} onClick={() => setNote(a.checkNote)}>Pedir correção</button>}
       {can && note != null && (
@@ -250,6 +251,7 @@ export function FlowTab({ view, flow }: { view: BuildView; flow: FlowView }) {
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">Peças ({flow.pieces.length})</h2>
+          {can && view.sources.length > 0 && <Link href={`/operacao/montagem/${view.id}/pormenores`} className="ml-auto text-sm text-muted-foreground hover:text-foreground hover:underline">Copiar pormenores da página</Link>}
           {can && flow.unread && <button type="button" className={secondary} disabled={busy} onClick={() => act(() => readPiecesAction(view.id))}>{pending ? "A ler…" : "Ler as peças da origem"}</button>}
         </div>
         <ul className="grid gap-3 lg:grid-cols-2">{flow.pieces.map((p) => <Piece key={p.id} p={p} can={can} busy={busy} act={act} upload={upload} />)}</ul>
@@ -261,7 +263,7 @@ export function FlowTab({ view, flow }: { view: BuildView; flow: FlowView }) {
                 <li key={p.key}>
                   <label className={cn("block cursor-pointer rounded-lg border p-1.5 text-xs", picked.includes(p.key) ? "border-accent" : "border-border")}>
                     <input type="checkbox" className="mb-1" checked={picked.includes(p.key)} onChange={() => setPicked((x) => (x.includes(p.key) ? x.filter((k) => k !== p.key) : [...x, p.key]))} />
-                    {p.imageUrl && <img src={p.imageUrl} alt="" loading="lazy" className="aspect-[4/5] w-full rounded-md object-cover" />}
+                    {p.imageUrl && <img src={sizedImage(p.imageUrl, 320)} alt="" loading="lazy" className="aspect-[4/5] w-full rounded-md object-cover" />}
                     <span className="mt-1 line-clamp-2">{p.title}</span>
                   </label>
                 </li>

@@ -48,6 +48,14 @@ export const ASSISTANT_METHODS = {
   google_vpn: "Google noutro mercado",
   concorrente: "Concorrente da lista",
 } as const;
+/** O que só vale para um método. Segue com o contexto da pesquisa, para a tarefa agendada não ter de mudar. */
+export const METHOD_RULES = {
+  estacao_oposta:
+    "Para vender na Europa a estação que vem a seguir, ver o que funcionou da última vez que essa estação passou em países com as estações trocadas: Austrália, Nova Zelândia, África do Sul, Chile, Argentina. " +
+    "Os anúncios não precisam de estar ativos e os filtros de dias não se aplicam: a estação de lá já pode ter acabado. Conta quanto tempo correram e quanto gastaram nessa altura. " +
+    "Nos anúncios que só passaram fora da UE, a Biblioteca da Meta só mostra os ativos; os parados veem-se no Winning Hunter. Se não o tiveres, usa os ativos e a página da loja, e diz que faltou ver os parados. " +
+    "A coleção tem de continuar à venda na loja. Escreve em reason o país, a estação e as datas em que os anúncios correram. Se for o contrário, e a loja nossa vender num desses países, procura na Europa com a mesma regra.",
+} as const;
 export type AssistantMethod = keyof typeof ASSISTANT_METHODS;
 export const isAssistantMethod = (v: unknown): v is AssistantMethod => typeof v === "string" && Object.hasOwn(ASSISTANT_METHODS, v);
 /** Nestes, o sinal são as visitas da loja, e não o alcance dos anúncios. */
@@ -66,6 +74,36 @@ export function cleanFilters(saved: readonly SavedFilter[] | null | undefined): 
   for (const { key, value } of saved) if (isFilter(key) && inRange(key, value)) out[key] = value;
   return out;
 }
+
+export type RuleCheck = { key: FilterKey; label: string; value: string; rule: string; ok: boolean };
+export type RuleInput = { source: string; method: string; spendEur: number | null; reach: number | null; perDay: number; days: number; versions: number; countries: readonly string[]; visits: number | null };
+const whole = (n: number) => Math.round(n).toLocaleString("pt-PT");
+
+/**
+ * Cada regra ligada agora, com o valor da sugestão ao lado. Uma sugestão antiga pode já não cumprir:
+ * os filtros mudam e os números atualizam-se. Nas que um assistente propôs só contam as visitas, e só nos métodos que as pedem.
+ */
+export function ruleChecks(s: RuleInput, filters: RadarFilters): RuleCheck[] {
+  const values: Partial<Record<FilterKey, number | null>> =
+    s.source === "radar"
+      ? { minSpendEur: s.spendEur, minReach: s.reach, minPerDay: s.perDay || null, minDays: s.days || null, maxDays: s.days || null, minCopies: s.versions, minCountries: s.countries.length }
+      : isAssistantMethod(s.method) && needsVisits(s.method) ? { minVisits: s.visits } : {};
+  return FILTER_KEYS.flatMap((key) => {
+    const limit = filters[key];
+    if (!limit || !(key in values)) return [];
+    const f = RADAR_FILTERS[key];
+    const max = key === "maxDays";
+    const v = values[key] ?? null;
+    return [{
+      key, label: RULE_LABEL[key], value: v == null ? "sem dados" : `${whole(v)} ${f.unit}`,
+      rule: `${max ? "máximo" : "mínimo"} ${whole(limit)}`, ok: v != null && (max ? v <= limit : v >= limit),
+    }];
+  });
+}
+const RULE_LABEL: Record<FilterKey, string> = {
+  minSpendEur: "Gasto estimado", minReach: "Alcance", minPerDay: "Alcance por dia", minDays: "Tempo ativo", maxDays: "Tempo ativo", minCopies: "Cópias do anúncio",
+  minCountries: "Países", minVisits: "Visitas da loja por mês", minTrackVisits: "Visitas da loja por mês",
+};
 
 /** null = pode guardar-se. */
 export function filterProblem(rows: readonly SavedFilter[]): string | null {

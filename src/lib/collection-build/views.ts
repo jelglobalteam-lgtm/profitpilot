@@ -25,7 +25,7 @@ export type BuildListRow = {
   /** Criativos por avaliar (nem escolhidos nem descartados). */
   candidates: number;
   /** Até 3 criativos para a capa da pasta: escolhidos primeiro. */
-  thumbs: Array<{ id: string; version: string }>;
+  thumbs: Array<{ id: string; version: string; url: string }>;
   applied: boolean;
   creativesOkAt: string | null;
   publishedAt: string | null;
@@ -70,7 +70,7 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
       state: { $ne: "discarded" },
       deletedAt: null,
     })
-      .select("buildId state bestSeller winningHunter fileId")
+      .select("buildId state bestSeller winningHunter fileId url")
       .sort({ position: 1, createdAt: 1 })
       .lean(),
   ]);
@@ -84,7 +84,7 @@ export async function listBuilds(user: CurrentUser): Promise<BuildListRow[]> {
     const key = String(a.buildId);
     const e = byBuild.get(key) ?? { chosen: 0, total: 0, chosenThumbs: [], otherThumbs: [] };
     e.total += 1;
-    const thumb = { id: String(a._id), version: fileVersion(a.fileId) };
+    const thumb = { id: String(a._id), version: fileVersion(a.fileId), url: a.url ?? "" };
     if (a.state === "chosen") {
       e.chosen += 1;
       e.chosenThumbs.push(thumb);
@@ -197,6 +197,8 @@ export type BuildView = {
     id: string;
     /** Identifica o ficheiro atual (muda ao substituir a imagem). */
     version: string;
+    /** Endereço na Shopify. "" enquanto se processa. */
+    url: string;
     kind: "creative" | "reference";
     state: "candidate" | "chosen" | "discarded";
     bestSeller: boolean;
@@ -333,6 +335,7 @@ export async function getBuildView(user: CurrentUser, id: string): Promise<Build
     assets: assets.map((a) => ({
       id: String(a._id),
       version: fileVersion(a.fileId),
+      url: a.url ?? "",
       kind: a.kind as "creative" | "reference",
       state: a.state as "candidate" | "chosen" | "discarded",
       bestSeller: Boolean(a.bestSeller),

@@ -162,6 +162,8 @@ const CollectionBuildSchema = new Schema(
     importReview: { type: Schema.Types.Mixed, default: null },
     /** Veio de uma sugestão aprovada: produtos em rascunho até ao sim final (ver collection-flow). As outras pastas não mudam. */
     approvalFlow: { type: Boolean, default: false },
+    /** Importada a partir das sugestões aprovadas: sem fotografias do fornecedor, o rascunho leva as da origem. */
+    importSourcePhotos: { type: Boolean, default: false },
     /** «Found by Claude» e a origem. Só na app. */
     flowTags: { type: [String], default: [] },
     publication: { type: PublicationSchema, default: null },

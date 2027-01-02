@@ -355,8 +355,8 @@ function listingFields(copy: ProductCopy, ctx: StoreCtx, tags: string[]) {
   return input;
 }
 
-/** Coleções com aprovação: rascunho sem canais, fotografias do fornecedor e preço mínimo (null = custo por aceitar). */
-type DraftMode = { photos: string[]; floor: number | null };
+/** Coleções com aprovação: rascunho sem canais, fotografias do fornecedor (null = as da origem) e preço mínimo (null = custo por aceitar). */
+type DraftMode = { photos: string[] | null; floor: number | null };
 
 /** Cria o produto na loja base a partir da origem. */
 async function createInBase(
@@ -369,7 +369,7 @@ async function createInBase(
 ): Promise<string> {
   const ref: Opt[] = (src.options ?? []).map((o) => ({ name: o.name, values: o.values.map(String) }));
   const opts = storeOptions(ref, copy, ctx);
-  const images = draft ? draft.photos : (src.images ?? []).slice(0, MAX_IMAGES).map((i) => abs(i.src));
+  const images = draft?.photos ?? (src.images ?? []).slice(0, MAX_IMAGES).map((i) => abs(i.src));
   const imageById = new Map((src.images ?? []).map((i) => [String(i.id), abs(i.src)]));
   const variants = src.variants.map((v) => {
     const vals = [v.option1, v.option2, v.option3];
@@ -552,8 +552,8 @@ function orderedSources(build: { sources: Array<{ kind: string; products?: Array
   return out;
 }
 
-async function draftMode(piece: BuildPieceDoc, gql: AdminGql, store: StoreLean, currency: string): Promise<DraftMode> {
-  if (!piece.photos.length) throw new Error("Faltam as fotografias do fornecedor.");
+async function draftMode(piece: BuildPieceDoc, gql: AdminGql, store: StoreLean, currency: string, sourcePhotos: boolean): Promise<DraftMode> {
+  if (!piece.photos.length && !sourcePhotos) throw new Error("Faltam as fotografias do fornecedor.");
   const photos: string[] = [];
   for (const p of piece.photos.slice(0, MAX_IMAGES)) {
     const url = p.url || (p.fileId ? (await waitForImage(gql, p.fileId, 3)).url : "");
@@ -561,7 +561,7 @@ async function draftMode(piece: BuildPieceDoc, gql: AdminGql, store: StoreLean, 
     photos.push(url);
   }
   const cost = acceptedCost(piece);
-  return { photos, floor: cost == null ? null : floorPrice(cost, { currency, feeEur: await priceEuFeeEur(store as never) }) };
+  return { photos: photos.length ? photos : null, floor: cost == null ? null : floorPrice(cost, { currency, feeEur: await priceEuFeeEur(store as never) }) };
 }
 
 /**
@@ -703,7 +703,7 @@ export async function importStep(
         }
         if (left() < PER_PRODUCT_MS) break;
         const full = await fetchFull(src);
-        const draft = pieces ? await draftMode(pieces.get(src.key)!, base.gql, baseStore, base.currency) : null;
+        const draft = pieces ? await draftMode(pieces.get(src.key)!, base.gql, baseStore, base.currency, Boolean(build.importSourcePhotos)) : null;
         if (!item.jel) {
           item.jel = (await allocateJelCodes(1, { buildId: build._id, storeId: baseStore._id })).codes[0];
           await save();

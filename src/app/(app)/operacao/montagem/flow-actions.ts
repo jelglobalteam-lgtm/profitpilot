@@ -14,6 +14,7 @@ import { eurToStore } from "@/lib/ber-pricing-core";
 import { runImportInBackground } from "@/lib/collection-build/import-runner";
 import { approvePublication, raisePrices, readPublication, resumePublication } from "@/lib/collection-flow/publish";
 import { floorPrice } from "@/lib/collection-flow/publish-core";
+import { prepareImport } from "@/lib/radar/approved";
 import { BuildPiece } from "@/models/BuildPiece";
 import { CollectionBuild } from "@/models/CollectionBuild";
 import { addPieces, decideQuote, removePhoto, removePiece, syncPieces } from "@/lib/collection-flow/pieces";
@@ -79,15 +80,28 @@ export async function switchToManualAction(buildId: string): Promise<FlowResult>
   return run((user) => switchToManual(user, String(buildId)));
 }
 
+async function startDrafts(user: CurrentUser, buildId: string): Promise<void> {
+  const b = await approvableBuild(user, buildId);
+  if (b.publication) throw new Error("Esta coleção já teve o sim final.");
+  if ((await loadPause()).paused) throw new Error("Está tudo parado. Retome nas Definições.");
+  if (!(await BuildPiece.exists({ buildId: b._id }))) throw new Error("Escolha primeiro as peças.");
+  if (!b.importSourcePhotos && await BuildPiece.exists({ buildId: b._id, "photos.0": { $exists: false } })) throw new Error("Há peças sem fotografias do fornecedor.");
+  await CollectionBuild.updateOne({ _id: b._id, importConfirmedAt: null }, { $set: { importConfirmedAt: new Date() } });
+  after(() => runImportInBackground(String(b._id)).then(() => undefined));
+}
+
 export async function createDraftsAction(buildId: string): Promise<FlowResult> {
+  return run((user) => startDrafts(user, String(buildId)));
+}
+
+/** «Importar a coleção», nas sugestões aprovadas: junta as peças e cria os rascunhos com as regras da Montagem. */
+export async function importApprovedAction(suggestionId: string): Promise<FlowResult & { buildId?: string }> {
   return run(async (user) => {
-    const b = await approvableBuild(user, String(buildId));
-    if (b.publication) throw new Error("Esta coleção já teve o sim final.");
     if ((await loadPause()).paused) throw new Error("Está tudo parado. Retome nas Definições.");
-    if (!(await BuildPiece.exists({ buildId: b._id }))) throw new Error("Escolha primeiro as peças.");
-    if (await BuildPiece.exists({ buildId: b._id, "photos.0": { $exists: false } })) throw new Error("Há peças sem fotografias do fornecedor.");
-    await CollectionBuild.updateOne({ _id: b._id, importConfirmedAt: null }, { $set: { importConfirmedAt: new Date() } });
-    after(() => runImportInBackground(String(b._id)).then(() => undefined));
+    const { buildId } = await prepareImport(user, String(suggestionId));
+    await startDrafts(user, buildId);
+    revalidatePath("/pesquisa");
+    return { buildId };
   });
 }
 

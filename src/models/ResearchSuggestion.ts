@@ -54,12 +54,14 @@ const ResearchSuggestionSchema = new Schema(
           link: { type: Boolean, default: false },
           note: { type: String, default: "" },
           image: { type: new Schema({ width: Number, height: Number, sourceUrl: String }, { _id: false }), default: null },
+          /** Miniatura de poucos KB, já pronta a mostrar: a lista não faz um pedido por imagem. */
+          thumb: { type: String, default: "" },
         },
         { _id: false },
       ),
       default: () => ({}),
     },
-    status: { type: String, enum: ["por_aprovar", "aprovada", "rejeitada"], default: "por_aprovar" },
+    status: { type: String, enum: ["por_aprovar", "guardada", "aprovada", "rejeitada"], default: "por_aprovar" },
     decision: {
       type: new Schema({ mode: { type: String, enum: ["refazer", "tal_como_esta", "rejeitar"] }, reason: { type: String, default: "" }, note: { type: String, default: "" }, at: Date, by: { type: Schema.Types.ObjectId, ref: "User" }, byName: String }, { _id: false }),
       default: null,

@@ -1,16 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ExternalLink, Loader2, Radar } from "lucide-react";
+import { Check, ExternalLink, Loader2, Radar, X } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
-import { LINK_KIND_LABEL, METHOD_KEYS, RADAR_METHODS, STRONG_COPIES, isFoundByAi, type LinkKind } from "@/lib/radar/core";
-import { REJECT_REASONS, type ApproveMode } from "@/lib/radar/decision-core";
+import { Country } from "@/components/country-flag";
+import { FILTER_KEYS, LINK_KIND_LABEL, METHOD_KEYS, RADAR_FILTERS, RADAR_METHODS, STRONG_COPIES, isFoundByAi, type LinkKind } from "@/lib/radar/core";
+import { REJECT_REASONS, youngerThan, type ApproveMode } from "@/lib/radar/decision-core";
+import type { ApprovedView } from "@/lib/radar/approved";
 import type { RadarView, SuggestionView } from "@/lib/radar/suggestions";
 import type { CompetitorStoreView } from "@/lib/competitor-stores-types";
 import type { ResearchKeywordView } from "@/lib/research-keywords";
 import { cn } from "@/lib/utils";
+import { importApprovedAction } from "../operacao/montagem/flow-actions";
 import { fitUnder1MB } from "../operacao/montagem/shared";
-import { approveSuggestionAction, rejectSuggestionAction, saveIgnoredAction, saveRadarSettingsAction, setStoreLinkAction } from "./radar-actions";
+import { approveSuggestionAction, keepSuggestionAction, rejectSuggestionAction, reuseImageAction, saveIgnoredAction, saveRadarSettingsAction, setStoreLinkAction } from "./radar-actions";
 import { RadarFilters } from "./radar-filters";
 import { TagList } from "./tag-list";
 
@@ -105,6 +109,117 @@ function SearchNow({ view, keywords, competitors }: { view: RadarView; keywords:
   );
 }
 
+const APPROVE_HELP: Record<ApproveMode, string> = {
+  refazer: "A coleção fica na Montagem com a imagem como referência. Os criativos novos pedem-se lá. Nada vai para a loja nem para a agência agora.",
+  tal_como_esta: "A coleção fica na Montagem com esta imagem já escolhida como criativo. Nada vai para a loja nem para a agência agora.",
+};
+
+/** Porque é que está na lista: cada regra ligada agora e o valor desta sugestão. */
+function Rules({ s }: { s: SuggestionView }) {
+  if (!s.rules.length) return null;
+  const failed = s.rules.filter((r) => !r.ok).length;
+  return (
+    <div className="rounded-lg border border-border bg-background p-3 text-sm">
+      <p className="text-xs font-medium text-muted-foreground">{failed ? `Não cumpre ${failed} ${failed === 1 ? "regra" : "regras"} de agora` : "Cumpre as regras de agora"}</p>
+      <ul className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">
+        {s.rules.map((r) => (
+          <li key={r.key} className="flex items-start gap-1.5">
+            {r.ok ? <Check className="mt-0.5 h-4 w-4 shrink-0 text-positive" aria-label="Cumpre" /> : <X className="mt-0.5 h-4 w-4 shrink-0 text-negative" aria-label="Não cumpre" />}
+            <span className="tabular-nums">{r.label}: {r.value} <span className="text-muted-foreground">({r.rule})</span></span>
+          </li>
+        ))}
+      </ul>
+      {failed > 0 && <p className="mt-2 text-xs text-muted-foreground">Foi encontrada com outros filtros, ou os números mudaram. Hoje não entrava na lista.</p>}
+    </div>
+  );
+}
+
+/** As regras que decidem o que entra na lista, em palavras. */
+function RulesSummary({ view }: { view: RadarView }) {
+  const { filters, onlyClothes, limit, ignored, cpmEur } = view.settings;
+  const mine = FILTER_KEYS.filter((k) => filters[k] && RADAR_FILTERS[k].where === "anuncios");
+  return (
+    <details className="rounded-lg border border-border bg-surface p-4">
+      <summary className="cursor-pointer text-sm font-medium">Como é que uma sugestão entra nesta lista</summary>
+      <div className="mt-3 space-y-2 text-sm">
+        <p>Um anúncio da Meta tem de cumprir todas estas regras:</p>
+        <ul className="list-disc space-y-1 pl-5">
+          {mine.map((k) => <li key={k} className="tabular-nums">{RADAR_FILTERS[k].label}: {num(filters[k]!)} {RADAR_FILTERS[k].unit}</li>)}
+          {onlyClothes && <li>Parecer roupa, calçado, malas ou lenços</li>}
+          {ignored.length > 0 && <li>Não ser de uma das {ignored.length} lojas ou marcas a ignorar</li>}
+          <li>Não ter sido já sugerido, mesmo que tenha sido rejeitado</li>
+        </ul>
+        <p>Dos que passam, entram no máximo {limit} por pesquisa, a começar pelos que têm maior gasto estimado.</p>
+        <p className="text-muted-foreground">O gasto é o alcance na UE a {cpmEur.toLocaleString("pt-PT")} € por mil pessoas. As cópias e os países são só informação, a menos que se junte um filtro. Não sabemos as vendas nem o lucro da outra loja.</p>
+      </div>
+    </details>
+  );
+}
+
+/** Já aprovada: os mesmos botões, para quando for altura de fazer os criativos ou de importar. */
+function Approved({ a }: { a: ApprovedView }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [error, setError] = useState("");
+  // A importação corre no servidor: o cartão atualiza-se sozinho até se ver o que ela fez.
+  const [startedFrom, setStartedFrom] = useState<string | null>(null);
+  const importing = a.running || startedFrom === a.state;
+  useEffect(() => {
+    if (!importing) return;
+    const every = setInterval(() => router.refresh(), 5_000);
+    const stop = setTimeout(() => setStartedFrom(null), 120_000);
+    return () => { clearInterval(every); clearTimeout(stop); };
+  }, [importing, router]);
+  const href = `/operacao/montagem/${a.buildId}`;
+  const act = (work: () => Promise<{ ok?: boolean; error?: string }>, open: boolean) =>
+    start(async () => {
+      const r = await work();
+      setError(r.error ?? "");
+      if (!r.error && open) router.push(href);
+      else router.refresh();
+    });
+  return (
+    <li className="space-y-3 rounded-lg border border-border bg-surface p-4">
+      <div className="flex gap-3">
+        {a.imageUrl && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={a.imageUrl} alt="Imagem do anúncio" loading="lazy" className="h-20 w-20 shrink-0 rounded-lg border border-border object-cover" />
+        )}
+        <div className="min-w-0 flex-1 space-y-1">
+          <h3 className="font-medium">{a.title}</h3>
+          <p className="text-sm text-muted-foreground">
+            {[a.pageName, a.domain].filter(Boolean).join(" · ")}
+            {a.country && <>{(a.pageName || a.domain) && " · "}<Country code={a.country} /></>}
+          </p>
+          <p className="text-sm">{a.build && <>{a.build} · </>}{importing ? "A criar os rascunhos…" : a.state}</p>
+          <p className="text-xs text-muted-foreground">
+            Aprovada{a.at && ` a ${new Date(a.at).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" })}`}{a.by && ` por ${a.by}`}
+            {a.hasReference && " · imagem como referência"}{a.hasCreative && " · imagem como criativo"}
+          </p>
+        </div>
+      </div>
+      {a.buildId && (
+        <div className="flex flex-wrap gap-2">
+          {a.canAct && (
+            <>
+              <button type="button" className={primary} disabled={pending || Boolean(a.creativesProblem)} onClick={() => act(() => reuseImageAction(a.id, "refazer", false), true)}>Refazer os criativos</button>
+              <button type="button" className={secondary} disabled={pending || Boolean(a.creativesProblem) || a.hasCreative} onClick={() => { if (window.confirm("A imagem é de outra marca. Usar tal como está?")) act(() => reuseImageAction(a.id, "tal_como_esta", true), false); }}>{a.hasCreative ? "Já está nos criativos" : "Usar tal como está"}</button>
+              <button type="button" className={secondary} disabled={pending || importing || Boolean(a.importProblem)} onClick={() => { if (window.confirm("Criar os produtos desta coleção na loja, em rascunho?\n\nEntram todas as peças da ligação, ou só as que já escolheu na Montagem. Onde não houver fotografias do fornecedor, ficam as da loja de origem. Ninguém os vê até ao sim final.")) act(async () => { const r = await importApprovedAction(a.id); if (!r.error) setStartedFrom(a.state); return r; }, false); }}>{importing ? "A importar…" : pending ? "Um momento…" : "Importar a coleção"}</button>
+            </>
+          )}
+          <Link href={href} className={secondary}>Abrir na Montagem</Link>
+          {a.canAct && a.canCopy && <Link href={`${href}/pormenores`} className="self-center px-1 text-sm text-muted-foreground hover:text-foreground hover:underline">Copiar pormenores da página</Link>}
+        </div>
+      )}
+      {a.canAct && a.importProblem && a.importProblem !== a.creativesProblem && <p className="text-xs text-muted-foreground">Importar: {a.importProblem}</p>}
+      {a.canAct && a.creativesProblem && <p className="text-xs text-muted-foreground">{a.creativesProblem}</p>}
+      <ErrorLine text={error} />
+    </li>
+  );
+}
+
+const AGES = [14, 30, 40, 60, 90];
+
 function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -158,7 +273,10 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="font-medium">{s.title && !s.title.includes("{{") ? s.title : s.pageName || "Sem título"}</h3>
-          <p className="text-sm text-muted-foreground">{[s.pageName, s.domain, s.country].filter(Boolean).join(" · ")}</p>
+          <p className="text-sm text-muted-foreground">
+            {[s.pageName, s.domain].filter(Boolean).join(" · ")}
+            {s.country && <>{(s.pageName || s.domain) && " · "}<Country code={s.country} /></>}
+          </p>
         </div>
         {s.adUrl && (
           <a href={s.adUrl} target="_blank" rel="noopener noreferrer" className={secondary}>
@@ -169,7 +287,10 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
       <TagList tags={s.tags} />
       {(s.method || s.countries.length > 1 || s.visits != null) && (
         <p className="text-xs text-muted-foreground">
-          {[s.method, s.countries.length > 1 && `Visto em ${s.countries.length} países: ${s.countries.join(", ")}`, s.visits != null && `${num(s.visits)} visitas por mês`].filter(Boolean).join(" · ")}
+          {[s.method, s.visits != null && `${num(s.visits)} visitas por mês`].filter(Boolean).join(" · ")}
+          {s.countries.length > 1 && (
+            <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">Visto em {s.countries.length} países: {s.countries.map((c) => <Country key={c} code={c} />)}</span>
+          )}
         </p>
       )}
       <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
@@ -185,6 +306,7 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
           </div>
         ))}
       </dl>
+      <Rules s={s} />
       {s.body && <p className="line-clamp-2 text-sm text-muted-foreground">{s.body}</p>}
       <p className={cn("text-xs", s.check.status === "rever" ? "font-medium text-warning" : "text-muted-foreground")}>
         {CHECK[s.check.status] ?? s.check.status}
@@ -215,7 +337,7 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
               </label>
               {s.imageUrl && (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={s.imageUrl} alt="Imagem do anúncio" className="h-32 w-32 rounded-lg border border-border object-cover" />
+                <img src={s.imageUrl} alt="Imagem do anúncio" loading="lazy" decoding="async" className="h-32 w-32 rounded-lg border border-border object-cover" />
               )}
               {s.autoImage && <p className="text-xs text-muted-foreground">Imagem tirada do anúncio. Vai para a loja escolhida quando aprovar.</p>}
               {s.autoLink && <p className="text-xs text-muted-foreground">Ligação tirada do anúncio. Confirme que abre a peça certa.</p>}
@@ -228,6 +350,7 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
             <div className="flex flex-wrap gap-2">
               <button type="button" className={primary} disabled={!complete || pending} onClick={() => setStep("refazer")}>Aprovar e refazer os criativos</button>
               <button type="button" className={secondary} disabled={!complete || pending} onClick={() => setStep("tal_como_esta")}>Aprovar tal como está</button>
+              <button type="button" className={secondary} disabled={pending} onClick={() => act(() => keepSuggestionAction(s.id, !s.saved))}>{s.saved ? "Voltar a pôr à espera" : "Guardar para depois"}</button>
               <button type="button" className={secondary} disabled={pending} onClick={() => setStep("rejeitar")}>Rejeitar</button>
               {!complete && <p className="w-full text-xs text-muted-foreground">Para aprovar, junte a imagem e a ligação da loja.</p>}
             </div>
@@ -248,6 +371,7 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
                   <label className="text-xs font-medium text-muted-foreground">Nome<input className={cn(input, "mt-1")} value={title} onChange={(e) => setTitle(e.target.value)} /></label>
                 </div>
               )}
+              <p className="text-sm text-muted-foreground">{APPROVE_HELP[step]}</p>
               {step === "tal_como_esta" && (
                 <label className="flex items-start gap-2 text-sm">
                   <input type="checkbox" className="mt-1" checked={sure} onChange={(e) => setSure(e.target.checked)} />
@@ -272,6 +396,7 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
                   {Object.entries(REJECT_REASONS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
                 </select>
               </label>
+              <p className="text-sm text-muted-foreground">Sai da lista e não volta a ser sugerida. Para decidir noutra altura, use «Guardar para depois».</p>
               <input aria-label="Nota" className={input} value={note} placeholder={reason === "outro" ? "Escreva o motivo" : "Nota (opcional)"} onChange={(e) => setNote(e.target.value)} />
               <div className="flex gap-2">
                 <button type="button" className={primary} disabled={pending || !reason || (reason === "outro" && !note.trim())} onClick={() => act(() => rejectSuggestionAction(s.id, reason, note))}>{pending ? "A rejeitar…" : "Rejeitar"}</button>
@@ -329,16 +454,39 @@ function Settings({ view }: { view: RadarView }) {
 }
 
 export function RadarPanel({ view, keywords, competitors, onlyAi }: { view: RadarView; keywords: ResearchKeywordView[]; competitors: CompetitorStoreView[]; onlyAi: boolean }) {
-  const rows = onlyAi ? view.suggestions.filter((s) => isFoundByAi(s.tags)) : view.suggestions;
+  const [list, setList] = useState<"suggestions" | "saved" | "approved">("suggestions");
+  const [age, setAge] = useState(0);
+  const shown = list === "saved" ? view.saved : view.suggestions;
+  const all = onlyAi ? shown.filter((s) => isFoundByAi(s.tags)) : shown;
+  const approved = onlyAi ? view.approved.filter((a) => isFoundByAi(a.tags)) : view.approved;
+  const rows = youngerThan(all, age);
   return (
     <div className="space-y-4">
       <SearchNow view={view} keywords={keywords} competitors={competitors} />
       {view.canApprove && <RadarFilters view={view} />}
       {view.canApprove && <Settings view={view} />}
-      {rows.length ? (
+      <RulesSummary view={view} />
+      <div className="flex flex-wrap items-center gap-2">
+        {([["suggestions", "À espera"], ["saved", "Guardadas para depois"], ["approved", "Aprovadas"]] as const).map(([k, label]) => (
+          <button key={k} type="button" aria-pressed={list === k} className={cn(secondary, list === k && "border-accent bg-accent/10 text-accent")} onClick={() => setList(k)}>{label} ({view[k].length})</button>
+        ))}
+        {list !== "approved" && <label className="flex items-center gap-2 text-sm sm:ml-auto">
+          Dias ativos
+          <select className={cn(input, "w-auto")} value={age} onChange={(e) => setAge(Number(e.target.value))}>
+            <option value={0}>Todos</option>
+            {AGES.map((d) => <option key={d} value={d}>Menos de {d}</option>)}
+          </select>
+        </label>}
+        {age > 0 && list !== "approved" && <p className="w-full text-sm text-muted-foreground" aria-live="polite">{rows.length} de {all.length} {all.length === 1 ? "sugestão" : "sugestões"}</p>}
+      </div>
+      {list === "approved" ? (
+        approved.length ? <ul className="space-y-3">{approved.map((a) => <Approved key={a.id} a={a} />)}</ul> : <p className="rounded-lg border border-border bg-surface px-4 py-8 text-center text-sm text-muted-foreground">Ainda não há sugestões aprovadas.</p>
+      ) : rows.length ? (
         <ul className="space-y-3">{rows.map((s) => <Card key={s.id} s={s} view={view} />)}</ul>
       ) : (
-        <p className="rounded-lg border border-border bg-surface px-4 py-8 text-center text-sm text-muted-foreground">Não há sugestões por aprovar.</p>
+        <p className="rounded-lg border border-border bg-surface px-4 py-8 text-center text-sm text-muted-foreground">
+          {age && all.length ? `Nenhuma tem menos de ${age} dias.` : list === "saved" ? "Ainda não guardou nenhuma sugestão." : "Não há sugestões por aprovar."}
+        </p>
       )}
       <p className="text-xs text-muted-foreground">O gasto é sempre estimado pelo alcance na UE. A Meta não mostra o gasto real destes anúncios.</p>
     </div>

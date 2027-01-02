@@ -2,8 +2,10 @@ import "server-only";
 import type mongoose from "mongoose";
 import { MAX_IMAGE_BYTES } from "@/lib/collection-build/assets";
 import { linkKind } from "@/lib/radar/core";
+import { OPEN_STATUSES } from "@/lib/radar/decision-core";
 import { inParallel } from "@/lib/radar/parallel";
 import { MaterialError, downloadAdImage, readAdMaterial } from "@/lib/radar/material";
+import { thumbOf } from "@/lib/radar/thumbs";
 import { RadarImage } from "@/models/RadarImage";
 import { ResearchSuggestion } from "@/models/ResearchSuggestion";
 
@@ -35,10 +37,10 @@ export async function enrichSuggestions(workspaceId: mongoose.Types.ObjectId, i:
   if (!key) return "";
   let warning = "";
   try {
-    const rows = await ResearchSuggestion.find({ workspaceId, status: "por_aprovar", source: "radar", adId: { $type: "string" }, "auto.done": { $ne: true }, "auto.tries": { $not: { $gte: MAX_TRIES } } })
+    const rows = await ResearchSuggestion.find({ workspaceId, status: { $in: OPEN_STATUSES }, source: "radar", adId: { $type: "string" }, "auto.done": { $ne: true }, "auto.tries": { $not: { $gte: MAX_TRIES } } })
       .sort({ spendEur: -1 }).limit(PER_RUN).select("adId storeLink image").lean();
     await inParallel(rows, PARALLEL, async () => Date.now() > i.until || (await i.paused()), async (s) => {
-      const open = { _id: s._id, status: "por_aprovar" as const };
+      const open = { _id: s._id, status: { $in: OPEN_STATUSES } };
       try {
         if (s.storeLink && s.image) {
           await ResearchSuggestion.updateOne(open, { $set: { "auto.done": true } });
@@ -53,7 +55,7 @@ export async function enrichSuggestions(workspaceId: mongoose.Types.ObjectId, i:
             { $set: { workspaceId, bytes: file.bytes, contentType: "image/jpeg", width: file.width, height: file.height } },
             { upsert: true },
           );
-          const r = await ResearchSuggestion.updateOne(open, { $set: { "auto.image": { width: file.width, height: file.height, sourceUrl: m.imageUrl } } });
+          const r = await ResearchSuggestion.updateOne(open, { $set: { "auto.image": { width: file.width, height: file.height, sourceUrl: m.imageUrl }, "auto.thumb": await thumbOf(file.bytes).catch(() => "") } });
           // Decidida enquanto se descarregava: não fica uma imagem perdida.
           if (!r.matchedCount) await RadarImage.deleteOne({ suggestionId: s._id });
         }

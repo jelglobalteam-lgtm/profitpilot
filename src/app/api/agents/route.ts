@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { toolsFor } from "@/lib/agents/core";
+import { ToolImage, toolsFor } from "@/lib/agents/core";
 import { agentFrom, type Agent } from "@/lib/agents/keys";
 import { callAgentTool } from "@/lib/agents/tools";
 
@@ -16,7 +16,7 @@ type Rpc = { id?: string | number | null; method?: string; params?: Json };
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const NO_STORE = { headers: { "Cache-Control": "no-store" } };
 
-const content = (value: unknown, isError = false) => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }], ...(isError ? { isError } : {}) });
+const content = (value: unknown, isError = false) => ({ content: [value instanceof ToolImage ? { type: "image", data: value.data, mimeType: value.mimeType } : { type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }], ...(isError ? { isError } : {}) });
 const failed = (id: Rpc["id"], code: number, message: string) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 
 async function handle(agent: Agent, raw: unknown): Promise<Json | null> {

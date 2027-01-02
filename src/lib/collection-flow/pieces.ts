@@ -3,7 +3,7 @@ import type mongoose from "mongoose";
 import type { CurrentUser } from "@/lib/auth";
 import { safeImageName, uploadImageToStore } from "@/lib/collection-build/assets";
 import { MAX_IMAGE_BYTES } from "@/lib/collection-build/assets";
-import { refreshSources } from "@/lib/collection-build/service";
+import { newSourceLink, refreshSources } from "@/lib/collection-build/service";
 import { approvableBuild, mainStore } from "@/lib/collection-flow/access";
 import { imageType } from "@/lib/collection-flow/image-core";
 import { pieceSeal, sealOk } from "@/lib/collection-flow/seal";
@@ -54,6 +54,20 @@ export async function addPieces(user: CurrentUser, buildId: string, keys: string
   const products = [...new Map(productsOf(b).filter((p) => wanted.has(p.key)).map((p) => [p.key, p])).values()];
   if (!products.length) throw new Error("Escolha pelo menos uma peça.");
   if ((await BuildPiece.countDocuments({ buildId: b._id })) + products.length > MAX_BUILD_PIECES) throw new Error(`No máximo ${MAX_BUILD_PIECES} peças por coleção.`);
+  await insert(b, products);
+}
+
+/** Junta todas as peças de uma ligação. Se alguém já escolheu peças dela, fica só com essas. */
+export async function addWholeSource(b: Pick<CollectionBuildDoc, "_id" | "workspaceId">, link: string): Promise<void> {
+  const wanted = newSourceLink(link);
+  const read = (await refreshSources(String(b._id), String(b.workspaceId))) as unknown as CollectionBuildDoc;
+  const source = read.sources.find((s) => s.kind === wanted.kind && s.domain === wanted.domain && s.handle === wanted.handle);
+  if (!source) throw new Error("A ligação da sugestão já não está nesta coleção. Importe na Montagem.");
+  if (source.error) throw new Error(`Não deu para ler a loja de origem: ${source.error}`);
+  const products = [...new Map(((source.products ?? []) as Product[]).map((p) => [p.key, p])).values()];
+  if (!products.length) throw new Error("A ligação não tem produtos.");
+  if (await BuildPiece.exists({ buildId: b._id, key: { $in: products.map((p) => p.key) } })) return;
+  if ((await BuildPiece.countDocuments({ buildId: b._id })) + products.length > MAX_BUILD_PIECES) throw new Error(`A coleção tem ${products.length} peças e o máximo é ${MAX_BUILD_PIECES}. Escolha as que quer na Montagem.`);
   await insert(b, products);
 }
 
