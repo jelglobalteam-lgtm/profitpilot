@@ -11,9 +11,9 @@ type Entry = { state: EmailPhotosState; subs: Set<() => void>; run: number; stal
 const entries = new Map<string, Entry>();
 const KEEP = 8;
 const NO_LINK: EmailPhotosState = { ...PHOTOS_LOADING, done: true };
-/** Sem chegar nada durante este tempo, desiste-se e diz-se. Cada fotografia que chega dá mais tempo à seguinte. */
+/** Sem chegar nada durante este tempo, desiste-se e diz-se. Enquanto for chegando alguma coisa, espera-se. */
 const SILENCE_MS = 25_000;
-const SLOW = "A caixa de email está a demorar demasiado a responder.";
+const SLOW = "As fotografias estão a demorar demasiado a chegar.";
 const FAILED = "Não foi possível carregar as fotografias.";
 
 async function read(entry: Entry, caseId: string) {
@@ -39,11 +39,11 @@ async function read(entry: Entry, caseId: string) {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
+      clearTimeout(timer);
+      timer = setTimeout(() => stop.abort(), SILENCE_MS);
       const { lines, rest } = takeLines(buffer + value);
       buffer = rest;
       if (!lines.length) continue;
-      clearTimeout(timer);
-      timer = setTimeout(() => stop.abort(), SILENCE_MS);
       state = lines.reduce(applyLine, state);
       set(state);
     }

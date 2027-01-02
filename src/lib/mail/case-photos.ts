@@ -102,7 +102,7 @@ async function photosAt(c: PhotoClient, uid: number, maxPx: number, fast = false
   return { photos, files };
 }
 
-export type PhotoPart = { part: string; /** Lugar entre todos os anexos, como em parseSource. */ index: number; filename?: string; type: string };
+export type PhotoPart = { part: string; /** Lugar entre todos os anexos, como em parseSource. */ index: number; filename?: string; type: string; /** Como vem no email. */ size: number };
 
 const TYPE_BY_EXT: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", jpe: "image/jpeg", jfif: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", avif: "image/avif", tif: "image/tiff", tiff: "image/tiff", bmp: "image/bmp", pdf: "application/pdf" };
 
@@ -137,7 +137,8 @@ export function photoParts(root: MessageStructureObject | undefined): { parts: P
     if (type === "application/pdf") pdfs++;
     if (!n.part || !(type.startsWith("image/") || isHeic(type, filename))) return;
     // O tamanho aqui é o codificado (base64 ocupa mais um terço): o corte certo faz-se depois de descarregar.
-    if ((n.size ?? 0) >= MIN_PHOTO_BYTES) parts.push({ part: n.part, index: at, filename, type });
+    const size = n.size ?? 0;
+    if (size >= MIN_PHOTO_BYTES) parts.push({ part: n.part, index: at, filename, type, size });
   };
   if (root) walk(root);
   return { parts, pdfs, whole };
@@ -145,9 +146,11 @@ export function photoParts(root: MessageStructureObject | undefined): { parts: P
 
 const GONE = "O email das fotografias já não está nesta pasta (foi movido?). Use a ligação do webmail.";
 const SEARCH_BUDGET_MS = 30_000;
+/** Ao abrir uma a uma, o ecrã está à espera da primeira (SILENCE_MS em use-email-photos.ts): procura-se menos tempo. */
+const MOVED_BUDGET_MS = 12_000;
 
 type EmailRef = { folder: string; uid: number };
-type ClientEmail = EmailRef & { at: number; files: number; photos: number };
+type ClientEmail = EmailRef & { at: number; files: number; photos: number; /** Os tamanhos das fotografias: iguais quando o cliente mandou as mesmas duas vezes. */ sizes: string };
 
 async function inFolder<T>(c: PhotoClient, folder: string, fn: () => Promise<T>): Promise<T> {
   const lock = await c.getMailboxLock(folder, { readOnly: true });
@@ -184,12 +187,14 @@ async function emailsFrom(c: PhotoClient, sender: string, until: number): Promis
       for (const m of await c.fetchAll(uids, { uid: true, internalDate: true, envelope: true, bodyStructure: true }, { uid: true })) {
         // A pesquisa do servidor apanha partes de endereços: só conta o remetente exato.
         if ((m.envelope?.from?.[0]?.address ?? "").toLowerCase() !== sender) continue;
+        const { parts } = photoParts(m.bodyStructure);
         emails.push({
           folder: f.path,
           uid: m.uid,
           at: m.internalDate ? new Date(m.internalDate).getTime() : 0,
           files: structureSummary(m.bodyStructure).files,
-          photos: photoParts(m.bodyStructure).parts.length,
+          photos: parts.length,
+          sizes: parts.map((p) => p.size).sort((a, b) => a - b).join(),
         });
       }
     });
@@ -198,12 +203,16 @@ async function emailsFrom(c: PhotoClient, sender: string, until: number): Promis
 }
 
 /**
- * O email das fotografias, depois de mudar de pasta (o número muda com ela): o mais recente com as fotografias que o caso
- * diz ter, ou o único que traz fotografias. Na dúvida, null: as dos outros emails mostram-se como tal.
+ * O email das fotografias, depois de mudar de pasta (o número muda com ela): o que traz as fotografias que o caso diz
+ * ter, ou o único que traz fotografias. Se há vários, só serve se as fotografias forem as mesmas. Na dúvida, null: as dos
+ * outros emails mostram-se como tal, e não seguem numa disputa sem ele as marcar.
  */
-export function pickMoved<T extends { at: number; photos: number }>(emails: T[], expected: number, complete = true): T | null {
+export function pickMoved<T extends { at: number; photos: number; sizes: string }>(emails: T[], expected: number, complete = true): T | null {
   const withPhotos = emails.filter((e) => e.photos).sort((a, b) => b.at - a.at);
-  return withPhotos.find((e) => e.photos === expected) ?? (complete && withPhotos.length === 1 ? withPhotos[0] : null);
+  if (!complete) return null;
+  const right = withPhotos.filter((e) => e.photos === expected);
+  const candidates = right.length ? right : withPhotos;
+  return candidates.length && candidates.every((e) => e.sizes === candidates[0].sizes) ? candidates[0] : null;
 }
 
 /**
@@ -227,7 +236,7 @@ export async function streamFrom(c: PhotoClient, linkFolder: string, linkUid: nu
   let at: EmailRef | null = { folder: linkFolder, uid: linkUid };
   const sender = (opts.from ?? "").trim().toLowerCase();
   if (sender.includes("@") && !(await isThere(c, at))) {
-    const { emails, complete } = await emailsFrom(c, sender, Date.now() + SEARCH_BUDGET_MS);
+    const { emails, complete } = await emailsFrom(c, sender, Date.now() + MOVED_BUDGET_MS);
     at = pickMoved(emails, opts.expected ?? 0, complete);
   }
   if (!at) throw new MailError(GONE);
@@ -310,15 +319,15 @@ export async function clientPhotosFrom(c: PhotoClient, link: EmailRef | null, fr
   const expected = opts.expected ?? 0;
   const sender = from.trim().toLowerCase();
   const canSearch = sender.includes("@");
-  const started = Date.now();
   const read = (e: EmailRef, skip?: Set<string>) => inFolder(c, e.folder, () => photosAt(c, e.uid, maxPx, opts.fast, skip)).catch(() => null);
 
   let at = link;
   let own = link && !opts.skipOwn ? await read(link) : null;
   let found: ClientEmail[] | null = null;
+  const until = Date.now() + SEARCH_BUDGET_MS;
   // O email pode ter mudado de pasta depois de a ligação ser gravada: é o mesmo que o ecrã mostra (streamFrom).
   if (link && !own && canSearch && !(await isThere(c, link))) {
-    const r = await emailsFrom(c, sender, started + SEARCH_BUDGET_MS);
+    const r = await emailsFrom(c, sender, until);
     found = r.emails;
     at = pickMoved(found, expected, r.complete);
     if (at && !opts.skipOwn) own = await read(at);
@@ -327,12 +336,12 @@ export async function clientPhotosFrom(c: PhotoClient, link: EmailRef | null, fr
   let pdfs = own?.files ?? 0;
   if ((photos.length && photos.length >= expected && !opts.all) || !canSearch) return { photos, fromOthers: false, pdfs };
 
-  found ??= (await emailsFrom(c, sender, started + SEARCH_BUDGET_MS)).emails;
+  found ??= (await emailsFrom(c, sender, until)).emails;
   const emails = found.filter((e) => e.files && !(at && e.folder === at.folder && e.uid === at.uid));
   photos = uniquePhotos(photos);
   const before = photos.length;
   for (const e of emails.slice(0, MAX_CLIENT_EMAILS)) {
-    if (photos.length >= MAX_CASE_PHOTOS || Date.now() - started > SEARCH_BUDGET_MS) break;
+    if (photos.length >= MAX_CASE_PHOTOS || Date.now() > until) break;
     const more = await read(e, new Set(photos.map((p) => p.hash)));
     if (!more) continue;
     // Sem repetidas antes de contar: o ecrã (skipOwn) e a disputa têm de chegar às mesmas fotografias.

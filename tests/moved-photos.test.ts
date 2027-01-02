@@ -9,8 +9,8 @@ const SENDER = "cliente@example.com";
 type Mail = { uid: number; at: string; photos: Buffer[]; from?: string };
 type Client = Parameters<typeof streamFrom>[0];
 
-const picture = () => sharp(randomBytes(120 * 120 * 3), { raw: { width: 120, height: 120, channels: 3 } }).png().toBuffer();
-const [A, B, C, D] = await Promise.all([1, 2, 3, 4].map(() => picture()));
+const picture = (w: number) => sharp(randomBytes(w * 120 * 3), { raw: { width: w, height: 120, channels: 3 } }).png().toBuffer();
+const [A, B, C, D] = await Promise.all([120, 130, 140, 150].map(picture));
 
 /** Uma caixa de email só com o que a leitura das fotografias usa. Conta os emails lidos por inteiro. */
 function mailbox(folders: Record<string, Mail[]>) {
@@ -70,14 +70,14 @@ const stream = async (client: Client, folder: string, uid: number, expected: num
 };
 
 describe("fotografias de um email que mudou de pasta", () => {
-  // O caso real: as mesmas fotografias em dois emails, os dois movidos, e um email novo só com texto.
-  const moved = () =>
+  // As mesmas fotografias em dois emails, os dois movidos, e um email novo só com texto.
+  const moved = (older = [B, A]) =>
     mailbox({
-      "INBOX.Por aprovar": [{ uid: 67, at: "2027-01-02T10:57Z", photos: [] }],
+      "INBOX.Por aprovar": [{ uid: 9, at: "2027-01-03T10:00Z", photos: [] }],
       "INBOX.A aguardar cliente": [
-        { uid: 10, at: "2027-01-01T20:06Z", photos: [B, A] },
-        { uid: 11, at: "2027-01-02T09:41Z", photos: [A, B] },
-        { uid: 12, at: "2027-01-02T09:50Z", photos: [C, D], from: "outro@example.com" },
+        { uid: 10, at: "2027-01-01T10:00Z", photos: older },
+        { uid: 11, at: "2027-01-02T10:00Z", photos: [A, B] },
+        { uid: 12, at: "2027-01-02T11:00Z", photos: [C, D], from: "outro@example.com" },
       ],
     });
 
@@ -98,11 +98,11 @@ describe("fotografias de um email que mudou de pasta", () => {
   });
 
   it("na dúvida não escolhe: diz que mudou, e as dos outros emails vêm marcadas como tal", async () => {
-    const { client } = moved();
-    await assert.rejects(stream(client, "INBOX.Por aprovar", 52, 7), /já não está nesta pasta/);
+    const { client } = moved([C, D]);
+    await assert.rejects(stream(client, "INBOX.Por aprovar", 52, 2), /já não está nesta pasta/);
     await assert.rejects(stream(client, "INBOX.Por aprovar", 52, 2, ""), /já não está nesta pasta/);
-    const r = await clientPhotosFrom(client, { folder: "INBOX.Por aprovar", uid: 52 }, SENDER, { expected: 7 });
-    assert.deepEqual([r.photos.length, r.photos.every((p) => p.older), r.fromOthers], [2, true, true]);
+    const r = await clientPhotosFrom(client, { folder: "INBOX.Por aprovar", uid: 52 }, SENDER, { expected: 2 });
+    assert.deepEqual([r.photos.length, r.photos.every((p) => p.older), r.fromOthers], [4, true, true]);
   });
 
   it("se o email está no sítio, lê-se esse, mesmo com outros mais recentes", async () => {
@@ -116,8 +116,10 @@ describe("fotografias de um email que mudou de pasta", () => {
   });
 
   it("escolhe o mais recente com o número certo, ou o único que tem fotografias", () => {
-    const e = (at: number, photos: number) => ({ at, photos });
+    const e = (at: number, photos: number, sizes = `${photos}`) => ({ at, photos, sizes });
     assert.equal(pickMoved([e(1, 5), e(2, 5), e(3, 0), e(4, 2)], 5)?.at, 2);
+    // O mesmo número, mas outras fotografias: pode ser outro assunto.
+    assert.equal(pickMoved([e(1, 2, "10,20"), e(2, 2, "11,20")], 2), null);
     assert.equal(pickMoved([e(1, 3), e(2, 0)], 5)?.at, 1);
     assert.equal(pickMoved([e(1, 3)], 5, false), null);
     assert.equal(pickMoved([e(1, 3), e(2, 4)], 5), null);

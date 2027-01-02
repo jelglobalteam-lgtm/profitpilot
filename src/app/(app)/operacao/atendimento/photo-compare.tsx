@@ -51,7 +51,7 @@ async function load<T>(url: string, ms?: number): Promise<{ data?: T; error?: st
     const j = (await r.json().catch(() => ({}))) as T & { error?: string };
     return r.ok ? { data: j } : { error: j.error || "Não foi possível carregar." };
   } catch (e) {
-    if (e instanceof DOMException && e.name === "TimeoutError") return { error: "A caixa de email está a demorar demasiado a responder." };
+    if (e instanceof DOMException && e.name === "TimeoutError") return { error: "As fotografias estão a demorar demasiado a chegar." };
     return { error: "Não foi possível carregar. Veja a ligação à internet." };
   }
 }
@@ -475,7 +475,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAt,
                 )}
                 <div className="space-y-1 text-sm text-muted-foreground">
                   {!mail && photos.length > 0 && <Loading>A abrir as restantes…</Loading>}
-                  {mail?.data && failed && photos.length > 0 && <PhotosFailed error={`${failed} Podem faltar fotografias.`} onRetry={retry} />}
+                  {mail && failed && photos.length > 0 && <PhotosFailed error={`${failed} Podem faltar fotografias.`} onRetry={retry} />}
                   {mail?.data?.fromOthers && !searched && <p>{current.length ? "Há aqui também fotografias de outros emails do mesmo cliente." : "O último email não traz fotografias. Estas são de outros emails do mesmo cliente."}</p>}
                   {mail?.data && photos.length > 0 && photos.length + mail.data.unreadable < photoCount(c) && <p>O caso fala em {photoCount(c)} fotografias e só encontrei {photos.length}.</p>}
                   {!!mail?.data?.unreadable && <p>{mail.data.unreadable === 1 ? "Uma fotografia não abriu. Está" : `${mail.data.unreadable} fotografias não abriram. Estão`} no email original.</p>}
