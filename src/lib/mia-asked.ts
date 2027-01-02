@@ -5,6 +5,7 @@ import { toMiaView } from "@/lib/cs-data";
 import { MIA_ASKS, planMiaBatch, queuedMiaIds, reminderText, MIA_REMINDER_HOURS } from "@/lib/cs-mia-batch";
 import { connectToDatabase } from "@/lib/db";
 import { ASKED_WINDOW_MS, canRestore, heldSince, uncompared, type AskedCheck, type AskedItem, type GroupMessage } from "@/lib/mia-asked-core";
+import { CHOICE_WINDOW_MS, NO_CHOICES, itemChoices, type ItemChoices } from "@/lib/mia-item-choice";
 import { miaChatKey, repeatedMessages } from "@/lib/mia-chat-bridge";
 import { proofBlocks } from "@/lib/mia-proof-core";
 import { caseChangesBy, loadTracking, miaSaid } from "@/lib/mia-review";
@@ -51,8 +52,7 @@ export async function miaTeamJids(wid: Wid, teamChatJid?: string | null): Promis
 }
 
 /** O que escrevemos no grupo da Mia: o número da JEL e quem também escreve no grupo da equipa (o Emanuel e a Laura). */
-async function ourMessages(wid: Wid, b: { miaChatJid: string; teamChatJid?: string | null }, now: Date): Promise<GroupMessage[]> {
-  const since = new Date(now.getTime() - ASKED_WINDOW_MS);
+async function ourMessages(wid: Wid, b: { miaChatJid: string; teamChatJid?: string | null }, since: Date): Promise<GroupMessage[]> {
   const team = await miaTeamJids(wid, b.teamChatJid);
   const [read, chat] = await Promise.all([
     WhatsAppMessage.find({ workspaceId: wid, chatJid: b.miaChatJid, at: { $gt: since }, text: { $nin: ["", null] }, $or: [{ fromMe: true }, { senderJid: { $in: team } }] })
@@ -83,6 +83,17 @@ async function ourMessages(wid: Wid, b: { miaChatJid: string; teamChatJid?: stri
   return out.sort((a, b2) => a.at.getTime() - b2.at.getTime());
 }
 
+/** As encomendas em que ela espera que se escolha o artigo. Lê mais atrás do que loadAsked: uma pergunta por responder não caduca. */
+export async function loadItemChoices(wid: Wid, now = new Date()): Promise<ItemChoices> {
+  await connectToDatabase();
+  const b = await WhatsAppBridge.findOne({ key: "default", workspaceId: wid }).select("miaChatJid teamChatJid").lean();
+  if (!b?.miaChatJid) return NO_CHOICES;
+  const chat = { miaChatJid: b.miaChatJid, teamChatJid: b.teamChatJid };
+  const since = new Date(now.getTime() - CHOICE_WINDOW_MS);
+  const [ours, hers] = await Promise.all([ourMessages(wid, chat, since), miaSaid(wid, chat, since)]);
+  return itemChoices([...hers.map((m) => ({ at: m.at, text: m.text, mia: true })), ...ours.map((m) => ({ at: m.at, text: m.text, mia: false }))]);
+}
+
 /** Tudo o que ainda pode seguir para a Mia, com as mensagens do grupo por comparar. */
 export async function loadAsked(wid: Wid, now = new Date()): Promise<AskedState> {
   await connectToDatabase();
@@ -91,7 +102,7 @@ export async function loadAsked(wid: Wid, now = new Date()): Promise<AskedState>
   const [docs, open, group, mia, tracking] = await Promise.all([
     CsMiaMessage.find({ workspaceId: wid, deletedAt: null, status: { $in: ["rascunho", "enviada"] }, ...MIA_ASKS }).lean<(CsMiaMessageDoc & { updatedAt?: Date })[]>(),
     WhatsAppOutbox.find({ workspaceId: wid, chatJid: b.miaChatJid, status: { $nin: ["enviada", "cancelada"] } }).lean(),
-    ourMessages(wid, { miaChatJid: b.miaChatJid, teamChatJid: b.teamChatJid }, now),
+    ourMessages(wid, { miaChatJid: b.miaChatJid, teamChatJid: b.teamChatJid }, new Date(now.getTime() - ASKED_WINDOW_MS)),
     miaSaid(wid, { miaChatJid: b.miaChatJid, teamChatJid: b.teamChatJid }, new Date(now.getTime() - ASKED_WINDOW_MS)),
     loadTracking(wid),
   ]);

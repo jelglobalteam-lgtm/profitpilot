@@ -7,12 +7,13 @@ import { packageText } from "@/lib/collection-flow/agency-link";
 import { connectToDatabase } from "@/lib/db";
 import { loadPauses } from "@/lib/automation-pause";
 import { outboxRoutine } from "@/lib/automations-core";
-import { heldKeys, loadAsked, seenUntil } from "@/lib/mia-asked";
+import { heldKeys, loadAsked, loadItemChoices, seenUntil } from "@/lib/mia-asked";
 import { ASKED_WAIT, askedHash } from "@/lib/mia-asked-core";
 import { proofNeeds } from "@/lib/mia-proof-core";
 import { loadRules } from "@/lib/mia-rules";
 import { onlyWaitForRules, RULES_WAIT } from "@/lib/mia-rules-core";
-import { checkBeforeSend, orderOfKey } from "@/lib/mia-daily-list";
+import { checkBeforeSend, orderOfKey, waitingAlert } from "@/lib/mia-daily-list";
+import { NO_CHOICES, type ItemChoices } from "@/lib/mia-item-choice";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 import {
   canApproveSpoken,
@@ -546,11 +547,13 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
     const said = asked.group.filter((g) => !g.msgId || !serverIds.has(g.msgId));
     // Dois pedidos ao mesmo tempo podem criar duas listas do mesmo dia: segue uma, e a outra compara-se com o grupo na leitura seguinte.
     const lists = new Set(open.filter((o) => o.kind === "lista_diaria" && o.status === "a_enviar").map((o) => o.ref));
+    // Ela pode ter perguntado que artigo enviar já depois de a lista ser escrita.
+    const choices = waiting.some((o) => o.kind === "lista_diaria") ? await loadItemChoices(wid, now) : NO_CHOICES;
     for (const r of rows) {
       const o = byId.get(r.id);
       if (!o || r.status !== "aprovada" || r.chatJid !== target || !isServerWritten(o.kind)) continue;
       // Uma lista compara-se também com as que o servidor enviou: aprovada tarde, a da véspera sai no dia da seguinte.
-      if (!(await passesGroupCheck(wid, o, o.kind === "lista_diaria" ? asked.group : said, now))) held.add(`f:${r.id}`);
+      if (!(await passesGroupCheck(wid, o, o.kind === "lista_diaria" ? asked.group : said, now, choices))) held.add(`f:${r.id}`);
       else if (o.kind === "lista_diaria") {
         if (lists.has(o.ref)) held.add(`f:${r.id}`);
         lists.add(o.ref);
@@ -595,12 +598,14 @@ async function passesGroupCheck(
   o: { _id: Wid; kind?: string | null; orderKeys?: string[] | null; ref?: string | null; approvedHow?: string | null; approvedAt?: Date | null; approvalSeal?: string | null; chatJid: string; text: string; textPt?: string | null; cost?: StoredCost },
   said: { at: Date; text: string }[],
   now: Date,
+  choices: ItemChoices,
 ): Promise<boolean> {
   const check = checkBeforeSend(
     { kind: o.kind ?? "", orderKeys: (o.orderKeys ?? []).map(String), ref: o.ref ?? "", approvedHow: o.approvedHow ?? "", text: o.text },
     said,
     now,
     (store) => CS_STORE_LABEL[store as CsStoreKey] ?? store,
+    choices,
   );
   const mine = { _id: o._id, status: "aprovada" as const, text: o.text };
   if (check.do === "enviar") return true;
@@ -619,8 +624,10 @@ async function passesGroupCheck(
   if (!sealValid(o)) return true;
   const next = { text: check.text, textPt: check.textPt, orderKeys: check.keys };
   const approvalSeal = sealRow(String(o._id), { chatJid: o.chatJid, ...next }, o.approvedAt ?? now);
-  const r = await WhatsAppOutbox.updateOne(mine, { $set: { ...next, hash: textHash(next.text), approvalSeal, why: "lista diária: sem as que se pediu à Mia para não enviar" } });
+  const r = await WhatsAppOutbox.updateOne(mine, { $set: { ...next, hash: textHash(next.text), approvalSeal, why: "lista diária: sem as que não podem seguir já" } });
   if (!r.modifiedCount) return false;
+  if (check.waiting.length)
+    await requestOutbox({ workspaceId: wid, destino: "equipa", text: waitingAlert(check.waiting), requestedBy: "app", reason: "Encomendas fora da lista diária da Mia" }).catch(() => null);
   Object.assign(o, next, { approvalSeal });
   return true;
 }
