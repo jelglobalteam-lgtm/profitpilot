@@ -240,9 +240,11 @@ export async function tidyMailbox(
   raw: Buffer | null,
   received: ThreadMessage[],
   destFolder: string,
-): Promise<{ notes: string[]; path: string | null }> {
+): Promise<{ notes: string[]; path: string | null; moved: Map<string, string> }> {
   const notes: string[] = [];
   let path: string | null = null;
+  /** Caminho antigo e novo de cada email que mudou de pasta. */
+  const movedTo = new Map<string, string>();
   const warn = (what: string, e: unknown) => notes.push(`Aviso: ${what} (${describe(e)}).`);
   try {
     await withClient(cred, async (c) => {
@@ -287,6 +289,7 @@ export async function tidyMailbox(
           await c.messageFlagsAdd(uids, ["\\Seen"], { uid: true });
           const moved = await c.messageMove(uids, dest.path, { uid: true });
           if (!moved) throw new Error("o servidor não confirmou");
+          for (const [from, to] of moved.uidMap ?? []) movedTo.set(webmailPath(folder, from), webmailPath(dest.path, to));
           const uid = target && target.folder === folder ? moved.uidMap?.get(target.uid) : undefined;
           if (uid) path = webmailPath(dest.path, uid);
         } catch (e) {
@@ -299,5 +302,5 @@ export async function tidyMailbox(
   } catch (e) {
     warn("não foi possível arrumar a caixa", e);
   }
-  return { notes, path };
+  return { notes, path, moved: movedTo };
 }
