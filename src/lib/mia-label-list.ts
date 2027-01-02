@@ -13,12 +13,12 @@ const ASK: Record<Lang, RegExp> = {
 
 const SAY = {
   en: {
-    intro: (store: string) => `These ${store ? `${store} ` : ""}parcels only have label information. Have they left the warehouse? If not, when will each one ship?`,
-    line: (o: string, store: string, tracking: string, since: string) => `*${o}*${store ? ` (${store})` : ""}, tracking ${tracking}, label since ${since}`,
+    intro: "These parcels only have label information. Have they left the warehouse? If not, when will each one ship?",
+    line: (m: RegExpExecArray) => `*${m[1]}* (${m[2]}), tracking ${m[3]}, label since ${m[4]}`,
   },
   pt: {
-    intro: (store: string) => `Estes pacotes${store ? ` da ${store}` : ""} só têm informação da etiqueta. Já saíram do armazém? Se não, quando sai cada um?`,
-    line: (o: string, store: string, tracking: string, since: string) => `*${o}*${store ? ` (${store})` : ""}, rastreio ${tracking}, etiqueta desde ${since}`,
+    intro: "Estes pacotes só têm informação da etiqueta. Já saíram do armazém? Se não, quando sai cada um?",
+    line: (m: RegExpExecArray) => `*${m[1]}* (${m[2]}), rastreio ${m[3]}, etiqueta desde ${m[4]}`,
   },
 };
 
@@ -30,11 +30,11 @@ export function isLabelAsk(i: Ask): boolean {
   return Boolean(en && pt && en[1].replaceAll(" and ", " e ") === pt[1] && en.slice(2).join() === pt.slice(2).join());
 }
 
-/** A pergunta única. A loja diz-se uma vez, salvo se forem várias. */
+/** O texto em inglês é, palavra por palavra, o da pergunta da etiqueta sobre uma só encomenda? */
+export const isLabelText = (en: string): boolean => ASK.en.test(en.trim());
+
+/** A pergunta única. A loja vai em cada linha: é por ela que a app liga a encomenda à loja certa (citedOrders). */
 export function labelListText(asks: Ask[], lang: Lang): string {
   const rows = asks.map((a) => ASK[lang].exec(a[lang].trim())).filter((m) => m !== null);
-  const stores = new Set(rows.map((m) => m[2]));
-  const one = stores.size === 1 ? rows[0][2] : "";
-  const say = SAY[lang];
-  return [say.intro(one), ...rows.map((m) => say.line(m[1], one ? "" : m[2], m[3], m[4]))].join("\n");
+  return [SAY[lang].intro, ...rows.map(SAY[lang].line)].join("\n");
 }

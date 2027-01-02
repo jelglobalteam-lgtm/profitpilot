@@ -7,6 +7,8 @@
  * medir: perde-se quando o pacote começa a andar.
  */
 import type { Part } from "@/lib/primeflow/core";
+import { isLabelText } from "@/lib/mia-label-list";
+import { CS_STORE_LABEL } from "@/lib/cs-types";
 import { findReships } from "@/lib/reship-watch";
 import { goodsParts } from "@/lib/shipping-protection";
 
@@ -24,8 +26,8 @@ export const LABEL_WAIT = {
   maxDays: 14,
   /** A etiqueta sai até 2 dias depois do pagamento. Se demorou mais, esteve parado do nosso lado (morada, cotação) e esse tempo não conta. */
   labelLagDays: 2,
-  /** Até onde se vai buscar o histórico. */
-  historyDays: 60,
+  /** Até onde se vai buscar o histórico. Um reenvio pode sair semanas depois da encomenda. */
+  historyDays: 90,
 } as const;
 
 const DAY = 86_400_000;
@@ -111,8 +113,11 @@ const pt = (n: number) => n.toFixed(1).replace(".", ",");
 export function labelParcels(parts: Part[], times: Map<string, ProductTime>, now: Date): { parcels: LabelParcel[]; undated: Part[] } {
   const out: LabelParcel[] = [];
   const undated: Part[] = [];
-  for (const ps of parcels(parts)) {
-    if (!ps.every((p) => WAITING.test(p.status.trim()) && !p.shippedOn)) continue;
+  for (const all of parcels(parts)) {
+    // Um reenvio são duas linhas no mesmo rastreio: a peça antiga, que fica em «Resend» com o pagamento antigo, e a nova.
+    const fresh = all.filter((p) => !RESENT.test(p.status));
+    const ps = fresh.length ? fresh : all;
+    if (!ps.every((p) => (WAITING.test(p.status.trim()) || RESENT.test(p.status)) && !p.shippedOn)) continue;
     const labels = ps.map((p) => pfDate(p.lastUpdate)?.getTime() ?? NaN);
     const paid = startOf(ps);
     if (paid === null || labels.some(Number.isNaN)) {
@@ -176,17 +181,19 @@ export function labelAsks(p: LabelParcel, label: (part: Part) => string): LabelA
 /** Pedido à Mia já gravado. `note`: o motivo da revisão e a resposta, onde fica «VOLTA A dd/mm/aaaa». */
 export type PastAsk = { id: string; status: string; textEn: string; followUp: string; notes: string[]; updatedAt: Date };
 
-/** Fala de o pacote não ter saído, e não de outro assunto da mesma encomenda. */
-const ABOUT_LABEL = /label information|since the label|(?:left|leave) the warehouse|has (?:it|the parcel) shipped|when will (?:it|they) (?:ship|be handed)/i;
+/** Pergunta se o pacote saiu. «If it has not left the warehouse, please correct the address» é outro assunto. */
+const ABOUT_LABEL = /label information|since the label|\bha(?:s|ve)\b[^.?!]*\b(?:left the warehouse|shipped)\b[^.?!]*\?|\bwhen will (?:it|they|each one) (?:ship|be handed)/i;
 const BACK = /VOLTA A (\d{2})\/(\d{2})(?:\/(\d{4}))?/;
 
-/** «VOLTA A dd/mm/aaaa» → AAAA-MM-DD. Sem ano, é a data mais próxima do dia em que se escreveu. */
+/** «VOLTA A dd/mm/aaaa» → AAAA-MM-DD. Sem ano, é o que der a data mais próxima do dia em que se escreveu. */
 function backOn(a: PastAsk): string | null {
   for (const note of a.notes) {
     const m = BACK.exec(note);
     if (!m) continue;
-    const year = m[3] ? Number(m[3]) : a.updatedAt.getUTCFullYear() + (Number(m[2]) < a.updatedAt.getUTCMonth() - 5 ? 1 : 0);
-    return `${year}-${m[2]}-${m[1]}`;
+    const on = (year: number | string) => `${year}-${m[2]}-${m[1]}`;
+    const far = (year: number) => Math.abs(Date.parse(on(year)) - a.updatedAt.getTime());
+    const y = a.updatedAt.getUTCFullYear();
+    return on(m[3] ?? [y - 1, y, y + 1].sort((b, c) => far(b) - far(c))[0]);
   }
   return null;
 }
@@ -194,7 +201,7 @@ function backOn(a: PastAsk): string | null {
 export type AskState =
   | { kind: "nova" }
   /** Por enviar ou à espera da resposta. */
-  | { kind: "pedida"; id: string; sent: boolean }
+  | { kind: "pedida"; id: string; sent: boolean; /** Só fala deste pacote, com o texto da ferramenta: pode retirar-se sem calar mais nada. */ alone: boolean }
   /** A Mia deu um prazo, ou decidiu-se esperar. */
   | { kind: "espera"; id: string; until: string }
   /** O prazo acabou: volta-se ao mesmo pedido. */
@@ -202,18 +209,20 @@ export type AskState =
   /** Já houve resposta, sem data: a pergunta tem de contar com ela. */
   | { kind: "respondida"; id: string };
 
-/** O que já se fez sobre este pacote, pelo pedido mais recente. */
-export function askState(order: string, tracking: string, asks: PastAsk[], now: Date): AskState {
+/** O que já se fez sobre este pacote, pelo pedido mais recente. `store`: o nome da loja, porque o mesmo número existe em várias. */
+export function askState(order: string, store: string, tracking: string, asks: PastAsk[], now: Date): AskState {
   const last = asks
     .filter((a) => {
       const text = `${a.textEn}\n${a.followUp}`;
       if (!ABOUT_LABEL.test(text) || !new RegExp(`(?<!\\d)${order}(?!\\d)`).test(text)) return false;
-      // O mesmo número existe em várias lojas e o rastreio muda num reenvio: se o pedido cita rastreios, tem de ser este.
-      return text.includes(tracking) || !/\b(?=[A-Z0-9]*\d{6})[A-Z0-9]{12,}\b/.test(text);
+      if (text.includes(tracking)) return true;
+      // O rastreio muda num reenvio: se o pedido cita rastreios, tem de ser este. Sem nenhum, não pode dizer só outra loja.
+      const stores = Object.values(CS_STORE_LABEL).filter((l) => text.toLowerCase().includes(l.toLowerCase()));
+      return !/\b(?=[A-Z0-9]*\d{6})[A-Z0-9]{12,}\b/.test(text) && (!stores.length || stores.includes(store));
     })
     .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
   const open = last.find((a) => a.status !== "respondida");
-  if (open) return { kind: "pedida", id: open.id, sent: open.status === "enviada" };
+  if (open) return { kind: "pedida", id: open.id, sent: open.status === "enviada", alone: isLabelText(open.textEn) };
   if (!last.length) return { kind: "nova" };
   const until = backOn(last[0]);
   if (!until) return { kind: "respondida", id: last[0].id };
@@ -241,11 +250,12 @@ export function labelReport(
   const wait: string[] = [];
   for (const p of all) {
     for (const a of labelAsks(p, label)) {
-      const who = `#${a.order} (${label(p.parts.find((x) => orderOf(x) === a.order) ?? p.parts[0])}), rastreio ${p.tracking}, etiqueta de ${lisbon(p.labelAt)}`;
-      const s = askState(a.order, p.tracking, asks, now);
+      const shop = label(p.parts.find((x) => orderOf(x) === a.order) ?? p.parts[0]);
+      const who = `#${a.order} (${shop}), rastreio ${p.tracking}, etiqueta de ${lisbon(p.labelAt)}`;
+      const s = askState(a.order, shop, p.tracking, asks, now);
       const due = `pergunta-se a partir de ${lisbon(p.dueAt, true)}`;
       if (!p.late) {
-        if (s.kind === "pedida" && !s.sent) early.push(`${who}. Pedido ${s.id}; ${due}: ${p.why}.`);
+        if (s.kind === "pedida" && !s.sent && s.alone) early.push(`${who}. Pedido ${s.id}; ${due}: ${p.why}.`);
         else wait.push(`${who}: ${due}. ${p.why}.`);
       } else if (s.kind === "nova") ask.push(`${who}. ${p.why}.\n  textEn: ${a.textEn}\n  textPt: ${a.textPt}`);
       else if (s.kind === "repor") restore.push(`${who}. Pedido ${s.id}, prazo ${dmy(s.until)}.`);

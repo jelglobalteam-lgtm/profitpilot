@@ -90,6 +90,12 @@ describe("quando se pergunta", () => {
   it("num reenvio conta a peça nova, e não o pagamento antigo", () => {
     assert.equal(one({ paid: 30, created: 3, label: 2 }, history("Camisola", [5, 5, 5, 5, 5])).late, false);
   });
+  it("um reenvio são duas linhas no mesmo rastreio, e a antiga não o esconde", () => {
+    const rows = (label: number) => [part({ status: "Resend", tracking: "TESTNEW000001", paid: 40, label }), part({ tracking: "TESTNEW000001", paid: 40, created: label + 1, label })];
+    const at = (label: number) => labelParcels(rows(label), productTimes(history("Camisola", [5, 5, 5, 5, 5])), NOW).parcels;
+    assert.deepEqual([at(2).map((p) => p.late), at(14).map((p) => p.late)], [[false], [true]]);
+    assert.equal(labelParcels(rows(14).slice(0, 1), new Map(), NOW).parcels.length, 1);
+  });
   it("o que já andou não entra, e sem data da etiqueta fica à parte", () => {
     const r = labelParcels([part({ left: 1 }), part({ label: null })], new Map(), NOW);
     assert.deepEqual([r.parcels.length, r.undated.length], [0, 1]);
@@ -101,7 +107,7 @@ describe("quando se pergunta", () => {
 });
 
 const past = (o: Partial<PastAsk>): PastAsk => ({ id: "p1", status: "respondida", textEn: "Order #1001-A (RivaSylt IT), tracking TEST1234567CN. Only label information since 10/06. Has the parcel left the warehouse? If not, when will it ship?", followUp: "", notes: [], updatedAt: new Date("2026-06-15T09:00:00Z"), ...o });
-const state = (...asks: PastAsk[]) => askState("1001", "TEST1234567CN", asks, NOW);
+const state = (...asks: PastAsk[]) => askState("1001", "RivaSylt IT", "TEST1234567CN", asks, NOW);
 
 describe("o que já se perguntou", () => {
   it("um prazo dado espera até esse dia e depois repõe-se o mesmo pedido", () => {
@@ -110,18 +116,23 @@ describe("o que já se perguntou", () => {
     assert.equal(state(past({ notes: ["", "Retirado sem ser enviado: VOLTA A 22/06: x"] })).kind, "espera");
   });
   it("sem ano, em dezembro, janeiro é o do ano seguinte", () => {
-    const r = askState("1001", "TEST1234567CN", [past({ notes: ["VOLTA A 03/01: x"], updatedAt: new Date("2026-12-30T09:00:00Z") })], new Date("2026-12-31T09:00:00Z"));
+    const r = askState("1001", "RivaSylt IT", "TEST1234567CN", [past({ notes: ["VOLTA A 03/01: x"], updatedAt: new Date("2026-12-30T09:00:00Z") })], new Date("2026-12-31T09:00:00Z"));
     assert.deepEqual(r, { kind: "espera", id: "p1", until: "2027-01-03" });
+    const back = askState("1001", "RivaSylt IT", "TEST1234567CN", [past({ notes: ["VOLTA A 31/12: x"], updatedAt: new Date("2027-01-01T09:00:00Z") })], new Date("2027-01-01T10:00:00Z"));
+    assert.equal(back.kind, "repor");
   });
   it("por enviar, enviada e respondida sem data", () => {
-    assert.deepEqual(state(past({ status: "rascunho" })), { kind: "pedida", id: "p1", sent: false });
-    assert.deepEqual(state(past({ status: "enviada" }), past({ id: "p2", updatedAt: NOW })), { kind: "pedida", id: "p1", sent: true });
+    assert.deepEqual(state(past({ status: "rascunho" })), { kind: "pedida", id: "p1", sent: false, alone: true });
+    assert.deepEqual(state(past({ status: "enviada" }), past({ id: "p2", updatedAt: NOW })), { kind: "pedida", id: "p1", sent: true, alone: true });
     assert.equal(state(past({ notes: ["They are on their way."] })).kind, "respondida");
   });
   it("outro assunto, outra encomenda ou outro rastreio não contam", () => {
     assert.equal(state(past({ textEn: "Order #1001 (RivaSylt IT). Please change the address." })).kind, "nova");
-    assert.equal(askState("1002", "TEST1234567CN", [past({})], NOW).kind, "nova");
-    assert.equal(askState("1001", "TEST7654321CN", [past({})], NOW).kind, "nova");
+    assert.equal(state(past({ textEn: "Order #1001-A (RivaSylt IT). If it has not left the warehouse yet, please correct the address." })).kind, "nova");
+    assert.equal(state(past({ status: "enviada", textEn: "Order #1001 (Essenza Vera). Has the parcel left the warehouse?" })).kind, "nova");
+    assert.equal(state(past({ status: "enviada", textEn: "Order #1001 (RivaSylt IT). Has the parcel left the warehouse?" })).kind, "pedida");
+    assert.equal(askState("1002", "RivaSylt IT", "TEST1234567CN", [past({})], NOW).kind, "nova");
+    assert.equal(askState("1001", "RivaSylt IT", "TEST7654321CN", [past({})], NOW).kind, "nova");
   });
 });
 
@@ -139,6 +150,11 @@ describe("a lista da rotina", () => {
   it("um rascunho feito cedo de mais é assinalado", () => {
     const parts = [...history("Calças", [5, 5, 5, 5, 5]), part({ number: "1001-A-1", item: "Calças", tracking: "TEST1234567CN", paid: 3 })];
     assert.match(labelReport({ parts, complete: true }, [past({ status: "rascunho" })], store, NOW), /CEDO DE MAIS[^\n]*: 1\n- #1001/);
+  });
+  it("um rascunho que também fala de outra encomenda nunca se manda retirar", () => {
+    const parts = [part({ number: "1001-A-1", tracking: "TEST1234567CN", paid: 3 })];
+    const both = past({ status: "rascunho", textEn: "Orders #1001-A and #1002-A (RivaSylt IT): have they left the warehouse?" });
+    assert.match(labelReport({ parts, complete: true }, [both], store, NOW), /CEDO DE MAIS[^\n]*: 0/);
   });
   it("lojas que já não se seguem ficam de fora", () => {
     assert.match(labelReport({ parts: [part({ paid: 20 })], complete: true }, [], () => null, NOW), /PERGUNTAR AGORA[^\n]*: 0/);
