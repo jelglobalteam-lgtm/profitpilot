@@ -120,7 +120,7 @@ export function formatMiaItem(text: string, lang: "en" | "pt"): string {
   const sentences = wholeSentences(head);
   if (!sentences.length) return "";
   const lines: string[] = [];
-  const first = sentences[0].match(/^(?:order|encomenda)\s+(#\d+(?:-[A-Z\d]+)*)\s*(\([^)]*\))?\s*[,:]?\s*(.*)$/i);
+  const first = sentences[0].match(/^(?:order|encomenda)\s+(#\d+(?:-[A-Z\d]+)*(?:\s+(?:and|e)\s+\d+-[A-Z]+)*)\s*(\([^)]*\))?\s*[,:]?\s*(.*)$/i);
   let rest = sentences;
   if (first) {
     lines.push(`*${first[1]}*${first[2] ? ` ${first[2]}` : ""}`);

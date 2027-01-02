@@ -3,15 +3,15 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
 import { SHOP_BY_STORE } from "@/lib/mail/case-send";
-import { loadAsked } from "@/lib/mia-asked";
-import { GROUP_REPEAT_MS, askedNotToShip, dailyListMessage, listDay, listRef, listedToday, nightlyAlert, nightlyStarted, pastCutoff, planDailyList, NIGHTLY_TRIES, NIGHTLY_WAIT_MS, type DailyOrder, type ListState } from "@/lib/mia-daily-list";
+import { loadAsked, loadItemChoices } from "@/lib/mia-asked";
+import { GROUP_REPEAT_MS, dailyListMessage, keepOut, listDay, listRef, listedToday, nightlyAlert, nightlyStarted, pastCutoff, planDailyList, NIGHTLY_TRIES, NIGHTLY_WAIT_MS, type DailyOrder, type ListState } from "@/lib/mia-daily-list";
 import { openOrderParts } from "@/lib/primeflow";
 import { requestOutbox } from "@/lib/whatsapp-outbox";
 import { isDailyListAuto } from "@/lib/whatsapp-outbox-core";
 import { WhatsAppBridge } from "@/models/WhatsAppBridge";
 import { WhatsAppOutbox } from "@/models/WhatsAppOutbox";
 
-export type ListResult = { ok: boolean; message: string; state: ListState; missing?: string[]; out?: string[] };
+export type ListResult = { ok: boolean; message: string; state: ListState; missing?: string[]; out?: string[]; /** As de fora que dependem de uma escolha nossa. */ waiting?: string[] };
 
 /** Lê na PrimeFlow tudo o que a loja tem pago e sem rastreio, escreve a lista do dia e põe-na na fila. */
 export async function requestDailyList(input: {
@@ -24,7 +24,7 @@ export async function requestDailyList(input: {
   /** Depois desta hora (ms) já não entra nada na fila: quem pediu desistiu e avisou. */
   giveUpAt?: number;
 }): Promise<ListResult> {
-  const no = (message: string, state: ListState = "recusada", missing?: string[]) => ({ ok: false, message, state, missing });
+  const no = (message: string, state: ListState = "recusada", missing?: string[], waiting?: string[]) => ({ ok: false, message, state, missing, waiting });
   const shop = SHOP_BY_STORE[input.store];
   if (!shop) return no("Loja inválida.");
   // As duas RivaSylt são a mesma loja na PrimeFlow: uma só lista, para não ir a mesma duas vezes.
@@ -52,11 +52,12 @@ export async function requestDailyList(input: {
     return no(other.status === "por_aprovar" ? `${what} Para a refazer, retirar primeiro essa com whatsapp_outbox_withdraw.` : what, "ja_havia");
   }
 
-  const [free, asked] = await Promise.all([
-    WhatsAppOutbox.find({ ...chat, kind: { $nin: ["envio_junto", "lista_diaria"] }, status: { $in: ["por_aprovar", "aprovada", "a_enviar", "por_confirmar"] } }).select("text").lean(),
+  const [free, asked, choices] = await Promise.all([
+    WhatsAppOutbox.find({ ...chat, kind: { $nin: ["envio_junto", "lista_diaria"] }, status: { $in: ["por_aprovar", "aprovada", "a_enviar", "por_confirmar"] } }).select("text createdAt").lean(),
     loadAsked(wid, now),
+    loadItemChoices(wid, now),
   ]);
-  const said = [...asked.group.filter((g) => now.getTime() - g.at.getTime() < GROUP_REPEAT_MS).map((g) => g.text), ...free.map((q) => q.text)];
+  const said = [...asked.group.filter((g) => now.getTime() - g.at.getTime() < GROUP_REPEAT_MS), ...free.map((q) => ({ at: q.createdAt, text: q.text }))];
 
   let plan: ReturnType<typeof planDailyList>;
   try {
@@ -67,14 +68,18 @@ export async function requestDailyList(input: {
   }
   const orders: DailyOrder[] = [];
   const out = [...plan.out];
+  const waiting: string[] = [];
   for (const o of plan.orders) {
+    const kept = keepOut(o.number, said, choices);
     if (leaveOut.has(o.number)) out.push(`#${o.number}: deixada de fora por quem pediu a lista.`);
-    else if (said.some((t) => askedNotToShip(t, o.number))) out.push(`#${o.number}: pediu-se à Mia para não a enviar.`);
-    else orders.push(o);
+    else if (kept) {
+      out.push(kept.why);
+      if (kept.waiting) waiting.push(kept.why);
+    } else orders.push(o);
   }
   const left = out.length ? `\nFicam de fora:\n${out.join("\n")}` : "";
   const pieces = orders.flatMap((o) => o.pieces);
-  if (!pieces.length) return { ...no(`Nada foi pedido: não há peças pagas por enviar em ${label}.${left}`, "vazia"), out };
+  if (!pieces.length) return { ...no(`Nada foi pedido: não há peças pagas por enviar em ${label}.${left}`, "vazia"), out, waiting };
 
   // Uma lista em texto livre ainda na fila conta como já enviada.
   const repeated = new Set(listedToday([...asked.group, ...free.map((q) => ({ at: now, text: q.text }))], pieces, now));
@@ -86,6 +91,7 @@ export async function requestDailyList(input: {
         left,
       "repetida",
       missing,
+      waiting,
     );
   }
 
@@ -108,7 +114,7 @@ export async function requestDailyList(input: {
     verifiedOrderKeys: orders.map((o) => o.key),
   });
   if (!r.ok) return no(r.error);
-  return { ok: true, state: r.status === "aprovada" ? "pedida" : "por_aprovar", message: JSON.stringify({ id: r.id, estado: r.status, porque: r.why, total, texto: msg.text, de_fora: out }, null, 2) };
+  return { ok: true, waiting, state: r.status === "aprovada" ? "pedida" : "por_aprovar", message: JSON.stringify({ id: r.id, estado: r.status, porque: r.why, total, texto: msg.text, de_fora: out }, null, 2) };
 }
 
 /**

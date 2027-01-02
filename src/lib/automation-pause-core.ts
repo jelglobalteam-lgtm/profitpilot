@@ -30,6 +30,7 @@ const READ_ONLY_TOOLS = new Set([
   "case_replies_pending",
   "primeflow_order",
   "primeflow_orders",
+  "primeflow_label_wait",
   "primeflow_balance",
   "primeflow_topups",
   "primeflow_products",
