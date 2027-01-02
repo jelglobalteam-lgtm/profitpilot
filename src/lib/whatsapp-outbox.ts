@@ -41,6 +41,7 @@ import { WhatsAppMessage } from "@/models/WhatsAppMessage";
 import { primeflowPeople } from "@/lib/primeflow-group";
 import { isServerWritten, joinedInto } from "@/lib/whatsapp-outbox-limits";
 import { internalNotes, withoutGreeting } from "@/lib/mia-message-format";
+import { MiaCostAuthorization } from "@/models/MiaCostAuthorization";
 import { CsMiaMessage } from "@/models/CsMiaMessage";
 
 /** Lógica de servidor da fila de envio pela ponte WhatsApp. */
@@ -318,7 +319,7 @@ export async function decideOutbox(
   const outside = destinoOf(b, row.chatJid) !== "equipa";
   const blocked = outside ? miaApprovalBlocker({ ...row, cost: storedCost(row.cost) }, confirm) : null;
   if (blocked) return { error: blocked };
-  if (!appCostValid(id, row)) return { error: APP_COST_CHANGED };
+  if (!(await appCostValid(id, row))) return { error: APP_COST_CHANGED };
   if (outside && (await heldKeys(workspaceId)).has(`f:${id}`)) return { error: `${ASKED_WAIT} Não precisa de fazer nada.` };
   const approvedAt = new Date();
   const r = await WhatsAppOutbox.updateOne(
@@ -330,10 +331,16 @@ export async function decideOutbox(
 }
 
 type StoredCost = { maxEur?: number | null; app?: { authId?: string | null; seal?: string | null } | null } | null | undefined;
-const APP_COST_CHANGED = "O texto ou o valor mudou depois de o custo ser autorizado, e nada foi enviado. Cancele esta mensagem: o pedido volta à lista.";
+const APP_COST_CHANGED = "A autorização do custo já não vale para esta mensagem (mudou, ou o pagamento serviu para outra), e nada foi enviado. Cancele esta mensagem: o pedido volta à lista.";
 /** Um custo autorizado na app só vale para o texto e o valor de então. Os autorizados por palavras não passam por aqui. */
-const appCostValid = (id: string, r: { text: string; textPt?: string | null; cost?: StoredCost }) =>
-  !r.cost?.app || appCostSealOk({ id, authId: r.cost.app.authId ?? "", text: r.text, textPt: r.textPt, maxEur: r.cost.maxEur }, r.cost.app.seal);
+async function appCostValid(id: string, r: { text: string; textPt?: string | null; cost?: StoredCost }): Promise<boolean> {
+  const app = r.cost?.app;
+  if (!app) return true;
+  const authId = app.authId ?? "";
+  if (!appCostSealOk({ id, authId, text: r.text, textPt: r.textPt, maxEur: r.cost?.maxEur }, app.seal)) return false;
+  // Uma mensagem cancelada e depois reposta pode ter perdido o pagamento para outra.
+  return Boolean(await MiaCostAuthorization.exists({ _id: authId, paymentKey: { $type: "string" } }));
+}
 const storedCost = (c: StoredCost) => (c ? { maxEur: Number(c.maxEur) } : null);
 const costFilter = (c: StoredCost) => (c ? { "cost.maxEur": c.maxEur } : { cost: null });
 const sealRow = (id: string, r: { chatJid: string; text: string; textPt?: string | null; cost?: StoredCost }, approvedAt: Date) =>
@@ -430,7 +437,7 @@ export async function approveSpoken(
   if (!can.ok) return can;
   // Com um custo, as palavras dele têm de trazer o valor; se só pode haver um custo, vê-se e confirma-se na app.
   const blocked = miaApprovalBlocker({ ...row, cost: storedCost(row.cost) }, { amount: spokenAmount(approval.quote, row.cost?.maxEur) });
-  if (!appCostValid(id, row)) return { ok: false, error: APP_COST_CHANGED };
+  if (!(await appCostValid(id, row))) return { ok: false, error: APP_COST_CHANGED };
   if (blocked) return { ok: false, error: `${blocked} Por palavras, só com o valor escrito por ele; o resto aprova-se na app.` };
   if ((await heldKeys(workspaceId)).has(`f:${id}`))
     return { ok: false, error: `${ASKED_WAIT} Correr whatsapp_mia_check_pending, comparar e gravar com whatsapp_mia_check_save; se continuar a fazer sentido, aprovar a seguir.` };
@@ -582,7 +589,7 @@ export async function claimForRun(b: { workspaceId: unknown } & BridgeChats, run
   for (const p of picked) {
     const row = byId.get(p.id);
     // Para fora só segue o que a app aprovou, com o texto e o custo que foram aprovados.
-    if (row && p.chatJid !== b.teamChatJid && !sealValid(row)) {
+    if (row && p.chatJid !== b.teamChatJid && !(sealValid(row) && (await appCostValid(p.id, row)))) {
       await WhatsAppOutbox.updateOne(
         { _id: p.id, status: "aprovada" },
         { $set: { status: "por_aprovar", approvedBy: null, approvedHow: "", approvedAt: null, approvalSeal: "", why: "mudou depois de aprovada, ou não foi aprovada na app: confirme de novo" } },

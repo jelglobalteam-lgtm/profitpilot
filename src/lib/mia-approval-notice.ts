@@ -64,16 +64,14 @@ async function queueCostNotice(wid: mongoose.Types.ObjectId, teamChatJid: string
     WhatsAppOutbox.distinct("orderKeys", { workspaceId: wid, kind: "custo", status: { $nin: LOST }, createdAt: { $gt: since } }),
     WhatsAppOutbox.find({ workspaceId: wid, chatJid: teamChatJid, kind: { $ne: "custo" }, status: { $nin: LOST }, text: { $regex: "custo à espera", $options: "i" }, createdAt: { $gt: since } }).select("text createdAt").lean(),
   ]);
-  const checks: Awaited<ReturnType<typeof checkCost>>[] = [];
-  const keys: string[] = [];
-  for (const i of costly) {
-    if (told.map(String).includes(i.key)) continue;
-    if (alreadyTold(byHand.filter((m) => m.createdAt > i.createdAt).map((m) => m.text), subjects(i.text).orders)) continue;
-    checks.push(await checkCost(wid, i, now));
-    keys.push(i.key);
-  }
-  if (!checks.length) return;
+  const known = new Set(told.map(String));
+  const fresh = costly
+    .filter((i) => !known.has(i.key) && !alreadyTold(byHand.filter((m) => m.createdAt > i.createdAt).map((m) => m.text), subjects(i.text).orders))
+    // O que não couber num aviso vai no da leitura seguinte.
+    .slice(0, 8);
+  if (!fresh.length) return;
+  const checks = await Promise.all(fresh.map((i) => checkCost(wid, i, now)));
   const link = `${appPublicBaseUrl() ?? DEFAULT_APP_URL}/operacao/whatsapp#custos`;
-  const r = await requestOutbox({ workspaceId: wid, destino: "equipa", text: costNotice(checks, link), requestedBy: "avisos", reason: "Custo da Mia à espera de autorização", kind: "custo", noticeKeys: keys });
+  const r = await requestOutbox({ workspaceId: wid, destino: "equipa", text: costNotice(checks, link), requestedBy: "avisos", reason: "Custo da Mia à espera de autorização", kind: "custo", noticeKeys: fresh.map((i) => i.key) });
   if (!r.ok) throw new Error(r.error);
 }

@@ -28,6 +28,7 @@ const QUERY = `query($name: String!, $paid: String!) {
   paid: orders(first: 100, query: $paid, sortKey: CREATED_AT, reverse: true) { nodes {
     id name createdAt tags test cancelledAt sourceName displayFinancialStatus customer { id }
     totalReceivedSet { shopMoney { amount currencyCode } } totalRefundedSet { shopMoney { amount } }
+    transactions(first: 10) { kind status gateway manualPaymentGateway test amountSet { shopMoney { amount } } }
     lineItems(first: 5) { nodes { title product { id } } }
   } }
 }`;
