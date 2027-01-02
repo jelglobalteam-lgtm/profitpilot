@@ -4,18 +4,29 @@ import { ASSISTANT_METHODS } from "@/lib/radar/core";
  * O que cada agente pode fazer. Nenhuma ferramenta aprova, publica, envia mensagens, lê clientes ou encomendas,
  * nem fala diretamente com a Shopify: isso fica sempre para uma pessoa na app.
  */
+/** Resposta de uma ferramenta que é uma imagem, e não texto. */
+export class ToolImage {
+  readonly data: string;
+  readonly mimeType: string;
+  constructor(data: string, mimeType: string) {
+    this.data = data;
+    this.mimeType = mimeType;
+  }
+}
+
 export const AGENT_SCOPES = {
   pesquisa: "Pesquisar e sugerir",
   conferencia: "Conferir sugestões e imagens",
   cotacoes: "Cotações e resultados",
   criativos: "Fazer os criativos",
   textos: "Traduzir e limpar textos",
+  pagina: "Preparar pormenores da página",
 } as const;
 export type AgentScope = keyof typeof AGENT_SCOPES;
 export const isScope = (v: unknown): v is AgentScope => typeof v === "string" && Object.hasOwn(AGENT_SCOPES, v);
 
 /** A rotina que pára as ferramentas de escrita de cada acesso. */
-export const SCOPE_ROUTINE: Record<AgentScope, string> = { pesquisa: "radar", conferencia: "conferencia", cotacoes: "primeflow_escrita", criativos: "criativos", textos: "criativos" };
+export const SCOPE_ROUTINE: Record<AgentScope, string> = { pesquisa: "radar", conferencia: "conferencia", cotacoes: "primeflow_escrita", criativos: "criativos", textos: "criativos", pagina: "criativos" };
 
 /** Os assistentes que se podem ligar. Cada um entra com a sua chave e gasta do plano de quem o tem. */
 export const ASSISTANTS = { claude: "Claude", codex: "Codex (ChatGPT)", gemini: "Gemini" } as const;
@@ -26,7 +37,7 @@ export const isAssistant = (v: unknown): v is Assistant => typeof v === "string"
 
 /** Quem faz cada tarefa. "" = nenhum: fica para uma pessoa. */
 export type Assignment = Record<AgentScope, Assistant | "">;
-const DEFAULTS: Assignment = { pesquisa: "claude", conferencia: "claude", cotacoes: "claude", criativos: "codex", textos: "claude" };
+const DEFAULTS: Assignment = { pesquisa: "claude", conferencia: "claude", cotacoes: "claude", criativos: "codex", textos: "claude", pagina: "claude" };
 
 /** O Claude não cria imagens. */
 export const canDo = (a: Assistant, task: AgentScope) => task !== "criativos" || a !== "claude";
@@ -50,7 +61,7 @@ const obj = (properties: Record<string, unknown>, required: string[] = []): Sche
 export const AGENT_TOOLS: AgentTool[] = [
   {
     name: "research_context", scope: "pesquisa", writes: false,
-    description: "Palavras, concorrentes, países, filtros em uso, métodos, lojas a ignorar e as últimas decisões com o motivo. Ler antes de sugerir, para não repetir o que já foi rejeitado. Os filtros são os que a equipa escolheu na app: respeitar os valores de `filters`; um filtro que não venha na lista não se aplica. Com only_clothes=true, só roupa, calçado, malas e lenços.",
+    description: "Palavras, concorrentes, países, filtros em uso, métodos com as regras próprias (`methods.rules`), lojas a ignorar e as últimas decisões com o motivo. Ler antes de sugerir, para não repetir o que já foi rejeitado. Os filtros são os que a equipa escolheu na app: respeitar os valores de `filters`; um filtro que não venha na lista não se aplica. Com only_clothes=true, só roupa, calçado, malas e lenços.",
     inputSchema: obj({}),
   },
   {
@@ -164,6 +175,21 @@ export const AGENT_TOOLS: AgentTool[] = [
     name: "ad_texts_save", scope: "textos", writes: true,
     description: "Guarda a proposta de títulos e textos de anúncio. Uma pessoa revê-a antes de seguir para a agência.",
     inputSchema: obj({ build_id: str("Id da coleção"), headlines: { type: "array", maxItems: 5, items: { type: "string" } }, descriptions: { type: "array", maxItems: 5, items: { type: "string" } } }, ["build_id", "headlines", "descriptions"]),
+  },
+  {
+    name: "page_details_pending", scope: "pagina", writes: false,
+    description: "Pormenores da página de um concorrente que alguém assinalou para copiar: o que é, a ligação, o seletor e a forma (medidas, cores e disposição), com as regras. Lista vazia quando não há nenhum.",
+    inputSchema: obj({}),
+  },
+  {
+    name: "page_detail_image", scope: "pagina", writes: false,
+    description: "A captura de ecrã de um pormenor, quando a loja não deixou abrir a página.",
+    inputSchema: obj({ id: str("Id do pormenor") }, ["id"]),
+  },
+  {
+    name: "page_detail_save", scope: "pagina", writes: true,
+    description: "Guarda a proposta de um pormenor, em HTML e CSS simples. Uma pessoa vê-a e aprova na app; nada vai para a loja.",
+    inputSchema: obj({ id: str("Id do pormenor"), html: str("HTML do bloco, com uma classe própria a começar por pp-"), css: str("CSS, com todas as regras a começar por essa classe"), note: str("Uma frase, em português de Portugal, sobre o que ficou diferente") }, ["id", "html", "css"]),
   },
 ];
 

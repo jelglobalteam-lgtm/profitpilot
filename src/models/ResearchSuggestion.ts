@@ -54,6 +54,8 @@ const ResearchSuggestionSchema = new Schema(
           link: { type: Boolean, default: false },
           note: { type: String, default: "" },
           image: { type: new Schema({ width: Number, height: Number, sourceUrl: String }, { _id: false }), default: null },
+          /** Miniatura de poucos KB, já pronta a mostrar: a lista não faz um pedido por imagem. */
+          thumb: { type: String, default: "" },
         },
         { _id: false },
       ),

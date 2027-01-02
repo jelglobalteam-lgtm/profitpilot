@@ -5,6 +5,7 @@ import { linkKind } from "@/lib/radar/core";
 import { OPEN_STATUSES } from "@/lib/radar/decision-core";
 import { inParallel } from "@/lib/radar/parallel";
 import { MaterialError, downloadAdImage, readAdMaterial } from "@/lib/radar/material";
+import { thumbOf } from "@/lib/radar/thumbs";
 import { RadarImage } from "@/models/RadarImage";
 import { ResearchSuggestion } from "@/models/ResearchSuggestion";
 
@@ -54,7 +55,7 @@ export async function enrichSuggestions(workspaceId: mongoose.Types.ObjectId, i:
             { $set: { workspaceId, bytes: file.bytes, contentType: "image/jpeg", width: file.width, height: file.height } },
             { upsert: true },
           );
-          const r = await ResearchSuggestion.updateOne(open, { $set: { "auto.image": { width: file.width, height: file.height, sourceUrl: m.imageUrl } } });
+          const r = await ResearchSuggestion.updateOne(open, { $set: { "auto.image": { width: file.width, height: file.height, sourceUrl: m.imageUrl }, "auto.thumb": await thumbOf(file.bytes).catch(() => "") } });
           // Decidida enquanto se descarregava: não fica uma imagem perdida.
           if (!r.matchedCount) await RadarImage.deleteOne({ suggestionId: s._id });
         }

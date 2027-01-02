@@ -208,6 +208,7 @@ function Approved({ a }: { a: ApprovedView }) {
             </>
           )}
           <Link href={href} className={secondary}>Abrir na Montagem</Link>
+          {a.canAct && a.canCopy && <Link href={`${href}/pormenores`} className="self-center px-1 text-sm text-muted-foreground hover:text-foreground hover:underline">Copiar pormenores da página</Link>}
         </div>
       )}
       {a.canAct && a.importProblem && a.importProblem !== a.creativesProblem && <p className="text-xs text-muted-foreground">Importar: {a.importProblem}</p>}
@@ -336,7 +337,7 @@ function Card({ s, view }: { s: SuggestionView; view: RadarView }) {
               </label>
               {s.imageUrl && (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={s.imageUrl} alt="Imagem do anúncio" className="h-32 w-32 rounded-lg border border-border object-cover" />
+                <img src={s.imageUrl} alt="Imagem do anúncio" loading="lazy" decoding="async" className="h-32 w-32 rounded-lg border border-border object-cover" />
               )}
               {s.autoImage && <p className="text-xs text-muted-foreground">Imagem tirada do anúncio. Vai para a loja escolhida quando aprovar.</p>}
               {s.autoLink && <p className="text-xs text-muted-foreground">Ligação tirada do anúncio. Confirme que abre a peça certa.</p>}

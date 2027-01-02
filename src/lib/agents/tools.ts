@@ -15,8 +15,9 @@ import { resultOf } from "@/lib/collection-flow/results";
 import { CHECKPOINTS, MISSING, isCheckpoint, type Checkpoint } from "@/lib/collection-flow/results-core";
 import { readPublication } from "@/lib/collection-flow/publish";
 import { unsafeHtml } from "@/lib/collection-flow/publish-core";
-import { ASSISTANT_METHODS, FILTER_KEYS, RADAR_FILTERS, adLibraryUrl, countryCode, foundBy, isAssistantMethod, linkKind, methodLabel, needsVisits } from "@/lib/radar/core";
+import { ASSISTANT_METHODS, METHOD_RULES, FILTER_KEYS, RADAR_FILTERS, adLibraryUrl, countryCode, foundBy, isAssistantMethod, linkKind, methodLabel, needsVisits } from "@/lib/radar/core";
 import { OPEN_STATUSES, REJECT_REASONS, type RejectReason } from "@/lib/radar/decision-core";
+import { detailImage, pendingDetails, saveDetail } from "@/lib/page-details/service";
 import { loadRadarSettings } from "@/lib/radar/run";
 import { AgencyPackage, type AgencyPackageDoc } from "@/models/AgencyPackage";
 import { AgentJob } from "@/models/AgentJob";
@@ -69,7 +70,7 @@ const HANDLERS: Record<string, Handler> = {
       filters: FILTER_KEYS.flatMap((k) => (settings.filters[k] ? [{ key: k, meaning: RADAR_FILTERS[k].label, value: settings.filters[k], unit: RADAR_FILTERS[k].unit }] : [])),
       only_clothes: settings.onlyClothes,
       // Os da Meta faz a app sozinha: aqui vão só para se saber o que já está coberto.
-      methods: { app: settings.methods.map(methodLabel), assistant: ASSISTANT_METHODS },
+      methods: { app: settings.methods.map(methodLabel), assistant: ASSISTANT_METHODS, rules: METHOD_RULES },
       keywords: keywords.map((k) => ({ text: k.text, country: k.country ?? "" })),
       competitors: competitors.map((c) => ({ id: String(c._id), name: c.name, link: c.competitorLink, country: c.country ?? "", visits_month: c.monthlyVisits ?? null, fresh_data: isFresh(c.dataAt, new Date()) })),
       results: launched.map((p) => ({ collection: p.title, countries: p.countries, conclusion: p.conclusion?.text ?? "", numbers: isCheckpoint(p.conclusion?.days) ? resultFor(p, p.conclusion.days) : null })),
@@ -107,6 +108,7 @@ const HANDLERS: Record<string, Handler> = {
     const rows = await ResearchSuggestion.find({ workspaceId: agent.workspaceId, status: "por_aprovar", "check.status": "por_conferir" }).sort({ spendEur: -1 }).limit(30).lean();
     return rows.map((s) => ({
       id: String(s._id), title: s.title, text: s.body, page: s.pageName, domain: s.domain, country: s.country, estimated_spend_eur: s.spendEur, days: s.days,
+      method: methodLabel(s.method ?? ""), ...(s.method === "estacao_oposta" ? { rule: METHOD_RULES.estacao_oposta } : {}),
       ad: s.adId ? adLibraryUrl(s.adId) : null, store_link: s.storeLink || null, image: s.image?.url || s.auto?.image?.sourceUrl || null,
     }));
   },
@@ -266,6 +268,12 @@ const HANDLERS: Record<string, Handler> = {
     if (!r.matchedCount) throw new Error("Essa medição não existe ou já tem uma conclusão mais recente.");
     return { ok: true };
   },
+
+  page_details_pending: (agent) => pendingDetails(agent),
+
+  page_detail_image: (agent, a) => detailImage(agent, String(a.id)),
+
+  page_detail_save: (agent, a) => saveDetail(agent, { id: String(a.id), html: String(a.html), css: String(a.css), note: text(a.note, 500) }),
 
   creative_job_next: (agent) => claimJob(agent),
 

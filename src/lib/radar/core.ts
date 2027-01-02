@@ -48,6 +48,14 @@ export const ASSISTANT_METHODS = {
   google_vpn: "Google noutro mercado",
   concorrente: "Concorrente da lista",
 } as const;
+/** O que só vale para um método. Segue com o contexto da pesquisa, para a tarefa agendada não ter de mudar. */
+export const METHOD_RULES = {
+  estacao_oposta:
+    "Para vender na Europa a estação que vem a seguir, ver o que funcionou da última vez que essa estação passou em países com as estações trocadas: Austrália, Nova Zelândia, África do Sul, Chile, Argentina. " +
+    "Os anúncios não precisam de estar ativos e os filtros de dias não se aplicam: a estação de lá já pode ter acabado. Conta quanto tempo correram e quanto gastaram nessa altura. " +
+    "Nos anúncios que só passaram fora da UE, a Biblioteca da Meta só mostra os ativos; os parados veem-se no Winning Hunter. Se não o tiveres, usa os ativos e a página da loja, e diz que faltou ver os parados. " +
+    "A coleção tem de continuar à venda na loja. Escreve em reason o país, a estação e as datas em que os anúncios correram. Se for o contrário, e a loja nossa vender num desses países, procura na Europa com a mesma regra.",
+} as const;
 export type AssistantMethod = keyof typeof ASSISTANT_METHODS;
 export const isAssistantMethod = (v: unknown): v is AssistantMethod => typeof v === "string" && Object.hasOwn(ASSISTANT_METHODS, v);
 /** Nestes, o sinal são as visitas da loja, e não o alcance dos anúncios. */

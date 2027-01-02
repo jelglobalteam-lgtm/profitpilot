@@ -11,6 +11,8 @@ import { connectToDatabase } from "@/lib/db";
 import { adLibraryUrl, countryCode, linkKind, methodLabel, ruleChecks, tokenWarning, type RadarFilters, type RadarMethod, type RuleCheck } from "@/lib/radar/core";
 import { OPEN_STATUSES, approvalProblem, imageWarning, rejectProblem, type ApproveMode } from "@/lib/radar/decision-core";
 import { loadApproved, type ApprovedView } from "@/lib/radar/approved";
+import { fillThumbs } from "@/lib/radar/thumbs";
+import { sizedImage } from "@/lib/collection-build/creatives";
 import { materialReady } from "@/lib/radar/enrich";
 import { loadRadarSettings, radarReady } from "@/lib/radar/run";
 import { canAccessStore } from "@/lib/store-access";
@@ -53,15 +55,17 @@ export async function loadRadar(user: CurrentUser): Promise<RadarView> {
   ]);
   const mine = stores.filter((s) => canApprove(user, String(s._id)));
   const ids = new Set(mine.map((s) => String(s._id)));
+  const isAuto = (r: (typeof waiting)[number]) => !r.image?.fileId && Boolean(r.auto?.image);
+  const thumbs = await fillThumbs(workspaceId, [...waiting, ...kept].filter((r) => isAuto(r) && !r.auto?.thumb).map((r) => r._id)).catch(() => new Map<string, string>());
   const toView = (r: (typeof waiting)[number]): SuggestionView => {
     const image = r.image?.fileId ? r.image : (r.auto?.image ?? null);
-    const autoImage = !r.image?.fileId && Boolean(r.auto?.image);
+    const autoImage = isAuto(r);
     return {
       id: String(r._id), source: r.source, tags: r.tags, title: r.title ?? "", body: r.body ?? "", pageName: r.pageName ?? "", domain: r.domain ?? "", country: countryCode(r.country ?? "") ?? r.country ?? "",
       adUrl: r.adId ? adLibraryUrl(r.adId) : null, spendEur: r.spendEur ?? null, reach: r.reach ?? null, perDay: r.perDay ?? 0, days: r.days ?? 0, versions: r.versions ?? 1,
       method: methodLabel(r.method ?? ""), countries: r.countries ?? [], visits: r.visits ?? null,
       check: { status: r.check?.status ?? "por_conferir", note: r.check?.note ?? "" }, storeId: r.storeId ? String(r.storeId) : "", storeLink: r.storeLink ?? "", kind: r.kind ?? "",
-      imageUrl: autoImage ? `/api/radar/suggestions/${String(r._id)}/image` : (r.image?.url ?? ""), hasImage: Boolean(r.image?.fileId), autoImage, autoLink: Boolean(r.auto?.link),
+      imageUrl: autoImage ? r.auto?.thumb || thumbs.get(String(r._id)) || `/api/radar/suggestions/${String(r._id)}/image` : sizedImage(r.image?.url ?? "", 256), hasImage: Boolean(r.image?.fileId), autoImage, autoLink: Boolean(r.auto?.link),
       autoNote: r.auto?.note ?? "", imageWarning: imageWarning(image ? { width: image.width ?? 0, height: image.height ?? 0 } : null),
       saved: r.status === "guardada",
       rules: ruleChecks({ source: r.source, method: r.method ?? "", spendEur: r.spendEur ?? null, reach: r.reach ?? null, perDay: r.perDay ?? 0, days: r.days ?? 0, versions: r.versions ?? 1, countries: r.countries ?? [], visits: r.visits ?? null }, settings.filters),

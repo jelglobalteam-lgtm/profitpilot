@@ -20,7 +20,24 @@ export function fileVersion(fileId: string): string {
   return /(\d+)(?:\?.*)?$/.exec(fileId)?.[1] ?? "";
 }
 
-export function assetSrc(a: { id: string; version: string }, width?: number): string {
+/** Imagem pequena pedida diretamente à Shopify, que a entrega logo. As de outros sítios ficam como estão. */
+export function sizedImage(url: string, width: number): string {
+  try {
+    const u = new URL(url);
+    if (u.hostname !== "cdn.shopify.com" && !u.pathname.startsWith("/cdn/shop/")) return url;
+    u.searchParams.set("width", String(width));
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
+/** Para mostrar, a imagem vem da Shopify. Sem largura (descarregar, zip) ou ainda por processar, passa pela app. */
+export function assetSrc(a: { id: string; version: string; url?: string }, width?: number): string {
+  if (width && a.url) {
+    const direct = sizedImage(a.url, width);
+    if (direct !== a.url) return direct;
+  }
   const q = new URLSearchParams();
   if (width) q.set("w", String(width));
   if (a.version) q.set("v", a.version);

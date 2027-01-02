@@ -2,6 +2,7 @@ import "server-only";
 import mongoose from "mongoose";
 import type { CurrentUser } from "@/lib/auth";
 import { NO_APPROVAL, canApprove } from "@/lib/collection-approval";
+import { sizedImage } from "@/lib/collection-build/creatives";
 import { MAX_CHOSEN } from "@/lib/collection-build/constants";
 import type { ImportItem } from "@/lib/collection-build/direct-import";
 import { addWholeSource } from "@/lib/collection-flow/pieces";
@@ -15,7 +16,7 @@ import { ResearchSuggestion, type ResearchSuggestionDoc } from "@/models/Researc
 
 export type ApprovedView = {
   id: string; title: string; pageName: string; domain: string; country: string; tags: string[]; adUrl: string | null; imageUrl: string;
-  buildId: string; build: string; at: string; by: string; state: string; running: boolean; canAct: boolean;
+  buildId: string; build: string; at: string; by: string; state: string; running: boolean; canAct: boolean; /** Há página de produto do concorrente para mostrar. */ canCopy: boolean;
   hasReference: boolean; hasCreative: boolean; creativesProblem: string | null; importProblem: string | null;
 };
 
@@ -47,8 +48,8 @@ export async function loadApproved(user: CurrentUser): Promise<ApprovedView[]> {
     const mine = assets.filter((a) => String(a.suggestionId) === String(r._id) && String(a.buildId) === String(r.buildId));
     return {
       id: String(r._id), title: r.title && !r.title.includes("{{") ? r.title : r.pageName || "Sem título", pageName: r.pageName ?? "", domain: r.domain ?? "", country: countryCode(r.country ?? "") ?? r.country ?? "", tags: r.tags,
-      adUrl: r.adId ? adLibraryUrl(r.adId) : null, imageUrl: r.image?.url ?? "", buildId: b ? String(b._id) : "", build: b ? `${b.tag} · ${b.title}` : "", at: r.decision?.at?.toISOString() ?? "", by: r.decision?.byName ?? "",
-      state: s.label, running: Boolean(facts?.running), canAct: Boolean(b && canApprove(user, String(b.storeId))), hasReference: mine.some((a) => a.kind === "reference"), hasCreative: mine.some((a) => a.kind === "creative" && a.state === "chosen"),
+      adUrl: r.adId ? adLibraryUrl(r.adId) : null, imageUrl: sizedImage(r.image?.url ?? "", 256), buildId: b ? String(b._id) : "", build: b ? `${b.tag} · ${b.title}` : "", at: r.decision?.at?.toISOString() ?? "", by: r.decision?.byName ?? "",
+      state: s.label, running: Boolean(facts?.running), canCopy: Boolean(b?.approvalFlow && r.kind !== "page" && r.storeLink), canAct: Boolean(b && canApprove(user, String(b.storeId))), hasReference: mine.some((a) => a.kind === "reference"), hasCreative: mine.some((a) => a.kind === "creative" && a.state === "chosen"),
       creativesProblem: s.creativesProblem, importProblem: s.importProblem,
     };
   });

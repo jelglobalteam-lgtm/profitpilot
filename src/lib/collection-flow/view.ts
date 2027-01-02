@@ -26,7 +26,7 @@ import { CollectionBuild } from "@/models/CollectionBuild";
 export type FlowPiece = {
   id: string; key: string; title: string; link: string; imageUrl: string; price: number;
   quote: { status: string; offeredEur: number | null; costEur: number | null; note: string; byName: string };
-  photos: { id: string; name: string }[];
+  photos: { id: string; name: string; url: string }[];
 };
 export type FlowJob = {
   id: string; status: JobStatus; manual: boolean; correction: boolean; attempts: number; count: number; delivered: number; formats: string[]; note: string; error: string; by: string; /** Assistente que o fez. */ doneBy: string; at: string;
@@ -97,7 +97,7 @@ export async function loadFlow(user: CurrentUser, buildId: string): Promise<Flow
       return {
         id: String(p._id), key: p.key, title: p.title || p.key, link: p.link ?? "", imageUrl: p.imageUrl ?? "", price: p.price ?? 0,
         quote: { status: p.quote?.status === "aceite" && cost == null ? "pedida" : (p.quote?.status ?? "por_pedir"), offeredEur: p.quote?.offeredEur ?? null, costEur: cost, note: p.quote?.note ?? "", byName: p.quote?.byName ?? "" },
-        photos: p.photos.map((f) => ({ id: String(f._id), name: f.name ?? "" })),
+        photos: p.photos.map((f) => ({ id: String(f._id), name: f.name ?? "", url: f.url ?? "" })),
       };
     }),
     available,

@@ -108,6 +108,9 @@ export function middleware(request: NextRequest) {
     return applySecurityHeaders(NextResponse.redirect(login));
   }
 
+  // Página de outra loja, aberta isolada dentro da app: a route põe-lhe a sua própria política, mais fechada.
+  if (pathname === "/api/page-mirror") return NextResponse.next();
+
   return applySecurityHeaders(NextResponse.next());
 }
 

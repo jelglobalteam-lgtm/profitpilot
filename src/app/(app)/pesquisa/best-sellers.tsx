@@ -2,6 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element */
 
+import { sizedImage } from "@/lib/collection-build/creatives";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { MAX_PIECES, MIN_PIECES } from "@/lib/collection-flow/creative-core";
@@ -60,7 +61,7 @@ export function BestSellers({ competitor: c, stores }: { competitor: CompetitorS
                       <input type="checkbox" disabled={b.brand} checked={picked.includes(b.link)} onChange={() => setPicked((x) => (x.includes(b.link) ? x.filter((l) => l !== b.link) : [...x, b.link]))} />
                       {i + 1}.º{b.price ? ` · ${b.price.toLocaleString("pt-PT", { minimumFractionDigits: 2 })}` : ""}
                     </span>
-                    {b.imageUrl && <img src={b.imageUrl} alt="" loading="lazy" className="mt-1 aspect-[4/5] w-full rounded-md object-cover" />}
+                    {b.imageUrl && <img src={sizedImage(b.imageUrl, 320)} alt="" loading="lazy" className="mt-1 aspect-[4/5] w-full rounded-md object-cover" />}
                     <span className="mt-1 line-clamp-2">{b.title}</span>
                     {b.brand && <span className="text-xs font-medium text-warning">Marca própria da loja</span>}
                   </label>
