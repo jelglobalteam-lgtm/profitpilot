@@ -189,7 +189,7 @@ export const ROUTINES: Routine[] = [
     key: "mia_lista",
     group: G.mia,
     label: "Lista diária para a Mia",
-    does: "Todas as noites, antes da hora limite da Mia, lê na PrimeFlow tudo o que a RivaSylt tem pago e por enviar e manda-lhe a lista, sem precisar do seu sim. Se não conseguir, avisa o grupo da equipa.",
+    does: "Todas as noites, antes da hora limite da Mia, lê na PrimeFlow tudo o que a RivaSylt tem pago e por enviar e manda-lhe a lista, sem precisar do seu sim. Deixa de fora as encomendas em que ela espera que se escolha o artigo e diz à equipa quais são. Se não conseguir, avisa o grupo da equipa.",
     unit: "listas prontas a enviar",
     every: "Todas as noites às 3:00 (4:00 no verão)",
     schedule: { kind: "horas", times: ["03:00"], tz: "UTC" },
