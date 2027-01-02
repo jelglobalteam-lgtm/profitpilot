@@ -60,6 +60,9 @@ describe("perguntas da Mia que ficam à espera de uma escolha", () => {
   it("numa mensagem com várias encomendas, só conta a da pergunta", () => {
     assert.deepEqual(open(mia("*#1002-A*：It will ship tomorrow.\n*#1001-A*：out of stock, would you accept a similar item?\n*#1003-A*：ok", at(10))), ["1001"]);
   });
+  it("várias encomendas na mesma frase ficam todas à espera", () => {
+    assert.deepEqual(open(mia("Orders #1001, #1002 are out of stock, would you accept a similar item?", at(10))), ["1001", "1002"]);
+  });
   it("junta a pergunta ao número que veio na mensagem ao lado", () => {
     assert.deepEqual(open(mia("Would you accept similar products offered by the factory?", at(10, 12, 2)), mia("<imagem omitida> 1001-B\nproduct in your store", at(10, 12, 2))), ["1001"]);
   });
@@ -122,6 +125,13 @@ describe("o que fecha a pergunta", () => {
       "1001 don't send the khaki, send the black one",
       "#1001: the customer accepted the colour change. Please change it from Green to Blue.",
     ]) assert.deepEqual(open(ASK, us(text, at(10, 9))), [], text);
+  });
+  it("o título da secção seguinte da mensagem conjunta não apaga a escolha do ponto de cima", () => {
+    const joint = (point: string) => us(`*URGENT*\n\n1. *#1001-A* (RivaSylt IT)\n${point}\n\n*Reminder: still waiting for your answer*\n\n2. *#1002* (RivaSylt IT)\nHas the parcel been returned?\n\nThank you.`, at(10, 9));
+    assert.deepEqual(open(ASK, joint("Please send the black one.")), []);
+    assert.deepEqual(open(ASK, joint("We are waiting for the customer to choose the colour.")), ["1001"]);
+    assert.deepEqual(open(ASK, joint("Could you send photos of the black one?")), ["1001"]);
+    assert.deepEqual(open(ASK, us("*#1001-A*\n*Black please*", at(10, 9))), []);
   });
   it("à mão, sem número, só quando há uma única pergunta recente", () => {
     for (const text of ["The expensive one please", "We choose this option", "Yes! It’s perfect! Thank you @~Mia", "We approve!! Thank you!", "Perfect"]) assert.deepEqual(open(ASK, us(text, at(10, 9))), [], text);
