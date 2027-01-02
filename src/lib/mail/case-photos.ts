@@ -205,7 +205,7 @@ async function emailsFrom(c: PhotoClient, sender: string, until: number): Promis
 /**
  * O email das fotografias, depois de mudar de pasta (o número muda com ela): o que traz as fotografias que o caso diz
  * ter, ou o único que traz fotografias. Se há vários, só serve se as fotografias forem as mesmas. Na dúvida, null: as dos
- * outros emails mostram-se como tal, e não seguem numa disputa sem ele as marcar.
+ * outros emails mostram-se com o aviso de que são de outros emails.
  */
 export function pickMoved<T extends { at: number; photos: number; sizes: string }>(emails: T[], expected: number, complete = true): T | null {
   const withPhotos = emails.filter((e) => e.photos).sort((a, b) => b.at - a.at);
@@ -324,13 +324,16 @@ export async function clientPhotosFrom(c: PhotoClient, link: EmailRef | null, fr
   let at = link;
   let own = link && !opts.skipOwn ? await read(link) : null;
   let found: ClientEmail[] | null = null;
-  const until = Date.now() + SEARCH_BUDGET_MS;
+  let until = Date.now() + SEARCH_BUDGET_MS;
   // O email pode ter mudado de pasta depois de a ligação ser gravada: é o mesmo que o ecrã mostra (streamFrom).
   if (link && !own && canSearch && !(await isThere(c, link))) {
     const r = await emailsFrom(c, sender, until);
     found = r.emails;
     at = pickMoved(found, expected, r.complete);
+    // O tempo é o da procura: ler o email do caso não conta, senão a disputa via menos do que o ecrã.
+    const left = until - Date.now();
     if (at && !opts.skipOwn) own = await read(at);
+    until = Date.now() + left;
   }
   let photos: ClientPhotos["photos"] = own?.photos ?? [];
   let pdfs = own?.files ?? 0;
