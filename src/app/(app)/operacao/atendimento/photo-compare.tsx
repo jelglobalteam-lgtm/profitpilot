@@ -23,7 +23,7 @@ import {
 } from "@/lib/photo-check-core";
 import { openDisputeAction, previewDisputeAction, savePhotoCheckAction, type DisputePreview, type DisputeRequest } from "./photo-check-actions";
 import { mergePhotos, needsOtherEmails, sizedSiteImage, type ClientMail, type ShownPhoto } from "@/lib/email-photos-core";
-import { rereadEmailPhotos, useEmailPhotos } from "./use-email-photos";
+import { rereadEmailPhotos, retryEmailPhotos, useEmailPhotos } from "./use-email-photos";
 import { PhotoViewer, type ViewerPhoto } from "./photo-viewer";
 
 type Goods = { items: CompareItem[]; others: ComparePart[]; partsError: string };
@@ -42,12 +42,16 @@ const MARK: Record<PhotoVerdict, { icon: LucideIcon; tone: string; label: string
   duvida: { icon: CircleHelp, tone: "text-warning", label: "Não dá para dizer" },
 };
 
-async function load<T>(url: string): Promise<{ data?: T; error?: string }> {
+/** Procurar nos outros emails pode abrir vários: dá-se mais tempo do que a uma fotografia. */
+const SEARCH_MS = 40_000;
+
+async function load<T>(url: string, ms?: number): Promise<{ data?: T; error?: string }> {
   try {
-    const r = await fetch(url);
+    const r = await fetch(url, ms ? { signal: AbortSignal.timeout(ms) } : undefined);
     const j = (await r.json().catch(() => ({}))) as T & { error?: string };
     return r.ok ? { data: j } : { error: j.error || "Não foi possível carregar." };
-  } catch {
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "TimeoutError") return { error: "A caixa de email está a demorar demasiado a responder." };
     return { error: "Não foi possível carregar. Veja a ligação à internet." };
   }
 }
@@ -109,6 +113,17 @@ function Loading({ children }: { children: ReactNode }) {
   );
 }
 
+function PhotosFailed({ error, onRetry }: { error: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="space-y-2">
+      <p>{error}</p>
+      <button type="button" onClick={onRetry} className={cn(SECONDARY, "text-foreground")}>
+        Tentar outra vez
+      </button>
+    </div>
+  );
+}
+
 /**
  * As fotografias do cliente ao lado das do site, antes de aprovar o email (pedido do Emanuel, 27/12/2026). Se não for o
  * mesmo artigo, segue-se a disputa na PrimeFlow, com reenvio ou reembolso. Nada chega à Mia sem o último passo.
@@ -166,14 +181,20 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAt,
   useEffect(() => {
     if (!needOthers) return;
     let alive = true;
-    void load<ClientMail>(`/api/cs-cases/${c.id}/comparar?parte=fotos${ownRead ? "&sem=email" : ""}`).then((r) => alive && setOthers((now) => now ?? r));
+    void load<ClientMail>(`/api/cs-cases/${c.id}/comparar?parte=fotos${ownRead ? "&sem=email" : ""}`, SEARCH_MS).then((r) => alive && setOthers((now) => now ?? r));
     return () => {
       alive = false;
     };
   }, [c.id, needOthers, ownRead]);
   const merged = mergePhotos(own, others?.data, ownRead);
   /** undefined: ainda há fotografias a chegar (as que já vieram estão em merged). */
-  const mail: Load<ClientMail> = !own.done || (needOthers && !others) ? undefined : others?.error && !merged.photos.length ? { error: others.error } : { data: merged };
+  const failed = others ? others.error : own.slow ? own.error : undefined;
+  const mail: Load<ClientMail> = !own.done || (needOthers && !others) ? undefined : failed && !merged.photos.length ? { error: failed } : { data: merged };
+  const retry = () => {
+    setError("");
+    setOthers(undefined);
+    retryEmailPhotos(c.id);
+  };
 
   // Sem o artigo (Shopify em baixo, encomenda por encontrar), responde-se pela encomenda: «Aprovar» não pode ficar preso.
   const whole: CompareItem = { key: WHOLE_ORDER, order: "", title: c.items || c.orderNumber, variant: "", quantity: 1, url: "", images: [], parts: [] };
@@ -250,7 +271,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAt,
 
   const searchOthers = async () => {
     setSearching(true);
-    const r = await load<ClientMail>(`/api/cs-cases/${c.id}/comparar?parte=fotos&todas=1${ownRead ? "&sem=email" : ""}`);
+    const r = await load<ClientMail>(`/api/cs-cases/${c.id}/comparar?parte=fotos&todas=1${ownRead ? "&sem=email" : ""}`, SEARCH_MS);
     setSearching(false);
     if (r.error) return setError(r.error);
     setSearched(true);
@@ -437,7 +458,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAt,
                     index={photoIndex}
                     onIndex={setPhotoIndex}
                     onZoom={() => setZoom({ photos, start: photoIndex })}
-                    empty={!mail ? <Loading>A abrir as fotografias do email…</Loading> : (mail.error ?? "Não encontrei fotografias nos emails deste cliente.")}
+                    empty={!mail ? <Loading>A abrir as fotografias do email…</Loading> : mail.error ? <PhotosFailed error={mail.error} onRetry={retry} /> : "Não encontrei fotografias nos emails deste cliente."}
                   />
                 </div>
                 {item && (
@@ -454,6 +475,7 @@ export function PhotoCompare({ c, isOwner, canRewrite, approvedWaiting, startAt,
                 )}
                 <div className="space-y-1 text-sm text-muted-foreground">
                   {!mail && photos.length > 0 && <Loading>A abrir as restantes…</Loading>}
+                  {mail?.data && failed && photos.length > 0 && <PhotosFailed error={`${failed} Podem faltar fotografias.`} onRetry={retry} />}
                   {mail?.data?.fromOthers && !searched && <p>{current.length ? "Há aqui também fotografias de outros emails do mesmo cliente." : "O último email não traz fotografias. Estas são de outros emails do mesmo cliente."}</p>}
                   {mail?.data && photos.length > 0 && photos.length + mail.data.unreadable < photoCount(c) && <p>O caso fala em {photoCount(c)} fotografias e só encontrei {photos.length}.</p>}
                   {!!mail?.data?.unreadable && <p>{mail.data.unreadable === 1 ? "Uma fotografia não abriu. Está" : `${mail.data.unreadable} fotografias não abriram. Estão`} no email original.</p>}

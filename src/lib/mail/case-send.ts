@@ -6,7 +6,8 @@ import { recordMailCheck } from "@/lib/automation-log";
 import { assertNotPaused, loadPause } from "@/lib/automation-pause";
 import { PROMISE_HOURS, openPromise, promiseQuery, promisesNews } from "@/lib/cs-promise";
 import { resolveMailbox } from "@/lib/mailbox";
-import { MailError, fail, ok, type MailboxCred, type McpResult } from "@/lib/mail/imap-tools";
+import { parsePhotosLink } from "@/lib/mail/case-photos";
+import { MailError, fail, ok, webmailPath, type MailboxCred, type McpResult } from "@/lib/mail/imap-tools";
 import { goodsParts, isProtectionFulfillment, shippedFulfillmentStatus } from "@/lib/shipping-protection";
 import {
   buildRaw,
@@ -485,17 +486,19 @@ function liveDeps(gql: StoreGql): SendDeps {
       return Boolean(open);
     },
     async tidy(c, mail, received, folder) {
-      const { notes, path } = await tidyMailbox(await cred(senderOf(c.store)!.mailbox), mail ? raw : null, received, folder);
-      if (path) {
+      const { notes, path, moved } = await tidyMailbox(await cred(senderOf(c.store)!.mailbox), mail ? raw : null, received, folder);
+      if (path || moved.size) {
         const col = await cases();
         const _id = new mongoose.Types.ObjectId(c.id);
         const doc = await col.findOne({ _id }, { projection: { emailLink: 1, photosLink: 1 } });
-        const move = (url: string) => url.replace(/^(https:\/\/mail\.hostinger\.com\/\d+\/).*$/, `$1${path}`);
+        const move = (url: string, to: string) => url.replace(/^(https:\/\/mail\.hostinger\.com\/\d+\/).*$/, (_, box: string) => box + to);
         const set: Json = {};
-        if (str(doc?.emailLink)) set.emailLink = move(str(doc?.emailLink));
+        if (path && str(doc?.emailLink)) set.emailLink = move(str(doc?.emailLink), path);
         const photos = doc?.photosLink as { url?: string } | null | undefined;
-        // As fotografias podem estar noutro email: só se atualiza quando apontavam para o mesmo.
-        if (photos?.url && photos.url === doc?.emailLink) set["photosLink.url"] = move(photos.url);
+        // As fotografias podem estar noutro email: segue-se esse, que também pode ter mudado de pasta agora.
+        const at = parsePhotosLink(photos?.url);
+        const to = (at && moved.get(webmailPath(at.folder, at.uid))) ?? (photos?.url === doc?.emailLink ? path : null);
+        if (photos?.url && to) set["photosLink.url"] = move(photos.url, to);
         if (Object.keys(set).length) await col.updateOne({ _id }, { $set: set });
       }
       return notes;

@@ -11,6 +11,9 @@ type Entry = { state: EmailPhotosState; subs: Set<() => void>; run: number; stal
 const entries = new Map<string, Entry>();
 const KEEP = 8;
 const NO_LINK: EmailPhotosState = { ...PHOTOS_LOADING, done: true };
+/** Sem chegar nada durante este tempo, desiste-se e diz-se. Cada fotografia que chega dá mais tempo à seguinte. */
+const SILENCE_MS = 25_000;
+const SLOW = "A caixa de email está a demorar demasiado a responder.";
 const FAILED = "Não foi possível carregar as fotografias.";
 
 async function read(entry: Entry, caseId: string) {
@@ -23,8 +26,10 @@ async function read(entry: Entry, caseId: string) {
   };
   set(PHOTOS_LOADING);
   let state = PHOTOS_LOADING;
+  const stop = new AbortController();
+  let timer = setTimeout(() => stop.abort(), SILENCE_MS);
   try {
-    const r = await fetch(`/api/cs-cases/${caseId}/photos`);
+    const r = await fetch(`/api/cs-cases/${caseId}/photos`, { signal: stop.signal });
     if (!r.ok || !r.body) {
       const j = (await r.json().catch(() => ({}))) as { error?: string };
       return set({ ...state, done: true, error: j.error || FAILED });
@@ -37,13 +42,18 @@ async function read(entry: Entry, caseId: string) {
       const { lines, rest } = takeLines(buffer + value);
       buffer = rest;
       if (!lines.length) continue;
+      clearTimeout(timer);
+      timer = setTimeout(() => stop.abort(), SILENCE_MS);
       state = lines.reduce(applyLine, state);
       set(state);
     }
     // Cortado a meio, sem a linha final: as que chegaram ficam à vista.
     if (!state.done) set({ ...state, done: true, error: FAILED });
   } catch {
-    set({ ...state, done: true, error: FAILED });
+    const slow = stop.signal.aborted;
+    set({ ...state, done: true, error: slow ? SLOW : FAILED, slow });
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -65,6 +75,11 @@ function open(key: string, caseId: string): Entry {
 /** O email pode ter mudado: a próxima vez que se abrir, lê-se de novo. */
 export function rereadEmailPhotos(caseId: string) {
   for (const [key, entry] of entries) if (key.startsWith(`${caseId}|`)) entry.stale = true;
+}
+
+/** «Tentar outra vez»: lê já de novo, para quem está a ver. */
+export function retryEmailPhotos(caseId: string) {
+  for (const [key, entry] of entries) if (key.startsWith(`${caseId}|`)) void read(entry, caseId);
 }
 
 export function useEmailPhotos(caseId: string, url: string | null): EmailPhotosState {

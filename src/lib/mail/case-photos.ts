@@ -53,7 +53,7 @@ async function toCasePhoto(raw: RawPhoto, maxPx: number, fast = false): Promise<
     name: raw.filename || `fotografia-${raw.index + 1}`,
     converted: Boolean(jpg) && raw.type !== "image/jpeg",
     dataUrl: jpg ? `data:image/jpeg;base64,${jpg.data.toString("base64")}` : null,
-    hash: createHash("sha1").update(raw.content).digest("hex"),
+    hash: hashOf(raw.content),
   };
 }
 
@@ -68,8 +68,10 @@ export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) =>
   return out;
 }
 
-/** Fotografias de um email da pasta já aberta. null se o email já lá não está. */
-async function photosAt(c: PhotoClient, uid: number, maxPx: number, fast = false): Promise<{ photos: CasePhoto[]; files: number } | null> {
+const hashOf = (content: Buffer) => createHash("sha1").update(content).digest("hex");
+
+/** Fotografias de um email da pasta já aberta. null se o email já lá não está. As que estão em skip não se convertem nem vêm. */
+async function photosAt(c: PhotoClient, uid: number, maxPx: number, fast = false, skip?: Set<string>): Promise<{ photos: CasePhoto[]; files: number } | null> {
   const meta = await c.fetchOne(String(uid), { uid: true, size: true, bodyStructure: true }, { uid: true });
   const opened = meta ? await openMessage(c, meta, MAX_SOURCE_BYTES) : null;
   if (!opened) return null;
@@ -83,7 +85,7 @@ async function photosAt(c: PhotoClient, uid: number, maxPx: number, fast = false
       if (!isPhotoAttachment({ ...a, size: a.encodedSize ?? a.size })) continue;
       const content = await loadFile(c, uid, a);
       if (!content) throw new MailError("Não foi possível descarregar uma das fotografias do email.");
-      if (content.length < MIN_PHOTO_BYTES) continue;
+      if (content.length < MIN_PHOTO_BYTES || skip?.has(hashOf(content))) continue;
       photos.push(await toCasePhoto({ index, filename: a.filename, type: (a.contentType || "").toLowerCase(), content }, maxPx, fast));
     }
     return { photos, files };
@@ -92,7 +94,8 @@ async function photosAt(c: PhotoClient, uid: number, maxPx: number, fast = false
     .map((a, index) => ({ a, index }))
     .filter(({ a }) => isPhotoAttachment(a))
     .slice(0, MAX_CASE_PHOTOS)
-    .map(({ a, index }): RawPhoto => ({ index, filename: a.filename, type: (a.contentType || "").toLowerCase(), content: a.content }));
+    .map(({ a, index }): RawPhoto => ({ index, filename: a.filename, type: (a.contentType || "").toLowerCase(), content: a.content }))
+    .filter((p) => !skip?.has(hashOf(p.content)));
   // As HEIC abrem-se uma a uma: ocupam muita memória e o descodificador não anda mais depressa com várias.
   const atOnce = raw.some((r) => isHeic(r.type, r.filename, r.content)) ? 1 : CONVERT_AT_ONCE;
   const photos = await mapLimit(raw, atOnce, (r) => toCasePhoto(r, maxPx, fast));
@@ -140,60 +143,132 @@ export function photoParts(root: MessageStructureObject | undefined): { parts: P
   return { parts, pdfs, whole };
 }
 
+const GONE = "O email das fotografias já não está nesta pasta (foi movido?). Use a ligação do webmail.";
+const SEARCH_BUDGET_MS = 30_000;
+
+type EmailRef = { folder: string; uid: number };
+type ClientEmail = EmailRef & { at: number; files: number; photos: number };
+
+async function inFolder<T>(c: PhotoClient, folder: string, fn: () => Promise<T>): Promise<T> {
+  const lock = await c.getMailboxLock(folder, { readOnly: true });
+  try {
+    return await fn();
+  } finally {
+    lock.release();
+  }
+}
+
+/** Ainda está onde a ligação diz? Uma pasta que já não existe conta como não estar. */
+async function isThere(c: PhotoClient, at: EmailRef): Promise<boolean> {
+  try {
+    return await inFolder(c, at.folder, async () => !!(await c.fetchOne(String(at.uid), { uid: true }, { uid: true })));
+  } catch (e) {
+    if (!c.usable) throw e;
+    return false;
+  }
+}
+
+/** Os emails deste remetente em todas as pastas. complete: false se acabou o tempo antes de as ver todas. */
+async function emailsFrom(c: PhotoClient, sender: string, until: number): Promise<{ emails: ClientEmail[]; complete: boolean }> {
+  const emails: ClientEmail[] = [];
+  const folders = (await c.list()).filter((f) => isSelectable(f) && !["\\Drafts", "\\Trash", "\\Junk", "\\Sent"].includes(f.specialUse ?? ""));
+  let complete = true;
+  for (const f of folders) {
+    if (Date.now() > until) {
+      complete = false;
+      break;
+    }
+    await inFolder(c, f.path, async () => {
+      const uids = (await c.search({ from: sender }, { uid: true })) || [];
+      if (!uids.length) return;
+      for (const m of await c.fetchAll(uids, { uid: true, internalDate: true, envelope: true, bodyStructure: true }, { uid: true })) {
+        // A pesquisa do servidor apanha partes de endereços: só conta o remetente exato.
+        if ((m.envelope?.from?.[0]?.address ?? "").toLowerCase() !== sender) continue;
+        emails.push({
+          folder: f.path,
+          uid: m.uid,
+          at: m.internalDate ? new Date(m.internalDate).getTime() : 0,
+          files: structureSummary(m.bodyStructure).files,
+          photos: photoParts(m.bodyStructure).parts.length,
+        });
+      }
+    });
+  }
+  return { emails: emails.sort((a, b) => b.at - a.at), complete };
+}
+
+/**
+ * O email das fotografias, depois de mudar de pasta (o número muda com ela): o mais recente com as fotografias que o caso
+ * diz ter, ou o único que traz fotografias. Na dúvida, null: as dos outros emails mostram-se como tal.
+ */
+export function pickMoved<T extends { at: number; photos: number }>(emails: T[], expected: number, complete = true): T | null {
+  const withPhotos = emails.filter((e) => e.photos).sort((a, b) => b.at - a.at);
+  return withPhotos.find((e) => e.photos === expected) ?? (complete && withPhotos.length === 1 ? withPhotos[0] : null);
+}
+
 /**
  * As fotografias de um email, entregues uma a uma assim que ficam prontas: descarrega só as fotografias (não o email
  * inteiro) e converte uma enquanto vem a seguinte. Devolve o número de PDF. Só leitura.
+ * Com from, se o email já não está na pasta da ligação procura-se nas outras (pickMoved).
  */
 export async function streamEmailPhotos(
   cred: MailboxCred,
   folder: string,
   uid: number,
   onPhoto: (p: CasePhoto) => void,
-  opts: { maxPx?: number; signal?: AbortSignal } = {},
+  opts: { maxPx?: number; signal?: AbortSignal; from?: string; expected?: number } = {},
 ): Promise<{ pdfs: number }> {
+  return withClient(cred, (c) => streamFrom(c, folder, uid, onPhoto, opts));
+}
+
+/** streamEmailPhotos com a ligação já aberta. */
+export async function streamFrom(c: PhotoClient, linkFolder: string, linkUid: number, onPhoto: (p: CasePhoto) => void, opts: Parameters<typeof streamEmailPhotos>[4] = {}): Promise<{ pdfs: number }> {
   const maxPx = opts.maxPx ?? 1600;
-  return withClient(cred, async (c) => {
-    const lock = await c.getMailboxLock(folder, { readOnly: true });
-    try {
-      const gone = () => new MailError("O email das fotografias já não está nesta pasta (foi movido?). Use a ligação do webmail.");
-      const msg = await c.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
-      if (!msg) throw gone();
-      const { parts, pdfs, whole } = photoParts(msg.bodyStructure);
-      if (whole || !msg.bodyStructure?.childNodes?.length) {
-        // Email de uma só parte, ou com outro aberto dentro (raros): lê-se inteiro, como antes.
-        const found = await photosAt(c, uid, maxPx, true);
-        if (!found) throw gone();
-        found.photos.forEach(onPhoto);
-        return { pdfs: found.files };
-      }
-      const converting: Promise<void>[] = [];
-      let failed: unknown;
-      let sent = Promise.resolve();
-      let found = 0;
-      try {
-        for (const p of parts) {
-          if (found >= MAX_CASE_PHOTOS || failed || opts.signal?.aborted) break;
-          const content = (await c.downloadMany(String(uid), [p.part], { uid: true }))[p.part]?.content;
-          if (!content) throw new MailError("Não foi possível descarregar uma das fotografias do email.");
-          if (content.length < MIN_PHOTO_BYTES) continue;
-          found++;
-          const ready = toCasePhoto({ index: p.index, filename: p.filename, type: p.type, content }, maxPx, true);
-          // Entregam-se pela ordem do email, mesmo que uma mais pequena acabe primeiro.
-          sent = Promise.all([ready, sent]).then(([photo]) => onPhoto(photo));
-          sent.catch((e) => (failed ??= e));
-          converting.push(sent);
-          const atOnce = isHeic(p.type, p.filename, content) ? 1 : CONVERT_AT_ONCE;
-          if (converting.length >= atOnce) await converting[converting.length - atOnce].catch(() => {});
-        }
-      } finally {
-        // Se uma descarga falhar, as que já vieram entregam-se na mesma.
-        await sent.catch(() => {});
-      }
-      if (failed) throw failed;
-      return { pdfs };
-    } finally {
-      lock.release();
+  let at: EmailRef | null = { folder: linkFolder, uid: linkUid };
+  const sender = (opts.from ?? "").trim().toLowerCase();
+  if (sender.includes("@") && !(await isThere(c, at))) {
+    const { emails, complete } = await emailsFrom(c, sender, Date.now() + SEARCH_BUDGET_MS);
+    at = pickMoved(emails, opts.expected ?? 0, complete);
+  }
+  if (!at) throw new MailError(GONE);
+  const { folder, uid } = at;
+  return inFolder(c, folder, async () => {
+    const gone = () => new MailError(GONE);
+    const msg = await c.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
+    if (!msg) throw gone();
+    const { parts, pdfs, whole } = photoParts(msg.bodyStructure);
+    if (whole || !msg.bodyStructure?.childNodes?.length) {
+      // Email de uma só parte, ou com outro aberto dentro (raros): lê-se inteiro, como antes.
+      const found = await photosAt(c, uid, maxPx, true);
+      if (!found) throw gone();
+      found.photos.forEach(onPhoto);
+      return { pdfs: found.files };
     }
+    const converting: Promise<void>[] = [];
+    let failed: unknown;
+    let sent = Promise.resolve();
+    let found = 0;
+    try {
+      for (const p of parts) {
+        if (found >= MAX_CASE_PHOTOS || failed || opts.signal?.aborted) break;
+        const content = (await c.downloadMany(String(uid), [p.part], { uid: true }))[p.part]?.content;
+        if (!content) throw new MailError("Não foi possível descarregar uma das fotografias do email.");
+        if (content.length < MIN_PHOTO_BYTES) continue;
+        found++;
+        const ready = toCasePhoto({ index: p.index, filename: p.filename, type: p.type, content }, maxPx, true);
+        // Entregam-se pela ordem do email, mesmo que uma mais pequena acabe primeiro.
+        sent = Promise.all([ready, sent]).then(([photo]) => onPhoto(photo));
+        sent.catch((e) => (failed ??= e));
+        converting.push(sent);
+        const atOnce = isHeic(p.type, p.filename, content) ? 1 : CONVERT_AT_ONCE;
+        if (converting.length >= atOnce) await converting[converting.length - atOnce].catch(() => {});
+      }
+    } finally {
+      // Se uma descarga falhar, as que já vieram entregam-se na mesma.
+      await sent.catch(() => {});
+    }
+    if (failed) throw failed;
+    return { pdfs };
   });
 }
 
@@ -202,7 +277,7 @@ export async function readEmailPhotos(cred: MailboxCred, folder: string, uid: nu
     const lock = await c.getMailboxLock(folder, { readOnly: true });
     try {
       const found = await photosAt(c, uid, maxPx);
-      if (!found) throw new MailError("O email das fotografias já não está nesta pasta (foi movido?). Use a ligação do webmail.");
+      if (!found) throw new MailError(GONE);
       return found.photos;
     } finally {
       lock.release();
@@ -211,7 +286,6 @@ export async function readEmailPhotos(cred: MailboxCred, folder: string, uid: nu
 }
 
 const MAX_CLIENT_EMAILS = 6;
-const SEARCH_BUDGET_MS = 30_000;
 
 export type ClientPhotos = {
   photos: (CasePhoto & { older?: boolean })[];
@@ -227,53 +301,46 @@ export type ClientPhotos = {
  * Com skipOwn, o email do caso já foi lido por quem chama (streamEmailPhotos): vêm só as dos outros.
  */
 export async function readClientPhotos(cred: MailboxCred, link: { folder: string; uid: number } | null, from: string, opts: { all?: boolean; maxPx?: number; expected?: number; skipOwn?: boolean; fast?: boolean } = {}): Promise<ClientPhotos> {
-  const maxPx = opts.maxPx ?? 1200;
-  const sender = from.trim().toLowerCase();
-  return withClient(cred, async (c) => {
-    const inFolder = async <T,>(folder: string, fn: () => Promise<T>): Promise<T> => {
-      const lock = await c.getMailboxLock(folder, { readOnly: true });
-      try {
-        return await fn();
-      } finally {
-        lock.release();
-      }
-    };
-    // O email pode ter mudado de pasta depois de a ligação ser gravada: procura-se pelo remetente.
-    const own = link && !opts.skipOwn ? await inFolder(link.folder, () => photosAt(c, link.uid, maxPx, opts.fast)).catch(() => null) : null;
-    let photos: ClientPhotos["photos"] = own?.photos ?? [];
-    let pdfs = own?.files ?? 0;
-    if ((photos.length && photos.length >= (opts.expected ?? 0) && !opts.all) || !sender.includes("@")) return { photos, fromOthers: false, pdfs };
+  return withClient(cred, (c) => clientPhotosFrom(c, link, from, opts));
+}
 
-    const started = Date.now();
-    const emails: { folder: string; uid: number; at: number }[] = [];
-    const folders = (await c.list()).filter((f) => isSelectable(f) && !["\\Drafts", "\\Trash", "\\Junk", "\\Sent"].includes(f.specialUse ?? ""));
-    for (const f of folders) {
-      if (Date.now() - started > SEARCH_BUDGET_MS) break;
-      await inFolder(f.path, async () => {
-        const uids = (await c.search({ from: sender }, { uid: true })) || [];
-        if (!uids.length) return;
-        for (const m of await c.fetchAll(uids, { uid: true, internalDate: true, envelope: true, bodyStructure: true }, { uid: true })) {
-          // A pesquisa do servidor apanha partes de endereços: só conta o remetente exato.
-          if ((m.envelope?.from?.[0]?.address ?? "").toLowerCase() !== sender || !structureSummary(m.bodyStructure).files) continue;
-          if (link && f.path === link.folder && m.uid === link.uid) continue;
-          emails.push({ folder: f.path, uid: m.uid, at: m.internalDate ? new Date(m.internalDate).getTime() : 0 });
-        }
-      });
-    }
-    emails.sort((a, b) => b.at - a.at);
-    photos = uniquePhotos(photos);
-    const before = photos.length;
-    for (const e of emails.slice(0, MAX_CLIENT_EMAILS)) {
-      if (photos.length >= MAX_CASE_PHOTOS || Date.now() - started > SEARCH_BUDGET_MS) break;
-      const found = await inFolder(e.folder, () => photosAt(c, e.uid, maxPx, opts.fast)).catch(() => null);
-      if (!found) continue;
-      // Sem repetidas antes de contar: o ecrã (skipOwn) e a disputa têm de chegar às mesmas fotografias.
-      photos = uniquePhotos([...photos, ...found.photos.map((p) => ({ ...p, older: true }))]);
-      if (!own) pdfs += found.files;
-    }
-    photos = uniquePhotos(photos).slice(0, MAX_CASE_PHOTOS);
-    return { photos, fromOthers: photos.length > before, pdfs };
-  });
+/** readClientPhotos com a ligação já aberta. */
+export async function clientPhotosFrom(c: PhotoClient, link: EmailRef | null, from: string, opts: NonNullable<Parameters<typeof readClientPhotos>[3]> = {}): Promise<ClientPhotos> {
+  const maxPx = opts.maxPx ?? 1200;
+  const expected = opts.expected ?? 0;
+  const sender = from.trim().toLowerCase();
+  const canSearch = sender.includes("@");
+  const started = Date.now();
+  const read = (e: EmailRef, skip?: Set<string>) => inFolder(c, e.folder, () => photosAt(c, e.uid, maxPx, opts.fast, skip)).catch(() => null);
+
+  let at = link;
+  let own = link && !opts.skipOwn ? await read(link) : null;
+  let found: ClientEmail[] | null = null;
+  // O email pode ter mudado de pasta depois de a ligação ser gravada: é o mesmo que o ecrã mostra (streamFrom).
+  if (link && !own && canSearch && !(await isThere(c, link))) {
+    const r = await emailsFrom(c, sender, started + SEARCH_BUDGET_MS);
+    found = r.emails;
+    at = pickMoved(found, expected, r.complete);
+    if (at && !opts.skipOwn) own = await read(at);
+  }
+  let photos: ClientPhotos["photos"] = own?.photos ?? [];
+  let pdfs = own?.files ?? 0;
+  if ((photos.length && photos.length >= expected && !opts.all) || !canSearch) return { photos, fromOthers: false, pdfs };
+
+  found ??= (await emailsFrom(c, sender, started + SEARCH_BUDGET_MS)).emails;
+  const emails = found.filter((e) => e.files && !(at && e.folder === at.folder && e.uid === at.uid));
+  photos = uniquePhotos(photos);
+  const before = photos.length;
+  for (const e of emails.slice(0, MAX_CLIENT_EMAILS)) {
+    if (photos.length >= MAX_CASE_PHOTOS || Date.now() - started > SEARCH_BUDGET_MS) break;
+    const more = await read(e, new Set(photos.map((p) => p.hash)));
+    if (!more) continue;
+    // Sem repetidas antes de contar: o ecrã (skipOwn) e a disputa têm de chegar às mesmas fotografias.
+    photos = uniquePhotos([...photos, ...more.photos.map((p) => ({ ...p, older: true }))]);
+    if (!own) pdfs += more.files;
+  }
+  photos = photos.slice(0, MAX_CASE_PHOTOS);
+  return { photos, fromOthers: photos.length > before, pdfs };
 }
 
 /** A mesma fotografia mandada duas vezes conta uma. */
