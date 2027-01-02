@@ -33,16 +33,20 @@ const HEAD = /^\W*(?:\d{1,2}\s*[.):：、]\s*)?#?\s?(\d{4,6})(?:-[A-Z]+(?:-\d+)?
 const POINT = /^\s*\d{1,2}\s*[.):：、]\s*\S/;
 const ONLY_REFS = /^(?:\W*(?:\d{1,2}\s*[.):：、]\s*)?#?\s?\d{4,6}(?:-[A-Z]+(?:-\d+)?)?(?![\dA-Za-z]))+\W*$/;
 
+/** Título de uma secção da mensagem conjunta («*Reminder: still waiting for your answer*»): não pertence ao ponto de cima. */
+const isTitle = (line: string) => /^\s*\*[^*\d]+\*\s*$/.test(line);
+
 type Block = { orders: string[]; text: string };
 
 /** Uma mensagem com várias encomendas: o que se diz de uma não conta para as outras. */
 function blocks(raw: string): Block[] {
   const out: string[][] = [];
-  for (const line of clean(raw).split("\n")) {
+  for (const written of raw.split("\n")) {
+    const line = clean(written);
     const last = out.at(-1);
     // Números seguidos, um por linha, são o cabeçalho da mesma frase.
     const sameHead = last?.every((l) => !l.trim() || ONLY_REFS.test(l));
-    if (!last || ((HEAD.test(line) || POINT.test(line)) && !sameHead)) out.push([line]);
+    if (!last || ((isTitle(written) || HEAD.test(line) || POINT.test(line)) && !sameHead)) out.push([line]);
     else last.push(line);
   }
   return out.map((lines) => {
@@ -71,7 +75,7 @@ const asksItem = (text: string) =>
 
 /** Ainda não há escolha, mesmo que se fale do artigo. */
 const UNDECIDED =
-  /\b(?:not|haven't|hasn't) (?:yet )?(?:been )?(?:chosen|decided|confirmed|selected|sure|acceptable)\b|\bstill (?:waiting|deciding|checking)\b|\b(?:until|once|after) (?:we|the (?:customer|client))\b|\bnot? [^.\n]{0,40}\byet\b|\blet you know\b|\blet (?:me|us) (?:check|ask|see)\b|\bwill (?:confirm|check|decide|ask|answer|reply|choose)\b|\bask(?:ing|ed)? (?:the |our )?(?:customer|client)\b|\b(?:customer|client) asking\b|\btoo different\b|\b(?:need|like|wants?) to (?:know|see|think|check|ask)\b/i;
+  /\b(?:not|haven't|hasn't) (?:yet )?(?:been )?(?:chosen|decided|confirmed|selected|sure|acceptable)\b|\bwaiting (?:for|on)\b|\bstill (?:waiting|deciding|checking)\b|\b(?:until|once|after) (?:we|the (?:customer|client))\b|\bnot? [^.\n]{0,40}\byet\b|\blet you know\b|\blet (?:me|us) (?:check|ask|see)\b|\bwill (?:confirm|check|decide|ask|answer|reply|choose)\b|\bask(?:ing|ed)? (?:the |our )?(?:customer|client)\b|\b(?:customer|client) asking\b|\btoo different\b|\b(?:need|like|wants?) to (?:know|see|think|check|ask)\b/i;
 /** Frases que não escolhem: condições, perguntas (também sem «?»), pedidos de fotografias ou preço, a entrega e os cancelamentos. */
 const ASIDE =
   /\?$|^\W*(?:if|what|which|how|when|can|could|do|does|did|is|are|has|have|would)\b|\b(?:photos?|pictures?|images?|videos?|price|quot\w*|size chart|materials?|measurements?|address|phone|deliver\w*|track\w*|via|viale)\b|\bcancel/i;
