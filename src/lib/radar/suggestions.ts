@@ -10,6 +10,7 @@ import { suggestionSeal } from "@/lib/collection-flow/seal";
 import { connectToDatabase } from "@/lib/db";
 import { adLibraryUrl, countryCode, linkKind, methodLabel, ruleChecks, tokenWarning, type RadarFilters, type RadarMethod, type RuleCheck } from "@/lib/radar/core";
 import { OPEN_STATUSES, approvalProblem, imageWarning, rejectProblem, type ApproveMode } from "@/lib/radar/decision-core";
+import { loadApproved, type ApprovedView } from "@/lib/radar/approved";
 import { materialReady } from "@/lib/radar/enrich";
 import { loadRadarSettings, radarReady } from "@/lib/radar/run";
 import { canAccessStore } from "@/lib/store-access";
@@ -34,14 +35,15 @@ export type RunView = { id: string; running: boolean; status: string; found: num
 export type RadarView = {
   canApprove: boolean; ready: boolean; autoMaterial: boolean; isOwner: boolean; warning: string | null;
   settings: { enabled: boolean; countries: string[]; cpmEur: number; ignored: string[]; filters: RadarFilters; methods: RadarMethod[]; limit: number; onlyClothes: boolean };
-  suggestions: SuggestionView[]; saved: SuggestionView[]; lastRun: RunView | null;
+  suggestions: SuggestionView[]; saved: SuggestionView[]; approved: ApprovedView[]; lastRun: RunView | null;
   stores: { id: string; name: string }[]; builds: { id: string; label: string; storeId: string }[];
 };
 
 export async function loadRadar(user: CurrentUser): Promise<RadarView> {
   await connectToDatabase();
   const workspaceId = new mongoose.Types.ObjectId(user.workspaceId);
-  const [settings, waiting, kept, run, stores, builds] = await Promise.all([
+  const [approved, settings, waiting, kept, run, stores, builds] = await Promise.all([
+    loadApproved(user),
     loadRadarSettings(workspaceId),
     ResearchSuggestion.find({ workspaceId, status: "por_aprovar" }).sort({ spendEur: -1, createdAt: -1 }).limit(100).lean(),
     ResearchSuggestion.find({ workspaceId, status: "guardada" }).sort({ spendEur: -1, createdAt: -1 }).limit(100).lean(),
@@ -74,6 +76,7 @@ export async function loadRadar(user: CurrentUser): Promise<RadarView> {
     settings: { enabled: settings.enabled, countries: settings.countries, cpmEur: settings.cpmEur, ignored: settings.ignored, filters: settings.filters, methods: settings.methods, limit: settings.limit, onlyClothes: settings.onlyClothes },
     suggestions: waiting.map(toView),
     saved: kept.map(toView),
+    approved,
     lastRun: run
       ? { id: String(run._id), running: run.running && Date.now() - run.startedAt.getTime() < 10 * 60_000, status: run.status, found: run.found, searched: run.searched, targets: run.targets, error: run.error ?? "", at: run.startedAt.toISOString(), by: run.requestedByName ?? "", trigger: run.trigger, label: run.scope?.label ?? "",
           leftOut: (run.leftOut ?? []).map((x) => ({ url: adLibraryUrl(x.adId ?? ""), name: x.name ?? "", spendEur: x.spendEur ?? 0 })), leftOutTotal: run.leftOutTotal ?? 0 }

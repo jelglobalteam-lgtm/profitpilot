@@ -1,17 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, ExternalLink, Loader2, Radar, X } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
 import { Country } from "@/components/country-flag";
 import { FILTER_KEYS, LINK_KIND_LABEL, METHOD_KEYS, RADAR_FILTERS, RADAR_METHODS, STRONG_COPIES, isFoundByAi, type LinkKind } from "@/lib/radar/core";
 import { REJECT_REASONS, youngerThan, type ApproveMode } from "@/lib/radar/decision-core";
+import type { ApprovedView } from "@/lib/radar/approved";
 import type { RadarView, SuggestionView } from "@/lib/radar/suggestions";
 import type { CompetitorStoreView } from "@/lib/competitor-stores-types";
 import type { ResearchKeywordView } from "@/lib/research-keywords";
 import { cn } from "@/lib/utils";
+import { importApprovedAction } from "../operacao/montagem/flow-actions";
 import { fitUnder1MB } from "../operacao/montagem/shared";
-import { approveSuggestionAction, keepSuggestionAction, rejectSuggestionAction, saveIgnoredAction, saveRadarSettingsAction, setStoreLinkAction } from "./radar-actions";
+import { approveSuggestionAction, keepSuggestionAction, rejectSuggestionAction, reuseImageAction, saveIgnoredAction, saveRadarSettingsAction, setStoreLinkAction } from "./radar-actions";
 import { RadarFilters } from "./radar-filters";
 import { TagList } from "./tag-list";
 
@@ -150,6 +153,67 @@ function RulesSummary({ view }: { view: RadarView }) {
         <p className="text-muted-foreground">O gasto é o alcance na UE a {cpmEur.toLocaleString("pt-PT")} € por mil pessoas. As cópias e os países são só informação, a menos que se junte um filtro. Não sabemos as vendas nem o lucro da outra loja.</p>
       </div>
     </details>
+  );
+}
+
+/** Já aprovada: os mesmos botões, para quando for altura de fazer os criativos ou de importar. */
+function Approved({ a }: { a: ApprovedView }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [error, setError] = useState("");
+  // A importação corre no servidor: o cartão atualiza-se sozinho até se ver o que ela fez.
+  const [startedFrom, setStartedFrom] = useState<string | null>(null);
+  const importing = a.running || startedFrom === a.state;
+  useEffect(() => {
+    if (!importing) return;
+    const every = setInterval(() => router.refresh(), 5_000);
+    const stop = setTimeout(() => setStartedFrom(null), 120_000);
+    return () => { clearInterval(every); clearTimeout(stop); };
+  }, [importing, router]);
+  const href = `/operacao/montagem/${a.buildId}`;
+  const act = (work: () => Promise<{ ok?: boolean; error?: string }>, open: boolean) =>
+    start(async () => {
+      const r = await work();
+      setError(r.error ?? "");
+      if (!r.error && open) router.push(href);
+      else router.refresh();
+    });
+  return (
+    <li className="space-y-3 rounded-lg border border-border bg-surface p-4">
+      <div className="flex gap-3">
+        {a.imageUrl && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={a.imageUrl} alt="Imagem do anúncio" loading="lazy" className="h-20 w-20 shrink-0 rounded-lg border border-border object-cover" />
+        )}
+        <div className="min-w-0 flex-1 space-y-1">
+          <h3 className="font-medium">{a.title}</h3>
+          <p className="text-sm text-muted-foreground">
+            {[a.pageName, a.domain].filter(Boolean).join(" · ")}
+            {a.country && <>{(a.pageName || a.domain) && " · "}<Country code={a.country} /></>}
+          </p>
+          <p className="text-sm">{a.build && <>{a.build} · </>}{importing ? "A criar os rascunhos…" : a.state}</p>
+          <p className="text-xs text-muted-foreground">
+            Aprovada{a.at && ` a ${new Date(a.at).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" })}`}{a.by && ` por ${a.by}`}
+            {a.hasReference && " · imagem como referência"}{a.hasCreative && " · imagem como criativo"}
+          </p>
+        </div>
+      </div>
+      {a.buildId && (
+        <div className="flex flex-wrap gap-2">
+          {a.canAct && (
+            <>
+              <button type="button" className={primary} disabled={pending || Boolean(a.creativesProblem)} onClick={() => act(() => reuseImageAction(a.id, "refazer", false), true)}>Refazer os criativos</button>
+              <button type="button" className={secondary} disabled={pending || Boolean(a.creativesProblem) || a.hasCreative} onClick={() => { if (window.confirm("A imagem é de outra marca. Usar tal como está?")) act(() => reuseImageAction(a.id, "tal_como_esta", true), false); }}>{a.hasCreative ? "Já está nos criativos" : "Usar tal como está"}</button>
+              <button type="button" className={secondary} disabled={pending || importing || Boolean(a.importProblem)} onClick={() => { if (window.confirm("Criar os produtos desta coleção na loja, em rascunho?\n\nEntram todas as peças da ligação, ou só as que já escolheu na Montagem. Onde não houver fotografias do fornecedor, ficam as da loja de origem. Ninguém os vê até ao sim final.")) act(async () => { const r = await importApprovedAction(a.id); if (!r.error) setStartedFrom(a.state); return r; }, false); }}>{importing ? "A importar…" : pending ? "Um momento…" : "Importar a coleção"}</button>
+            </>
+          )}
+          <Link href={href} className={secondary}>Abrir na Montagem</Link>
+        </div>
+      )}
+      {a.canAct && a.importProblem && a.importProblem !== a.creativesProblem && <p className="text-xs text-muted-foreground">Importar: {a.importProblem}</p>}
+      {a.canAct && a.creativesProblem && <p className="text-xs text-muted-foreground">{a.creativesProblem}</p>}
+      <ErrorLine text={error} />
+    </li>
   );
 }
 
@@ -389,9 +453,11 @@ function Settings({ view }: { view: RadarView }) {
 }
 
 export function RadarPanel({ view, keywords, competitors, onlyAi }: { view: RadarView; keywords: ResearchKeywordView[]; competitors: CompetitorStoreView[]; onlyAi: boolean }) {
-  const [list, setList] = useState<"suggestions" | "saved">("suggestions");
+  const [list, setList] = useState<"suggestions" | "saved" | "approved">("suggestions");
   const [age, setAge] = useState(0);
-  const all = onlyAi ? view[list].filter((s) => isFoundByAi(s.tags)) : view[list];
+  const shown = list === "saved" ? view.saved : view.suggestions;
+  const all = onlyAi ? shown.filter((s) => isFoundByAi(s.tags)) : shown;
+  const approved = onlyAi ? view.approved.filter((a) => isFoundByAi(a.tags)) : view.approved;
   const rows = youngerThan(all, age);
   return (
     <div className="space-y-4">
@@ -400,19 +466,21 @@ export function RadarPanel({ view, keywords, competitors, onlyAi }: { view: Rada
       {view.canApprove && <Settings view={view} />}
       <RulesSummary view={view} />
       <div className="flex flex-wrap items-center gap-2">
-        {([["suggestions", "À espera"], ["saved", "Guardadas para depois"]] as const).map(([k, label]) => (
+        {([["suggestions", "À espera"], ["saved", "Guardadas para depois"], ["approved", "Aprovadas"]] as const).map(([k, label]) => (
           <button key={k} type="button" aria-pressed={list === k} className={cn(secondary, list === k && "border-accent bg-accent/10 text-accent")} onClick={() => setList(k)}>{label} ({view[k].length})</button>
         ))}
-        <label className="flex items-center gap-2 text-sm sm:ml-auto">
+        {list !== "approved" && <label className="flex items-center gap-2 text-sm sm:ml-auto">
           Dias ativos
           <select className={cn(input, "w-auto")} value={age} onChange={(e) => setAge(Number(e.target.value))}>
             <option value={0}>Todos</option>
             {AGES.map((d) => <option key={d} value={d}>Menos de {d}</option>)}
           </select>
-        </label>
-        {age > 0 && <p className="w-full text-sm text-muted-foreground" aria-live="polite">{rows.length} de {all.length} {all.length === 1 ? "sugestão" : "sugestões"}</p>}
+        </label>}
+        {age > 0 && list !== "approved" && <p className="w-full text-sm text-muted-foreground" aria-live="polite">{rows.length} de {all.length} {all.length === 1 ? "sugestão" : "sugestões"}</p>}
       </div>
-      {rows.length ? (
+      {list === "approved" ? (
+        approved.length ? <ul className="space-y-3">{approved.map((a) => <Approved key={a.id} a={a} />)}</ul> : <p className="rounded-lg border border-border bg-surface px-4 py-8 text-center text-sm text-muted-foreground">Ainda não há sugestões aprovadas.</p>
+      ) : rows.length ? (
         <ul className="space-y-3">{rows.map((s) => <Card key={s.id} s={s} view={view} />)}</ul>
       ) : (
         <p className="rounded-lg border border-border bg-surface px-4 py-8 text-center text-sm text-muted-foreground">

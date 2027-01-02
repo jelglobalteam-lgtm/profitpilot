@@ -9,6 +9,7 @@ import { connectToDatabase } from "@/lib/db";
 import { MAX_RESULTS, countryCode, filterProblem, isMethod } from "@/lib/radar/core";
 import type { ApproveMode } from "@/lib/radar/decision-core";
 import { approveSuggestion, keepSuggestion, rejectSuggestion, setStoreLink, type Destination } from "@/lib/radar/suggestions";
+import { reuseImage } from "@/lib/radar/approved";
 import { syncPieces } from "@/lib/collection-flow/pieces";
 import { canApprove, NO_APPROVAL } from "@/lib/collection-approval";
 import { RadarSettings } from "@/models/RadarSettings";
@@ -38,6 +39,15 @@ export async function keepSuggestionAction(id: string, keep: boolean): Promise<R
 
 export async function rejectSuggestionAction(id: string, reason: string, note: string): Promise<Result> {
   return run((user) => rejectSuggestion(user, String(id), String(reason), String(note ?? "")));
+}
+
+/** Numa coleção já aprovada: a imagem do anúncio como referência ou como criativo. */
+export async function reuseImageAction(id: string, mode: ApproveMode, confirmed: boolean): Promise<Result<{ buildId: string }>> {
+  return run(async (user) => {
+    const out = await reuseImage(user, String(id), mode === "tal_como_esta" ? "tal_como_esta" : "refazer", confirmed === true);
+    revalidatePath("/operacao/montagem", "layout");
+    return out;
+  });
 }
 
 const approveSchema = z.object({

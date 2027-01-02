@@ -32,7 +32,7 @@ export type FlowJob = {
   id: string; status: JobStatus; manual: boolean; correction: boolean; attempts: number; count: number; delivered: number; formats: string[]; note: string; error: string; by: string; /** Assistente que o fez. */ doneBy: string; at: string;
   prompt: string; pieceIds: string[]; referenceAssetId: string | null;
 };
-export type DraftState = { total: number; done: number; waiting: number; errors: { title: string; error: string }[]; running: boolean; message: string; ready: boolean };
+export type DraftState = { total: number; done: number; waiting: number; errors: { title: string; error: string }[]; running: boolean; message: string; ready: boolean; /** Há peças sem fotografias do fornecedor, que levam as da origem. */ sourcePhotos: boolean };
 export type AgencyView = {
   ready: boolean; groupChosen: boolean; countries: string[]; headlines: string[]; descriptions: string[]; chosen: number; creativesOk: boolean;
   sent: { at: string; byName: string; link: string; expiresAt: string; message: string; messageError: string; receivedAt: string | null; liveAt: string | null; open: boolean; results: (StoredResult & { days: number })[]; conclusion: string } | null;
@@ -84,7 +84,7 @@ export async function loadFlow(user: CurrentUser, buildId: string): Promise<Flow
     },
     drafts: {
       total: pieces.length, done: items.filter((i) => i.status === "done").length, waiting: items.filter((i) => i.status === "awaiting_copy").length,
-      errors: items.filter((i) => i.status === "error").map((i) => ({ title: i.title, error: i.error ?? "" })), running: Boolean(run?.until && new Date(run.until) > now), message: run?.message ?? "", ready: Boolean(b.importedAt),
+      errors: items.filter((i) => i.status === "error").map((i) => ({ title: i.title, error: i.error ?? "" })), running: Boolean(run?.until && new Date(run.until) > now), message: run?.message ?? "", ready: Boolean(b.importedAt), sourcePhotos: Boolean(b.importSourcePhotos) && pieces.some((p) => !p.photos.length),
     },
     publication: b.publication
       ? { status: b.publication.status, byName: b.publication.byName ?? "", at: b.publication.at.toISOString(), error: b.publication.error ?? "", pageUrl: b.publication.pageUrl ?? "", busy: b.publication.status === "a_publicar" && Boolean(b.publication.lockedUntil && b.publication.lockedUntil > now) }
