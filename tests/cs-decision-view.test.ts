@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { groupOf, isEscalated, isPending } from "@/lib/cs-case-groups";
 import { afterDecision, withDecisions, type LocalDecision } from "@/lib/cs-decision-view";
+import { rejectionOf } from "@/lib/cs-escalation";
 import type { CsCaseView } from "@/lib/cs-types";
 
 const base = {
@@ -57,4 +58,12 @@ test("a decisão local vale só até chegar uma versão mais nova do caso", () =
   const later = withDecisions([fresh], local);
   assert.equal(later.cases[0], fresh);
   assert.equal(later.active.size, 0);
+});
+
+test("escalar logo a seguir a rejeitar mostra as duas ações sem esperar pela página", () => {
+  const rejected = afterDecision(base, { decision: "rejeitado", note: "mudar" }, new Date("2027-01-02T09:00:00Z"));
+  const both = afterDecision(rejected, { decision: "escalado", note: "ver" }, new Date("2027-01-02T09:00:10Z"));
+  assert.deepEqual(rejectionOf(both), { at: "2027-01-02T09:00:00.000Z", note: "mudar" });
+  assert.equal(both.escalated?.note, "ver");
+  assert.equal(rejectionOf(afterDecision(base, { decision: "escalado", note: "ver" })), null);
 });

@@ -9,11 +9,15 @@ import { ptAfterEdit } from "@/lib/cs-reply-edit";
 
 export type DecisionInput = { decision: CsDecision; note?: string; editedReply?: string; confirmCompensation?: boolean; negotiatedCompensation?: boolean };
 
+/** O mesmo que beforeEscalation guarda no servidor. */
+const rejectedBefore = (c: CsCaseView) =>
+  c.decision === "rejeitado" ? { at: c.decidedAt ?? null, note: c.managerNote } : c.decision === "escalado" ? (c.escalated?.rejected ?? null) : null;
+
 /** O caso como o servidor o deixou (o mesmo que decideCsCaseAction grava). */
 export function afterDecision(c: CsCaseView, d: DecisionInput, now = new Date()): CsCaseView {
   const at = now.toISOString();
-  const view: CsCaseView = { ...c, decision: d.decision, managerNote: d.note ?? "", escalated: c.escalated ? { ...c.escalated, undecided: false } : c.escalated };
-  if (d.decision === "escalado") return { ...view, status: "escalar", escalated: { at, note: d.note ?? "", undecided: true } };
+  const view: CsCaseView = { ...c, decision: d.decision, decidedAt: at, managerNote: d.note ?? "", escalated: c.escalated ? { ...c.escalated, undecided: false } : c.escalated };
+  if (d.decision === "escalado") return { ...view, status: "escalar", escalated: { at, note: d.note ?? "", undecided: true, rejected: rejectedBefore(c) } };
   if (d.decision === "nao_responder") return { ...view, status: "resolvido", emailFiledAt: null, escalated: null };
   if (d.decision === "rejeitado") return { ...view, status: "para_aprovar" };
   view.status = c.status === "reembolso" ? "reembolso" : "para_aprovar";
@@ -58,6 +62,6 @@ export const DECISION_DONE: Record<CsDecision, string> = {
   aprovado: "Aprovado. O email segue na próxima ronda de envios; não precisa de fazer mais nada.",
   aprovado_com_edicao: "Aprovado com a sua edição. O email segue na próxima ronda de envios; não precisa de fazer mais nada.",
   rejeitado: "Rejeitado. A rotina vai escrever outra resposta com a sua nota.",
-  escalado: "Escalado. Está em «Escalados».",
+  escalado: "Escalado. Está em «Escalados» e a rotina vai tratar a sua nota.",
   nao_responder: "Gravado. Nada é enviado a este cliente.",
 };

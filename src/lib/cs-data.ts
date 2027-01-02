@@ -128,6 +128,7 @@ export function toCaseView(d: ListedCase, images: { id: string; name: string }[]
     proposedReply: d.proposedReply ?? "",
     proposedReplyPt: d.proposedReplyPt ?? "",
     decision: (d.decision as CsDecision | null) ?? null,
+    decidedAt: d.decidedAt ? new Date(d.decidedAt).toISOString() : null,
     compensation: d.compensation
       ? {
           // Mostra "reembolso" (nome que as rotinas também escrevem) como reembolso_parcial.

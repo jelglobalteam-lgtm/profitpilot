@@ -154,8 +154,9 @@ export type CsCaseView = {
   /** A Mia escreveu sobre a encomenda depois de a pergunta (ou a resposta proposta) ser escrita e conferida. */
   miaNews?: { at: string; /** Desde quando há mensagens dela por conferir. */ readAt?: string; from: string; text: string } | null;
   decision: CsDecision | null;
+  decidedAt?: string | null;
   /** A encomenda foi escalada pelo Emanuel (cs-escalation.ts). `undecided`: foi neste caso e ele ainda não decidiu. */
-  escalated?: { at: string; note: string; undecided: boolean; } | null;
+  escalated?: { at: string; note: string; undecided: boolean; /** A rejeição que ficou por baixo, se rejeitou e depois escalou. */ rejected?: { at: string | null; note: string } | null } | null;
   compensation: CompensationView | null;
   pfDispute: { status: string; openedAt: string | null; /** "" quando não se sabe o que se pediu. */ solution: "" | "reembolso" | "reenviar"; supplierReply: string; inOurInterest: boolean | null } | null;
   /** Resposta à comparação das fotografias do cliente com as do site; null enquanto não a deu. */

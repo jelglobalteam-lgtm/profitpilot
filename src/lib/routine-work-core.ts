@@ -4,6 +4,7 @@
  * texto geral, sem números nem dados de clientes, para o registo da página Automações. A leitura está em routine-work.ts.
  */
 import { isApproved, SENDABLE_STATUSES } from "@/lib/mail/case-send-core";
+import { noteWaiting } from "@/lib/cs-escalation";
 import { goodsParts } from "@/lib/shipping-protection";
 
 const MIN = 60_000;
@@ -74,6 +75,7 @@ export function storeWork(i: { cases: WorkCase[]; changes: WorkChange[]; run: St
   return list([
     [i.newMail > 0 || Number(i.run?.inboxLeft ?? 0) > 0, "emails por tratar"],
     [some((c) => c.decision === "rejeitado"), "resposta rejeitada à espera de texto novo"],
+    [some((c) => c.decision === "escalado" && noteWaiting(c)), "caso escalado com uma nota por tratar"],
     [some((c) => c.decision === null && noProposal(c)), "caso sem resposta proposta"],
     [some((c) => past(c.cancelSecondDueAt) && !prepared(c) && Math.max(ms(c.sentAt), ms(c.decidedAt), ms(c.followUp?.doneAt)) < ms(c.cancelSecondDueAt)), "segunda resposta de cancelamento por escrever"],
     [some((c) => ms(c.addressChange?.receivedAt) > 0 && !ms(c.addressChange?.completedAt)), "morada recebida por acabar"],
