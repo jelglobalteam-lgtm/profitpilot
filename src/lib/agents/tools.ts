@@ -16,7 +16,7 @@ import { CHECKPOINTS, MISSING, isCheckpoint, type Checkpoint } from "@/lib/colle
 import { readPublication } from "@/lib/collection-flow/publish";
 import { unsafeHtml } from "@/lib/collection-flow/publish-core";
 import { ASSISTANT_METHODS, FILTER_KEYS, RADAR_FILTERS, adLibraryUrl, countryCode, foundBy, isAssistantMethod, linkKind, methodLabel, needsVisits } from "@/lib/radar/core";
-import { REJECT_REASONS, type RejectReason } from "@/lib/radar/decision-core";
+import { OPEN_STATUSES, REJECT_REASONS, type RejectReason } from "@/lib/radar/decision-core";
 import { loadRadarSettings } from "@/lib/radar/run";
 import { AgencyPackage, type AgencyPackageDoc } from "@/models/AgencyPackage";
 import { AgentJob } from "@/models/AgentJob";
@@ -60,7 +60,7 @@ const HANDLERS: Record<string, Handler> = {
       loadRadarSettings(workspaceId),
       ResearchKeyword.find({ workspaceId, deletedAt: null }).select("text country").limit(200).lean(),
       CompetitorStore.find({ workspaceId, deletedAt: null, status: { $ne: "discarded" } }).select("name competitorLink country dataAt monthlyVisits").limit(200).lean(),
-      ResearchSuggestion.find({ workspaceId, status: { $ne: "por_aprovar" } }).sort({ updatedAt: -1 }).limit(50).select("title domain status decision tags method").lean(),
+      ResearchSuggestion.find({ workspaceId, status: { $nin: OPEN_STATUSES } }).sort({ updatedAt: -1 }).limit(50).select("title domain status decision tags method").lean(),
       AgencyPackage.find({ workspaceId, conclusion: { $ne: null } }).sort({ "conclusion.at": -1 }).limit(20).lean(),
     ]);
     return {
@@ -117,7 +117,7 @@ const HANDLERS: Record<string, Handler> = {
     if (a.result === "rever" && !note) throw new Error("Escreva o que é preciso rever.");
     const id = String(a.id);
     if (!mongoose.isValidObjectId(id)) throw new Error("Sugestão não encontrada.");
-    const r = await ResearchSuggestion.updateOne({ _id: id, workspaceId: agent.workspaceId, status: "por_aprovar" }, { $set: { check: { status: a.result, note, at: new Date() } } });
+    const r = await ResearchSuggestion.updateOne({ _id: id, workspaceId: agent.workspaceId, status: { $in: OPEN_STATUSES } }, { $set: { check: { status: a.result, note, at: new Date() } } });
     if (!r.matchedCount) throw new Error("Esta sugestão já foi decidida ou não existe.");
     return { ok: true };
   },

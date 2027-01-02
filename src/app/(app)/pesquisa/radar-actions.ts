@@ -8,7 +8,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { MAX_RESULTS, countryCode, filterProblem, isMethod } from "@/lib/radar/core";
 import type { ApproveMode } from "@/lib/radar/decision-core";
-import { approveSuggestion, rejectSuggestion, setStoreLink, type Destination } from "@/lib/radar/suggestions";
+import { approveSuggestion, keepSuggestion, rejectSuggestion, setStoreLink, type Destination } from "@/lib/radar/suggestions";
 import { syncPieces } from "@/lib/collection-flow/pieces";
 import { canApprove, NO_APPROVAL } from "@/lib/collection-approval";
 import { RadarSettings } from "@/models/RadarSettings";
@@ -30,6 +30,10 @@ async function run<T extends object>(work: (user: NonNullable<Awaited<ReturnType
 
 export async function setStoreLinkAction(id: string, link: string): Promise<Result> {
   return run((user) => setStoreLink(user, String(id), String(link)));
+}
+
+export async function keepSuggestionAction(id: string, keep: boolean): Promise<Result> {
+  return run((user) => keepSuggestion(user, String(id), keep === true));
 }
 
 export async function rejectSuggestionAction(id: string, reason: string, note: string): Promise<Result> {

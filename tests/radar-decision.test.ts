@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { approvalProblem, imageWarning, rejectProblem } from "@/lib/radar/decision-core";
+import { ruleChecks } from "@/lib/radar/core";
+import { approvalProblem, imageWarning, rejectProblem, youngerThan } from "@/lib/radar/decision-core";
 import { sealOk, suggestionSeal } from "@/lib/collection-flow/seal";
 
 process.env.ENCRYPTION_KEY = "chave-inventada-so-para-testes";
@@ -33,5 +34,33 @@ describe("decidir uma sugestão", () => {
     assert.equal(sealOk(suggestionSeal(s), seal), true);
     for (const o of [{ fileId: "g" }, { storeLink: "https://x.test/products/y" }, { by: "4" }, { mode: "tal_como_esta" }]) assert.equal(sealOk(suggestionSeal({ ...s, ...o }), seal), false);
     assert.equal(sealOk(seal, ""), false);
+  });
+});
+
+describe("as regras à vista", () => {
+  const s = { source: "radar", method: "colecoes", spendEur: 15_511, reach: 1_551_100, perDay: 2760, days: 562, versions: 1, countries: ["DE", "ES"], visits: null };
+  const filters = { minSpendEur: 500, minDays: 14, maxDays: 90, minVisits: 50_000 };
+  it("mostra só as regras ligadas e diz qual não cumpre", () => {
+    const r = ruleChecks(s, filters);
+    assert.deepEqual(r.map((x) => [x.key, x.ok]), [["minSpendEur", true], ["minDays", true], ["maxDays", false]]);
+    assert.match(r[2].rule, /máximo 90/);
+  });
+  it("no limite certo ainda cumpre", () => {
+    assert.ok(ruleChecks({ ...s, spendEur: 500, days: 90 }, filters).every((x) => x.ok));
+    assert.ok(ruleChecks({ ...s, days: 14 }, filters).every((x) => x.ok));
+  });
+  it("sem dados não cumpre", () => {
+    const r = ruleChecks({ ...s, spendEur: null, days: 0 }, filters);
+    assert.ok(r.every((x) => !x.ok && x.value === "sem dados"));
+  });
+  it("nas lojas que o assistente propôs só contam as visitas, e só quando o método as pede", () => {
+    const shop = { ...s, source: "concorrente", spendEur: null, days: 0, visits: 60_000 };
+    assert.deepEqual(ruleChecks({ ...shop, method: "trustpilot" }, filters).map((x) => [x.key, x.ok]), [["minVisits", true]]);
+    assert.deepEqual(ruleChecks({ ...shop, method: "concorrente" }, filters), []);
+  });
+  it("menos de 40 dias deixa de fora os 40 e os que não têm data", () => {
+    const rows = [0, 39, 40, 41].map((days) => ({ days }));
+    assert.deepEqual(youngerThan(rows, 40), [{ days: 39 }]);
+    assert.equal(youngerThan(rows, 0).length, 4);
   });
 });

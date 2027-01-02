@@ -67,6 +67,36 @@ export function cleanFilters(saved: readonly SavedFilter[] | null | undefined): 
   return out;
 }
 
+export type RuleCheck = { key: FilterKey; label: string; value: string; rule: string; ok: boolean };
+export type RuleInput = { source: string; method: string; spendEur: number | null; reach: number | null; perDay: number; days: number; versions: number; countries: readonly string[]; visits: number | null };
+const whole = (n: number) => Math.round(n).toLocaleString("pt-PT");
+
+/**
+ * Cada regra ligada agora, com o valor da sugestão ao lado. Uma sugestão antiga pode já não cumprir:
+ * os filtros mudam e os números atualizam-se. Nas que um assistente propôs só contam as visitas, e só nos métodos que as pedem.
+ */
+export function ruleChecks(s: RuleInput, filters: RadarFilters): RuleCheck[] {
+  const values: Partial<Record<FilterKey, number | null>> =
+    s.source === "radar"
+      ? { minSpendEur: s.spendEur, minReach: s.reach, minPerDay: s.perDay || null, minDays: s.days || null, maxDays: s.days || null, minCopies: s.versions, minCountries: s.countries.length }
+      : isAssistantMethod(s.method) && needsVisits(s.method) ? { minVisits: s.visits } : {};
+  return FILTER_KEYS.flatMap((key) => {
+    const limit = filters[key];
+    if (!limit || !(key in values)) return [];
+    const f = RADAR_FILTERS[key];
+    const max = key === "maxDays";
+    const v = values[key] ?? null;
+    return [{
+      key, label: RULE_LABEL[key], value: v == null ? "sem dados" : `${whole(v)} ${f.unit}`,
+      rule: `${max ? "máximo" : "mínimo"} ${whole(limit)}`, ok: v != null && (max ? v <= limit : v >= limit),
+    }];
+  });
+}
+const RULE_LABEL: Record<FilterKey, string> = {
+  minSpendEur: "Gasto estimado", minReach: "Alcance", minPerDay: "Alcance por dia", minDays: "Tempo ativo", maxDays: "Tempo ativo", minCopies: "Cópias do anúncio",
+  minCountries: "Países", minVisits: "Visitas da loja por mês", minTrackVisits: "Visitas da loja por mês",
+};
+
 /** null = pode guardar-se. */
 export function filterProblem(rows: readonly SavedFilter[]): string | null {
   for (const { key, value } of rows) {

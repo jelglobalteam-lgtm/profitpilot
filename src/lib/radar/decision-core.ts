@@ -5,6 +5,12 @@ export const REJECT_REASONS = { peca: "A peça não serve", preco: "Preço", epo
 export type RejectReason = keyof typeof REJECT_REASONS;
 export type ApproveMode = "refazer" | "tal_como_esta";
 
+/** Ainda sem decisão: à espera, ou guardada para outra altura. */
+export const OPEN_STATUSES = ["por_aprovar", "guardada"] as const;
+
+/** «Menos de 40 dias» não inclui os 40. Sem data de início não se sabe a idade: fica de fora quando há filtro. */
+export const youngerThan = <T extends { days: number }>(rows: readonly T[], days: number): T[] => (days ? rows.filter((r) => r.days > 0 && r.days < days) : [...rows]);
+
 /** O lado menor abaixo disto fica fraco nos formatos maiores dos anúncios. */
 const GOOD_SIDE = 1000;
 

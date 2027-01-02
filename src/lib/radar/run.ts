@@ -8,6 +8,7 @@ import {
   adMetrics, cleanFilters, groupAds, isMethod, planTargets, radarTag, selectAds, type RadarAd, type RadarMethod, type RadarRules, type RunScope,
 } from "@/lib/radar/core";
 import { clothesFilter } from "@/lib/radar/clothes";
+import { OPEN_STATUSES } from "@/lib/radar/decision-core";
 import { enrichSuggestions } from "@/lib/radar/enrich";
 import { inParallel } from "@/lib/radar/parallel";
 import { MetaError, searchAds, tokenExpiry } from "@/lib/radar/meta";
@@ -29,6 +30,7 @@ const PAGES = 3;
 /** A Meta dá primeiro os mais recentes, e um método por link traz muitos mais anúncios do que uma palavra. */
 const METHOD_PAGES = 5;
 
+const isOpen = (s: string) => (OPEN_STATUSES as readonly string[]).includes(s);
 const metaToken = () => process.env.META_AD_LIBRARY_TOKEN?.trim() ?? "";
 export const radarReady = () => Boolean(metaToken());
 
@@ -137,12 +139,12 @@ export async function executeRun(id: Id): Promise<{ found: number; failed: boole
       .select("adId piece status").lean();
     const now = new Date();
     // Os que ainda esperam aprovação ficam com os números de hoje; os já decididos não se tocam.
-    for (const k of known.filter((x) => x.status === "por_aprovar" && x.adId)) {
+    for (const k of known.filter((x) => isOpen(x.status) && x.adId)) {
       const g = grouped.find((x) => x.id === k.adId || x.piece === k.piece);
       if (g?.reach == null) continue;
       const m = adMetrics(g, today, settings.cpmEur);
       await ResearchSuggestion.updateOne(
-        { _id: k._id, status: "por_aprovar" },
+        { _id: k._id, status: { $in: OPEN_STATUSES } },
         { $set: { reach: g.reach, spendEur: m.spendEur, days: m.days, perDay: m.perDay, versions: g.versions, formula: SPEND_FORMULA }, $addToSet: { countries: { $each: g.countries } }, $push: { readings: { $each: [{ at: now, reach: g.reach }], $slice: -20 } } },
       );
     }
