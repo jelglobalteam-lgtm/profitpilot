@@ -130,6 +130,7 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [showUnsold, setShowUnsold] = useState(false);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect -- a regra guardada só existe no navegador
   useEffect(() => setText(initialRule(linkRule, linkBer)), [linkRule, linkBer]);
@@ -211,7 +212,12 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
   const matches = (c: PricingCell, v: View) =>
     mode === "todos" ||
     (c.active && ((mode !== "margem" && v.check?.highBer === true) || (mode !== "ber" && v.check?.lowMargin === true)));
-  const shown = ownViews.filter((x) => matches(x.row, x.view));
+  // As lojas onde o produto não vendeu ficam escondidas, menos as que têm um preço por rever ou uma resposta por ler.
+  const quiet = (c: PricingCell) => c.units === 0 && typed[keyOf(c)] == null && !results[keyOf(c)];
+  const shown = ownViews
+    .filter((x) => matches(x.row, x.view))
+    .map((x) => ({ ...x, others: showUnsold ? x.row.others : x.row.others.filter((c) => !quiet(c)) }));
+  const unsold = shown.reduce((n, x) => n + x.row.others.filter(quiet).length, 0);
   // O mesmo BER exige um ROAS mais alto, porque a regra não conta taxas de pagamento nem agência.
   const ruleRoas = (() => {
     const { rates } = data;
@@ -232,7 +238,7 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
    */
   const fillAll = (label: string, byBer: boolean) => {
     const seen = shown
-      .flatMap(({ row }) => [row as PricingCell, ...row.others])
+      .flatMap(({ row, others }) => [row as PricingCell, ...others])
       .map((c) => ({ c, v: view(c) }))
       .filter(({ c, v }) => c.active && matches(c, v))
       .map(({ c, v }) => {
@@ -289,6 +295,11 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
     }
     const list = Object.values(done);
     const ok = list.filter((r) => r.ok).length;
+    // Sem resposta do servidor não se sabe se o preço mudou: o produto fica à vista com esse aviso.
+    for (const { cell } of selection) {
+      const { storeId: store, productId } = cell;
+      done[keyOf(cell)] ??= { storeId: store, productId, ok: false, message: "Sem confirmação. Veja nas últimas alterações se o preço mudou." };
+    }
     setResults(done);
     setNotice(
       [
@@ -300,7 +311,7 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
         .join(" "),
     );
     // Os que falharam continuam na lista, com o motivo.
-    if (ok < list.length) setText((t) => ({ ...t, mode: "todos" }));
+    if (ok < selection.length) setText((t) => ({ ...t, mode: "todos" }));
     setPicked({});
     setTyped({});
     setVia({});
@@ -425,14 +436,27 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
       ))}
       {notice && <p role="status" className="rounded-lg border border-border bg-surface px-3 py-2 text-sm">{notice}</p>}
 
-      {data.canEdit && valid && shown.length > 1 && (
+      {((data.canEdit && valid && shown.length > 1) || unsold > 0) && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Subir todos os que estão à vista para</span>
-          {priceChoices(rule).map((o) => (
-            <button key={o.label} type="button" className={button} onClick={() => fillAll(o.label, o.rule.mode === "ber")}>
-              {o.label}
+          {data.canEdit && valid && shown.length > 1 && (
+            <>
+              <span className="text-muted-foreground">Subir todos os que estão à vista para</span>
+              {priceChoices(rule).map((o) => (
+                <button key={o.label} type="button" className={button} onClick={() => fillAll(o.label, o.rule.mode === "ber")}>
+                  {o.label}
+                </button>
+              ))}
+            </>
+          )}
+          {unsold > 0 && (
+            <button
+              type="button"
+              className="inline-flex min-h-10 items-center rounded-lg px-2 font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent sm:ml-auto"
+              onClick={() => setShowUnsold((x) => !x)}
+            >
+              {showUnsold ? "Ocultar" : "Mostrar"} {plural(unsold, "linha", "linhas")} sem vendas
             </button>
-          ))}
+          )}
         </div>
       )}
 
@@ -465,10 +489,10 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
             {rows.length === 0 ? "Sem vendas neste período." : "Nenhum produto vendido está nestes valores."}
           </p>
         )}
-        {shown.map(({ row, view: v }) => (
+        {shown.map(({ row, view: v, others }) => (
           <div key={v.key} className="rounded-xl border border-border bg-surface [contain-intrinsic-size:auto_220px] [content-visibility:auto] min-[1440px]:rounded-none min-[1440px]:border-x-0 min-[1440px]:border-t-0 min-[1440px]:last:border-b-0 min-[1440px]:[contain-intrinsic-size:auto_80px]">
             <Cell cell={row} view={v} mode={mode} canEdit={data.canEdit} picked={Boolean(picked[v.key])} via={via[v.key]} result={results[v.key]} onPick={pick} onPrice={setPrice} />
-            {row.others.map((c) => {
+            {others.map((c) => {
               const ov: View = view(c);
               return (
                 <div key={ov.key} className="border-t border-border/60 bg-muted/40">
@@ -487,7 +511,7 @@ export function PriceRuleClient({ storeId }: { storeId: string }) {
             ? `No BER, na margem e nos preços sugeridos contam-se ${formatCurrency(data.euFee, data.currency)} de taxa da UE inteiros em cada artigo, porque a encomenda pode levar só um. O ROAS mínimo usa a taxa repartida pelos artigos de cada encomenda, que é a que foi mesmo cobrada.`
             : "Esta loja não paga a taxa da UE."}
         </p>
-        <p>Preços e custos lidos na Shopify às {new Date(data.readAt).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}. O mesmo produto noutra loja aparece por baixo quando tem o mesmo código JEL.</p>
+        <p>Preços e custos lidos na Shopify às {new Date(data.readAt).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}. O mesmo produto noutra loja aparece por baixo quando tem o mesmo código JEL e vendeu neste período; sem vendas, fica escondido.</p>
         {data.truncated > 0 && <p>Mostra os 150 produtos mais vendidos. {plural(data.truncated, "ficou", "ficaram")} de fora.</p>}
         {data.gone > 0 && <p>{plural(data.gone, "produto vendido já não existe", "produtos vendidos já não existem")} na loja.</p>}
       </div>
