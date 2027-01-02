@@ -52,7 +52,7 @@ export function isMoneyAsk(en: string, pt: string, category?: string): boolean {
 
 const acceptsCost = (en: string, pt: string) => scanMiaCost(en, pt).accepts.length > 0;
 
-/** Pedidos das rotinas que aceitam um custo: não seguem até serem pedidos de novo com a autorização dele. */
+/** Pedidos das rotinas que aceitam um custo: não seguem até serem autorizados na app (mia-cost.ts) ou pedidos de novo com as palavras dele. */
 export function costHeld(plan: Pick<MiaBatchPlan, "fresh" | "reminders">) {
   return [...plan.fresh, ...plan.reminders].filter((m) => acceptsCost(plan.reminders.includes(m) ? reminderText(m) : m.textEn, m.textPt));
 }

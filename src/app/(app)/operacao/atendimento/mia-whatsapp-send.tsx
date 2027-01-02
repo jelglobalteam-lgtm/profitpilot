@@ -92,7 +92,7 @@ export function Done({ text }: { text: string }) {
   return <p role="status" className="rounded-md bg-accent/10 px-2 py-2 text-sm font-medium">{text}</p>;
 }
 
-const PRIMARY = "min-h-11 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50";
+export const PRIMARY = "min-h-11 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50";
 export const SECONDARY = "min-h-11 rounded-lg border border-border px-4 py-2 text-sm font-medium disabled:opacity-50";
 
 /** Aviso de que a mesma encomenda está noutra mensagem ainda por enviar. */
@@ -321,6 +321,11 @@ export function MiaOutboxCard({ send, message: o, shared = [], open = [], place,
           {o.cost.quote && (
             <p className="text-sm">
               O que escreveu a {when(o.cost.saidAt)}: &laquo;{o.cost.quote}&raquo;
+            </p>
+          )}
+          {o.cost.app && (
+            <p className="text-sm">
+              Autorizado na app a {when(o.cost.app.at)}, com a conta partilhada. O cliente pagou na {o.cost.app.payment}.
             </p>
           )}
           {o.cost.quote && quoteGaps(o.cost) && <p className="text-sm font-medium text-negative">{quoteGaps(o.cost)}</p>}

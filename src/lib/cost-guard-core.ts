@@ -19,7 +19,7 @@ export type CostScan = {
 
 const AMOUNT = /(?:[€$]|\beur\b|\busd\b)\s*\d+(?:[.,]\d+)*|\d+(?:[.,]\d+)*\s*(?:[€$]|\b(?:eur|euros?|usd|d[oó]lares)\b)/gi;
 const hasAmount = (s: string) => s.search(AMOUNT) >= 0;
-const amountsIn = (s: string) => (s.match(AMOUNT) ?? []).map((m) => parseLocaleNumber(m.replace(/[^\d.,]/g, ""))).filter((n): n is number => n !== null);
+export const amountsIn = (s: string) => (s.match(AMOUNT) ?? []).map((m) => parseLocaleNumber(m.replace(/[^\d.,]/g, ""))).filter((n): n is number => n !== null);
 
 const FEE = /\b(?:costs?|fees?|charges?|price|surcharge|custos?|taxas?|preço|encargos?)(?![\p{L}])/iu;
 const SERVICE =
@@ -71,6 +71,9 @@ export function scanMiaCost(text: string, textPt = ""): CostScan {
   return { accepts: pick("accepts"), maybe: pick("maybe") };
 }
 
+/** Fala de um novo envio, troca ou substituição? */
+export const isReshipText = (s: string): boolean => SERVICE.test(s);
+
 /** Autorização do Emanuel para um custo: o que ele escreveu, quando e onde. */
 export type CostAuthorization = {
   /** Máximo no total, em euros. */
@@ -86,7 +89,7 @@ export type CostAuthorization = {
 
 const AUTH_MAX_AGE_MS = 7 * 86_400_000;
 const REFUSAL = /^\s*n[ãa]o(?![\p{L}])|(?<![\p{L}])n[ãa]o (?:pag|aceit|autoriz|quero|aprov)|(?<![\p{L}])(?:nem pensar|esquece)/iu;
-const PER_ORDER = /\b(?:each|every|per (?:order|parcel|shipment|package))\b|(?<![\p{L}])(?:por|cada) (?:encomenda|pacote|envio|uma|um)(?![\p{L}])|(?<![\p{L}])cada(?![\p{L}])/iu;
+export const PER_ORDER = /\b(?:each|every|per (?:order|parcel|shipment|package))\b|(?<![\p{L}])(?:por|cada) (?:encomenda|pacote|envio|uma|um)(?![\p{L}])|(?<![\p{L}])cada(?![\p{L}])/iu;
 const orderNumbers = (s: string) => [...new Set([...s.matchAll(/(?<!\d)#?(\d{4,6})(?=-[A-Z]|(?!\d|[.,]\d))/g)].map((m) => m[1]))];
 export const eur = (n: number) => `${n.toFixed(2).replace(".", ",")} €`;
 
