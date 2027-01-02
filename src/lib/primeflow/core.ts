@@ -527,6 +527,9 @@ function quotationLine(q: Json, approvedId: string): string {
     num(q.pcs_per_order) > 1 ? `${num(q.pcs_per_order)} peças por encomenda` : "",
     fee,
     str(q.dispute_rate) ? `disputas ${str(q.dispute_rate)}` : "",
+    // Médias do fornecedor em todos os produtos dele, e não deste.
+    str(q.processing_time_rate) ? `processamento do fornecedor ${str(q.processing_time_rate)} dias` : "",
+    str(q.shipping_time_rate) ? `envio do fornecedor ${str(q.shipping_time_rate)} dias` : "",
     prices ? `preço/unid.: ${prices}` : "sem preços (pedir com bids)",
   ]
     .filter(Boolean)

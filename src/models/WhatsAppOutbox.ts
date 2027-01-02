@@ -17,11 +17,11 @@ const WhatsAppOutboxSchema = new Schema(
     /** Impressão digital do texto (textHash), para reconhecer a mensagem quando a ponte a lê de volta. */
     hash: { type: String, required: true },
     category: { type: String, enum: ["dinheiro", "reembolso", "reclamacao", "operacional"], required: true },
-    /** "" = mensagem normal; "lembrete" = lembrete de tarefas; "tarefa" = confirmação de tarefa criada; "colecao" = contagem para a próxima coleção; "ber" = produtos com BER acima de 2; "por_aprovar" = aviso de mensagens à Mia por aprovar; "envio_junto" = pedido à Mia para juntar partes, escrito e verificado pelo servidor; "lista_diaria" = encomendas do dia para a Mia, idem (ref = dia e loja); "resumo" = coleções aprovadas, publicadas e enviadas na véspera; "agencia" = pacote para a agência (ref = agency_packages); "resposta" = resposta a um pedido do grupo da equipa (whatsapp_asks). */
-    kind: { type: String, enum: ["", "lembrete", "tarefa", "colecao", "casos", "envio_junto", "lista_diaria", "resposta", "ber", "por_aprovar", "agencia", "resumo"], default: "" },
+    /** "" = mensagem normal; "lembrete" = lembrete de tarefas; "tarefa" = confirmação de tarefa criada; "colecao" = contagem para a próxima coleção; "ber" = produtos com BER acima de 2; "por_aprovar" = aviso de mensagens à Mia por aprovar; "custo" = aviso de um custo da Mia à espera de autorização; "envio_junto" = pedido à Mia para juntar partes, escrito e verificado pelo servidor; "lista_diaria" = encomendas do dia para a Mia, idem (ref = dia e loja); "resumo" = coleções aprovadas, publicadas e enviadas na véspera; "agencia" = pacote para a agência (ref = agency_packages); "resposta" = resposta a um pedido do grupo da equipa (whatsapp_asks). */
+    kind: { type: String, enum: ["", "lembrete", "tarefa", "colecao", "casos", "envio_junto", "lista_diaria", "resposta", "ber", "por_aprovar", "custo", "agencia", "resumo"], default: "" },
     /** Referência do lembrete (responsável da tarefa), para substituir o de ontem ainda por aprovar; nas respostas, o id do pedido. */
     ref: { type: String, default: "" },
-    /** Encomendas e situação das partes de um "envio_junto" ou "lista_diaria", para não repetir o mesmo pedido. Num aviso "por_aprovar", as mensagens de que já se avisou. */
+    /** Encomendas e situação das partes de um "envio_junto" ou "lista_diaria", para não repetir o mesmo pedido. Num aviso "por_aprovar" ou "custo", as mensagens de que já se avisou. */
     orderKeys: [{ type: String }],
     /** Participantes mencionados (@) na mensagem. */
     mentions: [{ type: String }],
@@ -44,19 +44,26 @@ const WhatsAppOutboxSchema = new Schema(
     requestedBy: { type: String, default: "" },
     /** Porque se envia (aparece ao Emanuel ao aprovar). */
     reason: { type: String, default: "" },
-    /** Custo que a mensagem aceita, com as palavras do Emanuel que o autorizam (cost-guard-core.ts). null = nenhum. */
+    /** Custo que a mensagem aceita, com as palavras do Emanuel que o autorizam (cost-guard-core.ts) ou a autorização dada na app. null = nenhum. */
     cost: {
       type: new Schema(
-        { maxEur: Number, what: String, orders: [String], quote: String, saidAt: Date, messageId: String },
+        {
+          maxEur: Number, what: String, orders: [String], quote: String, saidAt: Date, messageId: String,
+          /** Autorizado na app, com o pagamento do cliente (mia-cost.ts). O registo completo está em mia_cost_authorizations. */
+          app: {
+            type: new Schema({ authId: String, at: Date, payment: String, seal: String }, { _id: false }),
+            default: undefined,
+          },
+        },
         { _id: false },
       ),
       default: null,
     },
     /** Pedidos à Mia (cs_mia_messages) que esta mensagem leva; passam a "enviada" só quando a ponte confirma. */
     miaMessageIds: [{ type: Schema.Types.ObjectId, ref: "CsMiaMessage" }],
-    /** Aprovação: utilizador da app ("emanuel"), "politica" quando seguiu sozinha, ou "conversa" por palavras dele no chat do projeto. */
+    /** Aprovação: utilizador da app ("emanuel"), "politica" quando seguiu sozinha, "conversa" por palavras dele no chat do projeto, ou "custo_app" com o custo autorizado na app. */
     approvedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
-    approvedHow: { type: String, enum: ["", "emanuel", "politica", "conversa", "pacote"], default: "" },
+    approvedHow: { type: String, enum: ["", "emanuel", "politica", "conversa", "pacote", "custo_app"], default: "" },
     /** Só em "conversa": palavras exatas dele, quando as escreveu, id da mensagem dele e quem as registou. */
     approvalQuote: { type: String, default: "" },
     approvalSaidAt: { type: Date, default: null },

@@ -4,6 +4,9 @@ import { connectToDatabase } from "@/lib/db";
 import { assertNotPaused } from "@/lib/automation-pause";
 import { decrypt } from "@/lib/crypto";
 import type { QuoteImages } from "@/lib/mia-proof-core";
+import { plainText } from "@/lib/cs-case-search";
+import { CS_STORE_LABEL, type CsStoreKey } from "@/lib/cs-types";
+import { CsMiaMessage } from "@/models/CsMiaMessage";
 import { PrimeflowImageView } from "@/models/PrimeflowImageView";
 import { WorkspaceAccessCredential } from "@/models/WorkspaceAccessCredential";
 import { readEmailPhotos } from "@/lib/mail/case-photos";
@@ -71,6 +74,7 @@ import {
   type DisputeInput,
   type WaitingDispute,
 } from "@/lib/primeflow/disputes";
+import { LABEL_WAIT, labelReport, type PastAsk } from "@/lib/primeflow/label-wait";
 import { conversationImages, imagesContent, readLimited, type ImageLoader } from "@/lib/primeflow/conversation-images";
 
 /**
@@ -207,8 +211,8 @@ const ORDER_ARGS = { store: { type: "string", enum: Object.keys(SHOP_BY_STORE) }
  * Todas as partes com data de encomenda desde minDate (só leitura), para a conferência das taxas da Mia.
  * Páginas de 50; para no fim ou em maxPages. complete=false se ficou a meio.
  */
-export async function partsSince(minDate: string, maxPages = 30): Promise<{ parts: Part[]; complete: boolean }> {
-  const call = await readCall();
+export async function partsSince(minDate: string, maxPages = 30, onFallback?: () => void): Promise<{ parts: Part[]; complete: boolean }> {
+  const call = await readCall(onFallback);
   const parts: Part[] = [];
   for (let page = 1; page <= maxPages; page++) {
     const d = await request(call, "get-orders-for-client", { min_date: minDate, page }, wait);
@@ -468,6 +472,13 @@ export const PRIMEFLOW_TOOLS = [
       },
     },
   },
+  {
+    name: "primeflow_label_wait",
+    description:
+      "PrimeFlow: todos os pacotes de todas as lojas que só têm etiqueta, com o que fazer hoje a cada um: perguntar à Mia (já com os textos a gravar), repor um pedido cujo prazo acabou, ou esperar e até quando. " +
+      "Cada produto compara-se com o tempo que costuma demorar, medido nos últimos envios. É esta lista que decide quando se pergunta por um pacote só com etiqueta: não contar dias à mão. Conta com os pedidos já gravados e com «VOLTA A dd/mm/aaaa». Só leitura: não grava nem envia nada.",
+    inputSchema: { type: "object", properties: {} },
+  },
   { name: "primeflow_balance", description: "PrimeFlow: saldo da conta. Só leitura.", inputSchema: { type: "object", properties: {} } },
   {
     name: "primeflow_topups",
@@ -691,6 +702,34 @@ async function collectionQuotes(call: PfCall, gql: StoreGql, args: Json): Promis
   return collectionQuotesReport(plans, pickQuotes(plans, limit), notes, { limit, minSessions, first });
 }
 
+/** Nome da loja como vai à Mia. A RivaSylt tem duas com a mesma Shopify: conta o país da morada. null = loja que já não se segue. */
+function storeLabelOf(p: Part): string | null {
+  const own = (Object.keys(SHOP_BY_STORE) as CsStoreKey[]).filter((k) => SHOP_BY_STORE[k] === `${p.store}.myshopify.com`);
+  if (!own.length) return null;
+  const german = /(?:^|, )(?:DE|AT|Germany|Austria)$/i.test(p.address);
+  return CS_STORE_LABEL[own.length > 1 && own.includes("rivasylt-de") ? (german ? "rivasylt-de" : "rivasylt-it") : own[0]];
+}
+
+/** Pacotes só com etiqueta: o que perguntar hoje à Mia (label-wait.ts). Lê a PrimeFlow e os pedidos já gravados. */
+async function labelWait(now: Date, onFallback: () => void): Promise<string> {
+  const since = new Date(now.getTime() - LABEL_WAIT.historyDays * 86_400_000);
+  const read = await partsSince(since.toISOString().slice(0, 10), 60, onFallback);
+  await connectToDatabase();
+  const docs = await CsMiaMessage.find({ deletedAt: null, textEn: { $nin: ["", null] }, updatedAt: { $gt: since } })
+    .select("status textEn followUp reply asked.result asked.reason updatedAt")
+    .lean<{ _id: unknown; status?: string; textEn?: string; followUp?: string; reply?: string; asked?: { result?: string; reason?: string } | null; updatedAt: Date }[]>();
+  const asks: PastAsk[] = docs.map((d) => ({
+    id: String(d._id),
+    status: d.status ?? "",
+    textEn: plainText(d.textEn),
+    followUp: plainText(d.followUp),
+    // O motivo de uma revisão antiga fica gravado depois de o pedido voltar à lista: só conta se foi com ele que saiu.
+    notes: [d.asked?.result === "retirado" ? str(d.asked.reason) : "", plainText(d.reply)],
+    updatedAt: d.updatedAt,
+  }));
+  return labelReport(read, asks, storeLabelOf, now);
+}
+
 export async function callPrimeFlowTool(name: string, args: Json, gql: StoreGql): Promise<McpResult> {
   let fellBack = false;
   const result = await runPrimeFlowTool(name, args, gql, () => (fellBack = true));
@@ -789,6 +828,8 @@ async function runPrimeFlowTool(name: string, args: Json, gql: StoreGql, onFallb
         const limit = Math.min(500, Math.max(1, Math.floor(Number(args.limit) || 120)));
         return ok(ordersReport(r.parts, r.total, r.complete, limit));
       }
+      case "primeflow_label_wait":
+        return ok(await labelWait(new Date(), onFallback));
       case "primeflow_balance":
         return ok(balanceReport(await request(call, "get-client-balance", {}, wait)));
       case "primeflow_topups": {
