@@ -53,6 +53,34 @@ describe("mensagem única à Mia", () => {
     assert.equal(j.left, 0);
   });
 
+  const label = (id: string, order: string, over: Partial<CsMiaMessageView> = {}, store = "RivaSylt IT") =>
+    ask(id, `Order #${order}-A (${store}), tracking TEST${order}0001CN. Only label information since 24/12. Has the parcel left the warehouse? If not, when will it ship?`, `Encomenda #${order}-A (${store}), rastreio TEST${order}0001CN. Só informação da etiqueta desde 24/12. O pacote já saiu do armazém? Se não, quando sai?`, over);
+  it("os pacotes só com etiqueta vão num ponto, com a lista, e cada pedido continua a contar", () => {
+    const j = buildJoint(jointItems({ fresh: [label("a", "1001"), question, label("b", "1002")], reminders: [] }, []));
+    assert.equal(
+      j.text,
+      [
+        "1. These RivaSylt IT parcels only have label information. Have they left the warehouse? If not, when will each one ship?\n*#1001-A*, tracking TEST10010001CN, label since 24/12\n*#1002-A*, tracking TEST10020001CN, label since 24/12",
+        "2. *#9001* (Loja Teste)\nHas it left the warehouse?",
+        "Thank you.",
+      ].join("\n\n"),
+    );
+    assert.deepEqual([...j.miaIds].sort(), ["a", "b", "q"]);
+    assert.equal(splitPoints(j.textPt).length, 2);
+    const open = openPoints([{ id: "w", text: j.text, textPt: j.textPt, sentAt: "2026-12-30T10:00:00Z" }], [{ at: "2026-12-30T12:00:00Z", text: "#1001 shipped. #9001 yes." }]);
+    assert.deepEqual(open.map((p) => p.orders), [["1002"]]);
+  });
+  it("se só houver essa pergunta não leva número; um pacote sozinho, ou lojas diferentes, dizem a loja de cada um", () => {
+    assert.match(buildJoint(jointItems({ fresh: [label("a", "1001"), label("b", "1002")], reminders: [] }, [])).textPt, /^Estes pacotes da RivaSylt IT só têm/);
+    assert.match(buildJoint(jointItems({ fresh: [label("a", "1001")], reminders: [] }, [])).text, /^\*#1001-A\* \(RivaSylt IT\)\nTracking/);
+    assert.match(buildJoint(jointItems({ fresh: [label("a", "1001"), label("b", "1002", {}, "Essenza Vera")], reminders: [] }, [])).text, /\*#1002-A\* \(Essenza Vera\), tracking/);
+  });
+  it("os lembretes juntam-se entre si, sem se misturarem com as perguntas novas", () => {
+    const sent = { status: "enviada" as const };
+    const t = buildJoint(jointItems({ fresh: [label("a", "1001")], reminders: [label("b", "1002", sent), label("c", "1003", sent)] }, [])).text;
+    assert.match(t, /^1\. \*#1001-A\*[\s\S]*\*Reminder[^\n]*\*\n\n2\. These RivaSylt IT[^\n]*\n\*#1002-A\*[^\n]*\n\*#1003-A\*/);
+  });
+
   it("dois pontos a seguir à loja não ficam soltos no início da linha", () => {
     const m = ask("c", "Order #9007 (Loja Teste): which carrier?", "Encomenda #9007 (Loja Teste): que transportadora?");
     assert.equal(buildJoint(jointItems({ fresh: [m], reminders: [] }, [])).textPt, "*#9007* (Loja Teste)\nQue transportadora?\n\nObrigado.");
