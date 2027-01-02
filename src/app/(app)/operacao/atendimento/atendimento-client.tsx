@@ -90,6 +90,7 @@ import type { InvoiceData } from "@/lib/cs-invoice-data";
 import { shipmentAlert, type ShipmentView } from "@/lib/parcelpanel-csv";
 import { computeCsAlerts } from "@/lib/cs-rules";
 import { DeadlinesTab } from "./deadlines-tab";
+import { noteWaiting, rejectionOf } from "@/lib/cs-escalation";
 import { groupOf, isAddress, isCancellation, isEscalated, isPending, isThreat, needsDecision, shownClass, type CaseGroup } from "@/lib/cs-case-groups";
 import { DECISION_DONE, afterDecision, withDecisions, type DecisionInput, type LocalDecision } from "@/lib/cs-decision-view";
 import { CaseTextState, useCaseTexts } from "./use-case-texts";
@@ -251,11 +252,12 @@ function ClassPill({ c }: { c: CsCaseView }) {
 }
 
 /** A encomenda foi escalada na app, no botão «Escalar»: aparece em todos os casos dela, em qualquer lista. */
-function EscalatedBadge({ e }: { e: NonNullable<CsCaseView["escalated"]> }) {
+function EscalatedBadge({ c }: { c: CsCaseView }) {
+  const rejected = rejectionOf(c);
   return (
-    <span title={e.note || undefined} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold text-background">
+    <span title={c.escalated?.note || rejected?.note || undefined} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold text-background">
       <Flag aria-hidden className="h-3 w-3" />
-      Escalado
+      {rejected ? "Rejeitado e escalado" : "Escalado"}
     </span>
   );
 }
@@ -1082,7 +1084,7 @@ function CasesTab({ cases: listed, older, mia, changes, canEdit, isOwner, initia
                   <ClassPill c={c} />
                 </span>
                 <span className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
-                  {c.escalated && <EscalatedBadge e={c.escalated} />}
+                  {c.escalated && <EscalatedBadge c={c} />}
                   <span className="min-w-0 truncate">
                     {CS_STORE_LABEL[c.store]} · {c.orderNumber || "sem encomenda"} · {CS_ISSUE_LABEL[c.issueType]}
                   </span>
@@ -1935,6 +1937,13 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
       compensationSeen: confirmCompensation && comp ? compensationKey(comp) : undefined,
       promiseMax: !promises.length ? undefined : promiseCost !== null ? String(promiseCost) : promiseMax.trim() || "0",
     });
+  const rejected = rejectionOf(c);
+  const markNote = c.escalated?.note ?? "";
+  // A mesma nota nas duas ações mostra-se uma só vez.
+  const marks =
+    rejected && rejected.note !== markNote
+      ? [{ label: "Ao rejeitar", note: rejected.note }, { label: "Ao escalar", note: markNote }].filter((m) => m.note)
+      : markNote ? [{ label: "", note: markNote }] : [];
   const mustNegotiate = !!comp && needsNegotiation(comp);
   // Um toque chega quando o valor está à vista. Só há janela para cancelar uma encomenda, sair do funil ou uma promessa sem valor no caso.
   const asksFirst = (promises.length > 0 && promiseCost === null) || (needsConfirm && !!comp && (comp.kind === "cancelamento" || mustNegotiate));
@@ -1957,7 +1966,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
     <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold">{c.customerName || c.customerEmail}</h2>
-        {c.escalated && <EscalatedBadge e={c.escalated} />}
+        {c.escalated && <EscalatedBadge c={c} />}
         <ClassPill c={c} />
         {c.decision === "nao_responder" && <NoReplyBadge />}
         <span className="rounded-full border border-border px-2 py-0.5 text-xs">{CS_ISSUE_LABEL[c.issueType]}</span>
@@ -1978,9 +1987,23 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
         <div className="space-y-2 rounded-lg border border-l-4 border-border border-l-foreground p-3 text-sm">
           <p className="flex items-center gap-1.5 font-medium">
             <Flag aria-hidden className="h-4 w-4 shrink-0" />
-            Escalado a {fmtWhen(c.escalated.at)}
+            {rejected ? "Rejeitado e escalado" : `Escalado a ${fmtWhen(c.escalated.at)}`}
           </p>
-          {c.escalated.note && <p className="whitespace-pre-wrap break-words">{c.escalated.note}</p>}
+          {rejected && (
+            <p className="text-muted-foreground">
+              {rejected.at && <span className="block">Rejeitado a {fmtWhen(rejected.at)}</span>}
+              <span className="block">Escalado a {fmtWhen(c.escalated.at)}</span>
+            </p>
+          )}
+          {marks.map((m) => (
+            <p key={m.label} className="whitespace-pre-wrap break-words">
+              {m.label && <span className="text-muted-foreground">{m.label}: </span>}
+              {m.note}
+            </p>
+          ))}
+          {noteWaiting(c) && marks.length > 0 && removedMark !== c.escalated.at && (
+            <p className="text-muted-foreground">A rotina vai tratar a sua nota. O caso continua escalado até o retirar.</p>
+          )}
           {removedMark === c.escalated.at && (
             <p role="status" className="text-muted-foreground">
               Retirado de escalados. A lista atualiza-se dentro de segundos.
@@ -2330,7 +2353,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
             </h3>
             {dialog === "escalado" && (
               <p className="text-sm text-muted-foreground">
-                Fica em «Escalados» enquanto não decidir, com {c.orderNumber ? `toda a troca de emails sobre ${c.orderNumber}, também os que chegarem depois` : "os emails deste caso"}.
+                Fica em «Escalados» enquanto não decidir, com {c.orderNumber ? `toda a troca de emails sobre ${c.orderNumber}, também os que chegarem depois` : "os emails deste caso"}. Se a nota disser o que mudar, a rotina escreve outra resposta.
               </p>
             )}
             <textarea
@@ -2342,7 +2365,7 @@ function CaseCard({ c, mia, changes, canEdit, isOwner, onDecided, onChecked, onC
               placeholder={
                 dialog === "rejeitado"
                   ? "Diga o que mudar, por exemplo: oferecer 30%."
-                  : "Diga o que precisa de decidir."
+                  : "Diga o que mudar, ou o que precisa de decidir."
               }
               className="w-full rounded-lg border border-border bg-background p-2 text-sm"
             />

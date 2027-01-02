@@ -45,8 +45,22 @@ export function escalationOf(
   if (!last) return null;
   // Escalado e ainda sem outra decisão dele: continua à espera, mesmo que uma rotina tenha mudado o estado do caso.
   const undecided = own && !(c.decidedAt && c.decidedAt.getTime() > time(c));
-  return { at: new Date(time(last)).toISOString(), note: (own && c.escalation?.note) || last.escalation?.note || "", undecided };
+  // Só enquanto a decisão em vigor é esta: depois de a rotina escrever outra resposta, já não há nada rejeitado.
+  const before = own && c.decision === "escalado" ? c.escalation?.fromRejection : null;
+  const rejected = before ? { at: before.at ? new Date(before.at).toISOString() : null, note: before.note ?? "" } : null;
+  return { at: new Date(time(last)).toISOString(), note: (own && c.escalation?.note) || last.escalation?.note || "", undecided, rejected };
 }
+
+/** A rejeição em vigor num caso escalado, por qualquer ordem: rejeitou e depois escalou, ou o contrário (Emanuel, 02/01/2027). */
+export function rejectionOf(c: Pick<CsCaseView, "decision" | "decidedAt" | "managerNote" | "escalated">): { at: string | null; note: string } | null {
+  if (!c.escalated) return null;
+  if (c.decision === "rejeitado") return { at: c.decidedAt ?? null, note: c.managerNote };
+  return c.decision === "escalado" ? (c.escalated.rejected ?? null) : null;
+}
+
+/** A nota dele ainda está por tratar: a rotina trata a de um caso escalado como a de um rejeitado (ficheiro 22). */
+export const noteWaiting = (c: { status: string; decision?: string | null }): boolean =>
+  c.decision === "rejeitado" || (c.decision === "escalado" && c.status === "escalar");
 
 type Rejection = { at?: Date | string | null; by?: unknown; note?: string | null };
 type Before = { fromStatus: string; fromRejection: Rejection | null };

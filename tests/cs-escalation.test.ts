@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { escalationOf, sameOrder, stateBefore, beforeEscalation, type EscalationSource } from "@/lib/cs-escalation";
+import { escalationOf, noteWaiting, rejectionOf, sameOrder, stateBefore, beforeEscalation, type EscalationSource } from "@/lib/cs-escalation";
 import { isEscalated, isPending, needsDecision } from "@/lib/cs-case-groups";
 import { escalatedBlocker } from "@/lib/mail/case-auto-core";
 import type { CsDecision, CsStatus } from "@/lib/cs-types";
@@ -106,4 +106,23 @@ test("o filtro «Precisa de decisão» conta os pendentes que mostram essa etiqu
   assert.equal(needsDecision({ ...red, classification: "verde" }), false);
   assert.equal(needsDecision({ ...view({ id: "t" }), classification: "vermelho" }), false, "da encomenda escalada");
   assert.equal(needsDecision({ ...red, status: "respondido", classification: "vermelho" }), false);
+});
+
+test("rejeitado e depois escalado: a rejeição continua à vista, com a nota e a hora, até a rotina escrever outra resposta", () => {
+  const own = src({ escalation: { at: after, note: "Oferecer menos", ...beforeEscalation({ status: "para_aprovar", decision: "rejeitado", decidedAt: at, managerNote: "Oferecer menos" }) } });
+  const c = { ...view({ ...own, status: "escalar", decision: "escalado", decidedAt: after }, [own]), managerNote: "Oferecer menos" };
+  assert.deepEqual(rejectionOf(c), { at: at.toISOString(), note: "Oferecer menos" });
+  assert.equal(c.escalated?.at, after.toISOString());
+  assert.equal(noteWaiting(c), true);
+  const redone = { ...view({ ...own, status: "para_aprovar", decision: null, decidedAt: after }, [own]), managerNote: "Oferecer menos" };
+  assert.equal(rejectionOf(redone), null);
+  assert.equal(noteWaiting(redone), false);
+  assert.equal(isEscalated(redone), true, "a nota tratada não o tira dos escalados");
+});
+
+test("escalado e depois rejeitado também mostra as duas; só escalado, ou só rejeitado, não", () => {
+  const c = { ...view({ ...marked, decision: "rejeitado", decidedAt: after }), decidedAt: after.toISOString(), managerNote: "Mudar o tom" };
+  assert.deepEqual(rejectionOf(c), { at: after.toISOString(), note: "Mudar o tom" });
+  assert.equal(rejectionOf({ ...view({ ...marked, status: "escalar", decision: "escalado", decidedAt: at }), decidedAt: at.toISOString(), managerNote: "Falar com a cliente" }), null);
+  assert.equal(rejectionOf({ ...view({ id: "z", decision: "rejeitado" }, []), decidedAt: null, managerNote: "x" }), null);
 });

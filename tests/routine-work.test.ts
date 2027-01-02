@@ -40,6 +40,8 @@ describe("trabalho de uma loja", () => {
   it("rejeitada e sem proposta, mas só com o caso aberto", () => {
     assert.equal(one({ decision: "rejeitado", status: "para_aprovar" }).length, 1);
     assert.deepEqual(one({ decision: "rejeitado", status: "resolvido" }), []);
+    assert.deepEqual(one({ decision: "escalado", status: "escalar" }), ["caso escalado com uma nota por tratar"]);
+    assert.deepEqual(one({ decision: "escalado", status: "a_aguardar_fornecedor" }), [], "a rotina já lhe pegou");
     assert.deepEqual(one({ decision: null, status: "escalar", reply: "[Sem resposta proposta: falta ler]" }), ["caso sem resposta proposta"]);
   });
 
